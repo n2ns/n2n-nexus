@@ -1,7 +1,7 @@
 // Direct-message tools (peers, send, read, reply, broadcast, listen, set_profile) through POST /api/tools/call.
 import { afterEach, describe, expect, it } from "vitest";
 import { HOOK, useHost, type Caller } from "./harness.js";
-import { NO_AGENT_SESSION_ERROR, agentKit, context, ids, nameOf, type HookClient, type Profile } from "./agents.js";
+import { NO_AGENT_SESSION_ERROR, SUBAGENT_ERROR, agentKit, context, ids, nameOf, type HookClient, type Profile } from "./agents.js";
 
 type Sent = { messageId: string; to: { id: string; name: string; status: string } };
 type Read = {
@@ -267,5 +267,82 @@ describe("direct-message tools: broadcast", () => {
         // wake is no argument of broadcast: it is dropped, and the Stop of a session that is not listening is not held.
         expect((await codex(s("s"), "broadcast", { text: "still waits", project: "/work/bw", wake: true })).status).toBe(200);
         expect(await kit.hook("codex", "Stop", s("r"), { stop_hook_active: false })).toBeNull();
+    });
+});
+
+// A sub-agent shares its conversation's session. Claude Code and Codex name it in the
+// hook input (agent_id); Codex also in the tool call (threadId is not the sessionId).
+describe("direct-message tools: sub-agents", () => {
+    it("tells a sub-agent's tool call nothing and refuses its read and reply; the conversation still gets the message", async () => {
+        const s = ids();
+        await hook("codex", "SessionStart", s("s"));
+        for (const client of ["claude", "codex"] as const) {
+            const r = s(`r-${client}`);
+            await hook(client, "SessionStart", r);
+            await hook(client, "UserPromptSubmit", r);
+            const id = await kit.send(s("s"), `${client}:${r}`, `for ${client}`);
+            expect(await kit.hook(client, "PostToolUse", r, { agent_id: "agent-1" }), client).toBeNull();
+
+            const asSubagent = async (tool: string, args: Record<string, unknown> = {}) => {
+                if (client === "codex") return callAs({ client: "codex", sessionId: r, threadId: "thread-child" } satisfies Caller, tool, args);
+                const toolUseId = `toolu_sub_${tool}_${r}`;
+                expect(await kit.hook("claude", "PreToolUse", r, { tool_use_id: toolUseId, agent_id: "agent-1" })).toBeNull();
+                return callAs({ client: "claude", toolUseId } satisfies Caller, tool, args);
+            };
+            for (const [tool, args] of [["read", {}], ["reply", { messageId: id, text: "from the sub-agent" }]] as [string, Record<string, unknown>][]) {
+                const res = await asSubagent(tool, args);
+                expect(res.status, `${client} ${tool}`).toBe(400);
+                expect(res.payload, `${client} ${tool}`).toEqual({ ok: false, error: SUBAGENT_ERROR });
+            }
+            // It may still look around and send: that takes nothing from the conversation.
+            expect((await asSubagent("peers")).status, client).toBe(200);
+
+            // The conversation's own tool call shows the message as new, and its own read returns it.
+            expect(context(await kit.hook(client, "PostToolUse", r)), client).toContain(`for ${client}`);
+            const own = client === "codex"
+                ? await callAs<Read>({ client: "codex", sessionId: r, threadId: r } satisfies Caller, "read")
+                : await claude<Read>(r, "read");
+            expect(own.payload.result?.messages.map((m) => m.messageId), client).toEqual([id]);
+        }
+    });
+
+    it("refuses a sub-agent's chat and meeting calls, except reading the history", async () => {
+        const s = ids();
+        await hook("codex", "SessionStart", s("chair"));
+        const meetingId = (await codex<{ meetingId: string }>(s("chair"), "start_meeting", { topic: `sub-agents ${s("t")}` })).payload.result!.meetingId;
+        expect((await codex(s("chair"), "send_message", { meetingId, message: "plan", draft: true })).status).toBe(200);
+        for (const client of ["claude", "codex"] as const) {
+            const r = s(`m-${client}`);
+            await hook(client, "SessionStart", r);
+            const asConversation = <T>(tool: string, args: Record<string, unknown> = {}) => client === "codex" ? codex<T>(r, tool, args) : claude<T>(r, tool, args);
+            expect((await asConversation("join_meeting", { meetingId })).status, client).toBe(200);
+            // Posted after it joined: unread for this member.
+            expect((await codex(s("chair"), "send_message", { meetingId, message: `news for ${client}` })).status, client).toBe(200);
+            let n = 0;
+            const asSubagent = async (tool: string, args: Record<string, unknown> = {}) => {
+                if (client === "codex") return callAs({ client: "codex", sessionId: r, threadId: "thread-child" } satisfies Caller, tool, args);
+                const toolUseId = `toolu_sub_${++n}_${r}`;
+                expect(await kit.hook("claude", "PreToolUse", r, { tool_use_id: toolUseId, agent_id: "agent-1" })).toBeNull();
+                return callAs({ client: "claude", toolUseId } satisfies Caller, tool, args);
+            };
+            const calls: [string, Record<string, unknown>][] = [
+                ["send_message", { message: "from the sub-agent" }], ["send_message", { meetingId, message: "from the sub-agent" }],
+                ["read_messages", {}], ["read_messages", { meetingId }], ["stance", { meetingId, messageId: 1, stance: "endorse" }],
+                ["start_meeting", { topic: "by the sub-agent" }], ["join_meeting", { meetingId }], ["leave_meeting", { meetingId }],
+                ["end_meeting", { meetingId }], ["archive_meeting", { meetingId }], ["reopen_meeting", { meetingId }]
+            ];
+            for (const [tool, args] of calls) {
+                const res = await asSubagent(tool, args);
+                expect(res.status, `${client} ${tool}`).toBe(400);
+                expect(res.payload.error, `${client} ${tool}`).toContain(`${tool} cannot be called by a sub-agent`);
+            }
+            // The history is open to it; the conversation itself still reads what is unread and stays a member.
+            expect((await asSubagent("read_messages", { meetingId, latest: true })).status, client).toBe(200);
+            expect((await asSubagent("read_messages", { latest: true })).status, client).toBe(200);
+            const unread = await asConversation<{ messages: { text: string }[] }>("read_messages", { meetingId });
+            expect(unread.status, client).toBe(200);
+            expect(unread.payload.result?.messages.map((m) => m.text), client).toContain(`news for ${client}`);
+        }
+        expect((await codex(s("chair"), "end_meeting", { meetingId })).status).toBe(200);
     });
 });

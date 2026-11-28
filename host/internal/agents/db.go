@@ -614,8 +614,10 @@ func (a *Agents) expireMessages(now time.Time) ([]string, int, error) {
 	return senders, n, err
 }
 
-func (a *Agents) bindToolUse(toolUseID, sessionID string, now time.Time) error {
-	_, err := a.db().ExecContext(bg, "INSERT OR REPLACE INTO tool_use_bindings (tool_use_id, session_id, created_at) VALUES (?, ?, ?)", toolUseID, sessionID, a.iso(now))
+// bindToolUse records which session, and which sub-agent of it (agentID, "" for the
+// conversation itself), is about to make the tool call toolUseID.
+func (a *Agents) bindToolUse(toolUseID, sessionID, agentID string, now time.Time) error {
+	_, err := a.db().ExecContext(bg, "INSERT OR REPLACE INTO tool_use_bindings (tool_use_id, session_id, agent_id, created_at) VALUES (?, ?, ?, ?)", toolUseID, sessionID, agentID, a.iso(now))
 	return err
 }
 

@@ -339,13 +339,14 @@ type stanceArgs struct {
 var stanceVerbs = map[string]string{"endorse": "endorsed", "object": "objected to", "withdraw": "withdrew their stance on"}
 
 func (c *Core) stance(call api.Call, a stanceArgs) (any, error) {
-	note := strings.TrimSpace(a.Note)
-	if a.Stance == "object" && note == "" {
-		return nil, api.Errorf("An objection needs a note: the reason for it.")
-	}
+	// Who calls comes first: a sub-agent is told so, not what is wrong with its arguments.
 	who, err := c.identity(call, "stance")
 	if err != nil {
 		return nil, err
+	}
+	note := strings.TrimSpace(a.Note)
+	if a.Stance == "object" && note == "" {
+		return nil, api.Errorf("An objection needs a note: the reason for it.")
 	}
 	var author, topic string
 	var currentID any

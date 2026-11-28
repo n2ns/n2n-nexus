@@ -72,13 +72,18 @@ for (const stateless of [false, true]) {
             expect(forwarded.args).toEqual({ caller: { client: "codex", sessionId: "spoofed" } });
         });
 
-        it("names a Codex caller by the sessionId in _meta, so each conversation is distinct", async () => {
+        it("names a Codex caller by the sessionId in _meta, so each conversation is distinct, and passes the calling thread on", async () => {
             await fakeDaemon();
             const client = await connect("codex-mcp-client", stateless);
             expect((await callEcho(client, { sessionId: "thread-a", threadId: "thread-a" })).caller)
-                .toEqual({ client: "codex", sessionId: "thread-a" });
+                .toEqual({ client: "codex", sessionId: "thread-a", threadId: "thread-a" });
+            // A sub-agent: its parent's session id, its own thread.
             expect((await callEcho(client, { sessionId: "thread-b", threadId: "sub-agent" })).caller)
-                .toEqual({ client: "codex", sessionId: "thread-b" });
+                .toEqual({ client: "codex", sessionId: "thread-b", threadId: "sub-agent" });
+            for (const threadId of [undefined, "", 7]) {
+                expect((await callEcho(client, { sessionId: "thread-c", threadId })).caller, String(threadId))
+                    .toEqual({ client: "codex", sessionId: "thread-c" });
+            }
         });
 
         it("names a pi caller by the processes that started the adapter, nearest first, and its machine (pi sends no _meta)", async () => {

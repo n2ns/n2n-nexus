@@ -172,6 +172,7 @@ type Hook struct {
 		StanceReminder          string `json:"stanceReminder"`
 		StanceWaiting           string `json:"stanceWaiting"`
 		NoAgentSessionError     string `json:"noAgentSessionError"`
+		SubagentError           string `json:"subagentError"`
 		WaiterReminder          string `json:"waiterReminder"`
 	} `json:"texts"`
 }

@@ -4,6 +4,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+Needs both the client and the host of this version. The host adds database migration 0012; the contract version remains 5.
+
+### Fixed
+- A sub-agent no longer takes what is addressed to its conversation. Claude Code and Codex name the sub-agent a tool call belongs to: its tool calls are shown no direct messages or meeting news, and `read` and `reply` refuse it, so the message waits for the conversation itself. Before, a sub-agent saw a message after one of its own tool calls and could answer it with `reply`, which marked it read without the conversation ever seeing it. The chat and meeting tools that act as the conversation (`send_message`, `read_messages` for unread messages, `stance`, `start_meeting`, `end_meeting`, `archive_meeting`, `reopen_meeting`, `join_meeting` and `leave_meeting`) refuse a sub-agent too; it can still read the history with `read_messages` (`latest` or `afterId`).
+
 ## [0.15.0] - 2026-11-26
 
 For the first upgrade from 0.14.x, install the global client with `npm install -g n2n-nexus@0.15.0` and upgrade the host using its [original installation method](docs/INSTALL.md#8-upgrading). Keep `nexus.db`. There is no database migration, and the contract version remains 5. Both components check for compatible updates by default once they are on 0.15.0.

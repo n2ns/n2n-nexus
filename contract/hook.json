@@ -15,6 +15,7 @@
   "meta": {
     "claudeToolUseKey": "claudecode/toolUseId",
     "codexSessionKey": "sessionId",
+    "codexThreadKey": "threadId",
     "antigravityConversationKey": "antigravity.google/conversation_id"
   },
   "mcpServerName": "n2n-nexus",
@@ -28,7 +29,8 @@
     "tool_use_id",
     "tool_name",
     "source",
-    "reason"
+    "reason",
+    "agent_id"
   ],
   "backgroundWaitEvent": "BackgroundWait",
   "wakeResultEvent": "WakeResult",
@@ -117,6 +119,7 @@
     "stanceReminder": "Meeting \"%s\" (%s) waits for your stance on draft #%d: call stance with meetingId and messageId %d, endorse or object (with a reason). No other reply needed.",
     "stanceWaiting": "Meeting \"%s\" (%s): draft #%d still waits for the stance of %s. No reply needed.",
     "noAgentSessionError": "This call carries no agent session, so direct messaging cannot tell who you are. It needs the n2n-nexus hooks (n2n-nexus install <claude|codex|pi|antigravity>, then a new conversation) and the MCP server registered as 'n2n-nexus'. If both are in place, call the tool again: the identity from the hook may have expired.",
+    "subagentError": "This call comes from a sub-agent. Direct messages are addressed to the conversation that started you: a sub-agent cannot read or answer them. Leave them to that conversation and go on with your task.",
     "waiterReminder": "[n2n-nexus] The n2n-nexus message waiter of this conversation is not running. Start it as described in the n2n-nexus rule."
   },
   "schemas": {
@@ -180,6 +183,10 @@
               "const": "codex"
             },
             "sessionId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "threadId": {
               "type": "string",
               "minLength": 1
             }

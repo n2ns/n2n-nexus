@@ -247,7 +247,7 @@ func TestStrategyAndGlobalDocs(t *testing.T) {
 
 // fakeIdentities: a Codex caller acts as session codex:<sessionId>, except
 // session "lost", whose resolution fails as for a hooked instance; any other
-// call acts as its instance.
+// call acts as its instance. A caller on another thread than its session's is a sub-agent.
 type fakeIdentities struct{}
 
 func (fakeIdentities) Identity(c api.Call) (api.Identity, error) {
@@ -255,9 +255,71 @@ func (fakeIdentities) Identity(c api.Call) (api.Identity, error) {
 		if c.Caller.SessionID == "lost" {
 			return api.Identity{}, api.Errorf("session cannot be resolved; retry")
 		}
-		return api.Identity{Kind: api.IdentitySession, ID: "codex:" + c.Caller.SessionID, Name: c.Caller.SessionID, Instance: c.Actor()}, nil
+		return api.Identity{Kind: api.IdentitySession, ID: "codex:" + c.Caller.SessionID, Name: c.Caller.SessionID, Instance: c.Actor(),
+			Subagent: c.Caller.ThreadID != "" && c.Caller.ThreadID != c.Caller.SessionID}, nil
 	}
 	return api.Identity{Kind: api.IdentityInstance, ID: c.Actor(), Instance: c.Actor()}, nil
+}
+
+// A sub-agent shares its conversation's session: it may read the history, and
+// everything else in chat and meetings is refused, leaving the conversation's
+// membership, cursors and stances as they were.
+func TestSubagentIsKeptOutOfChatAndMeetings(t *testing.T) {
+	h := newHarnessWith(t, fakeIdentities{})
+	sub := &api.Caller{Client: "codex", SessionID: "a", ThreadID: "thread-child"}
+	id := h.as("a", "start_meeting", map[string]any{"topic": "t"})["meetingId"].(string)
+	other := h.as("b", "start_meeting", map[string]any{"topic": "u"})["meetingId"].(string)
+	h.as("b", "join_meeting", map[string]any{"meetingId": id})
+	h.as("b", "send_message", map[string]any{"meetingId": id, "message": "plan", "draft": true})
+	h.as("b", "send_message", map[string]any{"message": "hello all"})
+	state := func() [6]int {
+		return [6]int{
+			h.count(`SELECT COUNT(*) FROM meeting_messages`), h.count(`SELECT COUNT(*) FROM global_messages`),
+			h.count(`SELECT COUNT(*) FROM meeting_members WHERE left_at IS NULL`), h.count(`SELECT COUNT(*) FROM meeting_stances`),
+			h.count(`SELECT COUNT(*) FROM read_cursors`), h.count(`SELECT COUNT(*) FROM meetings WHERE status = 'active'`),
+		}
+	}
+	before := state()
+	for _, c := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"send_message", map[string]any{"message": "from the sub-agent"}},
+		{"send_message", map[string]any{"meetingId": id, "message": "from the sub-agent"}},
+		{"read_messages", map[string]any{}},
+		{"read_messages", map[string]any{"meetingId": id}},
+		{"stance", map[string]any{"meetingId": id, "messageId": 1, "stance": "endorse"}},
+		{"start_meeting", map[string]any{"topic": "by the sub-agent"}},
+		{"join_meeting", map[string]any{"meetingId": other}},
+		{"leave_meeting", map[string]any{"meetingId": id}},
+		{"end_meeting", map[string]any{"meetingId": id}},
+		{"archive_meeting", map[string]any{"meetingId": id}},
+		{"reopen_meeting", map[string]any{"meetingId": id}},
+		// Refused as a sub-agent's before the arguments are looked at.
+		{"send_message", map[string]any{"message": "x", "global": true, "meetingId": id}},
+		{"send_message", map[string]any{"message": "x", "draft": true, "category": "CHAT"}},
+		{"stance", map[string]any{"meetingId": id, "messageId": 1, "stance": "object"}},
+	} {
+		r := h.callAs(c.tool, c.args, "mcp-1", sub)
+		if r.status != 400 || r.err != fmt.Sprintf(subagentError, c.tool) {
+			t.Fatalf("%s %v by a sub-agent: status %d, error %q, result %s", c.tool, c.args, r.status, r.err, r.result)
+		}
+	}
+	if after := state(); after != before {
+		t.Fatalf("a sub-agent changed the state: %v, was %v", after, before)
+	}
+
+	// The history is open to it, as to anyone.
+	for _, args := range []map[string]any{{"latest": true}, {"afterId": 0}, {"meetingId": id, "latest": true}, {"meetingId": id, "afterId": 0}} {
+		if r := h.callAs("read_messages", args, "mcp-1", sub); r.status != 200 {
+			t.Fatalf("history %v by a sub-agent: %d %s", args, r.status, r.err)
+		}
+	}
+	// The conversation itself, on its own thread, is not a sub-agent.
+	own := &api.Caller{Client: "codex", SessionID: "a", ThreadID: "a"}
+	if r := h.callAs("read_messages", map[string]any{"meetingId": id}, "mcp-1", own); r.status != 200 {
+		t.Fatalf("the conversation's own read: %d %s", r.status, r.err)
+	}
 }
 
 func codex(session string) *api.Caller { return &api.Caller{Client: "codex", SessionID: session} }

@@ -111,6 +111,15 @@ describe("n2n-nexus hook, forwarding", () => {
     beforeEach(async () => { fake = await startFakeDaemon(); });
     afterEach(async () => { await fake.close(); });
 
+    it("forwards the sub-agent a tool event fires in (agent_id), not its type", async () => {
+        const stdin = { hook_event_name: "PreToolUse", session_id: "s1", cwd: "/work", tool_use_id: "t1", tool_name: "Bash", agent_id: "agent-1", agent_type: "general-purpose" };
+        await runHook(["claude", "--endpoint", fake.endpoint], JSON.stringify(stdin), { WSL_DISTRO_NAME: "Test_Distro" });
+        expect(fake.requests).toEqual([{
+            url: "/api/hook",
+            body: { client: "claude", input: { hook_event_name: "PreToolUse", session_id: "s1", cwd: "/work", tool_use_id: "t1", tool_name: "Bash", agent_id: "agent-1", machine: expectedMachine("Test_Distro") } }
+        }]);
+    });
+
     it("forwards only the contract fields and prints the output as one JSON line", async () => {
         const output = { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: "[n2n-nexus] 1 unread" } };
         fake.respond = () => ({ raw: JSON.stringify({ output }) });

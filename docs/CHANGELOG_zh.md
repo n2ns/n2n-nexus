@@ -4,6 +4,13 @@
 
 本项目的所有重大变更都将记录在此文件中。
 
+## [未发布]
+
+客户端和 host 都要升到这一版才生效。host 新增数据库迁移 0012；协议版本仍为 5。
+
+### 修复
+- 子代理不再拿走发给它所在对话的内容。Claude Code 和 Codex 会指明工具调用属于哪个子代理：子代理的工具调用后不显示直接消息和会议新消息，`read` 和 `reply` 也拒绝子代理，消息留给对话自己。此前子代理会在自己的工具调用后看到消息，并能用 `reply` 回复，消息随之标为已读，对话本身再也看不到。以对话身份行事的聊天和会议工具（`send_message`、读未读消息的 `read_messages`、`stance`、`start_meeting`、`end_meeting`、`archive_meeting`、`reopen_meeting`、`join_meeting` 和 `leave_meeting`）同样拒绝子代理；子代理仍可以用 `read_messages`（`latest` 或 `afterId`）读历史。
+
 ## [0.15.0] - 2026-11-26
 
 从 0.14.x 首次升级时，运行 `npm install -g n2n-nexus@0.15.0` 更新全局客户端，并按[原安装方式](INSTALL_zh.md#8-升级)更新主机。保留 `nexus.db`，本版无需迁移数据库，协议版本仍为 5。两端升到 0.15.0 后默认会检查并安装兼容更新。

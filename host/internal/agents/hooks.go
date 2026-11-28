@@ -99,6 +99,8 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 	}
 	id := sessionKey(client, clientSession)
 	event, _ := input["hook_event_name"].(string)
+	// Claude Code and Codex name the sub-agent a tool event fires in; "" is the conversation itself.
+	agentID, _ := input["agent_id"].(string)
 	now := a.o.Clock.Now()
 	if event == a.o.Contract.Hook.BackgroundWaitEvent {
 		s, err := getSession(a.db(), id)
@@ -224,7 +226,7 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		return contextOutput(client, "UserPromptSubmit", text), nil, err
 	case "PreToolUse":
 		if toolUseID, _ := input["tool_use_id"].(string); toolUseID != "" {
-			if err := a.bindToolUse(toolUseID, id, now); err != nil {
+			if err := a.bindToolUse(toolUseID, id, agentID, now); err != nil {
 				return nil, nil, err
 			}
 		}
@@ -233,7 +235,13 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		if err := a.setStatus(id, "working"); err != nil {
 			return nil, nil, err
 		}
-		// A tool call can be a sub-agent's, whose context the conversation never sees: nothing is marked read.
+		// A sub-agent's tool call: what is addressed to the conversation is not shown to it
+		// and stays new for the conversation's own next event.
+		if agentID != "" {
+			return nil, nil, nil
+		}
+		// A client that does not name its sub-agents: the call can still be one's, whose
+		// context the conversation never sees, so nothing is marked read.
 		text, err := a.notifyFresh(id, a.o.Contract.Hook.Texts.NotifyClosing, markNone)
 		return contextOutput(client, "PostToolUse", text), nil, err
 	case "Stop":

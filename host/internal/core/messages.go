@@ -16,8 +16,12 @@ import (
 // ---------------------------------------------------------------------------
 // identity
 
+// subagentError refuses a chat or meeting call a sub-agent makes (tool name).
+const subagentError = "%s cannot be called by a sub-agent: chat and meetings belong to the conversation that started you. A sub-agent can read the history with read_messages (latest or afterId); leave the rest to that conversation and go on with your task."
+
 // identity resolves who a chat or meeting call of tool acts as; without a
-// resolver every call acts as its instance. A call that names neither a
+// resolver every call acts as its instance. A sub-agent's call is refused: it
+// shares its conversation's session, and these tools act as the conversation. A call that names neither a
 // conversation nor an instance is refused: every such caller would act as one
 // shared identity ("unknown"), with one membership and one read cursor. Call
 // it outside c.tx: the resolver uses the store, which has one connection.
@@ -28,6 +32,10 @@ func (c *Core) identity(call api.Call, tool string) (api.Identity, error) {
 		if id, err = c.d.Identities.Identity(call); err != nil {
 			return id, err
 		}
+	}
+	// Posting, reading unread, stances and membership are the conversation's own.
+	if id.Subagent {
+		return id, api.Errorf(subagentError, tool)
 	}
 	if id.Kind == api.IdentityInstance && call.InstanceID == "" {
 		hint := "."
@@ -53,6 +61,11 @@ type sendMessageArgs struct {
 }
 
 func (c *Core) sendMessage(call api.Call, a sendMessageArgs) (any, error) {
+	// Who calls comes first: a sub-agent is told so, not what is wrong with its arguments.
+	id, err := c.identity(call, "send_message")
+	if err != nil {
+		return nil, err
+	}
 	if a.Global && (a.MeetingID != "" || a.Draft) {
 		return nil, api.Errorf("global posts to the global chat: leave out meetingId and draft, or global.")
 	}
@@ -61,10 +74,6 @@ func (c *Core) sendMessage(call api.Call, a sendMessageArgs) (any, error) {
 			return nil, api.Errorf("A draft is a PROPOSAL; leave category out or set it to PROPOSAL, not %s.", a.Category)
 		}
 		a.Category = "PROPOSAL"
-	}
-	id, err := c.identity(call, "send_message")
-	if err != nil {
-		return nil, err
 	}
 	var result map[string]any
 	err = c.tx(call, func(tx *sql.Tx) error {

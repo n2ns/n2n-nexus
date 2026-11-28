@@ -322,7 +322,7 @@ func TestMigrationSessionExpiryKeepsActivityAndReferences(t *testing.T) {
 	}
 	defer s.Close()
 	for q, want := range map[string]int{
-		`PRAGMA user_version`:                           11,
+		`PRAGMA user_version`:                           12,
 		`PRAGMA foreign_keys`:                           1,
 		`SELECT COUNT(*) FROM pragma_foreign_key_check`: 0,
 		`SELECT COUNT(*) FROM agent_sessions WHERE stale_from = '' AND ((id = 'codex:a' AND status = 'idle' AND last_active_at = 'active-a') OR (id = 'pi:b' AND status = 'offline' AND last_active_at = 'active-b'))`: 2,
@@ -384,7 +384,7 @@ func TestMigrationAntigravityClientKeepsSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	for q, want := range map[string]int{
-		`PRAGMA user_version`:                           11,
+		`PRAGMA user_version`:                           12,
 		`PRAGMA foreign_keys`:                           1,
 		`SELECT COUNT(*) FROM pragma_foreign_key_check`: 0,
 		`SELECT COUNT(*) FROM agent_sessions WHERE id = 'claude:1' AND client = 'claude' AND name = 'claude@p#1' AND note = 'note-1' AND cwd = '/p' AND status = 'listening' AND listening = 1 AND created_at = 'created-1' AND last_active_at = 'active-1' AND title = 'Work' AND title_source = 'self' AND hostname = 'box' AND platform = 'wsl' AND utc_offset = 60 AND label = 'lab' AND environment = 'Ubuntu' AND stale_from = ''`: 1,
@@ -440,7 +440,61 @@ func TestMigrationFreshDatabaseAcceptsAntigravity(t *testing.T) {
 		}
 	}
 	var v int
-	if err := s.DB.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil || v != 11 {
+	if err := s.DB.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil || v != 12 {
+		t.Fatalf("user_version %d %v", v, err)
+	}
+}
+
+// 0012 adds the calling agent to the tool-use bindings: the ones bound before
+// it are the conversation's own.
+func TestMigrationToolUseAgentKeepsBindings(t *testing.T) {
+	dir := t.TempDir()
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(filepath.Join(dir, FileName))+"?_pragma=foreign_keys(1)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := migrations.ReadDir("migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.Name() >= "0012" {
+			continue
+		}
+		body, err := migrations.ReadFile("migrations/" + entry.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(string(body)); err != nil {
+			t.Fatalf("%s: %v", entry.Name(), err)
+		}
+	}
+	for _, q := range []string{
+		`PRAGMA user_version = 11`,
+		`INSERT INTO agent_sessions (id, client, name, cwd, status, created_at, last_active_at, hostname, platform, utc_offset)
+			VALUES ('claude:1', 'claude', 'claude@p#1', '/p', 'working', 't', 't', 'box', 'linux', 0)`,
+		`INSERT INTO tool_use_bindings (tool_use_id, session_id, created_at) VALUES ('toolu_1', 'claude:1', 't')`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	db.Close()
+
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var session, agent string
+	if err := s.DB.QueryRow(`SELECT session_id, agent_id FROM tool_use_bindings WHERE tool_use_id = 'toolu_1'`).Scan(&session, &agent); err != nil || session != "claude:1" || agent != "" {
+		t.Fatalf("binding after 0012: %q %q %v", session, agent, err)
+	}
+	if _, err := s.DB.Exec(`INSERT INTO tool_use_bindings (tool_use_id, session_id, agent_id, created_at) VALUES ('toolu_2', 'claude:1', 'agent-1', 't')`); err != nil {
+		t.Fatal(err)
+	}
+	var v int
+	if err := s.DB.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil || v != 12 {
 		t.Fatalf("user_version %d %v", v, err)
 	}
 }

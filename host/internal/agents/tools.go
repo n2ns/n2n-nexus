@@ -32,6 +32,18 @@ type recipient struct {
 	Status string `json:"status"`
 }
 
+// resolveConversation is resolve for the tools that take what is addressed to
+// the conversation (read, reply): a sub-agent's call is refused, so the message
+// stays unread for the conversation itself.
+func (a *Agents) resolveConversation(c api.Call) (*session, error) {
+	if _, subagent, err := a.callerAgent(c, false); err != nil {
+		return nil, err
+	} else if subagent {
+		return nil, api.Errorf("%s", a.o.Contract.Hook.Texts.SubagentError)
+	}
+	return a.resolve(c)
+}
+
 type sent struct {
 	MessageID string    `json:"messageId"`
 	To        recipient `json:"to"`
@@ -181,7 +193,7 @@ type replyArgs struct {
 }
 
 func (a *Agents) toolReply(c api.Call, args replyArgs) (any, error) {
-	self, err := a.resolve(c)
+	self, err := a.resolveConversation(c)
 	if err != nil {
 		return nil, err
 	}
@@ -213,7 +225,7 @@ type readArgs struct {
 }
 
 func (a *Agents) toolRead(c api.Call, args readArgs) (any, error) {
-	self, err := a.resolve(c)
+	self, err := a.resolveConversation(c)
 	if err != nil {
 		return nil, err
 	}

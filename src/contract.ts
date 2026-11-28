@@ -29,8 +29,10 @@ export function isHookClient(value: unknown): value is HookClient {
 /**
  * Who is calling a tool, as the adapter read it from the MCP request.
  * Claude Code: `_meta["claudecode/toolUseId"]`, bound to a session by the
- * PreToolUse hook that ran just before the call. Codex: `_meta.sessionId`
- * (a sub-agent carries its parent's session id). pi sends no per-call
+ * PreToolUse hook that ran just before the call (the hook input names a
+ * sub-agent in `agent_id`, the call itself does not). Codex: `_meta.sessionId`
+ * (a sub-agent carries its parent's session id) and `_meta.threadId`, the
+ * thread making the call: the session's own, or a sub-agent's. pi sends no per-call
  * metadata: the adapter names the processes above it, nearest first (pi
  * starts it through npx and a shell), and its machine; the pi extension
  * reports the pi process's session with every hook event. Antigravity:
@@ -39,7 +41,7 @@ export function isHookClient(value: unknown): value is HookClient {
  */
 export type Caller =
     | { client: "claude"; toolUseId: string }
-    | { client: "codex"; sessionId: string }
+    | { client: "codex"; sessionId: string; threadId?: string }
     | { client: "antigravity"; sessionId: string }
     | { client: "pi"; clientPids: number[]; machine: { hostname: string; platform: string; environment: string } };
 
@@ -47,6 +49,7 @@ export type Caller =
 export const CLIENT_INFO_NAMES: Record<HookClient, string> = contract.clientInfoNames;
 export const CLAUDE_TOOL_USE_META_KEY: string = contract.meta.claudeToolUseKey;
 export const CODEX_SESSION_META_KEY: string = contract.meta.codexSessionKey;
+export const CODEX_THREAD_META_KEY: string = contract.meta.codexThreadKey;
 export const ANTIGRAVITY_CONVERSATION_META_KEY: string = contract.meta.antigravityConversationKey;
 
 /**

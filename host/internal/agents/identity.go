@@ -13,19 +13,22 @@ import (
 const identityRetryError = "The conversation session of this call cannot be resolved right now (the n2n-nexus hooks are installed for this adapter, but the session is not known yet). Retry the call; no unread cursor was moved."
 
 // Identity resolves who a chat or meeting call acts as (api.IdentityResolver):
-// the hooked conversation the caller names, else the adapter instance. It only
+// the hooked conversation the caller names, else the adapter instance, and
+// whether a sub-agent of that conversation makes the call. It only
 // reads the session tables: no refresh, expiry or revival as for the
 // direct-message tools, and an expired tool-use binding is left in place.
 // Call it outside any store transaction.
 func (a *Agents) Identity(c api.Call) (api.Identity, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	// The caller also says whether a sub-agent of the session makes the call.
+	named, subagent, err := a.callerAgent(c, false)
+	if err != nil {
+		return api.Identity{}, err
+	}
 	id := c.Session
 	if id == "" {
-		var err error
-		if id, err = a.callerSession(c, false); err != nil {
-			return api.Identity{}, err
-		}
+		id = named
 	}
 	if id != "" {
 		s, err := getSession(a.db(), id)
@@ -40,7 +43,7 @@ func (a *Agents) Identity(c api.Call) (api.Identity, error) {
 					return api.Identity{}, err
 				}
 			}
-			return api.Identity{Kind: api.IdentitySession, ID: s.ID, Name: s.Name, Instance: c.Actor()}, nil
+			return api.Identity{Kind: api.IdentitySession, ID: s.ID, Name: s.Name, Instance: c.Actor(), Subagent: subagent && named == s.ID}, nil
 		}
 	}
 	if c.InstanceID != "" {
@@ -75,27 +78,43 @@ func (a *Agents) SessionOf(c *api.Caller) string {
 // within the binding TTL, a Codex or Antigravity session id, or a pi process; "" when there is none. With
 // prune, expired tool-use bindings are removed first.
 func (a *Agents) callerSession(c api.Call, prune bool) (string, error) {
+	id, _, err := a.callerAgent(c, prune)
+	return id, err
+}
+
+// callerAgent is callerSession and whether the call comes from a sub-agent of
+// that session rather than the conversation itself: Claude Code names it in the
+// PreToolUse hook that bound the toolUseId, Codex in the call (a thread that is
+// not the session's own). The other clients do not say; false for them.
+func (a *Agents) callerAgent(c api.Call, prune bool) (id string, subagent bool, err error) {
 	if c.Caller == nil {
-		return "", nil
+		return "", false, nil
 	}
-	switch c.Caller.Client {
-	case "claude":
+	if c.Caller.Client == "claude" {
 		if c.Caller.ToolUseID == "" {
-			return "", nil
+			return "", false, nil
 		}
 		cutoff := a.iso(a.o.Clock.Now().Add(-ms(a.o.Contract.Hook.Timing.ToolUseBindingTtlMs)))
 		if prune {
 			if _, err := a.db().ExecContext(bg, "DELETE FROM tool_use_bindings WHERE created_at <= ?", cutoff); err != nil {
-				return "", err
+				return "", false, err
 			}
 		}
-		var id string
-		err := a.db().QueryRowContext(bg, "SELECT session_id FROM tool_use_bindings WHERE tool_use_id = ? AND created_at > ?",
-			c.Caller.ToolUseID, cutoff).Scan(&id)
+		var agentID string
+		err := a.db().QueryRowContext(bg, "SELECT session_id, agent_id FROM tool_use_bindings WHERE tool_use_id = ? AND created_at > ?",
+			c.Caller.ToolUseID, cutoff).Scan(&id, &agentID)
 		if errors.Is(err, sql.ErrNoRows) {
-			return "", nil
+			return "", false, nil
 		}
-		return id, err
+		return id, agentID != "", err
+	}
+	id, err = a.otherCallerSession(c)
+	return id, id != "" && c.Caller.Client == "codex" && c.Caller.ThreadID != "" && c.Caller.ThreadID != c.Caller.SessionID, err
+}
+
+// otherCallerSession is callerSession for the clients whose call names the session itself.
+func (a *Agents) otherCallerSession(c api.Call) (string, error) {
+	switch c.Caller.Client {
 	case "codex":
 		if c.Caller.SessionID == "" {
 			return "", nil
