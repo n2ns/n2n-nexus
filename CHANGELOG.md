@@ -198,7 +198,7 @@ Upgrade the host and the client on every machine together (contract version 4). 
 - Meeting notifications show each message with its text, like direct messages; what a wake, a Stop or a prompt shows whole counts as read.
 - An objection, and a stance that changes your last one, need grounds in the note (`#n`, a file path, a URL, or a sentence starting with 实测：/文档：/数据： or Measured:/Docs:/Data:); a stance on a proposal can change at most twice.
 - Meeting messages, global chat and meeting members keep the sender's name and machine as they were when written; `read_messages` returns `senderBackfilled` and members `machine` and `backfilled` for the rows of older databases, filled in at the upgrade.
-- Sessions report their environment (the WSL distribution, shown after the platform: `Vector · WSL Ubuntu_26`); on macOS the hostname is the computer name set in System Settings. A session is named `<client>@<dir>#<the last 4 letters and digits of its id>`, with more of the id while another recorded session has that name, so names are not reused.
+- Sessions report their environment (the WSL distribution, shown after the platform: `box · WSL Ubuntu_26`); on macOS the hostname is the computer name set in System Settings. A session is named `<client>@<dir>#<the last 4 letters and digits of its id>`, with more of the id while another recorded session has that name, so names are not reused.
 - The tray menu's first line says only whether the host runs (`Running`, `Running · background service` or `Not running`); the address is on its own line, and the error takes that line when no host answers. The `(LAN)` suffix is gone: the **Allow LAN access** item shows the same.
 
 ## [0.11.0] - 2026-10-29
