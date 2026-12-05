@@ -3,7 +3,7 @@ import fs from "node:fs";
 import { HOOK_CLIENTS, type HookClient } from "../contract.js";
 import { antigravityHookCommands } from "./antigravity.js";
 import { ourCommands, parseHookCommand, hookEndpoint, parseAntigravityHookCommand } from "./hook-command.js";
-import { configFile, readConfig, readJsonObject } from "./install.js";
+import { configFile, readConfig, readJsonObject } from "./hook-config.js";
 import { PI_EXTENSION_MARK, readPiExtension, readPiExtensionFile, type PiExtensionCommand } from "./pi.js";
 
 function commands(client: HookClient): PiExtensionCommand[] {

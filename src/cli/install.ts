@@ -22,7 +22,6 @@
  * conversation starts the latest published client.
  */
 import { createHash } from "node:crypto";
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -30,7 +29,6 @@ import {
     CLAUDE_PRE_TOOL_MATCHER, CODEX_SESSION_END_TIMEOUT_SEC, HOOK_STOP_TIMEOUT_SEC, HOOK_TIMEOUT_SEC, MCP_SERVER_NAME, WAIT_HOOK_TIMEOUT_SEC, isHookClient,
     type HookClient
 } from "../contract.js";
-import { pkg } from "../config/index.js";
 import {
     ANTIGRAVITY_HOOK_NAME, RULE_MARK, antigravityGrantFiles, antigravityHook, antigravityHooksFile, antigravityRuleFile, renderRule, setAntigravityHook, setWaiterGrant, waiterGrant
 } from "./antigravity.js";
@@ -40,10 +38,12 @@ import { entryScript } from "./entry.js";
 import { hookCommand, isOurs, windowsHookCommand } from "./hook-command.js";
 import { mcpConfigFile, readMcpCommand } from "./mcp-config.js";
 import { PI_EXTENSION_MARK, type PiExtensionCommand, piExtensionFile, readPiExtensionFile, renderPiExtension, writePiExtension } from "./pi.js";
+import { MCP_PACKAGE, VERSIONED_NODE_DIR, checkNodePath, npxFor, stableNodePath } from "./node-runtime.js";
+import { type HooksFile, configFile, linkTarget, readConfig, readJsonObject, replaceFile, writeConfig } from "./hook-config.js";
+import { InstallError } from "./install-error.js";
 
 type HookEntry = { type: "command"; command: string; commandWindows?: string; asyncRewake?: boolean; timeout: number };
 type HookGroup = { matcher?: string; hooks?: unknown[] } & Record<string, unknown>;
-type HooksFile = { hooks?: Record<string, unknown> } & Record<string, unknown>;
 
 const EVENTS: Record<HookClient, string[]> = {
     claude: ["SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"],
@@ -65,177 +65,6 @@ type InstallOptions = {
     node?: string;
 };
 
-class InstallError extends Error {}
-
-/** Path segments of Node installs that are replaced on upgrade. */
-export const VERSIONED_NODE_DIR = /[/\\]Cellar[/\\]|[/\\]\.nvm[/\\]versions[/\\]|[/\\]node-v\d|[/\\]fnm[/\\]|[/\\]fnm_multishells[/\\]|[/\\]\.volta[/\\]|[/\\]\.asdf[/\\]installs[/\\]/;
-/** The package the MCP server command starts through npx. */
-export const MCP_PACKAGE = `${pkg.name}@latest`;
-/** fnm puts a per-shell symlink directory first on PATH; it is gone when the shell ends. */
-const PER_SHELL_NODE_DIR = /[/\\]fnm_multishells[/\\]/;
-
-function sameFile(a: string, b: string): boolean {
-    try {
-        return fs.realpathSync(a) === fs.realpathSync(b);
-    } catch {
-        return false;
-    }
-}
-
-/**
- * The `node` on PATH when it is the running binary (its stable entry), else
- * process.execPath. Relative PATH entries and fnm's per-shell directory are
- * skipped: the commands must work from any directory and after the shell ends.
- */
-export function stableNodePath(env: NodeJS.ProcessEnv = process.env): string {
-    for (const dir of (env.PATH ?? "").split(path.delimiter)) {
-        if (!path.isAbsolute(dir) || PER_SHELL_NODE_DIR.test(dir)) continue;
-        const candidate = path.join(dir, process.platform === "win32" ? "node.exe" : "node");
-        if (sameFile(candidate, process.execPath)) return candidate;
-    }
-    return process.execPath;
-}
-
-/**
- * What the MCP server command needs from `node`: npm's npx script, run as `"<node>" "<npx>"`, and `bin`, a folder
- * whose `node` (`node.exe`) is that Node, put first on the server's PATH. npx is the `npx` link next to the Node
- * (Unix; kept unresolved, like the Node path, when it leads to npx-cli.js) or `node_modules/npm/bin/npx-cli.js` next
- * to it (Windows), else the same next to the resolved Node, else next to the binary the Node runs (a version
- * manager's shim reports it as process.execPath).
- */
-export function npxFor(node: string): { npx: string; bin: string } {
-    const nearby = (file: string): string | undefined => {
-        const dir = path.dirname(file);
-        const candidate = process.platform === "win32" ? path.join(dir, "node_modules", "npm", "bin", "npx-cli.js") : path.join(dir, "npx");
-        try {
-            return fs.realpathSync(candidate).endsWith(".js") ? candidate : undefined;
-        } catch {
-            return undefined;
-        }
-    };
-    const named = (file: string): boolean => /^node(\.exe)?$/i.test(path.basename(file));
-    let resolved = node;
-    try {
-        resolved = fs.realpathSync(node);
-    } catch {
-        // checkNodePath / stableNodePath already made sure the Node exists
-    }
-    let npx = nearby(node) ?? nearby(resolved);
-    let bin = [node, resolved].find(named);
-    if (!npx || !bin) {
-        const probe = spawnSync(node, ["-p", "process.execPath"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
-        const runs = probe.status === 0 ? probe.stdout.trim() : "";
-        if (runs) {
-            npx ??= nearby(runs);
-            if (named(runs)) bin ??= runs;
-        }
-    }
-    if (!npx) throw new InstallError(`npm's npx was not found next to ${node}; install with --node <path> pointing at a Node.js that includes npm.`);
-    if (!bin) throw new InstallError(`No file named node runs ${node}, so the package npx starts would not find it; install with --node <path> pointing at a file named node.`);
-    return { npx, bin: path.dirname(bin) };
-}
-
-type Version = [number, number, number];
-
-function parseVersion(text: string): Version | undefined {
-    const m = /^v?(\d+)\.(\d+)\.(\d+)/.exec(text.trim());
-    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : undefined;
-}
-
-const atLeast = (v: Version, min: Version) =>
-    v[0] !== min[0] ? v[0] > min[0] : v[1] !== min[1] ? v[1] > min[1] : v[2] >= min[2];
-
-/** Whether `version` satisfies the package's engines.node range (`^a.b.c` and `>=a.b.c` clauses joined by `||`). */
-export function satisfiesEngines(version: string, range: string = pkg.engines.node): boolean {
-    const v = parseVersion(version);
-    if (!v) return false;
-    return range.split("||").some((clause) => {
-        const m = /^\s*(\^|>=)\s*v?(\d+\.\d+\.\d+)\s*$/.exec(clause);
-        const min = m && parseVersion(m[2]);
-        if (!m || !min) throw new Error(`Unsupported engines.node clause: ${clause.trim()}`);
-        return atLeast(v, min) && (m[1] === ">=" || v[0] === min[0]);
-    });
-}
-
-/** probeNode's result: the version a usable Node printed, or why it is not usable (`unsupported` with the version). */
-type NodeProbe = { version: string; error?: undefined } | { version?: string; error: "not executable" | "directory" | "no version" | "unsupported" };
-
-/** Run `<node> --version`: the version it printed when it is executable and satisfies engines.node, else why not. */
-export function probeNode(node: string): NodeProbe {
-    try {
-        fs.accessSync(node, fs.constants.X_OK);
-    } catch {
-        return { error: "not executable" };
-    }
-    if (fs.statSync(node).isDirectory()) return { error: "directory" };
-    const probe = spawnSync(node, ["--version"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
-    if (probe.status !== 0 || !parseVersion(probe.stdout)) return { error: "no version" };
-    const version = probe.stdout.trim();
-    return satisfiesEngines(version) ? { version } : { version, error: "unsupported" };
-}
-
-/** Check a `--node` path: it must exist, run, and satisfy engines.node. Returns the absolute path. */
-function checkNodePath(given: string): string {
-    const node = path.resolve(given);
-    const probe = probeNode(node);
-    if (probe.error === "not executable") throw new InstallError(`--node ${given}: not an executable file.`);
-    if (probe.error === "directory") throw new InstallError(`--node ${given}: is a directory, not the node executable.`);
-    if (probe.error === "no version") throw new InstallError(`--node ${given}: "${node} --version" did not print a Node version.`);
-    if (probe.error === "unsupported") throw new InstallError(`--node ${given}: Node ${probe.version} does not satisfy ${pkg.engines.node}.`);
-    return node;
-}
-
-export function configFile(client: HookClient): string {
-    if (client === "pi") return piExtensionFile();
-    if (client === "antigravity") return antigravityHooksFile();
-    return client === "claude" ? path.join(claudeConfigDir(), "settings.json") : path.join(codexHome(), "hooks.json");
-}
-
-/** A JSON object file: {} when it is missing (or empty); an InstallError when it holds anything else. */
-export function readJsonObject(file: string): Record<string, unknown> {
-    let text: string;
-    try {
-        text = fs.readFileSync(file, "utf8");
-    } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
-        throw error;
-    }
-    if (!text.trim()) return {};
-    let parsed: unknown;
-    try {
-        parsed = JSON.parse(text);
-    } catch (error) {
-        throw new InstallError(`${file} is not valid JSON (${(error as Error).message}); fix it and run again.`);
-    }
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-        throw new InstallError(`${file} does not contain a JSON object; fix it and run again.`);
-    }
-    return parsed as Record<string, unknown>;
-}
-
-export function readConfig(file: string): HooksFile {
-    let text: string;
-    try {
-        text = fs.readFileSync(file, "utf8");
-    } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
-        throw error;
-    }
-    let parsed: unknown;
-    try {
-        parsed = JSON.parse(text);
-    } catch (error) {
-        throw new InstallError(`${file} is not valid JSON (${(error as Error).message}); fix it and run again.`);
-    }
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-        throw new InstallError(`${file} does not contain a JSON object; fix it and run again.`);
-    }
-    const config = parsed as HooksFile;
-    if (config.hooks !== undefined && (typeof config.hooks !== "object" || config.hooks === null || Array.isArray(config.hooks))) {
-        throw new InstallError(`"hooks" in ${file} is not an object; fix it and run again.`);
-    }
-    return config;
-}
 
 /** Remove our entries; groups and event arrays emptied by the removal go too. Returns whether anything was removed. */
 function removeOurEntries(config: HooksFile, client: HookClient, file: string): boolean {
@@ -284,54 +113,6 @@ function addOurEntries(config: HooksFile, client: HookClient, command: string, c
         ? { type: "command", command: `${command} --wait`, asyncRewake: true, timeout: WAIT_HOOK_TIMEOUT_SEC }
         : { type: "command", command: `${command} --wait`, ...(commandWindows ? { commandWindows: `${commandWindows} '--wait'` } : {}), timeout: HOOK_TIMEOUT_SEC };
     (hooks.Stop as unknown[]).push({ hooks: [wait] });
-}
-
-/**
- * The file a config path really names: the target of a symlink (account
- * switchers share one settings.json between config directories through a link,
- * which a rename onto the link would replace), followed through every level.
- */
-function linkTarget(file: string): string {
-    for (let target = file, hops = 0; hops < 40; hops++) {
-        let stat: fs.Stats;
-        try {
-            stat = fs.lstatSync(target);
-        } catch {
-            return target;                  // missing (or a dangling link's target): written as is
-        }
-        if (!stat.isSymbolicLink()) return target;
-        target = path.resolve(path.dirname(target), fs.readlinkSync(target));
-    }
-    return file;
-}
-
-/**
- * Replace `target` with `text`: written next to it and renamed over it, with the
- * permissions the file had (a settings.json that holds tokens is often private).
- * A rename that fails (on Windows, a file that is read-only or held open) leaves
- * no temporary file behind.
- */
-function replaceFile(target: string, text: string): void {
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    let mode: number | undefined;
-    try {
-        mode = fs.statSync(target).mode & 0o7777;
-    } catch {
-        // a new file gets the default permissions
-    }
-    const tmp = `${target}.${process.pid}.tmp`;
-    try {
-        fs.writeFileSync(tmp, text, mode === undefined ? {} : { mode });
-        if (mode !== undefined) fs.chmodSync(tmp, mode);   // the mode given at creation is cut by the umask
-        fs.renameSync(tmp, target);
-    } catch (error) {
-        fs.rmSync(tmp, { force: true });
-        throw error;
-    }
-}
-
-function writeConfig(file: string, config: Record<string, unknown>): void {
-    replaceFile(linkTarget(file), JSON.stringify(config, null, 2) + "\n");
 }
 
 /** The clients whose user-level instructions get our block. */

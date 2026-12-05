@@ -22,7 +22,8 @@ import {
 } from "./antigravity.js";
 import { onPath } from "./client-command.js";
 import { hookEndpoint, isOurs, ourCommands, parseAntigravityHookCommand, parseHookCommand } from "./hook-command.js";
-import { MCP_PACKAGE, VERSIONED_NODE_DIR, configFile, probeNode, readConfig, readJsonObject } from "./install.js";
+import { MCP_PACKAGE, VERSIONED_NODE_DIR, probeNode } from "./node-runtime.js";
+import { configFile, readConfig, readJsonObject } from "./hook-config.js";
 import { mcpConfigFile, readMcpCommand } from "./mcp-config.js";
 import { PI_EXTENSION_MARK, piExtensionFile, readPiExtension, readPiExtensionFile } from "./pi.js";
 

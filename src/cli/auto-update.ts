@@ -7,7 +7,8 @@ import { DatabaseSync } from "node:sqlite";
 import { pkg } from "../config/index.js";
 import { CONTRACT_VERSION, type HookClient } from "../contract.js";
 import { entryScript } from "./entry.js";
-import { type InstructionClient, defaultAntigravityRuleHash, hasInstructions, hookTemplate, instructionsFor, npxFor, probeNode, satisfiesEngines, stableNodePath } from "./install.js";
+import { type InstructionClient, defaultAntigravityRuleHash, hasInstructions, hookTemplate, instructionsFor } from "./install.js";
+import { npxFor, probeNode, satisfiesEngines, stableNodePath } from "./node-runtime.js";
 import { registeredHooks } from "./registered-hooks.js";
 import { clientUpdateStateDir, packagePrefix } from "./startup-update.js";
 

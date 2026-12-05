@@ -7,7 +7,8 @@ import { cleanupExecutables, executablePath, writeExecutable } from "./helpers/e
 import { closedPort, listen } from "./helpers/http.js";
 import { HOOK, Host } from "./conformance/harness.js";
 
-import { DIRECT_MESSAGE_RULE, npxFor } from "../src/cli/install.js";
+import { DIRECT_MESSAGE_RULE } from "../src/cli/install.js";
+import { npxFor } from "../src/cli/node-runtime.js";
 import { antigravityHook, renderRule, waiterGrant } from "../src/cli/antigravity.js";
 import { readMcpCommand } from "../src/cli/mcp-config.js";
 import { runDoctor } from "../src/cli/doctor.js";

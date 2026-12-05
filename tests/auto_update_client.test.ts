@@ -10,7 +10,8 @@ import { CONTRACT_VERSION } from "../src/contract.js";
 import { antigravityHook, renderRule, setAntigravityHook } from "../src/cli/antigravity.js";
 import { newerStable } from "../src/cli/auto-update.js";
 import { hookCommand } from "../src/cli/hook-command.js";
-import { DIRECT_MESSAGE_RULE, INSTRUCTIONS, hookTemplate, instructionsFor, npxFor } from "../src/cli/install.js";
+import { DIRECT_MESSAGE_RULE, INSTRUCTIONS, hookTemplate, instructionsFor } from "../src/cli/install.js";
+import { npxFor } from "../src/cli/node-runtime.js";
 import { readPiExtension, renderPiExtension } from "../src/cli/pi.js";
 import { npmTestEnv, REPO, runCli } from "./helpers/cli.js";
 

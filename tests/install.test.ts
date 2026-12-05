@@ -5,7 +5,8 @@ import path from "node:path";
 import { ENTRY, REPO, runCliSync } from "./helpers/cli.js";
 import { cleanupExecutables, executablePath, writeExecutable } from "./helpers/executable.js";
 
-import { INSTRUCTIONS, instructionsFor, npxFor, runInstall, satisfiesEngines } from "../src/cli/install.js";
+import { INSTRUCTIONS, instructionsFor, runInstall } from "../src/cli/install.js";
+import { npxFor, satisfiesEngines } from "../src/cli/node-runtime.js";
 import { antigravityHookCommand, isOurCodexHook, parseAntigravityHookCommand } from "../src/cli/hook-command.js";
 import { RULE_MARK } from "../src/cli/antigravity.js";
 import { PI_EXTENSION_MARK, readPiExtension, writePiExtension } from "../src/cli/pi.js";
