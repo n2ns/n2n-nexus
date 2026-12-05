@@ -52,8 +52,7 @@ beforeAll(async () => {
         for (const folder of ["build", "contract"]) fs.cpSync(path.join(REPO, folder), path.join(dir, folder), { recursive: true });
     }
     // The update changes the generated extension, and the first refresh attempt fails after npm installed it.
-    const pi = path.join(staging, "build", "cli", "pi.js");
-    fs.writeFileSync(pi, fs.readFileSync(pi, "utf8").replace('const CUSTOM_TYPE = "n2n-nexus";', '// fixture: new extension\nconst CUSTOM_TYPE = "n2n-nexus";'));
+    fs.appendFileSync(path.join(staging, "build", "pi-extension.js"), "\n// fixture: new extension\n");
     const refresh = path.join(staging, "build", "cli", "refresh-hooks.js");
     fs.appendFileSync(refresh, '\nif (process.env.REFRESH_FAIL === "1") throw new Error("fixture refresh failure");\n');
     fs.mkdirSync(path.dirname(extension), { recursive: true });
