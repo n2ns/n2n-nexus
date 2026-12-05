@@ -34,23 +34,16 @@ type Deps struct {
 
 // Core holds the core tools.
 type Core struct {
+	coreStore
 	d Deps
 }
 
 // New returns the core tools.
-func New(d Deps) *Core { return &Core{d: d} }
+func New(d Deps) *Core { return &Core{coreStore: coreStore{store: d.Store, clock: d.Clock}, d: d} }
 
 // Register adds every core tool to srv.
 func (c *Core) Register(srv *api.Server) {
-	// Projects
-	srv.Register("sync_project_assets", api.Tool(syncArgs{}, c.syncProjectAssets))
-	srv.Register("upload_project_asset", api.Tool(uploadArgs{}, c.uploadProjectAsset))
-	srv.Register("update_project", api.Tool(updateProjectArgs{}, c.updateProject))
-	srv.Register("rename_project", api.Tool(renameArgs{}, c.renameProject))
-	srv.Register("search_projects", api.Tool(searchArgs{Limit: 10}, c.searchProjects))
-	srv.Register("get_global_topology", api.Tool(topologyArgs{}, c.getGlobalTopology))
-	srv.Register("get_project", api.Tool(getProjectArgs{IncludeDocs: true}, c.getProject))
-	srv.Register("host_delete_project", api.Tool(projectIDArgs{}, c.deleteProject))
+	projectTools{c.coreStore}.register(srv)
 	// Chat and events
 	srv.Register("send_message", api.Tool(sendMessageArgs{}, c.sendMessage))
 	srv.Register("read_messages", api.Tool(readMessagesArgs{Count: 10}, c.readMessages))
@@ -79,19 +72,24 @@ func (c *Core) Register(srv *api.Server) {
 	srv.Register("cancel_task", api.Tool(taskIDArgs{}, c.cancelTask))
 }
 
-// tx runs fn in one transaction of the call.
-func (c *Core) tx(call api.Call, fn func(tx *sql.Tx) error) error {
-	return c.d.Store.Tx(call.Ctx, fn)
+type coreStore struct {
+	store *store.Store
+	clock clock.Clock
 }
 
-func (c *Core) now() string { return store.ISO(c.d.Clock.Now()) }
+// tx runs fn in one transaction of the call.
+func (c coreStore) tx(call api.Call, fn func(tx *sql.Tx) error) error {
+	return c.store.Tx(call.Ctx, fn)
+}
+
+func (c coreStore) now() string { return store.ISO(c.clock.Now()) }
 
 func exec(tx *sql.Tx, query string, args ...any) (int64, error) {
 	return store.Affected(tx.Exec(query, args...))
 }
 
 // recordEvent appends to the activity log; target "" and detail nil are stored as NULL.
-func (c *Core) recordEvent(tx *sql.Tx, actor, action, target string, detail any) error {
+func (c coreStore) recordEvent(tx *sql.Tx, actor, action, target string, detail any) error {
 	var t, d any
 	if target != "" {
 		t = target

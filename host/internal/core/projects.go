@@ -3,13 +3,25 @@ package core
 import (
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/n2ns/n2n-nexus/host/internal/api"
 	"github.com/n2ns/n2n-nexus/host/internal/store"
 )
+
+type projectTools struct{ coreStore }
+
+func (c projectTools) register(srv *api.Server) {
+	srv.Register("sync_project_assets", api.Tool(syncArgs{}, c.syncProjectAssets))
+	srv.Register("upload_project_asset", api.Tool(uploadArgs{}, c.uploadProjectAsset))
+	srv.Register("update_project", api.Tool(updateProjectArgs{}, c.updateProject))
+	srv.Register("rename_project", api.Tool(renameArgs{}, c.renameProject))
+	srv.Register("search_projects", api.Tool(searchArgs{Limit: 10}, c.searchProjects))
+	srv.Register("get_global_topology", api.Tool(topologyArgs{}, c.getGlobalTopology))
+	srv.Register("get_project", api.Tool(getProjectArgs{IncludeDocs: true}, c.getProject))
+	srv.Register("host_delete_project", api.Tool(projectIDArgs{}, c.deleteProject))
+}
 
 type relation struct {
 	TargetID string `json:"targetId"`
@@ -164,42 +176,49 @@ type syncArgs struct {
 	InternalDocs string     `json:"internalDocs"`
 }
 
-func (c *Core) syncProjectAssets(call api.Call, a syncArgs) (any, error) {
+func (c projectTools) syncProjectAssets(call api.Call, a syncArgs) (any, error) {
 	m := a.Manifest
 	now := c.now()
 	lastUpdated := m.LastUpdated
 	if lastUpdated == "" {
 		lastUpdated = now
 	}
-	values := []any{}
-	for _, v := range []struct {
-		v     any
-		isNil bool
+	args := []any{
+		sql.Named("id", m.ID), sql.Named("name", m.Name), sql.Named("description", m.Description),
+		sql.Named("repositoryUrl", m.RepositoryURL), sql.Named("localPath", m.LocalPath),
+		sql.Named("gatewayCompatibility", m.GatewayCompatibility), sql.Named("featureTier", m.FeatureTier),
+		sql.Named("internalDocs", a.InternalDocs), sql.Named("lastUpdated", lastUpdated), sql.Named("now", now),
+	}
+	for _, field := range []struct {
+		name   string
+		value  any
+		absent bool
 	}{
-		{m.TechStack, false}, {m.Endpoints, false}, {m.APISpec, false},
-		{m.Billing, m.Billing == nil}, {m.APIDependencies, m.APIDependencies == nil}, {m.APIVersions, m.APIVersions == nil},
+		{"techStack", m.TechStack, false}, {"endpoints", m.Endpoints, false}, {"apiSpec", m.APISpec, false},
+		{"billing", m.Billing, m.Billing == nil}, {"apiDependencies", m.APIDependencies, m.APIDependencies == nil},
+		{"apiVersions", m.APIVersions, m.APIVersions == nil},
 	} {
-		j, err := jsonValue(v.v, v.isNil)
+		encoded, err := jsonValue(field.value, field.absent)
 		if err != nil {
 			return nil, err
 		}
-		values = append(values, j)
+		args = append(args, sql.Named(field.name, encoded))
 	}
 	err := c.tx(call, func(tx *sql.Tx) error {
 		// An upsert, not a replace: replacing the row would cascade-delete the project's assets.
 		_, err := tx.Exec(`
 			INSERT INTO projects (id, position, name, description, tech_stack, repository_url, local_path, endpoints, api_spec,
 				billing, api_dependencies, gateway_compatibility, api_versions, feature_tier, internal_docs, last_updated, last_active)
-			VALUES (?, (SELECT COALESCE(MAX(position), 0) + 1 FROM projects), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			VALUES (:id, (SELECT COALESCE(MAX(position), 0) + 1 FROM projects), :name, :description, :techStack,
+                :repositoryUrl, :localPath, :endpoints, :apiSpec, :billing, :apiDependencies, :gatewayCompatibility,
+                :apiVersions, :featureTier, :internalDocs, :lastUpdated, :now)
 			ON CONFLICT (id) DO UPDATE SET
 				name = excluded.name, description = excluded.description, tech_stack = excluded.tech_stack,
 				repository_url = excluded.repository_url, local_path = excluded.local_path, endpoints = excluded.endpoints,
 				api_spec = excluded.api_spec, billing = excluded.billing, api_dependencies = excluded.api_dependencies,
 				gateway_compatibility = excluded.gateway_compatibility, api_versions = excluded.api_versions,
 				feature_tier = excluded.feature_tier, internal_docs = excluded.internal_docs,
-				last_updated = excluded.last_updated, last_active = excluded.last_active`,
-			m.ID, m.Name, m.Description, values[0], m.RepositoryURL, m.LocalPath, values[1], values[2],
-			values[3], values[4], m.GatewayCompatibility, values[5], m.FeatureTier, a.InternalDocs, lastUpdated, now)
+				last_updated = excluded.last_updated, last_active = excluded.last_active`, args...)
 		if err != nil {
 			return err
 		}
@@ -280,7 +299,7 @@ func decodeBase64(s string) []byte {
 	return out
 }
 
-func (c *Core) uploadProjectAsset(call api.Call, a uploadArgs) (any, error) {
+func (c projectTools) uploadProjectAsset(call api.Call, a uploadArgs) (any, error) {
 	name := sanitizeFileName(a.FileName)
 	data := decodeBase64(a.Base64Content)
 	err := c.tx(call, func(tx *sql.Tx) error {
@@ -317,7 +336,7 @@ type updateProjectArgs struct {
 	Patch     manifestPatch `json:"patch"`
 }
 
-func (c *Core) updateProject(call api.Call, a updateProjectArgs) (any, error) {
+func (c projectTools) updateProject(call api.Call, a updateProjectArgs) (any, error) {
 	p := a.Patch
 	now := c.now()
 	sets := []string{"last_updated = ?", "last_active = ?"}
@@ -372,7 +391,7 @@ type renameArgs struct {
 	NewID string `json:"newId"`
 }
 
-func (c *Core) renameProject(call api.Call, a renameArgs) (any, error) {
+func (c projectTools) renameProject(call api.Call, a renameArgs) (any, error) {
 	if a.OldID == a.NewID {
 		return nil, api.Errorf("oldId and newId are identical.")
 	}
@@ -414,7 +433,7 @@ type projectIDArgs struct {
 	ProjectID string `json:"projectId"`
 }
 
-func (c *Core) deleteProject(call api.Call, a projectIDArgs) (any, error) {
+func (c projectTools) deleteProject(call api.Call, a projectIDArgs) (any, error) {
 	err := c.tx(call, func(tx *sql.Tx) error {
 		// Its relations and assets go with it (ON DELETE CASCADE); relations of
 		// other projects that name it stay, as they did in the manifests.
@@ -431,206 +450,4 @@ func (c *Core) deleteProject(call api.Call, a projectIDArgs) (any, error) {
 		return nil, err
 	}
 	return map[string]any{"ok": true, "projectId": a.ProjectID, "message": fmt.Sprintf("Project '%s' deleted.", a.ProjectID)}, nil
-}
-
-// ---------------------------------------------------------------------------
-// search_projects
-
-type searchArgs struct {
-	Query string `json:"query"`
-	Limit int    `json:"limit"`
-}
-
-type searchResult struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
-}
-
-func (c *Core) searchProjects(call api.Call, a searchArgs) (any, error) {
-	q := strings.ToLower(a.Query)
-	results := []searchResult{}
-	err := c.tx(call, func(tx *sql.Tx) error {
-		rows, err := tx.Query(`SELECT id, name, description FROM projects ORDER BY position`)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() && len(results) < a.Limit {
-			var r searchResult
-			if err := rows.Scan(&r.ID, &r.Name, &r.Description); err != nil {
-				return err
-			}
-			if strings.Contains(strings.ToLower(r.ID), q) || strings.Contains(strings.ToLower(r.Name), q) ||
-				strings.Contains(strings.ToLower(r.Description), q) {
-				if r.Name == "" {
-					r.Name = r.ID
-				}
-				results = append(results, r)
-			}
-		}
-		return rows.Err()
-	})
-	if err != nil {
-		return nil, err
-	}
-	return map[string]any{"query": a.Query, "count": len(results), "results": results}, nil
-}
-
-// ---------------------------------------------------------------------------
-// get_global_topology
-
-type topologyArgs struct {
-	ProjectID string `json:"projectId"`
-}
-
-type topologyNode struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Summary    string `json:"summary"`
-	LastActive string `json:"lastActive"`
-}
-
-type topologyEdge struct {
-	From string `json:"from"`
-	To   string `json:"to"`
-	Type string `json:"type"`
-}
-
-func (c *Core) getGlobalTopology(call api.Call, a topologyArgs) (any, error) {
-	var nodes []topologyNode
-	var edges []topologyEdge
-	err := c.tx(call, func(tx *sql.Tx) error {
-		rows, err := tx.Query(`SELECT id, name, description, last_active FROM projects ORDER BY position`)
-		nodes, err = store.Append(nodes, rows, err, func(rows *sql.Rows) (topologyNode, error) {
-			var n topologyNode
-			err := rows.Scan(&n.ID, &n.Name, &n.Summary, &n.LastActive)
-			if n.Name == "" {
-				n.Name = n.ID
-			}
-			return n, err
-		})
-		if err != nil {
-			return err
-		}
-		// Edges to projects that do not exist are left out.
-		rows, err = tx.Query(`
-			SELECT r.project_id, r.target_id, r.type FROM project_relations r
-			JOIN projects p ON p.id = r.project_id
-			WHERE EXISTS (SELECT 1 FROM projects t WHERE t.id = r.target_id)
-			ORDER BY p.position, r.position`)
-		edges, err = store.Append(edges, rows, err, func(rows *sql.Rows) (topologyEdge, error) {
-			var e topologyEdge
-			return e, rows.Scan(&e.From, &e.To, &e.Type)
-		})
-		return err
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	if a.ProjectID == "" {
-		projects := map[string]topologyNode{}
-		for _, n := range nodes {
-			projects[n.ID] = n
-		}
-		return map[string]any{
-			"mode":     "list",
-			"summary":  map[string]any{"totalProjects": len(nodes), "totalEdges": len(edges)},
-			"projects": projects,
-		}, nil
-	}
-
-	known := false
-	for _, n := range nodes {
-		known = known || n.ID == a.ProjectID
-	}
-	if !known {
-		return nil, notFoundProject(a.ProjectID)
-	}
-	// Everything reachable from the project along outgoing edges.
-	visited := map[string]bool{}
-	queue := []string{a.ProjectID}
-	for len(queue) > 0 {
-		current := queue[0]
-		queue = queue[1:]
-		if visited[current] {
-			continue
-		}
-		visited[current] = true
-		for _, e := range edges {
-			if e.From == current && !visited[e.To] {
-				queue = append(queue, e.To)
-			}
-		}
-	}
-	focusedNodes, focusedEdges := []topologyNode{}, []topologyEdge{}
-	for _, n := range nodes {
-		if visited[n.ID] {
-			focusedNodes = append(focusedNodes, n)
-		}
-	}
-	for _, e := range edges {
-		if visited[e.From] && visited[e.To] {
-			focusedEdges = append(focusedEdges, e)
-		}
-	}
-	return map[string]any{"mode": "focused", "nodes": focusedNodes, "edges": focusedEdges}, nil
-}
-
-// ---------------------------------------------------------------------------
-// get_project
-
-type getProjectArgs struct {
-	ProjectID   string `json:"projectId"`
-	IncludeDocs bool   `json:"includeDocs"`
-}
-
-func (c *Core) getProject(call api.Call, a getProjectArgs) (any, error) {
-	var m manifestOut
-	var docs string
-	err := c.tx(call, func(tx *sql.Tx) error {
-		var techStack, endpoints, apiSpec string
-		var bill, deps, gateway, versions, tier sql.NullString
-		err := tx.QueryRow(`
-			SELECT id, name, description, tech_stack, last_updated, repository_url, local_path, endpoints, api_spec,
-				billing, api_dependencies, gateway_compatibility, api_versions, feature_tier, internal_docs
-			FROM projects WHERE id = ?`, a.ProjectID).Scan(
-			&m.ID, &m.Name, &m.Description, &techStack, &m.LastUpdated, &m.RepositoryURL, &m.LocalPath, &endpoints, &apiSpec,
-			&bill, &deps, &gateway, &versions, &tier, &docs)
-		if errors.Is(err, sql.ErrNoRows) {
-			return notFoundProject(a.ProjectID)
-		}
-		if err != nil {
-			return err
-		}
-		if m.Name == "" {
-			m.Name = m.ID
-		}
-		m.TechStack, m.Endpoints, m.APISpec = json.RawMessage(techStack), json.RawMessage(endpoints), json.RawMessage(apiSpec)
-		if bill.Valid {
-			m.Billing = json.RawMessage(bill.String)
-		}
-		if deps.Valid {
-			m.APIDependencies = json.RawMessage(deps.String)
-		}
-		if versions.Valid {
-			m.APIVersions = json.RawMessage(versions.String)
-		}
-		if gateway.Valid {
-			m.GatewayCompatibility = &gateway.String
-		}
-		if tier.Valid {
-			m.FeatureTier = &tier.String
-		}
-		m.Relations, err = readRelations(tx, a.ProjectID)
-		return err
-	})
-	if err != nil {
-		return nil, err
-	}
-	if a.IncludeDocs {
-		return map[string]any{"manifest": m, "internalDocs": docs}, nil
-	}
-	return map[string]any{"manifest": m}, nil
 }
