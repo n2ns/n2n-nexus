@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/n2ns/n2n-nexus/host/internal/api"
+	"github.com/n2ns/n2n-nexus/host/internal/taskdispatch"
 	"github.com/n2ns/n2n-nexus/host/internal/store"
 )
 
@@ -34,13 +35,12 @@ const dispatchJSON = `json_object('id', d.id, 'ownerId', d.owner_id, 'assigneeId
 	'revision', d.revision, 'report', d.report, 'result_uri', d.result_uri, 'updated_at', d.updated_at)`
 
 const dispatchExpired = `d.id IS NOT NULL AND t.status IN ('pending', 'running')
-	AND ROUND(unixepoch(t.created_at, 'subsec') * 1000) + t.ttl <= :now`
+	AND ` + taskdispatch.Deadline + ` <= :now`
 const taskStatus = `CASE WHEN ` + dispatchExpired + ` THEN 'failed' ELSE t.status END`
 const taskSelect = `SELECT t.id, ` + taskStatus + `, t.progress, t.source_meeting_id, t.metadata, t.result_uri,
 	CASE WHEN ` + dispatchExpired + ` THEN 'TTL expired' ELSE t.error_message END,
 	t.created_at, t.updated_at, t.ttl, t.project, CASE WHEN d.id IS NOT NULL THEN ` + dispatchJSON + ` END
-	FROM tasks t LEFT JOIN task_dispatches d ON d.seq = (
-		SELECT last.seq FROM task_dispatches last WHERE last.task_id = t.id ORDER BY last.seq DESC LIMIT 1)`
+	FROM tasks t LEFT JOIN task_dispatches d ON ` + taskdispatch.Current
 
 type scanner interface{ Scan(dest ...any) error }
 
@@ -85,8 +85,8 @@ func loadTask(tx *sql.Tx, id string, now time.Time) (task, error) {
 func expireTasks(tx *sql.Tx, now time.Time) (int64, error) {
 	return exec(tx, `
 		WITH deadlines AS (
-			SELECT id, ROUND(unixepoch(created_at, 'subsec') * 1000) + ttl AS deadline
-			FROM tasks WHERE status IN ('pending', 'running') AND ttl IS NOT NULL
+			SELECT id, `+taskdispatch.Deadline+` AS deadline
+			FROM tasks t WHERE status IN ('pending', 'running') AND ttl IS NOT NULL
 		)
 		UPDATE tasks SET status = 'failed', error_message = 'TTL expired', updated_at = :at
 		WHERE id IN (SELECT id FROM deadlines
@@ -261,9 +261,9 @@ func (c *Core) updateTask(call api.Call, a updateTaskArgs) (any, error) {
 }
 
 func (c *Core) cancelTask(call api.Call, a taskIDArgs) (any, error) {
-	const ownerQuery = `SELECT owner_id FROM task_dispatches WHERE task_id = ? ORDER BY seq DESC LIMIT 1`
-	var owner string
-	err := c.d.Store.DB.QueryRowContext(call.Ctx, ownerQuery, a.TaskID).Scan(&owner)
+	const ownerQuery = `SELECT d.owner_id, d.message_id FROM tasks t JOIN task_dispatches d ON ` + taskdispatch.Current + ` WHERE t.id = ?`
+	var owner, messageID string
+	err := c.d.Store.DB.QueryRowContext(call.Ctx, ownerQuery, a.TaskID).Scan(&owner, &messageID)
 	if err != nil && err != sql.ErrNoRows {
 		return nil, err
 	}
@@ -275,8 +275,8 @@ func (c *Core) cancelTask(call api.Call, a taskIDArgs) (any, error) {
 		}
 	}
 	err = c.tx(call, func(tx *sql.Tx) error {
-		owner = ""
-		if err := tx.QueryRow(ownerQuery, a.TaskID).Scan(&owner); err != nil && err != sql.ErrNoRows {
+		owner, messageID = "", ""
+		if err := tx.QueryRow(ownerQuery, a.TaskID).Scan(&owner, &messageID); err != nil && err != sql.ErrNoRows {
 			return err
 		}
 		if owner != "" && (caller.Kind != api.IdentitySession || caller.Subagent || caller.ID != owner) {
@@ -293,9 +293,7 @@ func (c *Core) cancelTask(call api.Call, a taskIDArgs) (any, error) {
 		if _, err := tx.Exec(`UPDATE tasks SET status = 'cancelled', updated_at = ? WHERE id = ?`, store.ISO(now), a.TaskID); err != nil {
 			return err
 		}
-		_, err = tx.Exec(`UPDATE agent_messages SET status = 'expired' WHERE status = 'unread'
-			AND id = (SELECT message_id FROM task_dispatches WHERE task_id = ? ORDER BY seq DESC LIMIT 1)`, a.TaskID)
-		return err
+		return taskdispatch.InvalidateMessage(tx, messageID)
 	})
 	if err != nil {
 		return nil, err

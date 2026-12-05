@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/n2ns/n2n-nexus/host/internal/api"
+	"github.com/n2ns/n2n-nexus/host/internal/taskdispatch"
 )
 
 type assignTaskArgs struct {
@@ -48,8 +49,8 @@ func (a *Agents) toolAssignTask(c api.Call, args assignTaskArgs) (any, error) {
 		var status, creator string
 		var deadline sql.NullInt64
 		err := tx.QueryRowContext(bg, `SELECT status, creator_id,
-			CAST(ROUND(unixepoch(created_at, 'subsec') * 1000) AS INTEGER) + ttl
-			FROM tasks WHERE id = ?`, args.TaskID).Scan(&status, &creator, &deadline)
+			`+taskdispatch.Deadline+`
+			FROM tasks t WHERE id = ?`, args.TaskID).Scan(&status, &creator, &deadline)
 		if errors.Is(err, sql.ErrNoRows) {
 			return api.Errorf("Task '%s' not found.", args.TaskID)
 		}
@@ -57,8 +58,8 @@ func (a *Agents) toolAssignTask(c api.Call, args assignTaskArgs) (any, error) {
 			return err
 		}
 		var currentID, previousID, ownerID, assigneeID, brief, messageID string
-		err = tx.QueryRowContext(bg, `SELECT id, previous_id, owner_id, assignee_id, brief, message_id
-			FROM task_dispatches WHERE task_id = ? ORDER BY seq DESC LIMIT 1`, args.TaskID).
+		err = tx.QueryRowContext(bg, `SELECT d.id, d.previous_id, d.owner_id, d.assignee_id, d.brief, d.message_id
+			FROM tasks t JOIN task_dispatches d ON `+taskdispatch.Current+` WHERE t.id = ?`, args.TaskID).
 			Scan(&currentID, &previousID, &ownerID, &assigneeID, &brief, &messageID)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
@@ -103,8 +104,7 @@ func (a *Agents) toolAssignTask(c api.Call, args assignTaskArgs) (any, error) {
 			return err
 		}
 		if messageID != "" {
-			if _, err := tx.ExecContext(bg, `UPDATE agent_messages SET status = 'expired'
-				WHERE id = ? AND status = 'unread'`, messageID); err != nil {
+			if err := taskdispatch.InvalidateMessage(tx, messageID); err != nil {
 				return err
 			}
 		}
@@ -155,8 +155,8 @@ func (a *Agents) toolReportTask(c api.Call, args reportTaskArgs) (any, error) {
 		var current, expired bool
 		var revision int64
 		err := tx.QueryRowContext(bg, `SELECT d.owner_id, d.assignee_id, d.status, d.report, d.result_uri, d.revision,
-			d.message_id, t.status, d.seq = (SELECT max(seq) FROM task_dispatches WHERE task_id = t.id),
-			COALESCE(ROUND(unixepoch(t.created_at, 'subsec') * 1000) + t.ttl <= ?, 0)
+			d.message_id, t.status, `+taskdispatch.Current+`,
+			COALESCE(`+taskdispatch.Deadline+` <= ?, 0)
 			FROM task_dispatches d JOIN tasks t ON t.id = d.task_id WHERE d.task_id = ? AND d.id = ?`,
 			now.UnixMilli(), args.TaskID, args.DispatchID).
 			Scan(&owner, &assignee, &status, &report, &resultURI, &revision, &messageID, &taskStatus, &current, &expired)

@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/n2ns/n2n-nexus/host/internal/api"
+	"github.com/n2ns/n2n-nexus/host/internal/taskdispatch"
 	"github.com/n2ns/n2n-nexus/host/internal/protocol"
 	"github.com/n2ns/n2n-nexus/host/internal/store"
 )
@@ -491,7 +492,7 @@ func (a *Agents) unmarkNotified(sessionID string, messageIDs []string, noticeIDs
 	const retryable = `status IN ('unread', 'read') AND NOT EXISTS (
 		SELECT 1 FROM task_dispatches d JOIN tasks t ON t.id = d.task_id
 		WHERE d.message_id = ? AND (d.status <> 'assigned' OR t.status NOT IN ('pending', 'running')
-			OR EXISTS (SELECT 1 FROM task_dispatches newer WHERE newer.task_id = d.task_id AND newer.seq > d.seq)))`
+			OR NOT (` + taskdispatch.Current + `)))`
 	return a.tx(func(tx *sql.Tx) error {
 		for _, id := range messageIDs {
 			if err := updateItem(tx, sessionID, id, "notified_at = NULL, status = 'unread', read_at = NULL", retryable, id); err != nil {
