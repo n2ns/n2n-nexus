@@ -2,30 +2,58 @@ package store
 
 import (
 	"database/sql"
+	"fmt"
+	"io/fs"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-// 0004 rebuilds meetings without losing a row of it or of the tables that
-// refer to it, and fills the snapshots from the sessions as they are.
-func TestMigrationRetentionKeepsMeetingsAndBackfills(t *testing.T) {
+func historicalDatabase(t *testing.T, version int, rows ...string) string {
+	t.Helper()
 	dir := t.TempDir()
 	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(filepath.Join(dir, FileName))+"?_pragma=foreign_keys(1)")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"0001_core.sql", "0002_agents.sql", "0003_session_environment.sql"} {
-		body, err := migrations.ReadFile("migrations/" + name)
+	defer db.Close()
+	for v := 1; v <= version; v++ {
+		files, err := fs.Glob(migrations, fmt.Sprintf("migrations/%04d_*.sql", v))
+		if err != nil || len(files) != 1 {
+			t.Fatalf("migration %d: files %v, error %v", v, files, err)
+		}
+		body, err := migrations.ReadFile(files[0])
 		if err != nil {
 			t.Fatal(err)
 		}
 		if _, err := db.Exec(string(body)); err != nil {
-			t.Fatalf("%s: %v", name, err)
+			t.Fatalf("%s: %v", files[0], err)
 		}
 	}
-	for _, q := range []string{
-		`PRAGMA user_version = 3`,
+	if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version = %d", version)); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range rows {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	return dir
+}
+
+func assertLatestVersion(t *testing.T, s *Store) {
+	t.Helper()
+	const latest = 13
+	var got int
+	if err := s.DB.QueryRow("PRAGMA user_version").Scan(&got); err != nil || got != latest {
+		t.Fatalf("user_version %d, want %d: %v", got, latest, err)
+	}
+}
+
+// 0004 rebuilds meetings without losing a row of it or of the tables that
+// refer to it, and fills the snapshots from the sessions as they are.
+func TestMigrationRetentionKeepsMeetingsAndBackfills(t *testing.T) {
+	dir := historicalDatabase(t, 3,
 		`INSERT INTO agent_sessions (id, client, name, cwd, status, created_at, last_active_at, title, hostname, platform, utc_offset, label, environment)
 			VALUES ('claude:1', 'claude', 'claude@p#1', '/p', 'idle', 't', 't', 'Work', 'box', 'wsl', 0, '', 'Ubuntu')`,
 		`INSERT INTO meetings (id, topic, status, active_order, initiator, participants, created_at, closed_at, end_reason)
@@ -37,12 +65,7 @@ func TestMigrationRetentionKeepsMeetingsAndBackfills(t *testing.T) {
 		`INSERT INTO decisions (meeting_id, content, timestamp) VALUES ('m1', 'd', 't')`,
 		`INSERT INTO tasks (id, status, source_meeting_id, created_at, updated_at) VALUES ('t1', 'pending', 'm1', 't', 't')`,
 		`INSERT INTO global_messages (sender, text, timestamp) VALUES ('claude:1', 'g', 't')`,
-	} {
-		if _, err := db.Exec(q); err != nil {
-			t.Fatalf("%s: %v", q, err)
-		}
-	}
-	db.Close()
+	)
 
 	s, err := Open(dir)
 	if err != nil {
@@ -141,22 +164,7 @@ func TestMigrationFailureOnMigratedDatabaseSaysToReset(t *testing.T) {
 // inbox each one may wake its recipient, whatever wake it was sent with, and a
 // broadcast delivery keeps its own wake.
 func TestMigrationMessageWake(t *testing.T) {
-	dir := t.TempDir()
-	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(filepath.Join(dir, FileName))+"?_pragma=foreign_keys(1)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"0001_core.sql", "0002_agents.sql", "0003_session_environment.sql", "0004_retention.sql", "0005_unread_check.sql", "0006_meeting_seat.sql", "0007_broadcast.sql"} {
-		body, err := migrations.ReadFile("migrations/" + name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := db.Exec(string(body)); err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-	}
-	for _, q := range []string{
-		`PRAGMA user_version = 7`,
+	dir := historicalDatabase(t, 7,
 		`INSERT INTO agent_sessions (id, client, name, cwd, status, created_at, last_active_at, title, hostname, platform, utc_offset, label, environment)
 			VALUES ('claude:1', 'claude', 'claude@p#1', '/p', 'idle', 't', 't', '', 'box', 'wsl', 0, '', 'Ubuntu'),
 			       ('codex:2', 'codex', 'codex@p#2', '/p', 'idle', 't', 't', '', 'box', 'wsl', 0, '', 'Ubuntu')`,
@@ -166,12 +174,7 @@ func TestMigrationMessageWake(t *testing.T) {
 		`INSERT INTO broadcast_deliveries (broadcast_id, to_id, status, wake) VALUES ('c', 'codex:2', 'unread', 0)`,
 		`INSERT INTO agent_messages (id, from_id, to_id, text, reply_to_broadcast, status, created_at, expires_at, expects_reply, wake)
 			VALUES ('d', 'codex:2', 'claude:1', 'answer', 'c', 'unread', 't', 't', 0, 0)`,
-	} {
-		if _, err := db.Exec(q); err != nil {
-			t.Fatalf("%s: %v", q, err)
-		}
-	}
-	db.Close()
+	)
 
 	s, err := Open(dir)
 	if err != nil {
@@ -211,39 +214,12 @@ func TestMigrationMessageWake(t *testing.T) {
 // 0009 rebuilds agent_sessions for the pi client without losing a session or
 // the messages that refer to it, and pi sessions can then be stored.
 func TestMigrationPiClientKeepsSessions(t *testing.T) {
-	dir := t.TempDir()
-	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(filepath.Join(dir, FileName))+"?_pragma=foreign_keys(1)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	entries, err := migrations.ReadDir("migrations")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range entries {
-		if e.Name() >= "0009" {
-			break
-		}
-		body, err := migrations.ReadFile("migrations/" + e.Name())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := db.Exec(string(body)); err != nil {
-			t.Fatalf("%s: %v", e.Name(), err)
-		}
-	}
-	for _, q := range []string{
-		`PRAGMA user_version = 8`,
+	dir := historicalDatabase(t, 8,
 		`INSERT INTO agent_sessions (id, client, name, cwd, status, created_at, last_active_at, title, hostname, platform, utc_offset, label, environment)
 			VALUES ('claude:1', 'claude', 'claude@p#1', '/p', 'idle', 't', 't', 'Work', 'box', 'wsl', 60, 'lab', 'Ubuntu'),
 			       ('codex:2', 'codex', 'codex@p#2', '/p', 'offline', 't', 't', '', 'box', 'linux', 0, '', '')`,
 		`INSERT INTO agent_messages (id, from_id, to_id, text, status, created_at, expires_at, expects_reply) VALUES ('m1', 'claude:1', 'codex:2', 'hi', 'unread', 't', 't', 1)`,
-	} {
-		if _, err := db.Exec(q); err != nil {
-			t.Fatalf("%s: %v", q, err)
-		}
-	}
-	db.Close()
+	)
 
 	s, err := Open(dir)
 	if err != nil {
@@ -280,49 +256,21 @@ func sessionsSQL(t *testing.T, s *Store) string {
 }
 
 func TestMigrationSessionExpiryKeepsActivityAndReferences(t *testing.T) {
-	dir := t.TempDir()
-	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(filepath.Join(dir, FileName))+"?_pragma=foreign_keys(1)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	entries, err := migrations.ReadDir("migrations")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, entry := range entries {
-		if entry.Name() >= "0010" {
-			break
-		}
-		body, err := migrations.ReadFile("migrations/" + entry.Name())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := db.Exec(string(body)); err != nil {
-			t.Fatalf("%s: %v", entry.Name(), err)
-		}
-	}
-	for _, q := range []string{
-		`PRAGMA user_version = 9`,
+	dir := historicalDatabase(t, 9,
 		`INSERT INTO agent_sessions (id, client, name, cwd, status, created_at, last_active_at, hostname, platform, utc_offset)
 			VALUES ('codex:a', 'codex', 'a', '/p', 'idle', 'created', 'active-a', 'box', 'linux', 0),
 			       ('pi:b', 'pi', 'b', '/p', 'offline', 'created', 'active-b', 'box', 'linux', 0)`,
 		`INSERT INTO agent_messages (id, from_id, to_id, text, status, created_at, expires_at, expects_reply)
 			VALUES ('m', 'codex:a', 'pi:b', 'retained', 'unread', 'created', 'expires', 1)`,
 		`INSERT INTO pi_client_pids (machine, client_pid, session_id, updated_at) VALUES ('box', 42, 'pi:b', 'active-b')`,
-	} {
-		if _, err := db.Exec(q); err != nil {
-			t.Fatal(err)
-		}
-	}
-	db.Close()
+	)
 	s, err := Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
+	assertLatestVersion(t, s)
 	for q, want := range map[string]int{
-		`PRAGMA user_version`:                           13,
 		`PRAGMA foreign_keys`:                           1,
 		`SELECT COUNT(*) FROM pragma_foreign_key_check`: 0,
 		`SELECT COUNT(*) FROM agent_sessions WHERE stale_from = '' AND ((id = 'codex:a' AND status = 'idle' AND last_active_at = 'active-a') OR (id = 'pi:b' AND status = 'offline' AND last_active_at = 'active-b'))`: 2,
@@ -340,30 +288,7 @@ func TestMigrationSessionExpiryKeepsActivityAndReferences(t *testing.T) {
 // session column or a row that refers to a session, and Antigravity sessions
 // can then be stored; an unknown client is still refused.
 func TestMigrationAntigravityClientKeepsSessions(t *testing.T) {
-	dir := t.TempDir()
-	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(filepath.Join(dir, FileName))+"?_pragma=foreign_keys(1)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	entries, err := migrations.ReadDir("migrations")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, entry := range entries {
-		if entry.Name() >= "0011" {
-			break
-		}
-		body, err := migrations.ReadFile("migrations/" + entry.Name())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := db.Exec(string(body)); err != nil {
-			t.Fatalf("%s: %v", entry.Name(), err)
-		}
-	}
-	for _, q := range []string{
-		`PRAGMA user_version = 10`,
+	dir := historicalDatabase(t, 10,
 		`INSERT INTO agent_sessions (id, client, name, note, cwd, status, listening, created_at, last_active_at, title, title_source, hostname, platform, utc_offset, label, environment, stale_from)
 			VALUES ('claude:1', 'claude', 'claude@p#1', 'note-1', '/p', 'listening', 1, 'created-1', 'active-1', 'Work', 'self', 'box', 'wsl', 60, 'lab', 'Ubuntu', ''),
 			       ('codex:2', 'codex', 'codex@p#2', '', '/q', 'offline', 0, 'created-2', 'active-2', 'T', 'client', 'box', 'linux', 0, '', '', 'idle'),
@@ -372,19 +297,14 @@ func TestMigrationAntigravityClientKeepsSessions(t *testing.T) {
 		`INSERT INTO broadcasts (id, from_id, text, created_at, expires_at, expects_reply) VALUES ('b1', 'pi:3', 'all', 't', 't', 0)`,
 		`INSERT INTO broadcast_deliveries (broadcast_id, to_id, status, wake) VALUES ('b1', 'claude:1', 'unread', 0)`,
 		`INSERT INTO pi_client_pids (machine, client_pid, session_id, updated_at) VALUES ('mac', 42, 'pi:3', 't')`,
-	} {
-		if _, err := db.Exec(q); err != nil {
-			t.Fatalf("%s: %v", q, err)
-		}
-	}
-	db.Close()
+	)
 
 	s, err := Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
+	assertLatestVersion(t, s)
 	for q, want := range map[string]int{
-		`PRAGMA user_version`:                           13,
 		`PRAGMA foreign_keys`:                           1,
 		`SELECT COUNT(*) FROM pragma_foreign_key_check`: 0,
 		`SELECT COUNT(*) FROM agent_sessions WHERE id = 'claude:1' AND client = 'claude' AND name = 'claude@p#1' AND note = 'note-1' AND cwd = '/p' AND status = 'listening' AND listening = 1 AND created_at = 'created-1' AND last_active_at = 'active-1' AND title = 'Work' AND title_source = 'self' AND hostname = 'box' AND platform = 'wsl' AND utc_offset = 60 AND label = 'lab' AND environment = 'Ubuntu' AND stale_from = ''`: 1,
@@ -439,47 +359,17 @@ func TestMigrationFreshDatabaseAcceptsAntigravity(t *testing.T) {
 			t.Fatalf("%s: %v", client, err)
 		}
 	}
-	var v int
-	if err := s.DB.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil || v != 13 {
-		t.Fatalf("user_version %d %v", v, err)
-	}
+	assertLatestVersion(t, s)
 }
 
 // 0012 adds the calling agent to the tool-use bindings: the ones bound before
 // it are the conversation's own.
 func TestMigrationToolUseAgentKeepsBindings(t *testing.T) {
-	dir := t.TempDir()
-	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(filepath.Join(dir, FileName))+"?_pragma=foreign_keys(1)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	entries, err := migrations.ReadDir("migrations")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, entry := range entries {
-		if entry.Name() >= "0012" {
-			continue
-		}
-		body, err := migrations.ReadFile("migrations/" + entry.Name())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := db.Exec(string(body)); err != nil {
-			t.Fatalf("%s: %v", entry.Name(), err)
-		}
-	}
-	for _, q := range []string{
-		`PRAGMA user_version = 11`,
+	dir := historicalDatabase(t, 11,
 		`INSERT INTO agent_sessions (id, client, name, cwd, status, created_at, last_active_at, hostname, platform, utc_offset)
 			VALUES ('claude:1', 'claude', 'claude@p#1', '/p', 'working', 't', 't', 'box', 'linux', 0)`,
 		`INSERT INTO tool_use_bindings (tool_use_id, session_id, created_at) VALUES ('toolu_1', 'claude:1', 't')`,
-	} {
-		if _, err := db.Exec(q); err != nil {
-			t.Fatalf("%s: %v", q, err)
-		}
-	}
-	db.Close()
+	)
 
 	s, err := Open(dir)
 	if err != nil {
@@ -493,8 +383,5 @@ func TestMigrationToolUseAgentKeepsBindings(t *testing.T) {
 	if _, err := s.DB.Exec(`INSERT INTO tool_use_bindings (tool_use_id, session_id, agent_id, created_at) VALUES ('toolu_2', 'claude:1', 'agent-1', 't')`); err != nil {
 		t.Fatal(err)
 	}
-	var v int
-	if err := s.DB.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil || v != 13 {
-		t.Fatalf("user_version %d %v", v, err)
-	}
+	assertLatestVersion(t, s)
 }
