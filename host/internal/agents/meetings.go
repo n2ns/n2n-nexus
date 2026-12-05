@@ -6,7 +6,6 @@ import (
 	"slices"
 
 	"github.com/n2ns/n2n-nexus/host/internal/cursors"
-	"github.com/n2ns/n2n-nexus/host/internal/protocol"
 	"github.com/n2ns/n2n-nexus/host/internal/store"
 )
 
@@ -108,46 +107,6 @@ func (a *Agents) earlierNews(sessionID string) ([]earlierMeeting, error) {
 		}
 	}
 	return out, nil
-}
-
-// newsLines shows the news of the meetings, every text whole until the texts
-// together reach the contract's notifyTextChars; the message that reaches it
-// is cut and the later ones are only counted. It returns the lines, whether
-// something was cut or left out, and per meeting the table id of the last
-// message shown whole with every one before it shown whole too (0: none).
-func (a *Agents) newsLines(news []meetingNews) ([]string, bool, map[string]int64) {
-	h := a.o.Contract.Hook
-	budget := h.Limits.NotifyTextChars
-	var lines []string
-	rest := false
-	whole := map[string]int64{}
-	for _, n := range news {
-		first, last := n.messages[0].seq, n.messages[len(n.messages)-1].seq
-		lines = append(lines, h.Texts.NoticePrefix+" "+fmt.Sprintf(h.Texts.MeetingNews, n.topic, n.meetingID, len(n.messages), first, last))
-		cut := false
-		for i, m := range n.messages {
-			if cut || budget <= 0 {
-				rest = true
-				lines = append(lines, fmt.Sprintf(h.Texts.MeetingNotShown, len(n.messages)-i, m.seq, last))
-				break
-			}
-			category := ""
-			if m.category != "" {
-				category = " (" + m.category + ")"
-			}
-			lines = append(lines, fmt.Sprintf(h.Texts.MeetingMessageHeader, m.seq, displayName(m.name, m.machine, ""), m.at, category))
-			text, textCut := protocol.CutBudget(m.text, &budget)
-			lines = append(lines, text)
-			if textCut {
-				cut, rest = true, true
-				lines = append(lines, fmt.Sprintf(h.Texts.MessageCut, protocol.UnitLen(text), protocol.UnitLen(m.text)))
-			} else {
-				whole[n.meetingID] = m.row
-			}
-			lines = append(lines, fmt.Sprintf(h.Texts.MeetingMessageEnd, m.seq))
-		}
-	}
-	return lines, rest, whole
 }
 
 // memberState is a member's notification and read state, kept to undo a wake whose delivery failed.

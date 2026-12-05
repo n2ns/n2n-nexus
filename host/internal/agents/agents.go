@@ -19,7 +19,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -749,110 +748,22 @@ const (
 // read returns them or reply answers them, so Stop holds the turn for them.
 // closing ends the direct-message part when a message expects a reply.
 func (a *Agents) announce(sessionID string, b batch, label, closing string, mark readMark) (string, error) {
-	h := a.o.Contract.Hook
-	limit := h.Limits.NotifyListLimit
-	var lines []string
-	var shown []string // messages shown whole, marked read
-	rest := false      // a message is cut or not listed
-	if n := len(b.messages); n > 0 {
-		plural := "s"
-		if n == 1 {
-			plural = ""
+	var client string
+	wantsReply := b.wantsReply()
+	if wantsReply {
+		session, err := getSession(a.db(), sessionID)
+		if err != nil {
+			return "", err
 		}
-		lines = append(lines, fmt.Sprintf("%s %d %s direct message%s:", h.Texts.NoticePrefix, n, label, plural))
-		budget := h.Limits.NotifyTextChars
-		for i, m := range b.messages {
-			if i == limit {
-				break
-			}
-			from := displayName(m.FromName, m.FromMachine, m.FromTitle)
-			if m.Kind == "broadcast" {
-				to := h.Texts.BroadcastToAll
-				if m.Scope != nil {
-					to = fmt.Sprintf(h.Texts.BroadcastToProject, *m.Scope)
-				}
-				lines = append(lines, fmt.Sprintf(h.Texts.BroadcastHeader, m.ID, from, m.FromID, m.CreatedAt, to))
-			} else {
-				lines = append(lines, fmt.Sprintf(h.Texts.MessageHeader, m.ID, from, m.FromID, m.CreatedAt))
-			}
-			switch {
-			case m.ReplyKind != nil && *m.ReplyKind == "broadcast":
-				lines = append(lines, fmt.Sprintf(h.Texts.MessageReplyToBroadcast, *m.ReplyTo))
-			case m.ReplyTo != nil:
-				lines = append(lines, fmt.Sprintf(h.Texts.MessageReplyTo, *m.ReplyTo))
-			}
-			text, cut := protocol.CutBudget(m.Text, &budget)
-			lines = append(lines, text)
-			if cut {
-				rest = true
-				lines = append(lines, fmt.Sprintf(h.Texts.MessageCut, protocol.UnitLen(text), protocol.UnitLen(m.Text)))
-			} else if mark == markShown || (mark == markNoReply && !m.ExpectsReply) {
-				shown = append(shown, m.ID)
-			}
-			lines = append(lines, fmt.Sprintf(h.Texts.MessageEnd, m.ID))
-			if m.ExpectsReply {
-				lines = append(lines, fmt.Sprintf(h.Texts.ReplyInstruction, m.ID))
-			} else {
-				lines = append(lines, h.Texts.NoReplyMark)
-			}
-		}
-		if n > limit {
-			rest = true
-			lines = append(lines, fmt.Sprintf("- ...and %d more", n-limit))
+		if session != nil {
+			client = session.Client
 		}
 	}
-	if len(b.earlier) > 0 {
-		lines = append(lines, h.Texts.NoticePrefix+" "+fmt.Sprintf(h.Texts.EarlierUnread, len(b.earlier)))
-	}
-	if len(b.notices) > 0 {
-		if len(lines) > 0 {
-			lines = append(lines, "Notices:")
-		} else {
-			lines = append(lines, h.Texts.NoticePrefix+" Notices:")
-		}
-		for _, n := range b.notices {
-			lines = append(lines, "- "+n.Text)
-		}
-	}
-	if len(b.messages) > 0 || len(b.earlier) > 0 {
-		reply := false
-		for _, m := range append(append([]*message(nil), b.messages...), b.earlier...) {
-			reply = reply || m.ExpectsReply
-		}
-		if reply {
-			lines = append(lines, h.Texts.MessageTrustNote+" "+closing)
-			// Claude Code names an MCP tool mcp__<server>__<tool>; the full name saves the model a lookup.
-			if s, err := getSession(a.db(), sessionID); err != nil {
-				return "", err
-			} else if s != nil && s.Client == "claude" {
-				lines = append(lines, fmt.Sprintf(h.Texts.ReplyTool, "mcp__"+h.MCPServerName+"__reply"))
-			}
-		} else {
-			lines = append(lines, h.Texts.MessageInfoNote)
-		}
-		if rest {
-			lines = append(lines, h.Texts.ReadRest)
-		}
-	}
-	for _, n := range b.earlierNews {
-		lines = append(lines, h.Texts.NoticePrefix+" "+fmt.Sprintf(h.Texts.MeetingEarlierUnread, n.topic, n.meetingID, n.count))
-	}
-	var read map[string]int64
-	if len(b.news) > 0 {
-		news, cut, whole := a.newsLines(b.news)
-		lines = append(lines, news...)
-		if cut {
-			lines = append(lines, h.Texts.MeetingReadRest)
-		}
-		lines = append(lines, h.Texts.MeetingClosing)
-		if mark != markNone {
-			read = whole
-		}
-	}
-	if err := a.markAnnounced(sessionID, b, shown, read, mark); err != nil {
+	rendered := renderAnnouncement(&a.o.Contract.Hook, b, client, label, closing, mark, wantsReply)
+	if err := a.markAnnounced(sessionID, b, rendered.readMessages, rendered.readMeetings, mark); err != nil {
 		return "", err
 	}
-	return strings.Join(lines, "\n"), nil
+	return rendered.text, nil
 }
 
 // markAnnounced marks a batch notified, the messages in shown and, up to the
@@ -908,54 +819,11 @@ func (a *Agents) markAnnounced(sessionID string, b batch, shown []string, read m
 // a Stop), so it only says what is new; the context of its hooks is not shown.
 func briefClient(client string) bool { return client == "codex" }
 
-// briefNews says in one line what a batch has, without the texts; notices are
-// counted only with countNotices. "" when there is nothing new.
-func (a *Agents) briefNews(b batch, countNotices bool) string {
-	h := a.o.Contract.Hook
-	var parts []string
-	if n := len(b.messages); n > 0 {
-		var from []string
-		for _, m := range b.messages {
-			if !slices.Contains(from, m.FromName) {
-				from = append(from, m.FromName)
-			}
-		}
-		if rest := len(from) - h.Limits.NotifyListLimit; rest > 0 {
-			from = append(from[:h.Limits.NotifyListLimit], fmt.Sprintf("%d more", rest))
-		}
-		parts = append(parts, fmt.Sprintf(h.Texts.BriefMessages, n, strings.Join(from, ", ")))
-	}
-	for _, n := range b.news {
-		parts = append(parts, fmt.Sprintf(h.Texts.BriefMeeting, len(n.messages), oneLine(n.topic), n.meetingID))
-	}
-	if n := len(b.notices); n > 0 && countNotices {
-		parts = append(parts, fmt.Sprintf(h.Texts.BriefNotices, n))
-	}
-	return strings.Join(parts, "; ")
-}
-
 // announceBriefly is announce for a Stop of a brief client: one line says what
 // is new, read and read_messages return the texts. Only notices, which no tool
 // returns, are shown.
 func (a *Agents) announceBriefly(sessionID string, b batch, mark readMark) (string, error) {
-	h := a.o.Contract.Hook
-	var lines []string
-	if news := a.briefNews(b, false); news != "" {
-		lines = append(lines, h.Texts.NoticePrefix+" "+fmt.Sprintf(h.Texts.BriefHold, news))
-	}
-	if len(b.earlier) > 0 {
-		lines = append(lines, h.Texts.NoticePrefix+" "+fmt.Sprintf(h.Texts.EarlierUnread, len(b.earlier)))
-	}
-	for _, n := range b.earlierNews {
-		lines = append(lines, h.Texts.NoticePrefix+" "+fmt.Sprintf(h.Texts.MeetingEarlierUnread, n.topic, n.meetingID, n.count))
-	}
-	if len(b.notices) > 0 {
-		lines = append(lines, h.Texts.NoticePrefix+" Notices:")
-		for _, n := range b.notices {
-			lines = append(lines, "- "+n.Text)
-		}
-	}
-	return strings.Join(lines, "\n"), a.markAnnounced(sessionID, b, nil, nil, mark)
+	return renderBriefAnnouncement(&a.o.Contract.Hook, b), a.markAnnounced(sessionID, b, nil, nil, mark)
 }
 
 // notifyAll: for a prompt, every unread message (the earlier ones counted), pending notices and meeting news; "" when there are none.
@@ -1005,7 +873,7 @@ func (a *Agents) wakeWith(client, sessionID string, b batch) (string, []memberSt
 		return a.continueWith(sessionID, b, "new", h.Texts.NotifyClosing)
 	}
 	return a.continueTurn(sessionID, b, func() (string, error) {
-		return h.Texts.NoticePrefix + " " + fmt.Sprintf(h.Texts.BriefWake, a.briefNews(b, true)), nil
+		return h.Texts.NoticePrefix + " " + fmt.Sprintf(h.Texts.BriefWake, briefNews(&a.o.Contract.Hook, b, true)), nil
 	})
 }
 
