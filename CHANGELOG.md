@@ -4,7 +4,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [0.16.0] - 2026-12-05
 
 Needs both the client and the host of this version. The host adds database migrations 0012 and 0013. The contract version remains 5.
 
