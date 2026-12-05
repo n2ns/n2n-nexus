@@ -145,12 +145,16 @@ Meetings among AIs agree on numbers nobody checked. These rules keep what a meet
 ### 6. Task tracking
 
 ```
-create_task(source_meeting_id?, metadata?)  → create a task you manage yourself, returns task_id
-update_task(taskId, status?, progress?, result_uri?, error_message?, metadata?) → update a task, returns it
-get_task(taskId)                            → query status and progress
-list_tasks(status?)                         → list all tasks
-cancel_task(taskId)                         → cancel a pending or running task
+create_task(project?, source_meeting_id?, metadata?) → create a task and get its ID
+assign_task(taskId, to, brief, expectedDispatchId?)  → assign or reassign it by direct message
+report_task(taskId, dispatchId, expectedRevision, status, report, result_uri?) → report as the assignee
+get_task(taskId)                                     → query the task, current dispatch and history
+list_tasks(status?, project?, assigneeId?, dispatchStatus?) → filter the task list
+update_task(taskId, status?, progress?, result_uri?, error_message?, metadata?) → update a self-managed task
+cancel_task(taskId)                                  → cancel a pending or running task
 ```
+
+When handing off a tracked task, use the repository name as the shared project key and put the work and acceptance criteria in the assignment brief. When receiving an assignment, check the current dispatch with `get_task` before working. Use the dispatch's latest revision to report a blocker, resume work or record an outcome, and attach verification evidence to the final report. The report tool sends the update to the owner. See the [task contract](TOOLS_REFERENCE.md#task-management).
 
 ### 7. Maintenance
 

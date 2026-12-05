@@ -375,6 +375,14 @@ func (a *Agents) listPeers(selfID string) ([]*session, error) {
 // addMessage adds an unread direct message and returns its id; replyTo is
 // the inbox item it answers, nil for none.
 func (a *Agents) addMessage(fromID, toID, text string, replyTo *message, expectsReply bool, now time.Time) (string, error) {
+	return a.insertMessage(a.db(), fromID, toID, text, replyTo, expectsReply, now, a.messageDeadline(now))
+}
+
+func (a *Agents) messageDeadline(now time.Time) time.Time {
+	return now.Add(ms(a.o.Contract.Hook.Timing.MessageTtlMs))
+}
+
+func (a *Agents) insertMessage(q querier, fromID, toID, text string, replyTo *message, expectsReply bool, now, expiresAt time.Time) (string, error) {
 	var direct, broadcast *string
 	if replyTo != nil {
 		if replyTo.Kind == "broadcast" {
@@ -384,9 +392,9 @@ func (a *Agents) addMessage(fromID, toID, text string, replyTo *message, expects
 		}
 	}
 	id := uuid.NewString()
-	_, err := a.db().ExecContext(bg,
+	_, err := q.ExecContext(bg,
 		"INSERT INTO agent_messages (id, from_id, to_id, text, reply_to, reply_to_broadcast, status, created_at, expires_at, expects_reply) VALUES (?, ?, ?, ?, ?, ?, 'unread', ?, ?, ?)",
-		id, fromID, toID, text, direct, broadcast, a.iso(now), a.iso(now.Add(ms(a.o.Contract.Hook.Timing.MessageTtlMs))), expectsReply)
+		id, fromID, toID, text, direct, broadcast, a.iso(now), a.iso(expiresAt), expectsReply)
 	return id, err
 }
 
@@ -478,9 +486,15 @@ func (a *Agents) addNotice(q querier, sessionID, text, meetingID string, now tim
 // unmarkNotified marks messages and notices as not notified again (a wake
 // whose delivery failed); the messages it showed whole are unread again.
 func (a *Agents) unmarkNotified(sessionID string, messageIDs []string, noticeIDs []int64) error {
+	// A failed wake can arrive after the owner revoked its assignment or the
+	// assignee reported it. Only put a still-actionable assignment back.
+	const retryable = `status IN ('unread', 'read') AND NOT EXISTS (
+		SELECT 1 FROM task_dispatches d JOIN tasks t ON t.id = d.task_id
+		WHERE d.message_id = ? AND (d.status <> 'assigned' OR t.status NOT IN ('pending', 'running')
+			OR EXISTS (SELECT 1 FROM task_dispatches newer WHERE newer.task_id = d.task_id AND newer.seq > d.seq)))`
 	return a.tx(func(tx *sql.Tx) error {
 		for _, id := range messageIDs {
-			if err := updateItem(tx, sessionID, id, "notified_at = NULL, status = 'unread', read_at = NULL", "status IN ('unread', 'read')"); err != nil {
+			if err := updateItem(tx, sessionID, id, "notified_at = NULL, status = 'unread', read_at = NULL", retryable, id); err != nil {
 				return err
 			}
 		}

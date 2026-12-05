@@ -142,6 +142,8 @@ func (a *Agents) Register(srv *api.Server) {
 	srv.Register("broadcast", a.locked(api.Tool(broadcastArgs{}, a.toolBroadcast)))
 	srv.Register("listen", a.locked(api.Tool(listenArgs{}, a.toolListen)))
 	srv.Register("set_profile", a.locked(api.Tool(profileArgs{}, a.toolSetProfile)))
+	srv.Register("assign_task", a.locked(api.Tool(assignTaskArgs{}, a.toolAssignTask)))
+	srv.Register("report_task", a.locked(api.Tool(reportTaskArgs{}, a.toolReportTask)))
 	srv.SetHook(a.Hook)
 }
 
@@ -271,7 +273,8 @@ func (a *Agents) Cleanup(ctx context.Context, dryRun bool) (api.Cleanup, error) 
 }
 
 // oldSessions lists the sessions not active since cutoff that no direct
-// message, broadcast or broadcast delivery references and that hold no wait (mu held).
+// message, broadcast or broadcast delivery references, that own no unfinished
+// dispatched task, and that hold no wait (mu held).
 func (a *Agents) oldSessions(ctx context.Context, tx *sql.Tx, cutoff string) ([]api.CleanedSession, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT s.id, s.name FROM agent_sessions s
@@ -279,6 +282,8 @@ func (a *Agents) oldSessions(ctx context.Context, tx *sql.Tx, cutoff string) ([]
 			AND NOT EXISTS (SELECT 1 FROM agent_messages m WHERE m.from_id = s.id OR m.to_id = s.id)
 			AND NOT EXISTS (SELECT 1 FROM broadcasts b WHERE b.from_id = s.id)
 			AND NOT EXISTS (SELECT 1 FROM broadcast_deliveries d WHERE d.to_id = s.id)
+			AND NOT EXISTS (SELECT 1 FROM task_dispatches d JOIN tasks t ON t.id = d.task_id
+				WHERE d.owner_id = s.id AND t.status IN ('pending', 'running'))
 		ORDER BY s.last_active_at, s.id`, cutoff)
 	if err != nil {
 		return nil, err
@@ -569,7 +574,13 @@ func (a *Agents) wakeResult(sessionID, dispatchID string, ok bool) error {
 	if err := a.setStatusIf(sessionID, "working", status); err != nil {
 		return err
 	}
-	a.wake(sessionID)
+	// A restored unread message may have expired while the client was trying
+	// to deliver it. A waiter already on this session can run immediately.
+	senders, _, err := a.expireMessages(a.o.Clock.Now())
+	if err != nil {
+		return err
+	}
+	a.wake(append(senders, sessionID)...)
 	return nil
 }
 

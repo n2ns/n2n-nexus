@@ -8,14 +8,14 @@ Parameter tables below are derived from `contract/tools.json`, the JSON Schema t
 
 ## Conventions
 
-- Every successful result is returned twice: as `structuredContent` (a JSON object) and as the same JSON in a text block for clients that only read text. Tools that return data (`search_projects`, `get_global_topology`, `get_project`, `read_messages`, `list_events`, `get_global_strategy`, `list_global_docs`, `get_global_doc`, `list_meetings`, `stance`, `get_task`, `list_tasks`, `peers`, `read`, `set_profile`) also publish an `outputSchema`; acknowledgement-only tools do not publish one, to keep `tools/list` small. The result shapes are the `outputSchema` entries in `contract/tools.json`; the host validates every result against them.
+- Every successful result is returned twice: as `structuredContent` (a JSON object) and as the same JSON in a text block for clients that only read text. Tools that return data (`search_projects`, `get_global_topology`, `get_project`, `read_messages`, `list_events`, `get_global_strategy`, `list_global_docs`, `get_global_doc`, `list_meetings`, `stance`, `get_task`, `list_tasks`, `peers`, `read`, `set_profile`, `assign_task`, `report_task`) also publish an `outputSchema`; acknowledgement-only tools do not publish one, to keep `tools/list` small. The result shapes are the `outputSchema` entries in `contract/tools.json`; the host validates every result against them.
 - Calls are rate limited per conversation, per instance without the hooks (default 20 per second, burst 60; `rateLimit` and `rateBurst` in the host's `settings.json`). Over the limit a call fails with "Rate limit exceeded ... retry after Ns"; retry after that delay.
 - Every tool has a display `title` (for example "Delete Project") for client UIs.
-- Every tool carries MCP annotations: `readOnlyHint`, `destructiveHint`, `idempotentHint` and `openWorldHint: false` (all tools act only on the host). Per the MCP definition a tool is non-destructive only when its updates are purely additive. Read tools are marked read-only. `start_meeting`, `join_meeting`, `create_task`, `send_message`, `send`, `reply` and `broadcast` only add data and are non-destructive (`join_meeting` is also idempotent); `update_task` is marked non-destructive and idempotent too. `listen`, `set_profile`, `sync_project_assets`, `update_project`, `upload_project_asset`, `rename_project`, `sync_global_doc`, `update_global_strategy`, `end_meeting`, `archive_meeting`, `reopen_meeting`, `leave_meeting`, `stance`, `cancel_task`, `host_maintenance` and `host_delete_project` rewrite or remove existing state and are marked destructive, so clients can ask for confirmation. `read_messages` and `read` are not read-only because they advance the caller's own unread state, but they are non-destructive since no shared data changes.
+- Every tool carries MCP annotations: `readOnlyHint`, `destructiveHint`, `idempotentHint` and `openWorldHint: false` (all tools act only on the host). Per the MCP definition a tool is non-destructive only when its updates are purely additive. Read tools are marked read-only. `start_meeting`, `join_meeting`, `create_task`, `send_message`, `send`, `reply` and `broadcast` only add data and are non-destructive (`join_meeting` is also idempotent); `update_task` is marked non-destructive and idempotent too. `listen`, `set_profile`, `sync_project_assets`, `update_project`, `upload_project_asset`, `rename_project`, `sync_global_doc`, `update_global_strategy`, `end_meeting`, `archive_meeting`, `reopen_meeting`, `leave_meeting`, `stance`, `assign_task`, `report_task`, `cancel_task`, `host_maintenance` and `host_delete_project` rewrite or remove existing state and are marked destructive, so clients can ask for confirmation. `read_messages` and `read` are not read-only because they advance the caller's own unread state, but they are non-destructive since no shared data changes.
 - Every adapter has an instance ID (`NEXUS_INSTANCE_ID`, `--id`, or `mcp-<hostname>-<hash of the working directory>-<IDE name>` by default, where the host name is the machine's name as in `Profile` (on macOS the computer name set in System Settings, elsewhere the host name without `.local`), the hash also covers the WSL distribution, since distributions on one Windows machine share its host name, and the IDE name is the MCP client name from the request's `io.modelcontextprotocol/clientInfo` or, for 2025-era clients, from `initialize`). It stays the same across restarts of the same IDE in the same workspace while two IDEs on one workspace stay distinct. The adapter sends it as `instanceId` with every call. Several conversations of one IDE in one workspace share it, so chat and meeting tools identify the conversation instead when the n2n-nexus hooks are installed (see the next item); a client without the hooks is identified by its instance, and `read_messages` then fails without `instanceId`.
 - Two kinds of id appear in results: conversation session ids, `claude:<id>`, `codex:<id>`, `pi:<id>` or `antigravity:<id>`, and adapter instance ids (`mcp-…`). The direct-message tools (`peers`, `send`, `read`, `reply`, `broadcast`, `listen`, `set_profile`) use session ids. Chat and meetings use the calling conversation's session id when the hooks are installed, else its instance id: the sender and `from` of `send_message` / `read_messages`, the unread cursor, a meeting's `initiator` and `participants` and the `actor` of `meeting.*` events; results say which with `identity` (`session` or `instance`). A session id there can be used with `send`; an instance id cannot. If an instance has had a conversation identified within the last 30 minutes and one of its calls cannot be identified, the call fails with a retry message instead of using the instance's shared cursor. Other events and `updatedBy` of global docs keep the instance id.
 - Project IDs follow `[prefix]_[name]`; the prefixes are listed in the [Assistant guide](ASSISTANT_GUIDE.md#2-project-ids).
-- All project write tools run synchronously and return their result directly. The task tools (`create_task`, `get_task`, `list_tasks`, `update_task`, `cancel_task`) track work that assistants manage themselves.
+- All project write tools run synchronously and return their result directly. The task tools (`create_task`, `get_task`, `list_tasks`, `update_task`, `cancel_task`) track self-managed work. `assign_task` and `report_task` hand it off between registered conversations.
 - Project tools take `projectId` explicitly.
 - `host_delete_project` is destructive and irreversible.
 
@@ -143,7 +143,7 @@ Behavior:
 
 Every Claude Code, Codex, pi and Google Antigravity conversation is one session with ID `claude:<session id>`, `codex:<session id>`, `pi:<session id>` or `antigravity:<conversation id>`, taken from the client. The hooks that `n2n-nexus install <claude|codex|pi|antigravity>` writes (for pi, an extension) create the session and keep its status current; a Claude Code or Codex sub-agent shares its parent conversation's session, and what is addressed to the conversation stays out of its reach (see Sub-agents below). Resuming a conversation keeps its session. A new conversation in the same client, such as after `/clear` in Claude Code, is a new session; Claude Code also ends the old one, which goes offline.
 
-The seven tools below identify their caller from the MCP request's `_meta`, never from arguments: Claude Code attaches `claudecode/toolUseId`, which its PreToolUse hook bound to the conversation just before the call; Codex attaches `sessionId` and `threadId` (the thread making the call: the session's own, or a sub-agent's); Antigravity attaches `antigravity.google/conversation_id`, the calling conversation; pi attaches nothing, so the adapter pi started sends the IDs of the processes above it, nearest first (pi starts it through npx and a shell), and its machine, and the host finds the session the pi extension last reported for the nearest of them on that machine. Other clients, conversations without the hooks, or a binding older than five minutes get an error that says direct messaging needs Claude Code, Codex, pi or Antigravity with n2n-nexus hooks installed (`n2n-nexus install <claude|codex|pi|antigravity>`), that hooks apply to conversations started after they were installed, that the MCP server must be registered under the name `n2n-nexus`, and that an expired PreToolUse binding is fixed by calling the tool again. The chat and meeting tools (`send_message`, `read_messages`, `stance` and the meeting tools) use the same caller, without requiring it, to act as the conversation instead of the adapter instance, and the rate limit counts a call under the conversation it names; a sub-agent's call to the ones that act as the conversation is refused (they are listed under Sub-agents below); every other tool ignores the caller.
+The seven tools below identify their caller from the MCP request's `_meta`, never from arguments: Claude Code attaches `claudecode/toolUseId`, which its PreToolUse hook bound to the conversation just before the call; Codex attaches `sessionId` and `threadId` (the thread making the call: the session's own, or a sub-agent's); Antigravity attaches `antigravity.google/conversation_id`, the calling conversation; pi attaches nothing, so the adapter pi started sends the IDs of the processes above it, nearest first (pi starts it through npx and a shell), and its machine, and the host finds the session the pi extension last reported for the nearest of them on that machine. Other clients, conversations without the hooks, or a binding older than five minutes get an error that says direct messaging needs Claude Code, Codex, pi or Antigravity with n2n-nexus hooks installed (`n2n-nexus install <claude|codex|pi|antigravity>`), that hooks apply to conversations started after they were installed, that the MCP server must be registered under the name `n2n-nexus`, and that an expired PreToolUse binding is fixed by calling the tool again. The chat and meeting tools (`send_message`, `read_messages`, `stance` and the meeting tools) use the same caller, without requiring it, to act as the conversation instead of the adapter instance, and the rate limit counts a call under the conversation it names; a sub-agent's call to the ones that act as the conversation is refused (they are listed under Sub-agents below). The [task handoff tools](#task-management) also use conversation identity to identify the creator, owner and assignee.
 
 These seven tools are direct messages between conversations. Global chat and meetings are separate: `send_message` posts there and `read_messages` reads there; neither reaches or reads a conversation's direct messages.
 
@@ -176,7 +176,7 @@ Codex shows the prompt of a woken turn and the reason of a held Stop in its chat
 | Idle (turn ended) | A background wait started by the Stop hook (`n2n-nexus hook <client> --wait`, up to a day) starts a new turn with the announcement: Claude Code through an `asyncRewake` hook (exit code 2), Codex through `codex queue --thread <session id>` with one line that says what is new (`NEXUS_CODEX_COMMAND` overrides the `codex` command), pi through its n2n-nexus extension, which sends the announcement to pi as the next user message (exit code 2 of the wait, as for Claude Code). In an unattended Claude session (`claude -p`, `CLAUDE_CODE_SESSION_ATTENDED=0`) the hook returns at once, since `claude -p` waits for it before exiting. Meanwhile the session shows as `listening`; any new activity in the conversation ends the wait. Codex starts the queued turn only for a conversation loaded in the running Codex app, and the wait ends when Codex quits; when `codex queue` fails, the wake is undone and the wait delivers the same messages again after a delay (1 s, doubling); after ten failed tries (about 8.5 minutes: Codex does not have the conversation loaded) the wait ends and the messages wait for the user's next prompt there. Antigravity has no such hook: its model starts a message waiter, `n2n-nexus hook antigravity --wait`, as a background command when the prompt's notice says it is not running (the rule `install antigravity` writes says how); the waiter runs until the conversation closes, asks the host again after each timeout, and starts the turn through `agy agentapi send-message <conversation id>`; the conversation's own events do not end its wait. |
 | Automatic turn limit | Waking, a listening Stop and a Stop held open for direct messages or their notices each count as an automatic turn; meeting news and meeting notices do not count and are not limited; the announcement says `Automatic turn n of N`. With `maxAutoTurns` set (host `settings.json`; default 0, no limit, and no count in the announcement), after that many of them since the user's last prompt, messages are still stored but no longer wake or hold the conversation; the user's next prompt announces them and starts counting again. A prompt within a minute of a wake is the woken turn starting and does not reset the count. |
 
-Unread messages expire after 24 hours; the sender then gets a notice. An unread broadcast expires after 24 hours too, and nobody is told. Notices also report `notifyWhenIdle` results.
+Unread direct messages expire after 24 hours, or at the task deadline if it comes sooner for an assignment. The sender then gets a notice. Unread broadcasts expire after 24 hours without notifying the sender. Notices also report `notifyWhenIdle` results.
 
 HTTP clients: hooks call `POST /api/hook` with `{ client: "claude" | "codex" | "pi" | "antigravity", input }`, where `input` holds the hook's stdin fields `hook_event_name`, `session_id`, `cwd`, `stop_hook_active`, `tool_use_id`, `tool_name`, `source`, `reason` and `agent_id` (the sub-agent a Claude Code or Codex tool event fires in; for pi also `client_pid`, the pi process, which the hook command adds from `--client-pid`), plus `machine: { hostname, platform, environment, utcOffset }` (`schemas.hookMachine` in `contract/hook.json`), which every event of a conversation must carry: an event without a valid one is refused with 400; the response is `{ output }`, printed by the hook when not null. Tool calls name their session with `caller` beside `tool`, `args` and `instanceId` in `POST /api/tools/call`: `{ client: "claude", toolUseId }`, `{ client: "codex", sessionId, threadId }` (`threadId` when the call names its thread), `{ client: "antigravity", sessionId }` (the Antigravity conversation id). The Antigravity hook command maps Antigravity's own input onto these fields: `conversationId` → `session_id`, the first workspace path (else `cwd`) → `cwd`, PreInvocation → `UserPromptSubmit` for a turn's first model call (`invocationNum` 0) and `PostToolUse` for the later ones, Stop's `executionNum` above 0 → `stop_hook_active`, SessionStart's `lastUserInput` → `title`; the host answers it with `{ injectSteps: [{ systemMessage: { systemMessage } }] }` and `{ decision: "continue", reason }`, and the hook prints `{}` for a null output or `{ client: "pi", clientPids, machine: { hostname, platform, environment } }` (the processes above the adapter, nearest first). These identify conversations within the trusted local host; they are not credentials: any process of the same operating-system user can send them (see the local trust model in [SECURITY.md](../SECURITY.md)).
 
@@ -418,21 +418,34 @@ A meeting can have one session that acts for the user: whoever calls `start_meet
 
 ### `create_task`
 
-Create a task record that you track and update yourself with `update_task`; the host does not run tasks.
+Create a task record to track with `update_task` or hand to another conversation with `assign_task`. The host stores the record and delivers notifications.
 
 | Parameter | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `source_meeting_id` | string | no | Link the task to a meeting for traceability. The meeting must exist. |
 | `metadata` | object | no | Arbitrary metadata object. |
+| `project` | string | no | Shared project key, such as a repository name, up to 128 characters. |
 | `ttl` | integer | no | Time to live in milliseconds. A pending or running task past its TTL is marked `failed` (`TTL expired`) by the hourly cleanup; finished tasks are purged `retentionDays` after their last update (host `settings.json`, default 7). |
 
 Behavior:
 
 - Returns `{ task_id, status, message, task }`.
 
+### `assign_task`
+
+Send an existing task to another registered Nexus conversation. Supply `taskId`, `to` (session ID or name), and `brief` (the work and acceptance criteria, up to 4000 characters). The creating conversation makes the first assignment and becomes the task owner. A pending task without a recorded creating conversation can be assigned by any registered conversation. To reassign, the owner supplies `expectedDispatchId` from `get_task` and the recipient. Repeating the current assignment request returns the same receipt.
+
+The receipt is `{ taskId, dispatchId, messageId }`. The task returns to pending on a new assignment. The message includes both IDs and uses the direct-message delivery path. The assignee checks `get_task` before starting so it can recognize a superseded or closed assignment. The task record and message commit together. Cancelling or reassigning the task also prevents a late wake failure from redelivering the old assignment. A task deadline also limits delivery of its assignment message. An assigned task past its deadline reads as failed immediately, and the retention cleanup persists the expiry.
+
+### `report_task`
+
+The assigned conversation supplies `taskId`, `dispatchId`, `expectedRevision` (the most recent dispatch revision from `get_task`, initially 0), `status`, `report` (up to 2400 characters), and an optional `result_uri` (up to 1800 characters). Report `accepted` or `blocked` as applicable, then `completed` or `failed`. A report can move directly to an outcome. Use `accepted` again when a blocker clears. Record the blocker or what was verified in the report and link to evidence when available.
+
+The current assignment updates the task and sends a direct message to its owner. An accepted or blocked assignment has a running task. A superseded assignment can still record its outcome in the history. The response includes `revision` and `applied`, which is false for superseded dispatches. Retrying the latest report leaves one notification. Terminal reports are final.
+
 ### `get_task`
 
-Read task status and result.
+Read task status and result. Assigned tasks include the current `dispatch` and `dispatches` history, newest first. Each dispatch includes the owner and assignee IDs, assignee name at the time of assignment, brief, message ID, status, revision, latest report, result URI and update time.
 
 | Parameter | Type | Required | Notes |
 | --- | --- | --- | --- |
@@ -440,16 +453,19 @@ Read task status and result.
 
 ### `list_tasks`
 
-List tasks, optionally filtered by status.
+List tasks with their current dispatch, when assigned.
 
 | Parameter | Type | Required | Default | Notes |
 | --- | --- | --- | --- | --- |
 | `status` | string | no |  | One of `pending`, `running`, `completed`, `failed`, or `cancelled`. |
 | `limit` | integer | no | `50` | Maximum number of tasks returned (1–500). |
+| `project` | string | no | Exact project key. |
+| `assigneeId` | string | no | Exact session ID of the current assignee. |
+| `dispatchStatus` | string | no | Current dispatch status: `assigned`, `accepted`, `blocked`, `completed` or `failed`. |
 
 ### `update_task`
 
-Update a task you created.
+Update a self-managed task. Use `report_task` for assigned work.
 
 | Parameter | Type | Required | Notes |
 | --- | --- | --- | --- |
@@ -463,12 +479,12 @@ Update a task you created.
 Behavior:
 
 - Changes only the fields given and the task's update time.
-- Returns the task: `{ id, status, progress, source_meeting_id, metadata, result_uri, error_message, created_at, updated_at, ttl }`.
+- Returns the task: `{ id, status, progress, source_meeting_id, metadata, result_uri, error_message, created_at, updated_at, ttl }` plus `project` when set.
 - Fails if the task does not exist.
 
 ### `cancel_task`
 
-Cancel a pending or running task.
+Cancel a pending or running task. For assigned work, the conversation that assigned the task calls this tool.
 
 | Parameter | Type | Required | Notes |
 | --- | --- | --- | --- |

@@ -14,19 +14,33 @@ func notFoundTask(id string) error { return api.Errorf("Task '%s' not found.", i
 
 // task is a task as get_task returns it.
 type task struct {
-	ID              string          `json:"id"`
-	Status          string          `json:"status"`
-	Progress        float64         `json:"progress"`
-	SourceMeetingID *string         `json:"source_meeting_id"`
-	Metadata        json.RawMessage `json:"metadata"`
-	ResultURI       *string         `json:"result_uri"`
-	ErrorMessage    *string         `json:"error_message"`
-	CreatedAt       string          `json:"created_at"`
-	UpdatedAt       string          `json:"updated_at"`
-	TTL             *int64          `json:"ttl"`
+	ID              string            `json:"id"`
+	Status          string            `json:"status"`
+	Progress        float64           `json:"progress"`
+	SourceMeetingID *string           `json:"source_meeting_id"`
+	Metadata        json.RawMessage   `json:"metadata"`
+	ResultURI       *string           `json:"result_uri"`
+	ErrorMessage    *string           `json:"error_message"`
+	CreatedAt       string            `json:"created_at"`
+	UpdatedAt       string            `json:"updated_at"`
+	TTL             *int64            `json:"ttl"`
+	Project         string            `json:"project,omitempty"`
+	Dispatch        json.RawMessage   `json:"dispatch,omitempty"`
+	Dispatches      []json.RawMessage `json:"dispatches,omitempty"`
 }
 
-const taskColumns = `id, status, progress, source_meeting_id, metadata, result_uri, error_message, created_at, updated_at, ttl`
+const dispatchJSON = `json_object('id', d.id, 'ownerId', d.owner_id, 'assigneeId', d.assignee_id,
+	'assigneeName', d.assignee_name, 'brief', d.brief, 'messageId', d.message_id, 'status', d.status,
+	'revision', d.revision, 'report', d.report, 'result_uri', d.result_uri, 'updated_at', d.updated_at)`
+
+const dispatchExpired = `d.id IS NOT NULL AND t.status IN ('pending', 'running')
+	AND ROUND(unixepoch(t.created_at, 'subsec') * 1000) + t.ttl <= :now`
+const taskStatus = `CASE WHEN ` + dispatchExpired + ` THEN 'failed' ELSE t.status END`
+const taskSelect = `SELECT t.id, ` + taskStatus + `, t.progress, t.source_meeting_id, t.metadata, t.result_uri,
+	CASE WHEN ` + dispatchExpired + ` THEN 'TTL expired' ELSE t.error_message END,
+	t.created_at, t.updated_at, t.ttl, t.project, CASE WHEN d.id IS NOT NULL THEN ` + dispatchJSON + ` END
+	FROM tasks t LEFT JOIN task_dispatches d ON d.seq = (
+		SELECT last.seq FROM task_dispatches last WHERE last.task_id = t.id ORDER BY last.seq DESC LIMIT 1)`
 
 type scanner interface{ Scan(dest ...any) error }
 
@@ -34,9 +48,12 @@ func scanTask(s scanner) (task, error) {
 	var t task
 	var meeting, metadata, uri, message sql.NullString
 	var ttl sql.NullInt64
-	if err := s.Scan(&t.ID, &t.Status, &t.Progress, &meeting, &metadata, &uri, &message, &t.CreatedAt, &t.UpdatedAt, &ttl); err != nil {
+	var dispatch []byte
+	if err := s.Scan(&t.ID, &t.Status, &t.Progress, &meeting, &metadata, &uri, &message, &t.CreatedAt, &t.UpdatedAt, &ttl,
+		&t.Project, &dispatch); err != nil {
 		return t, err
 	}
+	t.Dispatch = dispatch
 	// Empty strings read as null, as they always have.
 	str := func(v sql.NullString) *string {
 		if !v.Valid || v.String == "" {
@@ -55,8 +72,9 @@ func scanTask(s scanner) (task, error) {
 	return t, nil
 }
 
-func loadTask(tx *sql.Tx, id string) (task, error) {
-	t, err := scanTask(tx.QueryRow(`SELECT `+taskColumns+` FROM tasks WHERE id = ?`, id))
+func loadTask(tx *sql.Tx, id string, now time.Time) (task, error) {
+	t, err := scanTask(tx.QueryRow(taskSelect+` WHERE t.id = :taskId`,
+		sql.Named("now", now.UnixMilli()), sql.Named("taskId", id)))
 	if err == sql.ErrNoRows {
 		return t, notFoundTask(id)
 	}
@@ -66,10 +84,15 @@ func loadTask(tx *sql.Tx, id string) (task, error) {
 // expireTasks marks pending / running tasks past their TTL as failed.
 func expireTasks(tx *sql.Tx, now time.Time) (int64, error) {
 	return exec(tx, `
-		UPDATE tasks SET status = 'failed', error_message = 'TTL expired', updated_at = ?
-		WHERE status IN ('pending', 'running') AND ttl IS NOT NULL
-			AND ROUND(unixepoch(created_at, 'subsec') * 1000) + ttl < ?`,
-		store.ISO(now), now.UnixMilli())
+		WITH deadlines AS (
+			SELECT id, ROUND(unixepoch(created_at, 'subsec') * 1000) + ttl AS deadline
+			FROM tasks WHERE status IN ('pending', 'running') AND ttl IS NOT NULL
+		)
+		UPDATE tasks SET status = 'failed', error_message = 'TTL expired', updated_at = :at
+		WHERE id IN (SELECT id FROM deadlines
+			WHERE deadline < :now OR (deadline = :now AND EXISTS (
+				SELECT 1 FROM task_dispatches d WHERE d.task_id = deadlines.id)))`,
+		sql.Named("at", store.ISO(now)), sql.Named("now", now.UnixMilli()))
 }
 
 // ---------------------------------------------------------------------------
@@ -79,9 +102,14 @@ type createTaskArgs struct {
 	SourceMeetingID string          `json:"source_meeting_id"`
 	Metadata        json.RawMessage `json:"metadata"`
 	TTL             int64           `json:"ttl"`
+	Project         string          `json:"project"`
 }
 
 func (c *Core) createTask(call api.Call, a createTaskArgs) (any, error) {
+	project := strings.TrimSpace(a.Project)
+	if a.Project != "" && project == "" {
+		return nil, api.Errorf("Enter a project key or omit project.")
+	}
 	now := c.d.Clock.Now()
 	id := "task_" + compactTime(now) + "_" + randomSuffix()
 	var t task
@@ -101,13 +129,13 @@ func (c *Core) createTask(call api.Call, a createTaskArgs) (any, error) {
 			ttl = a.TTL
 		}
 		if _, err := tx.Exec(`
-			INSERT INTO tasks (id, status, progress, source_meeting_id, metadata, created_at, updated_at, ttl)
-			VALUES (?, 'pending', 0.0, ?, ?, ?, ?, ?)`,
-			id, nullString(a.SourceMeetingID), metadata, store.ISO(now), store.ISO(now), ttl); err != nil {
+			INSERT INTO tasks (id, status, progress, source_meeting_id, metadata, created_at, updated_at, ttl, project, creator_id)
+			VALUES (?, 'pending', 0.0, ?, ?, ?, ?, ?, ?, COALESCE((SELECT id FROM agent_sessions WHERE id = ?), ''))`,
+			id, nullString(a.SourceMeetingID), metadata, store.ISO(now), store.ISO(now), ttl, project, call.Session); err != nil {
 			return err
 		}
 		var err error
-		t, err = loadTask(tx, id)
+		t, err = loadTask(tx, id, now)
 		return err
 	})
 	if err != nil {
@@ -127,7 +155,16 @@ func (c *Core) getTask(call api.Call, a taskIDArgs) (any, error) {
 	var t task
 	err := c.tx(call, func(tx *sql.Tx) error {
 		var err error
-		t, err = loadTask(tx, a.TaskID)
+		t, err = loadTask(tx, a.TaskID, c.d.Clock.Now())
+		if err != nil || len(t.Dispatch) == 0 {
+			return err
+		}
+		rows, err := tx.Query(`SELECT `+dispatchJSON+` FROM task_dispatches d WHERE d.task_id = ? ORDER BY d.seq DESC`, a.TaskID)
+		t.Dispatches, err = store.Append(t.Dispatches, rows, err, func(rows *sql.Rows) (json.RawMessage, error) {
+			var data []byte
+			err := rows.Scan(&data)
+			return data, err
+		})
 		return err
 	})
 	if err != nil {
@@ -137,15 +174,26 @@ func (c *Core) getTask(call api.Call, a taskIDArgs) (any, error) {
 }
 
 type listTasksArgs struct {
-	Status string `json:"status"`
-	Limit  int    `json:"limit"`
+	Status         string `json:"status"`
+	Limit          int    `json:"limit"`
+	Project        string `json:"project"`
+	AssigneeID     string `json:"assigneeId"`
+	DispatchStatus string `json:"dispatchStatus"`
 }
 
 func (c *Core) listTasks(call api.Call, a listTasksArgs) (any, error) {
+	project := strings.TrimSpace(a.Project)
+	if a.Project != "" && project == "" {
+		return nil, api.Errorf("Enter a project key or omit project.")
+	}
 	tasks := []task{}
 	err := c.tx(call, func(tx *sql.Tx) error {
-		rows, err := tx.Query(`SELECT `+taskColumns+` FROM tasks WHERE ? = '' OR status = ?
-			ORDER BY created_at DESC, rowid DESC LIMIT ?`, a.Status, a.Status, a.Limit)
+		rows, err := tx.Query(taskSelect+`
+			WHERE (:status = '' OR `+taskStatus+` = :status) AND (:project = '' OR t.project = :project)
+				AND (:assignee = '' OR d.assignee_id = :assignee) AND (:dispatch = '' OR d.status = :dispatch)
+			ORDER BY t.created_at DESC, t.rowid DESC LIMIT :limit`,
+			sql.Named("now", c.d.Clock.Now().UnixMilli()), sql.Named("status", a.Status), sql.Named("project", project),
+			sql.Named("assignee", a.AssigneeID), sql.Named("dispatch", a.DispatchStatus), sql.Named("limit", a.Limit))
 		tasks, err = store.Append(tasks, rows, err, func(rows *sql.Rows) (task, error) { return scanTask(rows) })
 		return err
 	})
@@ -169,7 +217,8 @@ type updateTaskArgs struct {
 
 func (c *Core) updateTask(call api.Call, a updateTaskArgs) (any, error) {
 	sets := []string{"updated_at = ?"}
-	values := []any{c.now()}
+	now := c.d.Clock.Now()
+	values := []any{store.ISO(now)}
 	set := func(column string, v any) {
 		sets = append(sets, column+" = ?")
 		values = append(values, v)
@@ -192,14 +241,17 @@ func (c *Core) updateTask(call api.Call, a updateTaskArgs) (any, error) {
 	values = append(values, a.TaskID)
 	var t task
 	err := c.tx(call, func(tx *sql.Tx) error {
-		n, err := exec(tx, `UPDATE tasks SET `+strings.Join(sets, ", ")+` WHERE id = ?`, values...)
+		previous, err := loadTask(tx, a.TaskID, now)
 		if err != nil {
 			return err
 		}
-		if n == 0 {
-			return notFoundTask(a.TaskID)
+		if len(previous.Dispatch) != 0 {
+			return api.Errorf("Use report_task to update an assigned task.")
 		}
-		t, err = loadTask(tx, a.TaskID)
+		if _, err = tx.Exec(`UPDATE tasks SET `+strings.Join(sets, ", ")+` WHERE id = ?`, values...); err != nil {
+			return err
+		}
+		t, err = loadTask(tx, a.TaskID, now)
 		return err
 	})
 	if err != nil {
@@ -209,22 +261,41 @@ func (c *Core) updateTask(call api.Call, a updateTaskArgs) (any, error) {
 }
 
 func (c *Core) cancelTask(call api.Call, a taskIDArgs) (any, error) {
-	err := c.tx(call, func(tx *sql.Tx) error {
-		n, err := exec(tx, `UPDATE tasks SET status = 'cancelled', updated_at = ? WHERE id = ? AND status IN ('pending', 'running')`,
-			c.now(), a.TaskID)
+	const ownerQuery = `SELECT owner_id FROM task_dispatches WHERE task_id = ? ORDER BY seq DESC LIMIT 1`
+	var owner string
+	err := c.d.Store.DB.QueryRowContext(call.Ctx, ownerQuery, a.TaskID).Scan(&owner)
+	if err != nil && err != sql.ErrNoRows {
+		return nil, err
+	}
+	var caller api.Identity
+	if owner != "" && c.d.Identities != nil {
+		caller, err = c.d.Identities.Identity(call)
+		if err != nil {
+			return nil, err
+		}
+	}
+	err = c.tx(call, func(tx *sql.Tx) error {
+		owner = ""
+		if err := tx.QueryRow(ownerQuery, a.TaskID).Scan(&owner); err != nil && err != sql.ErrNoRows {
+			return err
+		}
+		if owner != "" && (caller.Kind != api.IdentitySession || caller.Subagent || caller.ID != owner) {
+			return api.Errorf("Only the conversation that assigned this task can cancel it.")
+		}
+		now := c.d.Clock.Now()
+		current, err := loadTask(tx, a.TaskID, now)
 		if err != nil {
 			return err
 		}
-		if n == 0 {
-			var status string
-			if err := tx.QueryRow(`SELECT status FROM tasks WHERE id = ?`, a.TaskID).Scan(&status); err == sql.ErrNoRows {
-				return notFoundTask(a.TaskID)
-			} else if err != nil {
-				return err
-			}
-			return api.Errorf("Task '%s' is already %s and cannot be cancelled.", a.TaskID, status)
+		if current.Status != "pending" && current.Status != "running" {
+			return api.Errorf("Task '%s' is already %s and cannot be cancelled.", a.TaskID, current.Status)
 		}
-		return nil
+		if _, err := tx.Exec(`UPDATE tasks SET status = 'cancelled', updated_at = ? WHERE id = ?`, store.ISO(now), a.TaskID); err != nil {
+			return err
+		}
+		_, err = tx.Exec(`UPDATE agent_messages SET status = 'expired' WHERE status = 'unread'
+			AND id = (SELECT message_id FROM task_dispatches WHERE task_id = ? ORDER BY seq DESC LIMIT 1)`, a.TaskID)
+		return err
 	})
 	if err != nil {
 		return nil, err

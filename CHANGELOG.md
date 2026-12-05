@@ -6,7 +6,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-Needs both the client and the host of this version. The host adds database migration 0012; the contract version remains 5.
+Needs both the client and the host of this version. The host adds database migrations 0012 and 0013. The contract version remains 5.
+
+### Added
+
+- Conversations can assign tasks by direct message, receive status and evidence reports, and reassign with a distinct dispatch ID. Task history preserves late reports against their original dispatch. Filter tasks by project, current assignee, or dispatch status. Cancelled or superseded assignments stay out of the inbox after a failed wake. For assigned tasks, expiry takes effect at the deadline in both queries and cleanup.
 
 ### Fixed
 - A sub-agent no longer takes what is addressed to its conversation. Claude Code and Codex name the sub-agent a tool call belongs to: its tool calls are shown no direct messages or meeting news, and `read` and `reply` refuse it, so the message waits for the conversation itself. Before, a sub-agent saw a message after one of its own tool calls and could answer it with `reply`, which marked it read without the conversation ever seeing it. The chat and meeting tools that act as the conversation (`send_message`, `read_messages` for unread messages, `stance`, `start_meeting`, `end_meeting`, `archive_meeting`, `reopen_meeting`, `join_meeting` and `leave_meeting`) refuse a sub-agent too; it can still read the history with `read_messages` (`latest` or `afterId`).

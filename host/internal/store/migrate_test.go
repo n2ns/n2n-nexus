@@ -63,7 +63,7 @@ func TestMigrationRetentionKeepsMeetingsAndBackfills(t *testing.T) {
 		`SELECT COUNT(*) FROM meeting_approvers`:                                                             1,
 		`SELECT COUNT(*) FROM meeting_stances`:                                                               1,
 		`SELECT COUNT(*) FROM decisions`:                                                                     1,
-		`SELECT COUNT(*) FROM tasks WHERE source_meeting_id = 'm1'`:                                          1,
+		`SELECT COUNT(*) FROM tasks WHERE source_meeting_id = 'm1' AND project = '' AND creator_id = ''`:     1,
 		`SELECT COUNT(*) FROM meeting_messages WHERE sender_name = 'claude@p#1' AND sender_machine = 'box · WSL Ubuntu' AND snapshot_backfilled = 1`:     1,
 		`SELECT COUNT(*) FROM meeting_messages WHERE sender = 'mcp-x' AND sender_name IS NULL AND snapshot_backfilled = 0`:                               1,
 		`SELECT COUNT(*) FROM meeting_members WHERE name = 'claude@p#1' AND title = 'Work' AND machine = 'box · WSL Ubuntu' AND snapshot_backfilled = 1`: 1,
@@ -322,7 +322,7 @@ func TestMigrationSessionExpiryKeepsActivityAndReferences(t *testing.T) {
 	}
 	defer s.Close()
 	for q, want := range map[string]int{
-		`PRAGMA user_version`:                           12,
+		`PRAGMA user_version`:                           13,
 		`PRAGMA foreign_keys`:                           1,
 		`SELECT COUNT(*) FROM pragma_foreign_key_check`: 0,
 		`SELECT COUNT(*) FROM agent_sessions WHERE stale_from = '' AND ((id = 'codex:a' AND status = 'idle' AND last_active_at = 'active-a') OR (id = 'pi:b' AND status = 'offline' AND last_active_at = 'active-b'))`: 2,
@@ -384,7 +384,7 @@ func TestMigrationAntigravityClientKeepsSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	for q, want := range map[string]int{
-		`PRAGMA user_version`:                           12,
+		`PRAGMA user_version`:                           13,
 		`PRAGMA foreign_keys`:                           1,
 		`SELECT COUNT(*) FROM pragma_foreign_key_check`: 0,
 		`SELECT COUNT(*) FROM agent_sessions WHERE id = 'claude:1' AND client = 'claude' AND name = 'claude@p#1' AND note = 'note-1' AND cwd = '/p' AND status = 'listening' AND listening = 1 AND created_at = 'created-1' AND last_active_at = 'active-1' AND title = 'Work' AND title_source = 'self' AND hostname = 'box' AND platform = 'wsl' AND utc_offset = 60 AND label = 'lab' AND environment = 'Ubuntu' AND stale_from = ''`: 1,
@@ -440,7 +440,7 @@ func TestMigrationFreshDatabaseAcceptsAntigravity(t *testing.T) {
 		}
 	}
 	var v int
-	if err := s.DB.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil || v != 12 {
+	if err := s.DB.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil || v != 13 {
 		t.Fatalf("user_version %d %v", v, err)
 	}
 }
@@ -494,7 +494,7 @@ func TestMigrationToolUseAgentKeepsBindings(t *testing.T) {
 		t.Fatal(err)
 	}
 	var v int
-	if err := s.DB.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil || v != 12 {
+	if err := s.DB.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil || v != 13 {
 		t.Fatalf("user_version %d %v", v, err)
 	}
 }

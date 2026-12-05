@@ -8,14 +8,14 @@
 
 ## 约定
 
-- 每个成功的结果都返回两份：一份是 `structuredContent`（JSON 对象），另一份是放在文本块里的同一段 JSON，供只读取文本的客户端使用。返回数据的工具（`search_projects`、`get_global_topology`、`get_project`、`read_messages`、`list_events`、`get_global_strategy`、`list_global_docs`、`get_global_doc`、`list_meetings`、`stance`、`get_task`、`list_tasks`、`peers`、`read`、`set_profile`）还会提供 `outputSchema`；只返回确认的工具不提供，以保持 `tools/list` 精简。结果的结构就是 `contract/tools.json` 里的 `outputSchema` 条目；host 用它们校验每一个结果。
+- 每个成功的结果都返回两份：一份是 `structuredContent`（JSON 对象），另一份是放在文本块里的同一段 JSON，供只读取文本的客户端使用。返回数据的工具（`search_projects`、`get_global_topology`、`get_project`、`read_messages`、`list_events`、`get_global_strategy`、`list_global_docs`、`get_global_doc`、`list_meetings`、`stance`、`get_task`、`list_tasks`、`peers`、`read`、`set_profile`、`assign_task`、`report_task`）还会提供 `outputSchema`；只返回确认的工具不提供，以保持 `tools/list` 精简。结果的结构就是 `contract/tools.json` 里的 `outputSchema` 条目；host 用它们校验每一个结果。
 - 调用按对话限流，没装 hooks 时按实例（默认每秒 20 次，突发 60 次；对应 host `settings.json` 中的 `rateLimit` 和 `rateBurst`）。超出限制的调用会失败并返回 "Rate limit exceeded ... retry after Ns"；等待该时长后重试。
 - 每个工具都有供客户端界面显示的 `title`（例如 "Delete Project"）。
-- 每个工具都带有 MCP annotations：`readOnlyHint`、`destructiveHint`、`idempotentHint` 和 `openWorldHint: false`（所有工具都只作用于 host）。按照 MCP 的定义，只有更新完全是追加时，工具才算非破坏性。读取类工具标为只读。`start_meeting`、`join_meeting`、`create_task`、`send_message`、`send`、`reply` 和 `broadcast` 只追加数据，是非破坏性的（`join_meeting` 也是幂等的）；`update_task` 也标为非破坏性且幂等。`listen`、`set_profile`、`sync_project_assets`、`update_project`、`upload_project_asset`、`rename_project`、`sync_global_doc`、`update_global_strategy`、`end_meeting`、`archive_meeting`、`reopen_meeting`、`leave_meeting`、`stance`、`cancel_task`、`host_maintenance` 和 `host_delete_project` 会改写或删除已有状态，标为破坏性，以便客户端请求确认。`read_messages` 和 `read` 不是只读的，因为它们会推进调用方自己的未读状态；但它们是非破坏性的，因为不改变任何共享数据。
+- 每个工具都带有 MCP annotations：`readOnlyHint`、`destructiveHint`、`idempotentHint` 和 `openWorldHint: false`（所有工具都只作用于 host）。按照 MCP 的定义，只有更新完全是追加时，工具才算非破坏性。读取类工具标为只读。`start_meeting`、`join_meeting`、`create_task`、`send_message`、`send`、`reply` 和 `broadcast` 只追加数据，是非破坏性的（`join_meeting` 也是幂等的）；`update_task` 也标为非破坏性且幂等。`listen`、`set_profile`、`sync_project_assets`、`update_project`、`upload_project_asset`、`rename_project`、`sync_global_doc`、`update_global_strategy`、`end_meeting`、`archive_meeting`、`reopen_meeting`、`leave_meeting`、`stance`、`assign_task`、`report_task`、`cancel_task`、`host_maintenance` 和 `host_delete_project` 会改写或删除已有状态，标为破坏性，以便客户端请求确认。`read_messages` 和 `read` 不是只读的，因为它们会推进调用方自己的未读状态；但它们是非破坏性的，因为不改变任何共享数据。
 - 每个适配器都有一个实例 ID（`NEXUS_INSTANCE_ID`、`--id`，默认是 `mcp-<hostname>-<工作目录的哈希>-<IDE 名>`，其中主机名与 `Profile` 里的相同（macOS 上是系统设置里的电脑名，其他系统是去掉 `.local` 的主机名），哈希也包含 WSL 发行版名，因为同一台 Windows 上的发行版共用它的主机名；IDE 名是 MCP 客户端名，取自请求的 `io.modelcontextprotocol/clientInfo`，2025 代的客户端则取自 `initialize`）。同一个 IDE 在同一个工作区里重启后它保持不变，而同一个工作区里的两个 IDE 仍然互相区分。适配器在每次调用中都以 `instanceId` 带上它。同一个 IDE 在同一个工作区里的多个对话共用它，所以装了 n2n-nexus hooks 时，聊天和会议工具改为识别对话本身（见下一条）；没装 hooks 的客户端按实例识别，这时没有 `instanceId` 的 `read_messages` 会失败。
 - 结果里会出现两种 ID：对话的会话 ID（`claude:<id>`、`codex:<id>`、`pi:<id>` 或 `antigravity:<id>`）和适配器实例 ID（`mcp-…`）。直接消息工具（`peers`、`send`、`read`、`reply`、`broadcast`、`listen`、`set_profile`）使用会话 ID。聊天和会议在装了 hooks 时使用调用方对话的会话 ID，否则使用实例 ID：`send_message` / `read_messages` 的发送方和 `from`、未读游标、会议的 `initiator` 和 `participants`、`meeting.*` 事件的 `actor`；结果里的 `identity`（`session` 或 `instance`）说明是哪一种。这里的会话 ID 可以用于 `send`，实例 ID 不能。某个实例在最近 30 分钟内识别出过对话、而这次调用识别不出时，调用会失败并提示重试，而不会改用该实例共用的游标。其他事件和全局文档的 `updatedBy` 仍是实例 ID。
 - 项目 ID 采用 `[prefix]_[name]` 格式；前缀列在[助手指南](ASSISTANT_GUIDE_zh.md#2-项目-id)中。
-- 所有项目写入工具都同步执行并直接返回结果。任务工具（`create_task`、`get_task`、`list_tasks`、`update_task`、`cancel_task`）用于跟踪由助手自己管理的工作。
+- 所有项目写入工具都同步执行并直接返回结果。任务工具（`create_task`、`get_task`、`list_tasks`、`update_task`、`cancel_task`）用于跟踪由助手自己管理的工作。已接入的会话用 `assign_task` 和 `report_task` 交接。
 - 项目工具显式接收 `projectId`。
 - `host_delete_project` 是破坏性操作，且不可逆。
 
@@ -143,7 +143,7 @@
 
 每个 Claude Code、Codex、pi 和 Google Antigravity 对话都是一个会话，ID 为 `claude:<会话 ID>`、`codex:<会话 ID>`、`pi:<会话 ID>` 或 `antigravity:<对话 ID>`，取自客户端。`n2n-nexus install <claude|codex|pi|antigravity>` 写入的 hooks（pi 是一个扩展） 会创建会话并保持其状态最新；Claude Code 和 Codex 的子代理与其父对话共用同一个会话，发给对话的内容子代理拿不到（见下文「子代理」）。恢复对话时沿用原来的会话。在同一个客户端里开始的新对话（例如 Claude Code 中执行 `/clear` 之后）是一个新会话；Claude Code 还会结束旧会话，旧会话随之变为离线。
 
-下面七个工具从 MCP 请求的 `_meta` 识别调用方，从不使用参数：Claude Code 带上 `claudecode/toolUseId`，它由 PreToolUse hook 在调用前刚刚绑定到对话；Codex 带上 `sessionId` 和 `threadId`（发起调用的线程：会话自己的，或子代理的）；Antigravity 带上 `antigravity.google/conversation_id`，即发起调用的对话；pi 什么都不带，所以 pi 启动的适配器按由近到远发送它上面各级进程的 ID（pi 经 npx 和 shell 启动它）和所在机器，host 在这台机器上找到其中最近的一个、取 pi 扩展最近为它报告的会话。其他客户端、没有 hooks 的对话，或绑定已超过五分钟的调用会收到一条错误，说明：直接消息需要装有 n2n-nexus hooks 的 Claude Code、Codex、pi 或 Antigravity（`n2n-nexus install <claude|codex|pi|antigravity>`）；hooks 只对安装之后开始的对话生效；MCP 服务器必须以 `n2n-nexus` 为名注册；PreToolUse 绑定过期时再调用一次工具即可解决。聊天和会议工具（`send_message`、`read_messages`、`stance` 和各会议工具）用同一个调用方（不强制要求）以对话而不是适配器实例的身份行事，限流也把调用记在它指明的对话名下；其中以对话身份行事的那些，子代理调用会被拒绝（清单见下文「子代理」）；其他工具都不关心调用方。
+下面七个工具从 MCP 请求的 `_meta` 识别调用方，从不使用参数：Claude Code 带上 `claudecode/toolUseId`，它由 PreToolUse hook 在调用前刚刚绑定到对话；Codex 带上 `sessionId` 和 `threadId`（发起调用的线程：会话自己的，或子代理的）；Antigravity 带上 `antigravity.google/conversation_id`，即发起调用的对话；pi 什么都不带，所以 pi 启动的适配器按由近到远发送它上面各级进程的 ID（pi 经 npx 和 shell 启动它）和所在机器，host 在这台机器上找到其中最近的一个、取 pi 扩展最近为它报告的会话。其他客户端、没有 hooks 的对话，或绑定已超过五分钟的调用会收到一条错误，说明：直接消息需要装有 n2n-nexus hooks 的 Claude Code、Codex、pi 或 Antigravity（`n2n-nexus install <claude|codex|pi|antigravity>`）；hooks 只对安装之后开始的对话生效；MCP 服务器必须以 `n2n-nexus` 为名注册；PreToolUse 绑定过期时再调用一次工具即可解决。聊天和会议工具（`send_message`、`read_messages`、`stance` 和各会议工具）用同一个调用方（不强制要求）以对话而不是适配器实例的身份行事，限流也把调用记在它指明的对话名下；其中以对话身份行事的那些，子代理调用会被拒绝（清单见下文「子代理」）。[任务交接工具](#任务管理)也用会话身份识别创建人、负责人和接手人。
 
 这七个工具是对话之间的直接消息。全局聊天和会议是另外的东西：`send_message` 发到那里，`read_messages` 从那里读取；两者都不会发到或读取对话的直接消息。
 
@@ -176,7 +176,7 @@ Codex 会在聊天里显示被叫醒的那一轮的提示词和拦住一轮的 S
 | 空闲（本轮已结束） | Stop hook 启动的后台等待（`n2n-nexus hook <client> --wait`，最长一天）带着提醒开启新的一轮：Claude Code 通过 `asyncRewake` hook（退出码 2），Codex 通过 `codex queue --thread <会话 ID>` 发一行说明有什么新内容（`NEXUS_CODEX_COMMAND` 可替换 `codex` 命令），pi 由它的 n2n-nexus 扩展把提醒作为下一条用户消息发给 pi（后台等待以退出码 2 结束，和 Claude Code 一样）。在无人值守的 Claude 会话（`claude -p`、`CLAUDE_CODE_SESSION_ATTENDED=0`）中，该 hook 立即返回，因为 `claude -p` 会等它结束才退出。等待期间会话显示为 `listening`；对话中的任何新活动都会结束等待。Codex 只会为运行中的 Codex 应用里已加载的对话启动排队的一轮，且 Codex 退出时等待结束；`codex queue` 失败时这次唤醒会被撤销，等待隔一段时间（1 秒起，每次加倍）后再次送达同样的消息；连续失败 10 次（约 8.5 分钟，说明 Codex 没有加载该对话）后等待结束，消息留到用户下次在该对话里输入时再提醒。Antigravity 没有这样的 hook：提示里的通知说消息等待器没有运行时，模型把 `n2n-nexus hook antigravity --wait` 作为后台命令启动（`install antigravity` 写入的规则说明了做法）；等待器一直运行到对话关闭，每次超时后再向 host 请求，并通过 `agy agentapi send-message <对话 ID>` 开始新的一轮；对话自己的事件不会结束它的等待。 |
 | 自动轮次上限 | 被叫醒、待命中的 Stop，以及因私信或其通知而不结束的 Stop，各算一次自动轮次；会议新消息和会议通知不计数，也不受限制；提醒中会写 `Automatic turn n of N`。设置了 `maxAutoTurns` 时（host `settings.json`；默认 0，即不限制，提醒中也不写计数），从用户上次输入以来达到这个次数后，消息仍会保存，但不再叫醒或拦住对话；用户下次输入时提醒这些消息，并重新开始计数。叫醒后一分钟内的提示词视为被叫醒的那一轮开始，不清零计数。 |
 
-未读消息 24 小时后过期，发送方随后会收到通知。未读的广播也在 24 小时后过期，不通知任何人。通知也会报告 `notifyWhenIdle` 的结果。
+未读私信在 24 小时后过期。派工任务有更早截止时间时，派工私信随任务到期。发送方随后会收到过期通知。未读的广播也在 24 小时后过期，不通知任何人。通知也会报告 `notifyWhenIdle` 的结果。
 
 HTTP 客户端：hooks 调用 `POST /api/hook`，请求体为 `{ client: "claude" | "codex" | "pi" | "antigravity", input }`，其中 `input` 包含 hook 标准输入中的字段 `hook_event_name`、`session_id`、`cwd`、`stop_hook_active`、`tool_use_id`、`tool_name`、`source`、`reason` 和 `agent_id`（Claude Code 或 Codex 的工具事件发生在哪个子代理里；pi 还有 `client_pid`，即 pi 进程，由 hook 命令从 `--client-pid` 加上），另加 `machine: { hostname, platform, environment, utcOffset }`（见 `contract/hook.json` 的 `schemas.hookMachine`），对话的每个事件都必须带上，缺少或无效时返回 400；响应为 `{ output }`，不为 null 时由 hook 打印。工具调用在 `POST /api/tools/call` 中用与 `tool`、`args`、`instanceId` 并列的 `caller` 指明会话：`{ client: "claude", toolUseId }`、`{ client: "codex", sessionId, threadId }`（调用指明了线程时带 `threadId`）、`{ client: "antigravity", sessionId }`（Antigravity 对话 ID；Antigravity 的 hook 命令把它自己的输入换成这些字段：`conversationId` → `session_id`，第一个工作区路径（没有时用 `cwd`）→ `cwd`，一轮里第一次模型调用前的 PreInvocation（`invocationNum` 为 0）→ `UserPromptSubmit`、之后的 → `PostToolUse`，Stop 的 `executionNum` 大于 0 → `stop_hook_active`，SessionStart 的 `lastUserInput` → `title`；host 用 `{ injectSteps: [{ systemMessage: { systemMessage } }] }` 和 `{ decision: "continue", reason }` 回应，输出为 null 时 hook 打印 `{}`）或 `{ client: "pi", clientPids, machine: { hostname, platform, environment } }`（适配器上方的各级进程，由近到远）。它们只在可信本地 host 范围内标识对话，不是凭证：同一系统用户的任何进程都能发送它们（见 [SECURITY_zh.md](SECURITY_zh.md) 中的本地信任模型）。
 
@@ -418,21 +418,34 @@ HTTP 客户端：hooks 调用 `POST /api/hook`，请求体为 `{ client: "claude
 
 ### `create_task`
 
-创建一条任务记录，由你自己用 `update_task` 跟踪和更新；host 不执行任务。
+创建任务记录，可用 `update_task` 自行跟踪，也可用 `assign_task` 交给其他会话。Host 保存记录并投递通知。
 
 | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `source_meeting_id` | string | 否 | 把任务关联到某个会议，便于追溯。该会议必须存在。 |
 | `metadata` | object | 否 | 任意元数据对象。 |
+| `project` | string | 否 | 跨机器统一使用的项目名，例如仓库名，最多 128 字符。 |
 | `ttl` | integer | 否 | 存活时间，单位毫秒。超过 TTL 的待处理或运行中任务会在每小时一次的清理中被标为 `failed`（`TTL expired`）；结束的任务在最后一次更新 `retentionDays` 天后清除（host `settings.json`，默认 7）。 |
 
 行为：
 
 - 返回 `{ task_id, status, message, task }`。
 
+### `assign_task`
+
+把已有任务交给另一个已接入 Nexus 的会话。传入 `taskId`、`to`（会话 ID 或名称）和 `brief`（工作内容和验收标准，最多 4000 字符）。创建会话进行首次派工并成为负责人。没有记录创建会话的待处理任务，可由已接入的会话派工。改派时由负责人传入 `get_task` 所显示的当前派工编号 `expectedDispatchId` 和接手人。重试当前派工请求会返回同一份回执。
+
+回执为 `{ taskId, dispatchId, messageId }`。新派工将任务置为待处理，并通过私信发送两个编号。接手人开工前查 `get_task`，确认派工仍然有效。派工记录和私信一起提交。取消任务或改派后，即使旧接手人的唤醒随后报告失败，旧派工也不会重新投递。任务截止时间同时限制派工消息的投递。已派工任务一旦到期，查询立即显示失败，定期清理会写入过期状态。
+
+### `report_task`
+
+接手会话传入 `taskId`、`dispatchId`、`expectedRevision`（`get_task` 返回的当前派工修订号，从 0 起算）、`status`、`report`（最多 2400 字符），可附 `result_uri`（最多 1800 字符）。按实际情况报告 `accepted`（接手或恢复执行）、`blocked`（受阻），最终报告 `completed`（完成）或 `failed`（失败）。也可以直接报最终结果。回报写清阻塞原因或验证结果，有证据时附上链接或路径。
+
+当前派工的回报会更新任务，并通过私信通知负责人。已接手或受阻的任务均为运行中。改派前的回报仍可记入原派工的历史。回执包含新修订号 `revision`，旧派工的回报同时返回 `applied: false`。重试最新回报只产生一次通知。完成或失败回报一经保存即为最终结果。
+
 ### `get_task`
 
-读取任务状态和结果。
+读取任务状态和结果。已派工的任务包含当前 `dispatch` 和按从新到旧排列的 `dispatches` 历史。每条派工包含负责人和接手人的会话 ID、派工时的接手人名称、工作内容、私信编号、状态、修订号、最新回报、结果位置和更新时间。
 
 | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
@@ -440,16 +453,19 @@ HTTP 客户端：hooks 调用 `POST /api/hook`，请求体为 `{ client: "claude
 
 ### `list_tasks`
 
-列出任务，可按状态筛选。
+列出任务和各任务的当前派工。
 
 | 参数 | 类型 | 必填 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | `status` | string | 否 |  | `pending`、`running`、`completed`、`failed` 或 `cancelled` 之一。 |
 | `limit` | integer | 否 | `50` | 最多返回的任务数（1–500）。 |
+| `project` | string | 否 | 精确匹配项目名。 |
+| `assigneeId` | string | 否 | 精确匹配当前接手人的会话 ID。 |
+| `dispatchStatus` | string | 否 | 当前派工的 `assigned`、`accepted`、`blocked`、`completed` 或 `failed` 状态。 |
 
 ### `update_task`
 
-更新你创建的任务。
+更新自行跟踪的任务。已派工的任务通过 `report_task` 更新。
 
 | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
@@ -463,12 +479,12 @@ HTTP 客户端：hooks 调用 `POST /api/hook`，请求体为 `{ client: "claude
 行为：
 
 - 只修改提供的字段和任务的更新时间。
-- 返回任务：`{ id, status, progress, source_meeting_id, metadata, result_uri, error_message, created_at, updated_at, ttl }`。
+- 返回任务 `{ id, status, progress, source_meeting_id, metadata, result_uri, error_message, created_at, updated_at, ttl }`，有项目名时另附 `project`。
 - 任务不存在时失败。
 
 ### `cancel_task`
 
-取消待处理或运行中的任务。
+取消待处理或运行中的任务。已派工的任务由发起派工的会话调用此工具。
 
 | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |

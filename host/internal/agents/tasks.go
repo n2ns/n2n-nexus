@@ -1,0 +1,232 @@
+package agents
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/n2ns/n2n-nexus/host/internal/api"
+)
+
+type assignTaskArgs struct {
+	TaskID             string `json:"taskId"`
+	To                 string `json:"to"`
+	Brief              string `json:"brief"`
+	ExpectedDispatchID string `json:"expectedDispatchId"`
+}
+
+type assignmentReceipt struct {
+	TaskID     string `json:"taskId"`
+	DispatchID string `json:"dispatchId"`
+	MessageID  string `json:"messageId"`
+}
+
+func (a *Agents) toolAssignTask(c api.Call, args assignTaskArgs) (any, error) {
+	owner, err := a.resolveConversation(c)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(args.Brief) == "" {
+		return nil, api.Errorf("Enter the work to assign.")
+	}
+	assignee, err := a.findRecipient(args.To)
+	if err != nil {
+		return nil, err
+	}
+	if assignee == nil || assignee.ID == owner.ID {
+		return nil, api.Errorf("Choose another known conversation (call peers for session IDs and names).")
+	}
+
+	now := a.o.Clock.Now()
+	receipt := assignmentReceipt{TaskID: args.TaskID}
+	created := false
+	err = a.tx(func(tx *sql.Tx) error {
+		var status, creator string
+		var deadline sql.NullInt64
+		err := tx.QueryRowContext(bg, `SELECT status, creator_id,
+			CAST(ROUND(unixepoch(created_at, 'subsec') * 1000) AS INTEGER) + ttl
+			FROM tasks WHERE id = ?`, args.TaskID).Scan(&status, &creator, &deadline)
+		if errors.Is(err, sql.ErrNoRows) {
+			return api.Errorf("Task '%s' not found.", args.TaskID)
+		}
+		if err != nil {
+			return err
+		}
+		var currentID, previousID, ownerID, assigneeID, brief, messageID string
+		err = tx.QueryRowContext(bg, `SELECT id, previous_id, owner_id, assignee_id, brief, message_id
+			FROM task_dispatches WHERE task_id = ? ORDER BY seq DESC LIMIT 1`, args.TaskID).
+			Scan(&currentID, &previousID, &ownerID, &assigneeID, &brief, &messageID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if currentID != "" && ownerID != owner.ID {
+			return api.Errorf("Only the conversation that assigned this task can reassign it.")
+		}
+		if currentID != "" && previousID == args.ExpectedDispatchID && assigneeID == assignee.ID && brief == args.Brief {
+			receipt.DispatchID, receipt.MessageID = currentID, messageID
+			return nil
+		}
+		if currentID != args.ExpectedDispatchID {
+			return api.Errorf("The current dispatch changed. Call get_task and use its dispatch.id to reassign.")
+		}
+		if currentID == "" {
+			if creator != "" && creator != owner.ID {
+				return api.Errorf("Only the creating conversation can make the first assignment.")
+			}
+			if creator == "" && status != "pending" {
+				return api.Errorf("Only a pending task without a known creator can be assigned for the first time.")
+			}
+		}
+		expiresAt := a.messageDeadline(now)
+		if deadline.Valid && deadline.Int64 < expiresAt.UnixMilli() {
+			expiresAt = time.UnixMilli(deadline.Int64)
+		}
+		expired := !expiresAt.After(now)
+		if expired || status == "completed" || status == "cancelled" {
+			return api.Errorf("An expired, completed or cancelled task cannot be assigned.")
+		}
+		receipt.DispatchID = uuid.NewString()
+		text := fmt.Sprintf("Task %s, dispatch %s. Check get_task before starting; report with report_task using both IDs.\n\n%s",
+			args.TaskID, receipt.DispatchID, args.Brief)
+		receipt.MessageID, err = a.insertMessage(tx, owner.ID, assignee.ID, text, nil, false, now, expiresAt)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(bg, `INSERT INTO task_dispatches
+			(id, task_id, previous_id, owner_id, assignee_id, assignee_name, brief, message_id, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, receipt.DispatchID, args.TaskID, currentID,
+			owner.ID, assignee.ID, assignee.Name, args.Brief, receipt.MessageID, a.iso(now)); err != nil {
+			return err
+		}
+		if messageID != "" {
+			if _, err := tx.ExecContext(bg, `UPDATE agent_messages SET status = 'expired'
+				WHERE id = ? AND status = 'unread'`, messageID); err != nil {
+				return err
+			}
+		}
+		_, err = tx.ExecContext(bg, `UPDATE tasks SET status = 'pending', progress = 0,
+			result_uri = NULL, error_message = NULL, updated_at = ? WHERE id = ?`, a.iso(now), args.TaskID)
+		created = err == nil
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if created {
+		a.wake(assignee.ID)
+	}
+	return receipt, nil
+}
+
+type reportTaskArgs struct {
+	TaskID           string `json:"taskId"`
+	DispatchID       string `json:"dispatchId"`
+	ExpectedRevision int64  `json:"expectedRevision"`
+	Status           string `json:"status"`
+	Report           string `json:"report"`
+	ResultURI        string `json:"result_uri"`
+}
+
+type reportReceipt struct {
+	TaskID     string `json:"taskId"`
+	DispatchID string `json:"dispatchId"`
+	Status     string `json:"status"`
+	Revision   int64  `json:"revision"`
+	Applied    bool   `json:"applied"`
+}
+
+func (a *Agents) toolReportTask(c api.Call, args reportTaskArgs) (any, error) {
+	self, err := a.resolveConversation(c)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(args.Report) == "" {
+		return nil, api.Errorf("Enter a report for this assignment.")
+	}
+	now := a.o.Clock.Now()
+	receipt := reportReceipt{TaskID: args.TaskID, DispatchID: args.DispatchID, Status: args.Status}
+	var notify string
+	err = a.tx(func(tx *sql.Tx) error {
+		var owner, assignee, status, report, resultURI, messageID, taskStatus string
+		var current, expired bool
+		var revision int64
+		err := tx.QueryRowContext(bg, `SELECT d.owner_id, d.assignee_id, d.status, d.report, d.result_uri, d.revision,
+			d.message_id, t.status, d.seq = (SELECT max(seq) FROM task_dispatches WHERE task_id = t.id),
+			COALESCE(ROUND(unixepoch(t.created_at, 'subsec') * 1000) + t.ttl <= ?, 0)
+			FROM task_dispatches d JOIN tasks t ON t.id = d.task_id WHERE d.task_id = ? AND d.id = ?`,
+			now.UnixMilli(), args.TaskID, args.DispatchID).
+			Scan(&owner, &assignee, &status, &report, &resultURI, &revision, &messageID, &taskStatus, &current, &expired)
+		if errors.Is(err, sql.ErrNoRows) {
+			return api.Errorf("Dispatch '%s' was not found on task '%s'.", args.DispatchID, args.TaskID)
+		}
+		if err != nil {
+			return err
+		}
+		if assignee != self.ID {
+			return api.Errorf("Only the assigned conversation can report this dispatch.")
+		}
+		active := current && !expired && (taskStatus == "pending" || taskStatus == "running")
+		sameReport := status == args.Status && report == args.Report && resultURI == args.ResultURI
+		if sameReport && (args.ExpectedRevision == revision || args.ExpectedRevision == revision-1) {
+			receipt.Revision = revision
+			receipt.Applied = current && (active || taskStatus == status)
+			return nil
+		}
+		if args.ExpectedRevision != revision {
+			return api.Errorf("The report revision changed. Call get_task before reporting again.")
+		}
+		if current && !active {
+			return api.Errorf("This task is closed or expired.")
+		}
+		if status == "completed" || status == "failed" {
+			return api.Errorf("This dispatch already has a final report.")
+		}
+		if _, err := tx.ExecContext(bg, `UPDATE task_dispatches SET status = ?, report = ?, result_uri = ?,
+			revision = revision + 1, updated_at = ? WHERE id = ?`, args.Status, args.Report, args.ResultURI, a.iso(now), args.DispatchID); err != nil {
+			return err
+		}
+		receipt.Revision = revision + 1
+		if _, err := tx.ExecContext(bg, `UPDATE agent_messages SET status = 'read', read_at = ?
+			WHERE id = ? AND status = 'unread'`, a.iso(now), messageID); err != nil {
+			return err
+		}
+		if !active {
+			return nil
+		}
+		taskStatus, progress := "running", 0.0
+		var result, failure any
+		switch args.Status {
+		case "completed":
+			taskStatus, progress = "completed", 1
+		case "failed":
+			taskStatus, failure = "failed", args.Report
+		}
+		if args.ResultURI != "" {
+			result = args.ResultURI
+		}
+		if _, err := tx.ExecContext(bg, `UPDATE tasks SET status = ?, progress = ?, result_uri = ?, error_message = ?,
+			updated_at = ? WHERE id = ?`, taskStatus, progress, result, failure, a.iso(now), args.TaskID); err != nil {
+			return err
+		}
+		text := fmt.Sprintf("Task %s, dispatch %s: %s.\n\n%s", args.TaskID, args.DispatchID, args.Status, args.Report)
+		if args.ResultURI != "" {
+			text += "\n\nEvidence: " + args.ResultURI
+		}
+		if _, err := a.insertMessage(tx, self.ID, owner, text, nil, false, now, a.messageDeadline(now)); err != nil {
+			return err
+		}
+		receipt.Applied, notify = true, owner
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if notify != "" {
+		a.wake(notify)
+	}
+	return receipt, nil
+}

@@ -113,6 +113,11 @@ describe("tool results", () => {
         await call("list_tasks", {});
         await call("update_task", { taskId: task.task_id, status: "running", progress: 0.5, result_uri: "file:///r", metadata: { k: "w" } });
         await call("cancel_task", { taskId: task.task_id });
+        const sharedTask = await call("create_task", { project: "web_a" });
+        const assignment = await call("assign_task", { taskId: sharedTask.task_id, to: "codex:peer", brief: "Check the form" });
+        await call("report_task", { taskId: sharedTask.task_id, dispatchId: assignment.dispatchId, expectedRevision: 0, status: "completed", report: "Checked." }, "peer");
+        await call("get_task", { taskId: sharedTask.task_id });
+        await call("list_tasks", { project: "web_a", assigneeId: "codex:peer", dispatchStatus: "completed" });
         await call("list_events", { limit: 50 });
         await call("rename_project", { oldId: "web_b", newId: "web_c" });
         await call("host_maintenance", { action: "prune", count: 1 });

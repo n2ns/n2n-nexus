@@ -3202,7 +3202,7 @@
     {
       "name": "create_task",
       "title": "Create Task",
-      "description": "Create a task you track yourself. Returns task_id; update it with update_task, read it with get_task/list_tasks, cancel it with cancel_task.",
+      "description": "Create a task. Track it yourself with update_task or hand it to another conversation with assign_task.",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": false,
@@ -3230,6 +3230,12 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 9007199254740991
+          },
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Project key shared across machines, such as a repository name.",
+            "maxLength": 128
           }
         }
       },
@@ -3307,6 +3313,9 @@
                   "number",
                   "null"
                 ]
+              },
+              "project": {
+                "type": "string"
               }
             },
             "required": [
@@ -3335,9 +3344,171 @@
       "publishOutputSchema": false
     },
     {
+      "name": "assign_task",
+      "title": "Assign Task",
+      "description": "Send an existing task to a Nexus conversation. The creating conversation makes the first assignment and owns reassignment. An unowned pending task can be assigned by any conversation. Reassign with the current dispatch ID.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Task ID returned by create_task."
+          },
+          "to": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Recipient session ID or name; prefer IDs across machines."
+          },
+          "brief": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Work and acceptance criteria sent to the recipient.",
+            "maxLength": 4000
+          },
+          "expectedDispatchId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Current dispatch ID for reassignment. Omit for the first assignment."
+          }
+        },
+        "required": [
+          "taskId",
+          "to",
+          "brief"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "taskId": {
+            "type": "string"
+          },
+          "dispatchId": {
+            "type": "string"
+          },
+          "messageId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "taskId",
+          "dispatchId",
+          "messageId"
+        ],
+        "additionalProperties": false
+      },
+      "publishOutputSchema": true
+    },
+    {
+      "name": "report_task",
+      "title": "Report Task",
+      "description": "Report as the assigned conversation using both IDs and the current revision. Report accepted, blocked, completed or failed with a summary. A superseded dispatch can record its result without changing the active task.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Task ID returned by create_task."
+          },
+          "dispatchId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Dispatch ID from the assignment message or assign_task receipt."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "blocked",
+              "completed",
+              "failed"
+            ]
+          },
+          "report": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Summary, blocker, or outcome with verification details.",
+            "maxLength": 2400
+          },
+          "result_uri": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional link or path to evidence or artifacts.",
+            "maxLength": 1800
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Current dispatch revision from get_task."
+          }
+        },
+        "required": [
+          "taskId",
+          "dispatchId",
+          "status",
+          "report",
+          "expectedRevision"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "taskId": {
+            "type": "string"
+          },
+          "dispatchId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "blocked",
+              "completed",
+              "failed"
+            ]
+          },
+          "applied": {
+            "type": "boolean"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "taskId",
+          "dispatchId",
+          "status",
+          "applied",
+          "revision"
+        ],
+        "additionalProperties": false
+      },
+      "publishOutputSchema": true
+    },
+    {
       "name": "get_task",
       "title": "Read Task",
-      "description": "Get task status and progress by ID.",
+      "description": "Read a task and its dispatch history, newest first.",
       "annotations": {
         "readOnlyHint": true,
         "openWorldHint": false
@@ -3409,6 +3580,134 @@
               "number",
               "null"
             ]
+          },
+          "project": {
+            "type": "string"
+          },
+          "dispatch": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "ownerId": {
+                "type": "string"
+              },
+              "assigneeId": {
+                "type": "string"
+              },
+              "assigneeName": {
+                "type": "string"
+              },
+              "brief": {
+                "type": "string"
+              },
+              "messageId": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "assigned",
+                  "accepted",
+                  "blocked",
+                  "completed",
+                  "failed"
+                ]
+              },
+              "report": {
+                "type": "string"
+              },
+              "result_uri": {
+                "type": "string"
+              },
+              "updated_at": {
+                "type": "string"
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "id",
+              "ownerId",
+              "assigneeId",
+              "assigneeName",
+              "brief",
+              "messageId",
+              "status",
+              "report",
+              "result_uri",
+              "updated_at",
+              "revision"
+            ],
+            "additionalProperties": false
+          },
+          "dispatches": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "ownerId": {
+                  "type": "string"
+                },
+                "assigneeId": {
+                  "type": "string"
+                },
+                "assigneeName": {
+                  "type": "string"
+                },
+                "brief": {
+                  "type": "string"
+                },
+                "messageId": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "assigned",
+                    "accepted",
+                    "blocked",
+                    "completed",
+                    "failed"
+                  ]
+                },
+                "report": {
+                  "type": "string"
+                },
+                "result_uri": {
+                  "type": "string"
+                },
+                "updated_at": {
+                  "type": "string"
+                },
+                "revision": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "id",
+                "ownerId",
+                "assigneeId",
+                "assigneeName",
+                "brief",
+                "messageId",
+                "status",
+                "report",
+                "result_uri",
+                "updated_at",
+                "revision"
+              ],
+              "additionalProperties": false
+            }
           }
         },
         "required": [
@@ -3430,7 +3729,7 @@
     {
       "name": "list_tasks",
       "title": "List Tasks",
-      "description": "List tasks with optional status filter.",
+      "description": "List tasks by task status, project, current assignee or current dispatch status.",
       "annotations": {
         "readOnlyHint": true,
         "openWorldHint": false
@@ -3453,6 +3752,27 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 500
+          },
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Project key shared across machines, such as a repository name.",
+            "maxLength": 128
+          },
+          "assigneeId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Exact current assignee session ID."
+          },
+          "dispatchStatus": {
+            "type": "string",
+            "enum": [
+              "assigned",
+              "accepted",
+              "blocked",
+              "completed",
+              "failed"
+            ]
           }
         }
       },
@@ -3521,6 +3841,70 @@
                     "number",
                     "null"
                   ]
+                },
+                "project": {
+                  "type": "string"
+                },
+                "dispatch": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "ownerId": {
+                      "type": "string"
+                    },
+                    "assigneeId": {
+                      "type": "string"
+                    },
+                    "assigneeName": {
+                      "type": "string"
+                    },
+                    "brief": {
+                      "type": "string"
+                    },
+                    "messageId": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "assigned",
+                        "accepted",
+                        "blocked",
+                        "completed",
+                        "failed"
+                      ]
+                    },
+                    "report": {
+                      "type": "string"
+                    },
+                    "result_uri": {
+                      "type": "string"
+                    },
+                    "updated_at": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "ownerId",
+                    "assigneeId",
+                    "assigneeName",
+                    "brief",
+                    "messageId",
+                    "status",
+                    "report",
+                    "result_uri",
+                    "updated_at",
+                    "revision"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "required": [
@@ -3550,7 +3934,7 @@
     {
       "name": "update_task",
       "title": "Update Task",
-      "description": "Update a task's status, progress (0-1), result URI, error message or metadata. Returns the task.",
+      "description": "Update a self-managed task. Use report_task for assigned work.",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": false,
@@ -3655,6 +4039,9 @@
               "number",
               "null"
             ]
+          },
+          "project": {
+            "type": "string"
           }
         },
         "required": [

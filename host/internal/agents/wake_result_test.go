@@ -148,3 +148,34 @@ func TestWakeResultUnknownDispatchIgnored(t *testing.T) {
 	}
 	eq(t, h.status("claude:r"), "working")
 }
+
+func TestFailedWakeDoesNotRedeliverAnExpiredAssignment(t *testing.T) {
+	h := start(t, listenWait(5*time.Second))
+	h.hook("codex", "SessionStart", "s")
+	h.hook("claude", "SessionStart", "r")
+	h.hook("claude", "Stop", "r", stopActive)
+	waiting := h.openHook("claude", texts0BackgroundWait(), "r")
+	h.untilStatus("claude:r", "listening")
+	at := h.ag.iso(h.t0)
+	if _, err := h.ag.db().Exec("INSERT INTO tasks (id, status, ttl, created_at, updated_at) VALUES ('t', 'pending', 100, ?, ?)", at, at); err != nil {
+		t.Fatal(err)
+	}
+	sent := h.codex("s", "assign_task", map[string]any{"taskId": "t", "to": "claude:r", "brief": "short-lived assignment"})
+	eq(t, sent.status, 200)
+	first := waiting.wait(t)
+	contains(t, first.str("wake"), "short-lived assignment")
+	second := h.openHook("claude", texts0BackgroundWait(), "r")
+	h.until("another background wait", func() bool {
+		h.ag.mu.Lock()
+		defer h.ag.mu.Unlock()
+		return len(h.ag.backgroundWaits("claude:r")) > 0
+	})
+	h.at(100 * time.Millisecond)
+	h.hook("claude", testContract.Hook.WakeResultEvent, "r", wakeResult(first.str("dispatchId"), false))
+	h.send("s", "claude:r", "fresh work", false)
+	out := second.wait(t)
+	contains(t, out.str("wake"), "fresh work")
+	if strings.Contains(out.str("wake"), "short-lived assignment") {
+		t.Fatal("expired assignment redelivered to the waiting client")
+	}
+}

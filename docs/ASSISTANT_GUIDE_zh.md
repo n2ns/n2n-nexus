@@ -144,12 +144,16 @@ reopen_meeting(meetingId)         → 重新开启已关闭或已存档的会议
 ### 6. 任务跟踪
 
 ```
-create_task(source_meeting_id?, metadata?)  → 创建由你自己管理的任务，返回 task_id
-update_task(taskId, status?, progress?, result_uri?, error_message?, metadata?) → 更新任务，返回更新后的任务
-get_task(taskId)                            → 查询状态和进度
-list_tasks(status?)                         → 列出所有任务
-cancel_task(taskId)                         → 取消待处理或运行中的任务
+create_task(project?, source_meeting_id?, metadata?) → 创建任务并取得任务编号
+assign_task(taskId, to, brief, expectedDispatchId?)  → 通过私信派工或改派
+report_task(taskId, dispatchId, expectedRevision, status, report, result_uri?) → 接手会话回报状态
+get_task(taskId)                                     → 查询任务、当前派工和历史
+list_tasks(status?, project?, assigneeId?, dispatchStatus?) → 筛选任务
+update_task(taskId, status?, progress?, result_uri?, error_message?, metadata?) → 更新自行跟踪的任务
+cancel_task(taskId)                                  → 取消待处理或运行中的任务
 ```
+
+用仓库名作为共同的项目名，把工作内容和验收标准写进派工说明。接到派工后先用 `get_task` 核对当前派工，再用最新修订号报告阻塞、恢复或最终结果。最终报告附上验证证据，工具会把回报发给任务负责人。详见[任务工具契约](TOOLS_REFERENCE_zh.md#任务管理)。
 
 ### 7. 维护工具
 
