@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/n2ns/n2n-nexus/host/internal/api"
+	"github.com/n2ns/n2n-nexus/host/internal/store"
 )
 
 func sessionKey(client, clientSessionID string) string { return client + ":" + clientSessionID }
@@ -14,17 +15,17 @@ func sessionKey(client, clientSessionID string) string { return client + ":" + c
 // notice) and sets stale sessions offline, telling their idle subscribers as
 // SessionEnd would (mu held).
 func (a *Agents) expireAll(now time.Time) error {
-	senders, _, err := a.expireMessages(now)
+	senders, _, err := a.storage.expireMessages(now)
 	if err != nil {
 		return err
 	}
 	a.wake(senders...)
-	stale, err := a.expireStale(now.Add(-ms(a.o.Contract.Hook.Timing.StaleSessionMs)))
+	stale, err := a.storage.expireStale(now.Add(-ms(a.o.Contract.Hook.Timing.StaleSessionMs)))
 	if err != nil {
 		return err
 	}
 	for _, id := range stale {
-		subscribers, err := a.fireIdle(id, "offline", now)
+		subscribers, err := a.storage.fireIdle(id, "offline", now)
 		if err != nil {
 			return err
 		}
@@ -36,11 +37,11 @@ func (a *Agents) expireAll(now time.Time) error {
 // revive: a stale session that acts again (a tool call) is working; one that
 // ended stays offline until its next prompt (mu held).
 func (a *Agents) revive(id string) error {
-	s, err := getSession(a.db(), id)
+	s, err := getSession(a.storage.db(), id)
 	if err != nil || s == nil || s.Status != "offline" {
 		return err
 	}
-	return a.setStatus(id, "working")
+	return a.storage.setStatus(id, "working")
 }
 
 // machineOf reads where the session runs from a hook event's input: every
@@ -103,7 +104,7 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 	agentID, _ := input["agent_id"].(string)
 	now := a.o.Clock.Now()
 	if event == a.o.Contract.Hook.BackgroundWaitEvent {
-		s, err := getSession(a.db(), id)
+		s, err := getSession(a.storage.db(), id)
 		if err != nil || s == nil {
 			return nil, nil, err
 		}
@@ -114,7 +115,7 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 			if s.StaleFrom != "idle" {
 				return nil, nil, nil
 			}
-			if err := a.setStatus(id, "idle"); err != nil {
+			if err := a.storage.setStatus(id, "idle"); err != nil {
 				return nil, nil, err
 			}
 		}
@@ -122,7 +123,7 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		// Not for a working session: its activity is its own events, and a wait is all that
 		// touches a session whose Stop was lost, which must go stale like any other.
 		if s.Status != "working" {
-			if err := a.touch(id, client, "", nil, now); err != nil {
+			if err := a.storage.touch(id, client, "", nil, now); err != nil {
 				return nil, nil, err
 			}
 		}
@@ -146,14 +147,14 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 	}
 	cwd, _ := input["cwd"].(string)
 	cwd = oneLine(cwd)
-	if err := a.touch(id, client, cwd, m, now); err != nil {
+	if err := a.storage.touch(id, client, cwd, m, now); err != nil {
 		return nil, nil, err
 	}
 	// A pi process names its own process ID with each event: tool calls it makes later are attributed by it.
 	if client == "pi" {
 		if pid, _ := input["client_pid"].(float64); pid >= 1 && pid == float64(int(pid)) {
-			if _, err := a.db().ExecContext(bg, "INSERT OR REPLACE INTO pi_client_pids (machine, client_pid, session_id, updated_at) VALUES (?, ?, ?, ?)",
-				a.piMachineKey(m.Hostname, m.Platform, m.Environment), int(pid), id, a.iso(now)); err != nil {
+			if _, err := a.storage.db().ExecContext(bg, "INSERT OR REPLACE INTO pi_client_pids (machine, client_pid, session_id, updated_at) VALUES (?, ?, ?, ?)",
+				a.piMachineKey(m.Hostname, m.Platform, m.Environment), int(pid), id, store.ISO(now)); err != nil {
 				return nil, nil, err
 			}
 		}
@@ -176,13 +177,13 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 	// Antigravity's is the first prompt of its SessionStart, set once.
 	if client == "antigravity" {
 		if title, _ := input["title"].(string); title != "" && event == "SessionStart" {
-			if err := a.setClientTitleOnce(id, title); err != nil {
+			if err := a.storage.setClientTitleOnce(id, title); err != nil {
 				return nil, nil, err
 			}
 		}
 	} else if event == "SessionStart" || event == "UserPromptSubmit" || event == "Stop" {
 		if title, _ := input["title"].(string); title != "" {
-			if err := a.setClientTitle(id, title); err != nil {
+			if err := a.storage.setClientTitle(id, title); err != nil {
 				return nil, nil, err
 			}
 		}
@@ -195,7 +196,7 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		if len(a.backgroundWaits(id)) > 0 {
 			status = "listening"
 		}
-		if err := a.setStatus(id, status); err != nil {
+		if err := a.storage.setStatus(id, status); err != nil {
 			return nil, nil, err
 		}
 		text, err := a.introduce(id)
@@ -204,7 +205,7 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		delete(a.toolAnnounced, id)
 		delete(a.toolMeetings, id)
 		woken, capped := a.userPrompted(id, now)
-		if err := a.setStatus(id, "working"); err != nil {
+		if err := a.storage.setStatus(id, "working"); err != nil {
 			return nil, nil, err
 		}
 		// The turn a wake began got the announcement as its prompt: only what arrived since.
@@ -226,13 +227,13 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		return contextOutput(client, "UserPromptSubmit", text), nil, err
 	case "PreToolUse":
 		if toolUseID, _ := input["tool_use_id"].(string); toolUseID != "" {
-			if err := a.bindToolUse(toolUseID, id, agentID, now); err != nil {
+			if err := a.storage.bindToolUse(toolUseID, id, agentID, now); err != nil {
 				return nil, nil, err
 			}
 		}
 		return nil, nil, a.revive(id)
 	case "PostToolUse":
-		if err := a.setStatus(id, "working"); err != nil {
+		if err := a.storage.setStatus(id, "working"); err != nil {
 			return nil, nil, err
 		}
 		// A sub-agent's tool call: what is addressed to the conversation is not shown to it
@@ -249,13 +250,13 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 	case "SessionEnd":
 		delete(a.toolAnnounced, id)
 		delete(a.toolMeetings, id)
-		if err := a.setStatus(id, "offline"); err != nil {
+		if err := a.storage.setStatus(id, "offline"); err != nil {
 			return nil, nil, err
 		}
-		if err := a.setListening(id, false); err != nil {
+		if err := a.storage.setListening(id, false); err != nil {
 			return nil, nil, err
 		}
-		subscribers, err := a.fireIdle(id, "offline", now)
+		subscribers, err := a.storage.fireIdle(id, "offline", now)
 		a.wake(append([]string{id}, subscribers...)...)
 		return nil, nil, err
 	}
@@ -279,7 +280,7 @@ func (a *Agents) stop(ctx context.Context, client, id string, input map[string]a
 			if err != nil {
 				return nil, nil, err
 			}
-			if err := a.setStatus(id, "working"); err != nil {
+			if err := a.storage.setStatus(id, "working"); err != nil {
 				return nil, nil, err
 			}
 			return blockOutput(client, text), nil, nil
@@ -288,19 +289,19 @@ func (a *Agents) stop(ctx context.Context, client, id string, input map[string]a
 		// The Stop of a continued turn holds nothing, so the messages that only tool calls or the brief
 		// Stop that continued it announced and that are still unread count as not announced: the wait below or the background
 		// wait delivers them, once (that announcement is not a tool call's).
-		if err := a.unmarkUnread(id, toolAnnounced, toolMeetings); err != nil {
+		if err := a.storage.unmarkUnread(id, toolAnnounced, toolMeetings); err != nil {
 			return nil, nil, err
 		}
 	}
-	s, err := getSession(a.db(), id)
+	s, err := getSession(a.storage.db(), id)
 	if err != nil {
 		return nil, nil, err
 	}
 	if s.Listening {
-		if err := a.setStatus(id, "listening"); err != nil {
+		if err := a.storage.setStatus(id, "listening"); err != nil {
 			return nil, nil, err
 		}
-		subscribers, err := a.fireIdle(id, "idle", now)
+		subscribers, err := a.storage.fireIdle(id, "idle", now)
 		a.wake(subscribers...)
 		if err != nil {
 			return nil, nil, err
@@ -312,10 +313,10 @@ func (a *Agents) stop(ctx context.Context, client, id string, input map[string]a
 	if len(a.backgroundWaits(id)) > 0 {
 		status = "listening"
 	}
-	if err := a.setStatus(id, status); err != nil {
+	if err := a.storage.setStatus(id, status); err != nil {
 		return nil, nil, err
 	}
-	subscribers, err := a.fireIdle(id, "idle", now)
+	subscribers, err := a.storage.fireIdle(id, "idle", now)
 	a.wake(append([]string{id}, subscribers...)...)
 	return nil, nil, err
 }

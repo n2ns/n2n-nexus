@@ -1,0 +1,342 @@
+package agents
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/n2ns/n2n-nexus/host/internal/api"
+	"github.com/n2ns/n2n-nexus/host/internal/store"
+)
+
+type session struct {
+	ID, Client, Name, Note, Cwd, Status string
+	// Title is the conversation's title, for display only; TitleSource is
+	// "client" (from the hooks), "self" (set_profile) or "" (none).
+	Title, TitleSource string
+	machine
+	// Label is a short machine name the session set itself, shown in place of Hostname.
+	Label                   string
+	Listening               bool
+	CreatedAt, LastActiveAt string
+	// StaleFrom is the status before expiry, or "" if not expired. Only an
+	// expired idle session may resume through BackgroundWait; SessionEnd clears it.
+	StaleFrom string
+}
+
+// machine is where a conversation runs, as its hooks report it: Platform is
+// darwin, linux, wsl or win32; Environment tells environments that share the
+// host name apart (the WSL distribution), "" when there is no such thing;
+// UTCOffset is local time minus UTC in minutes.
+type machine struct {
+	Hostname, Platform, Environment string
+	UTCOffset                       int
+}
+
+// machineName is how a session's machine is shown: "<label or hostname> · <platform>[ <environment>]".
+func (s *session) machineName() string {
+	name := s.Label
+	if name == "" {
+		name = s.Hostname
+	}
+	shown := name + " · " + api.Platforms[s.Platform]
+	if s.Environment != "" {
+		shown += " " + s.Environment
+	}
+	return shown
+}
+
+// knownPlatform: a platform value the hooks may report.
+func knownPlatform(platform string) bool {
+	_, ok := api.Platforms[platform]
+	return ok
+}
+
+const sessionColumns = "id, client, name, note, cwd, status, listening, created_at, last_active_at, title, title_source, hostname, platform, environment, utc_offset, label, stale_from"
+
+func scanSession(row interface{ Scan(...any) error }) (*session, error) {
+	var s session
+	var listening int
+	if err := row.Scan(&s.ID, &s.Client, &s.Name, &s.Note, &s.Cwd, &s.Status, &listening, &s.CreatedAt, &s.LastActiveAt, &s.Title, &s.TitleSource, &s.Hostname, &s.Platform, &s.Environment, &s.UTCOffset, &s.Label, &s.StaleFrom); err != nil {
+		return nil, err
+	}
+	s.Listening = listening == 1
+	return &s, nil
+}
+
+func querySessions(q querier, query string, args ...any) ([]*session, error) {
+	rows, err := q.QueryContext(bg, query, args...)
+	return store.Append(nil, rows, err, func(rows *sql.Rows) (*session, error) { return scanSession(rows) })
+}
+
+// getSession returns the session, or nil when there is none.
+func getSession(q querier, id string) (*session, error) {
+	s, err := scanSession(q.QueryRowContext(bg, "SELECT "+sessionColumns+" FROM agent_sessions WHERE id = ?", id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return s, err
+}
+
+// nameTaken: whether a session other than exceptID that is not offline uses name.
+func nameTaken(q querier, name, exceptID string) (bool, error) {
+	return store.Exists(q.QueryRowContext(bg, "SELECT 1 FROM agent_sessions WHERE name = ? AND id != ? AND status != 'offline' LIMIT 1", name, exceptID))
+}
+
+// autoName is a session's own name, <client>@<cwd basename>#<the end of its
+// client session id>: the last 4 letters and digits of the id, more when
+// another session in the database (of any status) has that name, so a name
+// never stands for two sessions while both are recorded.
+func autoName(q querier, id, client, cwd string) (string, error) {
+	base := baseName(cwd)
+	if base == "" {
+		base = "session"
+	}
+	var tail []rune
+	for _, r := range strings.TrimPrefix(id, client+":") {
+		if r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' {
+			tail = append(tail, unicode.ToLower(r))
+		}
+	}
+	for n := min(4, len(tail)); ; n++ {
+		name := client + "@" + base + "#" + string(tail[len(tail)-n:])
+		taken, err := nameUsed(q, name, id)
+		if err != nil || !taken || n == len(tail) {
+			return name, err
+		}
+	}
+}
+
+// nameUsed: another session in the database, of any status, has the name.
+func nameUsed(q querier, name, exceptID string) (bool, error) {
+	return store.Exists(q.QueryRowContext(bg, "SELECT 1 FROM agent_sessions WHERE name = ? AND id != ? LIMIT 1", name, exceptID))
+}
+
+// baseName is the last element of a client's working directory (either
+// separator: the client may run on another system than the host), or "".
+func baseName(cwd string) string {
+	trimmed := strings.TrimRight(cwd, `/\`)
+	if i := strings.LastIndexAny(trimmed, `/\`); i >= 0 {
+		return trimmed[i+1:]
+	}
+	return trimmed
+}
+
+// touch creates the session if it does not exist (named by autoName)
+// and refreshes its last activity time and where it runs; m is nil only for an
+// event the client sends on its behalf (BackgroundWait), which never creates a session.
+func (a *conversationStore) touch(id, client, cwd string, m *machine, now time.Time) error {
+	return a.tx(func(tx *sql.Tx) error {
+		at := store.ISO(now)
+		existing, err := getSession(tx, id)
+		if err != nil {
+			return err
+		}
+		if existing != nil {
+			if m == nil {
+				_, err = tx.ExecContext(bg, "UPDATE agent_sessions SET last_active_at = ? WHERE id = ?", at, id)
+			} else {
+				_, err = tx.ExecContext(bg, "UPDATE agent_sessions SET last_active_at = ?, hostname = ?, platform = ?, environment = ?, utc_offset = ? WHERE id = ?", at, m.Hostname, m.Platform, m.Environment, m.UTCOffset, id)
+			}
+			return err
+		}
+		name, err := autoName(tx, id, client, cwd)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(bg,
+			"INSERT INTO agent_sessions (id, client, name, note, cwd, status, listening, created_at, last_active_at, hostname, platform, environment, utc_offset) VALUES (?, ?, ?, '', ?, 'idle', 0, ?, ?, ?, ?, ?, ?)",
+			id, client, name, cwd, at, at, m.Hostname, m.Platform, m.Environment, m.UTCOffset)
+		return err
+	})
+}
+
+// refresh sets the last activity time of an existing session.
+func (a *conversationStore) refresh(id string, now time.Time) error {
+	_, err := a.db().ExecContext(bg, "UPDATE agent_sessions SET last_active_at = ? WHERE id = ?", store.ISO(now), id)
+	return err
+}
+
+// setStatus sets the status. A session coming back from offline whose name
+// another non-offline session took meanwhile (with set_profile) gets its own name again.
+func (a *conversationStore) setStatus(id, status string) error {
+	return a.tx(func(tx *sql.Tx) error {
+		current, err := getSession(tx, id)
+		if err != nil || current == nil {
+			return err
+		}
+		if current.Status == "offline" && status != "offline" {
+			taken, err := nameTaken(tx, current.Name, id)
+			if err != nil {
+				return err
+			}
+			if taken {
+				name, err := autoName(tx, id, current.Client, current.Cwd)
+				if err != nil {
+					return err
+				}
+				if _, err := tx.ExecContext(bg, "UPDATE agent_sessions SET name = ? WHERE id = ?", name, id); err != nil {
+					return err
+				}
+			}
+		}
+		_, err = tx.ExecContext(bg, "UPDATE agent_sessions SET status = ?, stale_from = '' WHERE id = ?", status, id)
+		return err
+	})
+}
+
+// setStatusIf sets the status only while it is still expected.
+func (a *conversationStore) setStatusIf(id, expected, status string) error {
+	_, err := a.db().ExecContext(bg, "UPDATE agent_sessions SET status = ? WHERE id = ? AND status = ?", status, id, expected)
+	return err
+}
+
+func (a *conversationStore) setListening(id string, on bool) error {
+	v := 0
+	if on {
+		v = 1
+	}
+	_, err := a.db().ExecContext(bg, "UPDATE agent_sessions SET listening = ? WHERE id = ?", v, id)
+	return err
+}
+
+// oneLine collapses each run of control characters (line breaks included) and
+// Unicode line and paragraph separators in a stored display text to one space:
+// notifications frame such texts on single lines.
+func oneLine(s string) string {
+	return strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.In(r, unicode.Cc, unicode.Zl, unicode.Zp) }), " ")
+}
+
+// setClientTitle stores the title the client's hook reported, cut to
+// maxTitleChars characters (code points, as the client and set_profile's
+// schema count), unless the session set its own with set_profile; an
+// unchanged title is not written.
+func (a *conversationStore) setClientTitle(id, title string) error {
+	title = oneLine(title)
+	if r := []rune(title); len(r) > a.hook.Limits.MaxTitleChars {
+		title = string(r[:a.hook.Limits.MaxTitleChars])
+	}
+	if title == "" {
+		return nil
+	}
+	_, err := a.db().ExecContext(bg, "UPDATE agent_sessions SET title = ?, title_source = 'client' WHERE id = ? AND title_source != 'self' AND title != ?", title, id, title)
+	return err
+}
+
+// setClientTitleOnce stores the client's title, cut as setClientTitle does, only
+// while the session has none: neither an earlier one from the client nor its own.
+func (a *conversationStore) setClientTitleOnce(id, title string) error {
+	title = oneLine(title)
+	if r := []rune(title); len(r) > a.hook.Limits.MaxTitleChars {
+		title = string(r[:a.hook.Limits.MaxTitleChars])
+	}
+	if title == "" {
+		return nil
+	}
+	_, err := a.db().ExecContext(bg, "UPDATE agent_sessions SET title = ?, title_source = 'client' WHERE id = ? AND title_source = ''", title, id)
+	return err
+}
+
+// updateProfile sets name, note, title and/or label; a name another non-offline session uses is the caller's error.
+// A non-empty title is the session's own (the client's no longer replaces it); "" clears it and lets the client's apply again.
+func (a *conversationStore) updateProfile(id string, name, note, title, label *string) (*session, error) {
+	var out *session
+	err := a.tx(func(tx *sql.Tx) error {
+		if name != nil {
+			taken, err := nameTaken(tx, *name, id)
+			if err != nil {
+				return err
+			}
+			if taken {
+				return api.Errorf("Name '%s' is already used by another session.", *name)
+			}
+			if _, err := tx.ExecContext(bg, "UPDATE agent_sessions SET name = ? WHERE id = ?", *name, id); err != nil {
+				return err
+			}
+		}
+		if note != nil {
+			if _, err := tx.ExecContext(bg, "UPDATE agent_sessions SET note = ? WHERE id = ?", oneLine(*note), id); err != nil {
+				return err
+			}
+		}
+		if title != nil {
+			t := oneLine(*title)
+			source := "self"
+			if t == "" {
+				source = ""
+			}
+			if _, err := tx.ExecContext(bg, "UPDATE agent_sessions SET title = ?, title_source = ? WHERE id = ?", t, source, id); err != nil {
+				return err
+			}
+		}
+		if label != nil {
+			if _, err := tx.ExecContext(bg, "UPDATE agent_sessions SET label = ? WHERE id = ?", oneLine(*label), id); err != nil {
+				return err
+			}
+		}
+		var err error
+		out, err = getSession(tx, id)
+		return err
+	})
+	return out, err
+}
+
+// findRecipient: a session by exact id (any status), else a non-offline session by name.
+func (a *conversationStore) findRecipient(to string) (*session, error) {
+	s, err := getSession(a.db(), to)
+	if err != nil || s != nil {
+		return s, err
+	}
+	list, err := querySessions(a.db(), "SELECT "+sessionColumns+" FROM agent_sessions WHERE name = ? AND status != 'offline' ORDER BY last_active_at DESC LIMIT 1", to)
+	if err != nil || len(list) == 0 {
+		return nil, err
+	}
+	return list[0], nil
+}
+
+// expireStale sets idle and working sessions without activity since before
+// offline; it returns them.
+func (a *conversationStore) expireStale(before time.Time) ([]string, error) {
+	var ids []string
+	err := a.tx(func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(bg, "SELECT id FROM agent_sessions WHERE status IN ('idle', 'working') AND last_active_at < ?", store.ISO(before))
+		if ids, err = store.Append(ids, rows, err, store.ScanString); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(bg, "UPDATE agent_sessions SET stale_from = status, status = 'offline' WHERE status IN ('idle', 'working') AND last_active_at < ?", store.ISO(before))
+		return err
+	})
+	return ids, err
+}
+
+// listPeers: other sessions that are not offline, most recent first.
+func (a *conversationStore) listPeers(selfID string) ([]*session, error) {
+	return querySessions(a.db(), "SELECT "+sessionColumns+" FROM agent_sessions WHERE id != ? AND status != 'offline' ORDER BY last_active_at DESC", selfID)
+}
+
+// onlineSessions: the sessions other than selfID that are not offline, most recent first.
+func (a *conversationStore) onlineSessions(selfID string) ([]*session, error) {
+	return querySessions(a.db(), "SELECT "+sessionColumns+" FROM agent_sessions WHERE id != ? AND status != 'offline' ORDER BY last_active_at DESC", selfID)
+}
+
+// bindToolUse records which session, and which sub-agent of it (agentID, "" for the
+// conversation itself), is about to make the tool call toolUseID.
+func (a *conversationStore) bindToolUse(toolUseID, sessionID, agentID string, now time.Time) error {
+	_, err := a.db().ExecContext(bg, "INSERT OR REPLACE INTO tool_use_bindings (tool_use_id, session_id, agent_id, created_at) VALUES (?, ?, ?, ?)", toolUseID, sessionID, agentID, store.ISO(now))
+	return err
+}
+
+// displayName is how notifications name a session: its name, its machine in
+// parentheses when known, and its title in quotes when it has one.
+func displayName(name, machine, title string) string {
+	if machine != "" {
+		name = fmt.Sprintf("%s (%s)", name, machine)
+	}
+	if title == "" {
+		return name
+	}
+	return fmt.Sprintf("%s \"%s\"", name, title)
+}

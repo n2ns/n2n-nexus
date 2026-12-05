@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/n2ns/n2n-nexus/host/internal/store"
 )
 
 // logTo makes the host log into buf from now on.
@@ -31,7 +33,7 @@ func wokenSession(t *testing.T, h *harness) hookOutput {
 	waiting := h.openHook("claude", texts0BackgroundWait(), "r")
 	h.untilStatus("claude:r", "listening")
 	// A notice stored without waking anyone: the message below wakes the wait with both.
-	if _, err := h.ag.db().Exec("INSERT INTO agent_notices (session_id, text, created_at) VALUES ('claude:r', 'a notice for r', '2026-01-01T00:00:00.000Z')"); err != nil {
+	if _, err := h.ag.storage.db().Exec("INSERT INTO agent_notices (session_id, text, created_at) VALUES ('claude:r', 'a notice for r', '2026-01-01T00:00:00.000Z')"); err != nil {
 		t.Fatal(err)
 	}
 	h.send("s", "claude:r", "ping", false)
@@ -156,8 +158,8 @@ func TestFailedWakeDoesNotRedeliverAnExpiredAssignment(t *testing.T) {
 	h.hook("claude", "Stop", "r", stopActive)
 	waiting := h.openHook("claude", texts0BackgroundWait(), "r")
 	h.untilStatus("claude:r", "listening")
-	at := h.ag.iso(h.t0)
-	if _, err := h.ag.db().Exec("INSERT INTO tasks (id, status, ttl, created_at, updated_at) VALUES ('t', 'pending', 100, ?, ?)", at, at); err != nil {
+	at := store.ISO(h.t0)
+	if _, err := h.ag.storage.db().Exec("INSERT INTO tasks (id, status, ttl, created_at, updated_at) VALUES ('t', 'pending', 100, ?, ?)", at, at); err != nil {
 		t.Fatal(err)
 	}
 	sent := h.codex("s", "assign_task", map[string]any{"taskId": "t", "to": "claude:r", "brief": "short-lived assignment"})

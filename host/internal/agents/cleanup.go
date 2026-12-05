@@ -1,0 +1,127 @@
+package agents
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+
+	"github.com/n2ns/n2n-nexus/host/internal/api"
+	"github.com/n2ns/n2n-nexus/host/internal/store"
+)
+
+// Cleanup (api.Cleaner) expires unread direct messages (telling the senders)
+// and broadcast deliveries (telling nobody) past their expiry, deletes
+// tool-use bindings past their TTL and, after RetentionDays, read or expired
+// direct messages and broadcast deliveries (a broadcast with its last
+// delivery), delivered notices, adapter instances not seen and sessions not
+// active (with their notices, idle subscriptions, bindings and read cursors)
+// that no direct message, broadcast or delivery references and that hold no wait. With dryRun it changes nothing and reports what it would do.
+func (a *Agents) Cleanup(ctx context.Context, dryRun bool) (api.Cleanup, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var out api.Cleanup
+	now := a.o.Clock.Now()
+	if dryRun {
+		if err := a.storage.db().QueryRowContext(ctx, "SELECT COUNT(*) FROM agent_inbox WHERE status = 'unread' AND expires_at <= ?", store.ISO(now)).Scan(&out.MessagesExpired); err != nil {
+			return out, err
+		}
+	} else {
+		senders, expired, err := a.storage.expireMessages(now)
+		if err != nil {
+			return out, err
+		}
+		out.MessagesExpired = int64(expired)
+		a.wake(senders...)
+	}
+	cutoff := store.ISO(now.AddDate(0, 0, -a.o.RetentionDays))
+	bindingCutoff := store.ISO(now.Add(-ms(a.o.Contract.Hook.Timing.ToolUseBindingTtlMs)))
+	err := a.o.Store.Tx(ctx, func(tx *sql.Tx) error {
+		old := "(status = 'read' AND read_at < ?) OR (status = 'expired' AND expires_at < ?)"
+		// Replies keep their text when the message they answer goes.
+		if _, err := tx.ExecContext(ctx, "UPDATE agent_messages SET reply_to = NULL WHERE reply_to IN (SELECT id FROM agent_messages WHERE "+old+")", cutoff, cutoff); err != nil {
+			return err
+		}
+		var err error
+		if out.Messages, err = store.Affected(tx.ExecContext(ctx, "DELETE FROM agent_messages WHERE "+old, cutoff, cutoff)); err != nil {
+			return err
+		}
+		// Broadcast deliveries go by the same rule; a broadcast goes with its
+		// last delivery, and replies to it keep their text.
+		deliveries, err := store.Affected(tx.ExecContext(ctx, `DELETE FROM broadcast_deliveries WHERE (status = 'read' AND read_at < ?)
+			OR (status = 'expired' AND broadcast_id IN (SELECT id FROM broadcasts WHERE expires_at < ?))`, cutoff, cutoff))
+		if err != nil {
+			return err
+		}
+		out.Messages += deliveries
+		orphan := "SELECT id FROM broadcasts b WHERE b.created_at < ? AND NOT EXISTS (SELECT 1 FROM broadcast_deliveries d WHERE d.broadcast_id = b.id)"
+		if _, err := tx.ExecContext(ctx, "UPDATE agent_messages SET reply_to_broadcast = NULL WHERE reply_to_broadcast IN ("+orphan+")", cutoff); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM broadcasts WHERE id IN ("+orphan+")", cutoff); err != nil {
+			return err
+		}
+		if out.Notices, err = store.Affected(tx.ExecContext(ctx, "DELETE FROM agent_notices WHERE notified_at IS NOT NULL AND notified_at < ?", cutoff)); err != nil {
+			return err
+		}
+		if out.ToolUseBindings, err = store.Affected(tx.ExecContext(ctx, "DELETE FROM tool_use_bindings WHERE created_at <= ?", bindingCutoff)); err != nil {
+			return err
+		}
+		if out.Instances, err = store.Affected(tx.ExecContext(ctx, "DELETE FROM hooked_instances WHERE last_seen_at < ?", cutoff)); err != nil {
+			return err
+		}
+		if out.Sessions, err = a.oldSessions(ctx, tx, cutoff); err != nil {
+			return err
+		}
+		for _, s := range out.Sessions {
+			for _, q := range []string{
+				"DELETE FROM agent_notices WHERE session_id = ?1",
+				"DELETE FROM agent_idle_subscriptions WHERE subscriber_id = ?1 OR target_id = ?1",
+				"DELETE FROM tool_use_bindings WHERE session_id = ?1",
+				"DELETE FROM read_cursors WHERE instance_id = ?1",
+				"DELETE FROM agent_sessions WHERE id = ?1",
+			} {
+				if _, err := tx.ExecContext(ctx, q, s.ID); err != nil {
+					return err
+				}
+			}
+		}
+		if dryRun {
+			return store.ErrDryRun
+		}
+		return nil
+	})
+	if err != nil && !errors.Is(err, store.ErrDryRun) {
+		return out, err
+	}
+	return out, nil
+}
+
+// oldSessions lists the sessions not active since cutoff that no direct
+// message, broadcast or broadcast delivery references, that own no unfinished
+// dispatched task, and that hold no wait (mu held).
+func (a *Agents) oldSessions(ctx context.Context, tx *sql.Tx, cutoff string) ([]api.CleanedSession, error) {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT s.id, s.name FROM agent_sessions s
+		WHERE s.last_active_at < ?
+			AND NOT EXISTS (SELECT 1 FROM agent_messages m WHERE m.from_id = s.id OR m.to_id = s.id)
+			AND NOT EXISTS (SELECT 1 FROM broadcasts b WHERE b.from_id = s.id)
+			AND NOT EXISTS (SELECT 1 FROM broadcast_deliveries d WHERE d.to_id = s.id)
+			AND NOT EXISTS (SELECT 1 FROM task_dispatches d JOIN tasks t ON t.id = d.task_id
+				WHERE d.owner_id = s.id AND t.status IN ('pending', 'running'))
+		ORDER BY s.last_active_at, s.id`, cutoff)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list := []api.CleanedSession{}
+	for rows.Next() {
+		var s api.CleanedSession
+		if err := rows.Scan(&s.ID, &s.Name); err != nil {
+			return nil, err
+		}
+		if len(a.waiters[s.ID]) == 0 {
+			list = append(list, s)
+		}
+	}
+	return list, rows.Err()
+}

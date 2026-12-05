@@ -38,7 +38,7 @@ func (n meetingNews) upTo() int64 { return n.messages[len(n.messages)-1].row }
 
 // news lists the meetings with news for a session: active meetings it takes part in, oldest membership first.
 func (a *Agents) news(sessionID string) ([]meetingNews, error) {
-	rows, err := a.db().QueryContext(bg, `
+	rows, err := a.storage.db().QueryContext(bg, `
 		SELECT mm.meeting_id, m.topic, mm.mode, mm.notified_id FROM meeting_members mm JOIN meetings m ON m.id = mm.meeting_id
 		WHERE mm.member_id = ? AND mm.left_at IS NULL AND m.status = 'active' ORDER BY mm.joined_at, mm.rowid`, sessionID)
 	type membership struct {
@@ -55,7 +55,7 @@ func (a *Agents) news(sessionID string) ([]meetingNews, error) {
 	var out []meetingNews
 	for _, m := range list {
 		n := meetingNews{meetingID: m.id, topic: m.topic, active: m.mode == "active"}
-		rows, err := a.db().QueryContext(bg, `SELECT id, seq, COALESCE(sender_name, sender), COALESCE(sender_machine, ''), COALESCE(category, ''), text, timestamp
+		rows, err := a.storage.db().QueryContext(bg, `SELECT id, seq, COALESCE(sender_name, sender), COALESCE(sender_machine, ''), COALESCE(category, ''), text, timestamp
 			FROM meeting_messages WHERE meeting_id = ? AND id > ? AND sender != ? ORDER BY id`, m.id, m.notified, sessionID)
 		if n.messages, err = store.Append(n.messages, rows, err, func(rows *sql.Rows) (newsMessage, error) {
 			var msg newsMessage
@@ -83,7 +83,7 @@ type earlierMeeting struct {
 // earlierNews lists, per active meeting the session takes part in, the
 // messages of others up to its notified_id and after its read cursor.
 func (a *Agents) earlierNews(sessionID string) ([]earlierMeeting, error) {
-	rows, err := a.db().QueryContext(bg, `
+	rows, err := a.storage.db().QueryContext(bg, `
 		SELECT mm.meeting_id, m.topic, mm.mode, (SELECT COUNT(*) FROM meeting_messages mg
 			WHERE mg.meeting_id = mm.meeting_id AND mg.sender != mm.member_id AND mg.id <= mm.notified_id
 				AND mg.id > COALESCE((SELECT rc.last_read_id FROM read_cursors rc
@@ -123,17 +123,17 @@ type memberState struct {
 // meeting's state, including async news carried with another wake (mu held).
 func (a *Agents) countMeetingWakes(sessionID string, news []meetingNews) ([]memberState, error) {
 	var before []memberState
-	now := a.iso(a.o.Clock.Now())
+	now := store.ISO(a.o.Clock.Now())
 	for _, n := range news {
 		s := memberState{meetingID: n.meetingID}
-		if err := a.db().QueryRowContext(bg, `SELECT mm.notified_id, mm.wakes, mm.last_woken_at, rc.last_read_id
+		if err := a.storage.db().QueryRowContext(bg, `SELECT mm.notified_id, mm.wakes, mm.last_woken_at, rc.last_read_id
 			FROM meeting_members mm LEFT JOIN read_cursors rc ON rc.instance_id = mm.member_id AND rc.context_type = 'meeting' AND rc.context_id = mm.meeting_id
 			WHERE mm.meeting_id = ? AND mm.member_id = ?`,
 			n.meetingID, sessionID).Scan(&s.notified, &s.wakes, &s.wokenAt, &s.cursor); err != nil {
 			return nil, err
 		}
 		if n.active {
-			if _, err := a.db().ExecContext(bg, "UPDATE meeting_members SET wakes = wakes + 1, last_woken_at = ? WHERE meeting_id = ? AND member_id = ?",
+			if _, err := a.storage.db().ExecContext(bg, "UPDATE meeting_members SET wakes = wakes + 1, last_woken_at = ? WHERE meeting_id = ? AND member_id = ?",
 				now, n.meetingID, sessionID); err != nil {
 				return nil, err
 			}
@@ -147,12 +147,12 @@ func (a *Agents) countMeetingWakes(sessionID string, news []meetingNews) ([]memb
 // earlier unread messages it holds for and that has no news in it (news counts
 // in countMeetingWakes) (mu held).
 func (a *Agents) countEarlierWakes(sessionID string, b batch) error {
-	now := a.iso(a.o.Clock.Now())
+	now := store.ISO(a.o.Clock.Now())
 	for _, e := range b.earlierNews {
 		if !e.active || slices.ContainsFunc(b.news, func(n meetingNews) bool { return n.meetingID == e.meetingID }) {
 			continue
 		}
-		if _, err := a.db().ExecContext(bg, "UPDATE meeting_members SET wakes = wakes + 1, last_woken_at = ? WHERE meeting_id = ? AND member_id = ?",
+		if _, err := a.storage.db().ExecContext(bg, "UPDATE meeting_members SET wakes = wakes + 1, last_woken_at = ? WHERE meeting_id = ? AND member_id = ?",
 			now, e.meetingID, sessionID); err != nil {
 			return err
 		}
@@ -164,7 +164,7 @@ func (a *Agents) countEarlierWakes(sessionID string, b batch) error {
 // the meetings in read, its read cursor to the given message when no message
 // of others between the cursor and the news is left unread.
 func (a *Agents) markMeetingsNotified(tx *sql.Tx, sessionID string, news []meetingNews, read map[string]int64) error {
-	now := a.iso(a.o.Clock.Now())
+	now := store.ISO(a.o.Clock.Now())
 	for _, n := range news {
 		if err := cursors.Announced(tx, n.meetingID, sessionID, n.upTo()); err != nil {
 			return err
@@ -189,7 +189,7 @@ func (a *Agents) markMeetingsNotified(tx *sql.Tx, sessionID string, news []meeti
 
 // restoreMembers puts members' notification and read states back (a wake whose delivery failed).
 func (a *Agents) restoreMembers(sessionID string, states []memberState) error {
-	return a.tx(func(tx *sql.Tx) error {
+	return a.storage.tx(func(tx *sql.Tx) error {
 		for _, s := range states {
 			if _, err := tx.ExecContext(bg, "UPDATE meeting_members SET notified_id = ?, wakes = ?, last_woken_at = ? WHERE meeting_id = ? AND member_id = ?",
 				s.notified, s.wakes, s.wokenAt, s.meetingID, sessionID); err != nil {
@@ -211,7 +211,7 @@ func (a *Agents) members(meetingID string, activeOnly bool) ([]string, error) {
 	if activeOnly {
 		query += " AND mm.mode = 'active'"
 	}
-	rows, err := a.db().QueryContext(bg, query+" ORDER BY mm.joined_at, mm.rowid", meetingID)
+	rows, err := a.storage.db().QueryContext(bg, query+" ORDER BY mm.joined_at, mm.rowid", meetingID)
 	return store.Append(nil, rows, err, store.ScanString)
 }
 
@@ -233,7 +233,7 @@ func (a *Agents) MeetingClosed(meetingID, byID string) {
 	defer a.mu.Unlock()
 	var topic string
 	var summary sql.NullString
-	if err := a.db().QueryRowContext(bg, "SELECT topic, summary FROM meetings WHERE id = ?", meetingID).Scan(&topic, &summary); err != nil {
+	if err := a.storage.db().QueryRowContext(bg, "SELECT topic, summary FROM meetings WHERE id = ?", meetingID).Scan(&topic, &summary); err != nil {
 		a.logErr("meeting closed", err)
 		return
 	}
@@ -248,12 +248,12 @@ func (a *Agents) MeetingClosed(meetingID, byID string) {
 	}
 	text := fmt.Sprintf(a.o.Contract.Hook.Texts.MeetingEnded, topic, meetingID, detail)
 	now := a.o.Clock.Now()
-	err = a.tx(func(tx *sql.Tx) error {
+	err = a.storage.tx(func(tx *sql.Tx) error {
 		for _, id := range ids {
 			if id == byID {
 				continue
 			}
-			if err := a.addNotice(tx, id, text, meetingID, now); err != nil {
+			if err := a.storage.addNotice(tx, id, text, meetingID, now); err != nil {
 				return err
 			}
 		}
@@ -276,7 +276,7 @@ func (a *Agents) MeetingNotice(meetingID string, to []string, text string) {
 	defer a.mu.Unlock()
 	now := a.o.Clock.Now()
 	told := map[string]bool{}
-	err := a.tx(func(tx *sql.Tx) error {
+	err := a.storage.tx(func(tx *sql.Tx) error {
 		for _, id := range to {
 			if told[id] {
 				continue
@@ -288,7 +288,7 @@ func (a *Agents) MeetingNotice(meetingID string, to []string, text string) {
 			if s == nil {
 				continue
 			}
-			if err := a.addNotice(tx, id, text, meetingID, now); err != nil {
+			if err := a.storage.addNotice(tx, id, text, meetingID, now); err != nil {
 				return err
 			}
 			told[id] = true

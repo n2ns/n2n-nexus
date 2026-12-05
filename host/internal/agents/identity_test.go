@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/n2ns/n2n-nexus/host/internal/api"
+	"github.com/n2ns/n2n-nexus/host/internal/store"
 )
 
 func (h *harness) identity(instance string, caller *api.Caller) (api.Identity, error) {
@@ -88,7 +89,7 @@ func TestIdentityLeavesExpiredBindings(t *testing.T) {
 	if err != nil || id.ID != "claude:c1" {
 		t.Fatalf("bound: %+v %v", id, err)
 	}
-	eq(t, h.session("claude:c1").LastActiveAt, h.ag.iso(h.t0))
+	eq(t, h.session("claude:c1").LastActiveAt, store.ISO(h.t0))
 	h.at(time.Duration(testContract.Hook.Timing.ToolUseBindingTtlMs+1) * time.Millisecond)
 	id, err = h.identity("mcp-new", &api.Caller{Client: "claude", ToolUseID: "toolu_old"})
 	if err != nil || id.Kind != api.IdentityInstance {

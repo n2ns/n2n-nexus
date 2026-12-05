@@ -52,7 +52,7 @@ func (h *harness) postInMeeting(meetingID, sender, text string) {
 
 func (h *harness) exec(query string, args ...any) {
 	h.t.Helper()
-	if _, err := h.ag.db().Exec(query, args...); err != nil {
+	if _, err := h.ag.storage.db().Exec(query, args...); err != nil {
 		h.t.Fatal(err)
 	}
 }

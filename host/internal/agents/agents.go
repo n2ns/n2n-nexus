@@ -14,9 +14,7 @@ package agents
 import (
 	"context"
 	"crypto/rand"
-	"database/sql"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -46,7 +44,8 @@ type Options struct {
 
 // Agents is the conversation state of one host.
 type Agents struct {
-	o Options
+	o       Options
+	storage conversationStore
 
 	mu      sync.Mutex
 	closed  bool
@@ -122,6 +121,7 @@ func New(o Options) (*Agents, error) {
 	}
 	return &Agents{
 		o:             o,
+		storage:       conversationStore{store: o.Store, hook: &o.Contract.Hook},
 		closing:       make(chan struct{}),
 		waiters:       map[string][]*waiter{},
 		autoTurns:     map[string]int{},
@@ -160,7 +160,7 @@ func (a *Agents) locked(fn api.ToolFunc) api.ToolFunc {
 func (a *Agents) OnlineSessions() (int, error) {
 	before := a.o.Clock.Now().Add(-ms(a.o.Contract.Hook.Timing.StaleSessionMs))
 	var n int
-	err := a.db().QueryRowContext(bg, "SELECT COUNT(*) FROM agent_sessions WHERE status != 'offline' AND NOT (status IN ('idle', 'working') AND last_active_at < ?)", a.iso(before)).Scan(&n)
+	err := a.storage.db().QueryRowContext(bg, "SELECT COUNT(*) FROM agent_sessions WHERE status != 'offline' AND NOT (status IN ('idle', 'working') AND last_active_at < ?)", store.ISO(before)).Scan(&n)
 	return n, err
 }
 
@@ -182,123 +182,6 @@ func (a *Agents) Close() {
 		a.closed = true
 		close(a.closing)
 	}
-}
-
-// Cleanup (api.Cleaner) expires unread direct messages (telling the senders)
-// and broadcast deliveries (telling nobody) past their expiry, deletes
-// tool-use bindings past their TTL and, after RetentionDays, read or expired
-// direct messages and broadcast deliveries (a broadcast with its last
-// delivery), delivered notices, adapter instances not seen and sessions not
-// active (with their notices, idle subscriptions, bindings and read cursors)
-// that no direct message, broadcast or delivery references and that hold no wait. With dryRun it changes nothing and reports what it would do.
-func (a *Agents) Cleanup(ctx context.Context, dryRun bool) (api.Cleanup, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	var out api.Cleanup
-	now := a.o.Clock.Now()
-	if dryRun {
-		if err := a.db().QueryRowContext(ctx, "SELECT COUNT(*) FROM agent_inbox WHERE status = 'unread' AND expires_at <= ?", a.iso(now)).Scan(&out.MessagesExpired); err != nil {
-			return out, err
-		}
-	} else {
-		senders, expired, err := a.expireMessages(now)
-		if err != nil {
-			return out, err
-		}
-		out.MessagesExpired = int64(expired)
-		a.wake(senders...)
-	}
-	cutoff := a.iso(now.AddDate(0, 0, -a.o.RetentionDays))
-	bindingCutoff := a.iso(now.Add(-ms(a.o.Contract.Hook.Timing.ToolUseBindingTtlMs)))
-	err := a.o.Store.Tx(ctx, func(tx *sql.Tx) error {
-		old := "(status = 'read' AND read_at < ?) OR (status = 'expired' AND expires_at < ?)"
-		// Replies keep their text when the message they answer goes.
-		if _, err := tx.ExecContext(ctx, "UPDATE agent_messages SET reply_to = NULL WHERE reply_to IN (SELECT id FROM agent_messages WHERE "+old+")", cutoff, cutoff); err != nil {
-			return err
-		}
-		var err error
-		if out.Messages, err = store.Affected(tx.ExecContext(ctx, "DELETE FROM agent_messages WHERE "+old, cutoff, cutoff)); err != nil {
-			return err
-		}
-		// Broadcast deliveries go by the same rule; a broadcast goes with its
-		// last delivery, and replies to it keep their text.
-		deliveries, err := store.Affected(tx.ExecContext(ctx, `DELETE FROM broadcast_deliveries WHERE (status = 'read' AND read_at < ?)
-			OR (status = 'expired' AND broadcast_id IN (SELECT id FROM broadcasts WHERE expires_at < ?))`, cutoff, cutoff))
-		if err != nil {
-			return err
-		}
-		out.Messages += deliveries
-		orphan := "SELECT id FROM broadcasts b WHERE b.created_at < ? AND NOT EXISTS (SELECT 1 FROM broadcast_deliveries d WHERE d.broadcast_id = b.id)"
-		if _, err := tx.ExecContext(ctx, "UPDATE agent_messages SET reply_to_broadcast = NULL WHERE reply_to_broadcast IN ("+orphan+")", cutoff); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, "DELETE FROM broadcasts WHERE id IN ("+orphan+")", cutoff); err != nil {
-			return err
-		}
-		if out.Notices, err = store.Affected(tx.ExecContext(ctx, "DELETE FROM agent_notices WHERE notified_at IS NOT NULL AND notified_at < ?", cutoff)); err != nil {
-			return err
-		}
-		if out.ToolUseBindings, err = store.Affected(tx.ExecContext(ctx, "DELETE FROM tool_use_bindings WHERE created_at <= ?", bindingCutoff)); err != nil {
-			return err
-		}
-		if out.Instances, err = store.Affected(tx.ExecContext(ctx, "DELETE FROM hooked_instances WHERE last_seen_at < ?", cutoff)); err != nil {
-			return err
-		}
-		if out.Sessions, err = a.oldSessions(ctx, tx, cutoff); err != nil {
-			return err
-		}
-		for _, s := range out.Sessions {
-			for _, q := range []string{
-				"DELETE FROM agent_notices WHERE session_id = ?1",
-				"DELETE FROM agent_idle_subscriptions WHERE subscriber_id = ?1 OR target_id = ?1",
-				"DELETE FROM tool_use_bindings WHERE session_id = ?1",
-				"DELETE FROM read_cursors WHERE instance_id = ?1",
-				"DELETE FROM agent_sessions WHERE id = ?1",
-			} {
-				if _, err := tx.ExecContext(ctx, q, s.ID); err != nil {
-					return err
-				}
-			}
-		}
-		if dryRun {
-			return store.ErrDryRun
-		}
-		return nil
-	})
-	if err != nil && !errors.Is(err, store.ErrDryRun) {
-		return out, err
-	}
-	return out, nil
-}
-
-// oldSessions lists the sessions not active since cutoff that no direct
-// message, broadcast or broadcast delivery references, that own no unfinished
-// dispatched task, and that hold no wait (mu held).
-func (a *Agents) oldSessions(ctx context.Context, tx *sql.Tx, cutoff string) ([]api.CleanedSession, error) {
-	rows, err := tx.QueryContext(ctx, `
-		SELECT s.id, s.name FROM agent_sessions s
-		WHERE s.last_active_at < ?
-			AND NOT EXISTS (SELECT 1 FROM agent_messages m WHERE m.from_id = s.id OR m.to_id = s.id)
-			AND NOT EXISTS (SELECT 1 FROM broadcasts b WHERE b.from_id = s.id)
-			AND NOT EXISTS (SELECT 1 FROM broadcast_deliveries d WHERE d.to_id = s.id)
-			AND NOT EXISTS (SELECT 1 FROM task_dispatches d JOIN tasks t ON t.id = d.task_id
-				WHERE d.owner_id = s.id AND t.status IN ('pending', 'running'))
-		ORDER BY s.last_active_at, s.id`, cutoff)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	list := []api.CleanedSession{}
-	for rows.Next() {
-		var s api.CleanedSession
-		if err := rows.Scan(&s.ID, &s.Name); err != nil {
-			return nil, err
-		}
-		if len(a.waiters[s.ID]) == 0 {
-			list = append(list, s)
-		}
-	}
-	return list, rows.Err()
 }
 
 // ---------------------------------------------------------------------------
@@ -414,7 +297,7 @@ func (a *Agents) waitForMessages(ctx context.Context, client, sessionID string) 
 		if w.finished {
 			return
 		}
-		a.logErr("listening stop", a.setStatusIf(sessionID, "listening", "idle"))
+		a.logErr("listening stop", a.storage.setStatusIf(sessionID, "listening", "idle"))
 		finish(nil)
 		a.wake(sessionID) // a background wait takes over
 	}
@@ -423,7 +306,7 @@ func (a *Agents) waitForMessages(ctx context.Context, client, sessionID string) 
 		if w.finished {
 			return
 		}
-		s, err := getSession(a.db(), sessionID)
+		s, err := getSession(a.storage.db(), sessionID)
 		if err != nil {
 			a.logErr("listening stop", err)
 			return
@@ -445,7 +328,7 @@ func (a *Agents) waitForMessages(ctx context.Context, client, sessionID string) 
 			a.logErr("listening stop", err)
 			return
 		}
-		a.logErr("listening stop", a.setStatus(sessionID, "working"))
+		a.logErr("listening stop", a.storage.setStatus(sessionID, "working"))
 		finish(blockOutput(client, text))
 	}
 	a.startWait(ctx, w)
@@ -470,7 +353,7 @@ func (a *Agents) backgroundWait(ctx context.Context, sessionID string) *waiter {
 		// Nothing waits for the session any more: it stops counting as listening (even with listen on).
 		_, woke := out["wake"]
 		if !woke && len(a.waiters[sessionID]) == 0 {
-			a.logErr("background wait", a.setStatusIf(sessionID, "listening", "idle"))
+			a.logErr("background wait", a.storage.setStatusIf(sessionID, "listening", "idle"))
 		}
 	}
 	stopWaiting := func() { finish(nil) }
@@ -480,7 +363,7 @@ func (a *Agents) backgroundWait(ctx context.Context, sessionID string) *waiter {
 		if w.finished {
 			return
 		}
-		s, err := getSession(a.db(), sessionID)
+		s, err := getSession(a.storage.db(), sessionID)
 		if err != nil {
 			a.logErr("background wait", err)
 			return
@@ -493,7 +376,7 @@ func (a *Agents) backgroundWait(ctx context.Context, sessionID string) *waiter {
 			return
 		}
 		if s.Status == "idle" {
-			a.logErr("background wait", a.setStatus(sessionID, "listening"))
+			a.logErr("background wait", a.storage.setStatus(sessionID, "listening"))
 		}
 		// Past the automatic-turn limit, direct messages wait for the user; meeting news still wakes the session.
 		capped := !a.autoTurnAllowed(sessionID)
@@ -516,7 +399,7 @@ func (a *Agents) backgroundWait(ctx context.Context, sessionID string) *waiter {
 			d.noticeIDs = append(d.noticeIDs, n.ID)
 		}
 		a.dispatches[sessionID] = d
-		a.logErr("background wait", a.setStatus(sessionID, "working"))
+		a.logErr("background wait", a.storage.setStatus(sessionID, "working"))
 		a.wokenAt[sessionID] = wakeMark{at: a.o.Clock.Now(), capped: capped}
 		finish(map[string]any{"wake": text, "dispatchId": d.id})
 	}
@@ -548,7 +431,7 @@ func (a *Agents) wakeResult(sessionID, dispatchID string, ok bool) error {
 		return nil
 	}
 	a.o.Logger.Printf("agents: wake %s of %s was not delivered (the client reported the wake failed): its %d message(s) and %d notice(s) count as not announced and are delivered again", dispatchID, sessionID, len(d.messageIDs), len(d.noticeIDs))
-	if err := a.unmarkNotified(sessionID, d.messageIDs, d.noticeIDs); err != nil {
+	if err := a.storage.unmarkNotified(sessionID, d.messageIDs, d.noticeIDs); err != nil {
 		return err
 	}
 	if err := a.restoreMembers(sessionID, d.members); err != nil {
@@ -570,12 +453,12 @@ func (a *Agents) wakeResult(sessionID, dispatchID string, ok bool) error {
 	if len(a.waiters[sessionID]) > 0 {
 		status = "listening"
 	}
-	if err := a.setStatusIf(sessionID, "working", status); err != nil {
+	if err := a.storage.setStatusIf(sessionID, "working", status); err != nil {
 		return err
 	}
 	// A restored unread message may have expired while the client was trying
 	// to deliver it. A waiter already on this session can run immediately.
-	senders, _, err := a.expireMessages(a.o.Clock.Now())
+	senders, _, err := a.storage.expireMessages(a.o.Clock.Now())
 	if err != nil {
 		return err
 	}
@@ -622,288 +505,14 @@ func (a *Agents) userPrompted(sessionID string, now time.Time) (woken, capped bo
 	return true, wake.capped
 }
 
-// ---------------------------------------------------------------------------
-// Notifications
-// ---------------------------------------------------------------------------
-
-// batch is what one notification announces.
-type batch struct {
-	// messages: unread direct messages not announced yet, listed in full.
-	messages []*message
-	// earlier: unread direct messages announced before, only counted.
-	earlier []*message
-	notices []notice
-	news    []meetingNews
-	// earlierNews: meeting messages of others announced before (or before a
-	// join that starts at the beginning) and still unread, only counted.
-	earlierNews []earlierMeeting
-}
-
-func (b batch) empty() bool {
-	return len(b.messages) == 0 && len(b.earlier) == 0 && len(b.notices) == 0 && len(b.news) == 0 && len(b.earlierNews) == 0
-}
-
-// wakes: the batch may wake the session or hold its Stop: a direct message, a
-// broadcast delivered while the session was listening, a notice that is not from a meeting the session takes part in
-// asynchronously, or news or earlier unread messages of a meeting it takes part in actively.
-func (b batch) wakes() bool {
-	for _, m := range append(append([]*message(nil), b.messages...), b.earlier...) {
-		if m.Wake {
-			return true
-		}
-	}
-	for _, n := range b.news {
-		if n.active {
-			return true
-		}
-	}
-	for _, n := range b.earlierNews {
-		if n.active {
-			return true
-		}
-	}
-	for _, n := range b.notices {
-		if n.Wakes {
-			return true
-		}
-	}
-	return false
-}
-
-// counts: delivering the batch is an automatic turn (maxAutoTurns): it has
-// direct messages or notices that do not come from a meeting.
-func (b batch) counts() bool {
-	if len(b.messages) > 0 || len(b.earlier) > 0 {
-		return true
-	}
-	for _, n := range b.notices {
-		if n.MeetingID == "" {
-			return true
-		}
-	}
-	return false
-}
-
-// gather collects what to announce to a session: direct messages not announced
-// yet (with all, the earlier unread ones too, counted), pending notices and
-// meeting news (with all, the earlier unread meeting messages too, counted). With capped (the automatic-turn limit is reached), direct
-// messages and their notices are left for the user's next prompt.
-func (a *Agents) gather(sessionID string, all, capped bool) (batch, error) {
-	var b batch
-	unreadMessages, err := unread(a.db(), sessionID)
-	if err != nil {
-		return b, err
-	}
-	notices, err := a.pendingNotices(sessionID)
-	if err != nil {
-		return b, err
-	}
-	if b.news, err = a.news(sessionID); err != nil {
-		return b, err
-	}
-	if all {
-		if b.earlierNews, err = a.earlierNews(sessionID); err != nil {
-			return b, err
-		}
-	}
-	for _, n := range notices {
-		if !capped || n.MeetingID != "" {
-			b.notices = append(b.notices, n)
-		}
-	}
-	if capped {
-		return b, nil
-	}
-	for _, m := range unreadMessages {
-		switch {
-		case m.NotifiedAt == nil:
-			b.messages = append(b.messages, m)
-		case all:
-			b.earlier = append(b.earlier, m)
-		}
-	}
-	return b, nil
-}
-
-// readMark says which of the messages an announcement shows whole it also marks read.
-type readMark int
-
-const (
-	// markNone: a tool call's context can reach a sub-agent only, and a brief held Stop shows
-	// no text, so every message stays unread for read; the Stop of a turn that an earlier Stop
-	// continued offers those still unread again (stop).
-	markNone readMark = iota
-	// markBrief: a brief listening Stop shows no text; every message stays unread for read.
-	markBrief
-	// markNoReply: a prompt's context reaches the conversation; a message that needs no reply is done once shown.
-	markNoReply
-	// markShown: the text drives the turn (it wakes the session or holds its Stop), so what it shows whole is read.
-	markShown
-)
-
-// announce builds the notification text of a batch and marks it notified.
-// Each listed message is shown with its text, all texts together cut to the
-// contract's notifyTextChars; mark says which of those shown whole are also
-// marked read. The others, and a message cut or not listed, stay unread until
-// read returns them or reply answers them, so Stop holds the turn for them.
-// closing ends the direct-message part when a message expects a reply.
-func (a *Agents) announce(sessionID string, b batch, label, closing string, mark readMark) (string, error) {
-	var client string
-	wantsReply := b.wantsReply()
-	if wantsReply {
-		session, err := getSession(a.db(), sessionID)
-		if err != nil {
-			return "", err
-		}
-		if session != nil {
-			client = session.Client
-		}
-	}
-	rendered := renderAnnouncement(&a.o.Contract.Hook, b, client, label, closing, mark, wantsReply)
-	if err := a.markAnnounced(sessionID, b, rendered.readMessages, rendered.readMeetings, mark); err != nil {
-		return "", err
-	}
-	return rendered.text, nil
-}
-
-// markAnnounced marks a batch notified, the messages in shown and, up to the
-// message named per meeting in read, its meeting news read.
-func (a *Agents) markAnnounced(sessionID string, b batch, shown []string, read map[string]int64, mark readMark) error {
-	now := a.iso(a.o.Clock.Now())
-	err := a.tx(func(tx *sql.Tx) error {
-		for _, m := range b.messages {
-			if err := updateItem(tx, sessionID, m.ID, "notified_at = ?", "notified_at IS NULL", now); err != nil {
-				return err
-			}
-		}
-		for _, id := range shown {
-			if err := updateItem(tx, sessionID, id, "status = 'read', read_at = ?", "status = 'unread'", now); err != nil {
-				return err
-			}
-		}
-		for _, n := range b.notices {
-			if _, err := tx.ExecContext(bg, "UPDATE agent_notices SET notified_at = ? WHERE id = ? AND notified_at IS NULL", now, n.ID); err != nil {
-				return err
-			}
-		}
-		return a.markMeetingsNotified(tx, sessionID, b.news, read)
-	})
-	if err != nil {
-		return err
-	}
-	if mark == markNone {
-		for _, n := range b.news {
-			if !n.active {
-				continue
-			}
-			if a.toolMeetings[sessionID] == nil {
-				a.toolMeetings[sessionID] = map[string]int64{}
-			}
-			if _, tracked := a.toolMeetings[sessionID][n.meetingID]; !tracked {
-				a.toolMeetings[sessionID][n.meetingID] = n.messages[0].row - 1
-			}
-		}
-		// A tool call's announcement may have reached a sub-agent only: the Stop of a turn
-		// that an earlier Stop continued offers these again (stop).
-		for _, m := range b.messages {
-			if m.Wake {
-				a.toolAnnounced[sessionID] = append(a.toolAnnounced[sessionID], m.ID)
-			}
-		}
-	}
-	return nil
-}
-
-// briefClient: what starts or continues a turn of this client is shown in its
-// chat as the user's message (Codex: the prompt of codex queue and the reason of
-// a Stop), so it only says what is new; the context of its hooks is not shown.
-func briefClient(client string) bool { return client == "codex" }
-
-// announceBriefly is announce for a Stop of a brief client: one line says what
-// is new, read and read_messages return the texts. Only notices, which no tool
-// returns, are shown.
-func (a *Agents) announceBriefly(sessionID string, b batch, mark readMark) (string, error) {
-	return renderBriefAnnouncement(&a.o.Contract.Hook, b), a.markAnnounced(sessionID, b, nil, nil, mark)
-}
-
-// notifyAll: for a prompt, every unread message (the earlier ones counted), pending notices and meeting news; "" when there are none.
-func (a *Agents) notifyAll(sessionID, closing string) (string, error) {
-	return a.notifyWith(sessionID, true, false, "unread", closing, markNoReply)
-}
-
-// notifyFresh: for a tool call, or the prompt of a woken turn, what was not announced yet, or "" when nothing is new.
-func (a *Agents) notifyFresh(sessionID, closing string, mark readMark) (string, error) {
-	return a.notifyWith(sessionID, false, false, "new", closing, mark)
-}
-
-func (a *Agents) notifyWith(sessionID string, all, capped bool, label, closing string, mark readMark) (string, error) {
-	b, err := a.gather(sessionID, all, capped)
-	if err != nil || b.empty() {
-		return "", err
-	}
-	return a.announce(sessionID, b, label, closing, mark)
-}
-
-// continueWith announces a batch that wakes the session or holds its Stop: it
-// counts the meeting wakes and, for direct messages, the automatic turn. It
-// returns the text and the meeting states before (mu held).
-func (a *Agents) continueWith(sessionID string, b batch, label, closing string) (string, []memberState, error) {
-	return a.continueTurn(sessionID, b, func() (string, error) { return a.announce(sessionID, b, label, closing, markShown) })
-}
-
-// holdWith is continueWith for a Stop, brief for a brief client with what it
-// marks then.
-func (a *Agents) holdWith(client, sessionID string, b batch, label string, brief readMark) (string, error) {
-	var text string
-	var err error
-	if briefClient(client) {
-		text, _, err = a.continueTurn(sessionID, b, func() (string, error) { return a.announceBriefly(sessionID, b, brief) })
-	} else {
-		text, _, err = a.continueWith(sessionID, b, label, a.o.Contract.Hook.Texts.StopClosing)
-	}
-	return text, err
-}
-
-// wakeWith is continueWith for a background wait. The wake of a brief client
-// says what is new and marks nothing: the prompt it becomes brings the texts
-// (UserPromptSubmit).
-func (a *Agents) wakeWith(client, sessionID string, b batch) (string, []memberState, error) {
-	h := a.o.Contract.Hook
-	if !briefClient(client) {
-		return a.continueWith(sessionID, b, "new", h.Texts.NotifyClosing)
-	}
-	return a.continueTurn(sessionID, b, func() (string, error) {
-		return h.Texts.NoticePrefix + " " + fmt.Sprintf(h.Texts.BriefWake, briefNews(&a.o.Contract.Hook, b, true)), nil
-	})
-}
-
-// continueTurn counts what continueWith says around the announcement build makes (mu held).
-func (a *Agents) continueTurn(sessionID string, b batch, build func() (string, error)) (string, []memberState, error) {
-	before, err := a.countMeetingWakes(sessionID, b.news)
-	if err != nil {
-		return "", nil, err
-	}
-	if err := a.countEarlierWakes(sessionID, b); err != nil {
-		return "", nil, err
-	}
-	text, err := build()
-	if err != nil {
-		return "", nil, err
-	}
-	if b.counts() {
-		text = a.autoTurn(sessionID, text)
-	}
-	return text, before, nil
-}
-
 // introduce: the SessionStart introduction, who this session is and which other sessions are online now.
 func (a *Agents) introduce(sessionID string) (string, error) {
 	h := a.o.Contract.Hook
-	self, err := getSession(a.db(), sessionID)
+	self, err := getSession(a.storage.db(), sessionID)
 	if err != nil {
 		return "", err
 	}
-	online, err := a.listPeers(sessionID)
+	online, err := a.storage.listPeers(sessionID)
 	if err != nil {
 		return "", err
 	}

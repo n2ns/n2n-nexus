@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-
 	"github.com/n2ns/n2n-nexus/host/internal/api"
+	"github.com/n2ns/n2n-nexus/host/internal/store"
 	"github.com/n2ns/n2n-nexus/host/internal/taskdispatch"
 )
 
@@ -34,7 +34,7 @@ func (a *Agents) toolAssignTask(c api.Call, args assignTaskArgs) (any, error) {
 	if strings.TrimSpace(args.Brief) == "" {
 		return nil, api.Errorf("Enter the work to assign.")
 	}
-	assignee, err := a.findRecipient(args.To)
+	assignee, err := a.storage.findRecipient(args.To)
 	if err != nil {
 		return nil, err
 	}
@@ -45,7 +45,7 @@ func (a *Agents) toolAssignTask(c api.Call, args assignTaskArgs) (any, error) {
 	now := a.o.Clock.Now()
 	receipt := assignmentReceipt{TaskID: args.TaskID}
 	created := false
-	err = a.tx(func(tx *sql.Tx) error {
+	err = a.storage.tx(func(tx *sql.Tx) error {
 		var status, creator string
 		var deadline sql.NullInt64
 		err := tx.QueryRowContext(bg, `SELECT status, creator_id,
@@ -82,7 +82,7 @@ func (a *Agents) toolAssignTask(c api.Call, args assignTaskArgs) (any, error) {
 				return api.Errorf("Only a pending task without a known creator can be assigned for the first time.")
 			}
 		}
-		expiresAt := a.messageDeadline(now)
+		expiresAt := a.storage.messageDeadline(now)
 		if deadline.Valid && deadline.Int64 < expiresAt.UnixMilli() {
 			expiresAt = time.UnixMilli(deadline.Int64)
 		}
@@ -93,14 +93,14 @@ func (a *Agents) toolAssignTask(c api.Call, args assignTaskArgs) (any, error) {
 		receipt.DispatchID = uuid.NewString()
 		text := fmt.Sprintf("Task %s, dispatch %s. Check get_task before starting; report with report_task using both IDs.\n\n%s",
 			args.TaskID, receipt.DispatchID, args.Brief)
-		receipt.MessageID, err = a.insertMessage(tx, owner.ID, assignee.ID, text, nil, false, now, expiresAt)
+		receipt.MessageID, err = a.storage.insertMessage(tx, owner.ID, assignee.ID, text, nil, false, now, expiresAt)
 		if err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(bg, `INSERT INTO task_dispatches
 			(id, task_id, previous_id, owner_id, assignee_id, assignee_name, brief, message_id, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, receipt.DispatchID, args.TaskID, currentID,
-			owner.ID, assignee.ID, assignee.Name, args.Brief, receipt.MessageID, a.iso(now)); err != nil {
+			owner.ID, assignee.ID, assignee.Name, args.Brief, receipt.MessageID, store.ISO(now)); err != nil {
 			return err
 		}
 		if messageID != "" {
@@ -109,7 +109,7 @@ func (a *Agents) toolAssignTask(c api.Call, args assignTaskArgs) (any, error) {
 			}
 		}
 		_, err = tx.ExecContext(bg, `UPDATE tasks SET status = 'pending', progress = 0,
-			result_uri = NULL, error_message = NULL, updated_at = ? WHERE id = ?`, a.iso(now), args.TaskID)
+			result_uri = NULL, error_message = NULL, updated_at = ? WHERE id = ?`, store.ISO(now), args.TaskID)
 		created = err == nil
 		return err
 	})
@@ -150,7 +150,7 @@ func (a *Agents) toolReportTask(c api.Call, args reportTaskArgs) (any, error) {
 	now := a.o.Clock.Now()
 	receipt := reportReceipt{TaskID: args.TaskID, DispatchID: args.DispatchID, Status: args.Status}
 	var notify string
-	err = a.tx(func(tx *sql.Tx) error {
+	err = a.storage.tx(func(tx *sql.Tx) error {
 		var owner, assignee, status, report, resultURI, messageID, taskStatus string
 		var current, expired bool
 		var revision int64
@@ -186,12 +186,12 @@ func (a *Agents) toolReportTask(c api.Call, args reportTaskArgs) (any, error) {
 			return api.Errorf("This dispatch already has a final report.")
 		}
 		if _, err := tx.ExecContext(bg, `UPDATE task_dispatches SET status = ?, report = ?, result_uri = ?,
-			revision = revision + 1, updated_at = ? WHERE id = ?`, args.Status, args.Report, args.ResultURI, a.iso(now), args.DispatchID); err != nil {
+			revision = revision + 1, updated_at = ? WHERE id = ?`, args.Status, args.Report, args.ResultURI, store.ISO(now), args.DispatchID); err != nil {
 			return err
 		}
 		receipt.Revision = revision + 1
 		if _, err := tx.ExecContext(bg, `UPDATE agent_messages SET status = 'read', read_at = ?
-			WHERE id = ? AND status = 'unread'`, a.iso(now), messageID); err != nil {
+			WHERE id = ? AND status = 'unread'`, store.ISO(now), messageID); err != nil {
 			return err
 		}
 		if !active {
@@ -209,14 +209,14 @@ func (a *Agents) toolReportTask(c api.Call, args reportTaskArgs) (any, error) {
 			result = args.ResultURI
 		}
 		if _, err := tx.ExecContext(bg, `UPDATE tasks SET status = ?, progress = ?, result_uri = ?, error_message = ?,
-			updated_at = ? WHERE id = ?`, taskStatus, progress, result, failure, a.iso(now), args.TaskID); err != nil {
+			updated_at = ? WHERE id = ?`, taskStatus, progress, result, failure, store.ISO(now), args.TaskID); err != nil {
 			return err
 		}
 		text := fmt.Sprintf("Task %s, dispatch %s: %s.\n\n%s", args.TaskID, args.DispatchID, args.Status, args.Report)
 		if args.ResultURI != "" {
 			text += "\n\nEvidence: " + args.ResultURI
 		}
-		if _, err := a.insertMessage(tx, self.ID, owner, text, nil, false, now, a.messageDeadline(now)); err != nil {
+		if _, err := a.storage.insertMessage(tx, self.ID, owner, text, nil, false, now, a.storage.messageDeadline(now)); err != nil {
 			return err
 		}
 		receipt.Applied, notify = true, owner

@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/n2ns/n2n-nexus/host/internal/api"
+	"github.com/n2ns/n2n-nexus/host/internal/store"
 )
 
 // identityRetryError: the call's instance has acted as a hooked conversation
@@ -31,15 +32,15 @@ func (a *Agents) Identity(c api.Call) (api.Identity, error) {
 		id = named
 	}
 	if id != "" {
-		s, err := getSession(a.db(), id)
+		s, err := getSession(a.storage.db(), id)
 		if err != nil {
 			return api.Identity{}, err
 		}
 		if s != nil {
 			if c.InstanceID != "" {
-				if _, err := a.db().ExecContext(bg, `INSERT INTO hooked_instances (instance_id, last_seen_at) VALUES (?, ?)
+				if _, err := a.storage.db().ExecContext(bg, `INSERT INTO hooked_instances (instance_id, last_seen_at) VALUES (?, ?)
 					ON CONFLICT (instance_id) DO UPDATE SET last_seen_at = excluded.last_seen_at`,
-					c.InstanceID, a.iso(a.o.Clock.Now())); err != nil {
+					c.InstanceID, store.ISO(a.o.Clock.Now())); err != nil {
 					return api.Identity{}, err
 				}
 			}
@@ -48,8 +49,8 @@ func (a *Agents) Identity(c api.Call) (api.Identity, error) {
 	}
 	if c.InstanceID != "" {
 		var one int
-		since := a.iso(a.o.Clock.Now().Add(-ms(a.o.Contract.Hook.Timing.StaleSessionMs)))
-		err := a.db().QueryRowContext(bg, "SELECT 1 FROM hooked_instances WHERE instance_id = ? AND last_seen_at > ?", c.InstanceID, since).Scan(&one)
+		since := store.ISO(a.o.Clock.Now().Add(-ms(a.o.Contract.Hook.Timing.StaleSessionMs)))
+		err := a.storage.db().QueryRowContext(bg, "SELECT 1 FROM hooked_instances WHERE instance_id = ? AND last_seen_at > ?", c.InstanceID, since).Scan(&one)
 		if err == nil {
 			return api.Identity{}, api.Errorf("%s", identityRetryError)
 		}
@@ -94,14 +95,14 @@ func (a *Agents) callerAgent(c api.Call, prune bool) (id string, subagent bool, 
 		if c.Caller.ToolUseID == "" {
 			return "", false, nil
 		}
-		cutoff := a.iso(a.o.Clock.Now().Add(-ms(a.o.Contract.Hook.Timing.ToolUseBindingTtlMs)))
+		cutoff := store.ISO(a.o.Clock.Now().Add(-ms(a.o.Contract.Hook.Timing.ToolUseBindingTtlMs)))
 		if prune {
-			if _, err := a.db().ExecContext(bg, "DELETE FROM tool_use_bindings WHERE created_at <= ?", cutoff); err != nil {
+			if _, err := a.storage.db().ExecContext(bg, "DELETE FROM tool_use_bindings WHERE created_at <= ?", cutoff); err != nil {
 				return "", false, err
 			}
 		}
 		var agentID string
-		err := a.db().QueryRowContext(bg, "SELECT session_id, agent_id FROM tool_use_bindings WHERE tool_use_id = ? AND created_at > ?",
+		err := a.storage.db().QueryRowContext(bg, "SELECT session_id, agent_id FROM tool_use_bindings WHERE tool_use_id = ? AND created_at > ?",
 			c.Caller.ToolUseID, cutoff).Scan(&id, &agentID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", false, nil
@@ -136,7 +137,7 @@ func (a *Agents) otherCallerSession(c api.Call) (string, error) {
 		key := a.piMachineKey(m.Hostname, m.Platform, m.Environment)
 		for _, pid := range c.Caller.ClientPIDs {
 			var id string
-			err := a.db().QueryRowContext(bg, "SELECT session_id FROM pi_client_pids WHERE machine = ? AND client_pid = ?", key, pid).Scan(&id)
+			err := a.storage.db().QueryRowContext(bg, "SELECT session_id FROM pi_client_pids WHERE machine = ? AND client_pid = ?", key, pid).Scan(&id)
 			if errors.Is(err, sql.ErrNoRows) {
 				continue
 			}

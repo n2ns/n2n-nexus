@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/n2ns/n2n-nexus/host/internal/api"
+	"github.com/n2ns/n2n-nexus/host/internal/store"
 )
 
 type profile struct {
@@ -61,14 +62,14 @@ func (a *Agents) resolve(c api.Call) (*session, error) {
 	if id == "" {
 		return nil, noSession
 	}
-	s, err := getSession(a.db(), id)
+	s, err := getSession(a.storage.db(), id)
 	if err != nil {
 		return nil, err
 	}
 	if s == nil {
 		return nil, noSession
 	}
-	if err := a.refresh(id, now); err != nil {
+	if err := a.storage.refresh(id, now); err != nil {
 		return nil, err
 	}
 	if err := a.expireAll(now); err != nil {
@@ -77,7 +78,7 @@ func (a *Agents) resolve(c api.Call) (*session, error) {
 	if err := a.revive(id); err != nil {
 		return nil, err
 	}
-	return getSession(a.db(), id)
+	return getSession(a.storage.db(), id)
 }
 
 // deliver stores a direct message and wakes its recipient: every direct message
@@ -87,12 +88,12 @@ func (a *Agents) deliver(from, to *session, text string, replyTo *message, notif
 		return nil, api.Errorf("You cannot send a message to yourself.")
 	}
 	now := a.o.Clock.Now()
-	id, err := a.addMessage(from.ID, to.ID, text, replyTo, expectsReply, now)
+	id, err := a.storage.addMessage(from.ID, to.ID, text, replyTo, expectsReply, now)
 	if err != nil {
 		return nil, err
 	}
 	if notifyWhenIdle {
-		if err := a.subscribeIdle(from.ID, to.ID, now); err != nil {
+		if err := a.storage.subscribeIdle(from.ID, to.ID, now); err != nil {
 			return nil, err
 		}
 	}
@@ -107,7 +108,7 @@ func (a *Agents) toolPeers(c api.Call, args peersArgs) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	list, err := a.listPeers(self.ID)
+	list, err := a.storage.listPeers(self.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +131,7 @@ func (a *Agents) toolSend(c api.Call, args sendArgs) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	to, err := a.findRecipient(args.To)
+	to, err := a.storage.findRecipient(args.To)
 	if err != nil {
 		return nil, err
 	}
@@ -162,7 +163,7 @@ func (a *Agents) toolBroadcast(c api.Call, args broadcastArgs) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	online, err := a.onlineSessions(self.ID)
+	online, err := a.storage.onlineSessions(self.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +173,7 @@ func (a *Agents) toolBroadcast(c api.Call, args broadcastArgs) (any, error) {
 			to = append(to, s)
 		}
 	}
-	broadcastID, err := a.addBroadcast(self.ID, to, args.Text, args.Project, args.ExpectsReply, a.o.Clock.Now())
+	broadcastID, err := a.storage.addBroadcast(self.ID, to, args.Text, args.Project, args.ExpectsReply, a.o.Clock.Now())
 	if err != nil {
 		return nil, err
 	}
@@ -197,14 +198,14 @@ func (a *Agents) toolReply(c api.Call, args replyArgs) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	original, err := a.getMessage(args.MessageID, self.ID)
+	original, err := a.storage.getMessage(args.MessageID, self.ID)
 	if err != nil {
 		return nil, err
 	}
 	if original == nil {
 		return nil, api.Errorf("Message '%s' not found or not sent to you; use a messageId from a notification or read.", args.MessageID)
 	}
-	sender, err := getSession(a.db(), original.FromID)
+	sender, err := getSession(a.storage.db(), original.FromID)
 	if err != nil {
 		return nil, err
 	}
@@ -213,8 +214,8 @@ func (a *Agents) toolReply(c api.Call, args replyArgs) (any, error) {
 		return nil, err
 	}
 	// Answered: a message shown in a notification needs no read, and Stop no longer holds the turn for it.
-	at := a.iso(a.o.Clock.Now())
-	if err := updateItem(a.db(), self.ID, original.ID, "status = 'read', read_at = ?, notified_at = COALESCE(notified_at, ?)", "status = 'unread'", at, at); err != nil {
+	at := store.ISO(a.o.Clock.Now())
+	if err := updateItem(a.storage.db(), self.ID, original.ID, "status = 'read', read_at = ?, notified_at = COALESCE(notified_at, ?)", "status = 'unread'", at, at); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -229,7 +230,7 @@ func (a *Agents) toolRead(c api.Call, args readArgs) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	messages, remaining, err := a.readUnread(self.ID, args.Count, a.o.Clock.Now())
+	messages, remaining, err := a.storage.readUnread(self.ID, args.Count, a.o.Clock.Now())
 	if err != nil {
 		return nil, err
 	}
@@ -265,7 +266,7 @@ func (a *Agents) toolListen(c api.Call, args listenArgs) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := a.setListening(self.ID, args.On); err != nil {
+	if err := a.storage.setListening(self.ID, args.On); err != nil {
 		return nil, err
 	}
 	a.wake(self.ID)
@@ -287,7 +288,7 @@ func (a *Agents) toolSetProfile(c api.Call, args profileArgs) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	s, err := a.updateProfile(self.ID, args.Name, args.Note, args.Title, args.Label)
+	s, err := a.storage.updateProfile(self.ID, args.Name, args.Note, args.Title, args.Label)
 	if err != nil {
 		return nil, err
 	}
