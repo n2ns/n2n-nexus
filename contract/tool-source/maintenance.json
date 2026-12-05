@@ -1,0 +1,261 @@
+[
+  {
+    "name": "host_maintenance",
+    "title": "Clean Up the Host",
+    "description": "Host housekeeping. 'prune' removes the oldest count global chat messages (count ≥ 1 required), 'clear' removes all of them. 'cleanup' runs the hourly cleanup now: tasks past their TTL fail; unread direct messages and broadcast deliveries past their expiry expire; finished tasks, events, read or expired direct messages and broadcast deliveries (a broadcast with its last delivery), delivered notices, adapter instances not seen and sessions not active for retentionDays go (a session a direct message, a broadcast or a broadcast delivery still references stays); an active meeting without a message for meetingRetentionDays since its last message, start or reopening closes with endReason expired; a meeting closed or archived meetingRetentionDays ago goes with its messages, decisions, stances and members. With dryRun true it changes nothing and reports what it would do. 'export' returns meeting meetingId as markdown: state, members, decisions and messages with who wrote them and on which machine.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "prune",
+            "clear",
+            "cleanup",
+            "export"
+          ]
+        },
+        "count": {
+          "description": "prune: how many of the oldest global messages to remove (≥ 1). Ignored by clear.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "dryRun": {
+          "description": "cleanup: report what would be removed or changed without changing anything. Ignored by the other actions.",
+          "type": "boolean"
+        },
+        "meetingId": {
+          "description": "export: the meeting to export (required). Ignored by the other actions.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "message": {
+          "type": "string"
+        },
+        "removed": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991,
+          "description": "prune and clear: global messages removed."
+        },
+        "remaining": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991,
+          "description": "prune and clear: global messages left."
+        },
+        "cleanup": {
+          "description": "cleanup: what was removed or changed, or with dryRun would be. counts: tasksExpired (failed for their TTL), tasks, events, meetingsExpired (closed), meetings (deleted), messagesExpired (unread direct messages and broadcast deliveries marked expired), messages (direct messages and broadcast deliveries deleted), notices, toolUseBindings, sessions, instances.",
+          "type": "object",
+          "properties": {
+            "dryRun": {
+              "type": "boolean"
+            },
+            "counts": {
+              "type": "object",
+              "properties": {
+                "tasksExpired": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "tasks": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "events": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "meetingsExpired": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "meetings": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "messagesExpired": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "messages": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "notices": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "toolUseBindings": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "sessions": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "instances": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "tasksExpired",
+                "tasks",
+                "events",
+                "meetingsExpired",
+                "meetings",
+                "messagesExpired",
+                "messages",
+                "notices",
+                "toolUseBindings",
+                "sessions",
+                "instances"
+              ],
+              "additionalProperties": false
+            },
+            "meetings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "topic": {
+                    "type": "string"
+                  },
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "expire",
+                      "delete"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "topic",
+                  "action"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "sessions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "dryRun",
+            "counts",
+            "meetings",
+            "sessions"
+          ],
+          "additionalProperties": false
+        },
+        "markdown": {
+          "description": "export: the meeting as markdown.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": false
+  },
+  {
+    "name": "host_delete_project",
+    "title": "Delete Project",
+    "description": "Delete project. Irreversible.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[a-zA-Z0-9._-]+$",
+          "description": "Project ID with prefix, e.g. 'web_example.com' or 'mcp_nexus'"
+        }
+      },
+      "required": [
+        "projectId"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "message": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "message",
+        "projectId"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": false
+  }
+]

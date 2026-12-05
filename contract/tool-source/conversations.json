@@ -1,0 +1,447 @@
+[
+  {
+    "name": "peers",
+    "title": "List Peers",
+    "description": "List the AI sessions (Claude Code / Codex / pi / Antigravity conversations) of your own user that you can message with send, and your own profile; your client's own agent list (such as ListAgents) does not show them. Each profile says which machine the conversation runs on: hostname, platform (darwin, linux, wsl or win32), environment (the WSL distribution, else \"\") and utcOffset (local time minus UTC, in minutes), as its hooks report them with every event, and the label it set with set_profile. title is the conversation's title (from its client, or set with set_profile), for display only. status: listening (waiting for messages, answers right away), working or idle (sees a message when its user next sends a prompt or it next calls a tool). Sessions that are offline (ended, or no activity for 30 minutes) are not listed, but a message sent to one's session id waits for it.",
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "self": {
+          "$ref": "models.json#/sessionProfile"
+        },
+        "peers": {
+          "type": "array",
+          "items": {
+            "$ref": "models.json#/sessionProfile"
+          }
+        }
+      },
+      "required": [
+        "self",
+        "peers"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": true
+  },
+  {
+    "name": "send",
+    "title": "Send Direct Message",
+    "description": "Send a direct message to one AI session of your own user (an id or name listed by peers); for a meeting or the global chat use send_message instead. The recipient gets the whole message in its notification, or with read where a Codex notification only names it; to answer a message you received, use reply. Put everything the recipient needs into one message: the goal, the background, what you already tried and what a finished result looks like. Then end your turn rather than polling with read: the answer reaches you through the hooks after your next tool call or at the end of a turn (at your user's next prompt once the automatic-turn limit is reached); notifyWhenIdle tells you when the recipient finishes its turn. Every message wakes an idle recipient or continues its turn, so do not send plain acknowledgements; expectsReply false marks a message that needs no answer (a result, a notice). Needs the n2n-nexus hooks.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "to": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "description": "Session id, or the name of a session that is not offline, from peers"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32000,
+          "description": "Plain text, shown whole in the recipient's notification (read returns a message that is cut or, in Codex, only named there)."
+        },
+        "notifyWhenIdle": {
+          "default": false,
+          "description": "Get one notice when the recipient next finishes its turn or goes offline",
+          "type": "boolean"
+        },
+        "expectsReply": {
+          "type": "boolean",
+          "default": true,
+          "description": "false: tell the recipient no reply is needed (for results and notices)."
+        }
+      },
+      "required": [
+        "to",
+        "text"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "messageId": {
+          "type": "string"
+        },
+        "to": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "working",
+                "idle",
+                "listening",
+                "offline"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "status"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "messageId",
+        "to"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": false
+  },
+  {
+    "name": "read",
+    "title": "Read Direct Messages",
+    "description": "Read your unread direct messages and broadcasts from other AI sessions of your own user, oldest first, and mark them read; meetings and the global chat are read with read_messages instead. A notification shows each message whole; one that needs no reply is marked read there when the notification comes with a prompt, and every message shown whole is when it wakes you or holds your Stop. In Codex a notification that wakes you or holds your Stop only says what is new: the texts are in the hook context of the woken prompt, and after a held Stop read returns them. read returns the ones cut or not shown, those shown after a tool call, and those shown with a prompt that you have not answered yet. When a message asks for an answer (expectsReply true), answer once with reply.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "count": {
+          "default": 10,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        }
+      }
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "messages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "messageId": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "direct",
+                  "broadcast"
+                ],
+                "description": "broadcast: a broadcast you received; messageId is then the broadcast's id"
+              },
+              "from": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "additionalProperties": false
+              },
+              "scope": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The working directory a broadcast was limited to; null for every online session and for a direct message"
+              },
+              "replyTo": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "replyToKind": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "direct",
+                  "broadcast",
+                  null
+                ],
+                "description": "What replyTo names: a direct message, or a broadcast (its broadcastId); null when replyTo is"
+              },
+              "text": {
+                "type": "string"
+              },
+              "createdAt": {
+                "type": "string"
+              },
+              "expectsReply": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "messageId",
+              "kind",
+              "from",
+              "replyTo",
+              "text",
+              "createdAt",
+              "expectsReply",
+              "scope",
+              "replyToKind"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "remaining": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991,
+          "description": "Unread messages left after this batch"
+        }
+      },
+      "required": [
+        "messages",
+        "remaining"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": true
+  },
+  {
+    "name": "reply",
+    "title": "Reply to Message",
+    "description": "Reply to a direct message or a broadcast you received (for a meeting or the global chat use send_message instead); it goes to the original sender as a direct message, and the message you answer counts as read. expectsReply works as for send, and a reply wakes the recipient like any direct message: do not reply only to acknowledge.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "messageId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A message or broadcast you received (its messageId), from a notification or read"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32000,
+          "description": "Plain text, shown whole in the recipient's notification (read returns a message that is cut or, in Codex, only named there)."
+        },
+        "expectsReply": {
+          "type": "boolean",
+          "default": true,
+          "description": "false: tell the recipient no reply is needed (for results and notices)."
+        }
+      },
+      "required": [
+        "messageId",
+        "text"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "messageId": {
+          "type": "string"
+        },
+        "to": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "working",
+                "idle",
+                "listening",
+                "offline"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "status"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "messageId",
+        "to"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": false
+  },
+  {
+    "name": "broadcast",
+    "title": "Broadcast Message",
+    "description": "Send one notice to every AI session of your own user that is online now (not offline), yourself excepted; project limits it to the sessions working in that directory or below it. It is fire and forget, like a network broadcast: the host picks the recipients when you call it and delivers the message, and you learn nothing about who got or read it; sessions that are offline, or that start later, never get it. Every recipient sees it under the same id, the broadcastId, as a message of kind broadcast from you. A recipient that is listening (waiting for messages) is woken with it at once; a working or idle one is not interrupted and sees it at its next tool call or prompt. By default it needs no reply; with expectsReply true each recipient is asked to answer you with reply on that id, which reaches you alone with the broadcastId in replyTo. Calling it again sends it again. Needs the n2n-nexus hooks.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32000,
+          "description": "Plain text, shown whole in each recipient's notification (read returns a message that is cut or, in Codex, only named there)."
+        },
+        "project": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "description": "Only sessions whose working directory is this path or below it (whole path components, compared as written)"
+        },
+        "expectsReply": {
+          "type": "boolean",
+          "default": false,
+          "description": "true: ask every recipient to answer you with reply."
+        }
+      },
+      "required": [
+        "text"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "broadcastId": {
+          "type": "string",
+          "description": "Names this broadcast: its recipients see it as the broadcast's messageId, and their replies name it in replyTo"
+        }
+      },
+      "required": [
+        "broadcastId"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": false
+  },
+  {
+    "name": "listen",
+    "title": "Listen for Messages",
+    "description": "on: after each turn, wait up to about 10 minutes for new direct messages and continue when one arrives (in Claude Code your user can press Esc to stop one wait). off: stop.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "on": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "on"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "listening": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "listening"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": false
+  },
+  {
+    "name": "set_profile",
+    "title": "Set My Profile",
+    "description": "Set your display name, a short note on what you are working on, your conversation's title and/or a label for the machine you run on; others see them in peers, introductions and notifications. Pass at least one.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Display name, unique among sessions that are not offline",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._@#-]{1,48}$"
+        },
+        "note": {
+          "description": "What you are working on, shown in peers",
+          "type": "string",
+          "maxLength": 200
+        },
+        "title": {
+          "description": "Your conversation's title, shown in peers and notifications; replaces the title your client reports until you set it to \"\", which lets the client's title apply again",
+          "type": "string",
+          "maxLength": 80
+        },
+        "label": {
+          "description": "A short label for the machine this conversation runs on (such as mac-air or win-desktop), shown in place of the hostname in peers, introductions and notifications; \"\" removes it",
+          "type": "string",
+          "maxLength": 32
+        }
+      }
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "profile": {
+          "$ref": "models.json#/sessionProfile"
+        }
+      },
+      "required": [
+        "profile"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": true
+  }
+]

@@ -1,0 +1,958 @@
+[
+  {
+    "name": "list_meetings",
+    "title": "List Meetings",
+    "description": "List meetings, newest first: id, topic, status, initiator, participants (the initiator and everyone who has posted), members (who has joined and not left: name, conversation title and machine as they were when it joined, mode, approver, session status, wakes the meeting caused), message/decision counts, summary, endReason (manual: end_meeting; consensus: every required approver endorsed the current draft; expired: the host closed it after meetingRetentionDays without a message) and proposal: the current draft (messageId, author), the version of its required approver list and its approvals (required, endorsed, waiting: required approvers without a stance, objections), null when no draft was published. Initiator, participants and members are conversation session ids (claude:<id> / codex:<id> / pi:<id> / antigravity:<id>) when the n2n-nexus hooks are installed, else MCP adapter instance ids. Read messages with read_messages(meetingId).",
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "active",
+            "closed",
+            "archived"
+          ]
+        },
+        "limit": {
+          "default": 20,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        }
+      }
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "activeMeetingId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "meetings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "topic": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "active",
+                  "closed",
+                  "archived"
+                ]
+              },
+              "initiator": {
+                "type": "string"
+              },
+              "startTime": {
+                "type": "string"
+              },
+              "endTime": {
+                "type": "string"
+              },
+              "participants": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "messageCount": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "decisionCount": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "summary": {
+                "type": "string"
+              },
+              "wakes": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "members": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "title": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "machine": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "The member's machine when it joined; null for an adapter instance"
+                    },
+                    "backfilled": {
+                      "type": "boolean",
+                      "description": "name, title and machine were filled in when the database was upgraded, not when the member joined"
+                    },
+                    "mode": {
+                      "type": "string",
+                      "enum": [
+                        "active",
+                        "async"
+                      ]
+                    },
+                    "approver": {
+                      "type": "string",
+                      "enum": [
+                        "required",
+                        "optional"
+                      ]
+                    },
+                    "status": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "joinedAt": {
+                      "type": "string"
+                    },
+                    "wakes": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "lastWokenAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "title",
+                    "machine",
+                    "backfilled",
+                    "mode",
+                    "approver",
+                    "status",
+                    "joinedAt",
+                    "wakes",
+                    "lastWokenAt"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "endReason": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "manual",
+                  "consensus",
+                  "expired",
+                  null
+                ]
+              },
+              "proposal": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "messageId": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "author": {
+                    "type": "string"
+                  },
+                  "approversVersion": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "required": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "endorsed": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "waiting": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "objections": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "note": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "note"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "seat": {
+                    "description": "The user's seat and its stance on the proposal, null in a meeting without a seat. The seat is in none of the other lists.",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "stance": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "enum": [
+                          "endorse",
+                          "object",
+                          null
+                        ]
+                      },
+                      "note": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "stance",
+                      "note"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "messageId",
+                  "author",
+                  "approversVersion",
+                  "required",
+                  "endorsed",
+                  "waiting",
+                  "objections",
+                  "seat"
+                ],
+                "additionalProperties": false
+              },
+              "seat": {
+                "description": "The session holding the user's seat, null in a meeting without one.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "topic",
+              "status",
+              "initiator",
+              "startTime",
+              "participants",
+              "messageCount",
+              "decisionCount",
+              "wakes",
+              "members",
+              "endReason",
+              "proposal",
+              "seat"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "count",
+        "activeMeetingId",
+        "meetings"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": true
+  },
+  {
+    "name": "start_meeting",
+    "title": "Start Meeting",
+    "description": "Start a meeting and return its id. It becomes the active meeting that send_message and end_meeting use when no meetingId is given. The initiator (this conversation's session id when the n2n-nexus hooks are installed, else the MCP adapter instance) joins it as an active, required member. seat \"user\": you take the user's seat (see stance).",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "topic": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What the meeting is about."
+        },
+        "seat": {
+          "type": "string",
+          "enum": [
+            "user"
+          ],
+          "description": "Take the user's seat: this conversation acts for the user (one seat per meeting; taking it moves it from whoever held it). Needs the n2n-nexus hooks."
+        }
+      },
+      "required": [
+        "topic"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "meetingId": {
+          "type": "string"
+        },
+        "topic": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "active",
+            "closed",
+            "archived"
+          ]
+        }
+      },
+      "required": [
+        "ok",
+        "meetingId",
+        "topic",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": false
+  },
+  {
+    "name": "end_meeting",
+    "title": "End Meeting",
+    "description": "End a meeting (default: the active one) with an optional summary; its history is then read-only. In a meeting with the user's seat only the seat ends it, with a summary (required: what was decided, what was not, who does what next); an end_meeting by anyone else is posted to the meeting as a proposal to end it, ok false, refused true, messageId its number.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "meetingId": {
+          "description": "Defaults to the active meeting",
+          "type": "string",
+          "minLength": 1
+        },
+        "summary": {
+          "type": "string",
+          "description": "Outcome of the meeting, kept with it."
+        }
+      }
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "meetingId": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "closed",
+            "active"
+          ]
+        },
+        "summary": {
+          "type": "string"
+        },
+        "refused": {
+          "type": "boolean",
+          "const": true
+        },
+        "messageId": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "meetingId",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": false
+  },
+  {
+    "name": "archive_meeting",
+    "title": "Archive Meeting",
+    "description": "Mark a closed meeting archived (status only).",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "meetingId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "meetingId"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "meetingId": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "const": "archived"
+        }
+      },
+      "required": [
+        "ok",
+        "meetingId",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": false
+  },
+  {
+    "name": "reopen_meeting",
+    "title": "Reopen Meeting",
+    "description": "Reopen a closed or archived meeting so it accepts messages again.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "meetingId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "meetingId"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "meetingId": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "const": "active"
+        }
+      },
+      "required": [
+        "ok",
+        "meetingId",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": false
+  },
+  {
+    "name": "join_meeting",
+    "title": "Join Meeting",
+    "description": "Join an active meeting, or change how you take part in it. mode active (default): new messages of others wake this conversation; async: you see them at your next prompt or tool call. approver: whether your approval is required for a decision (default: required when active, optional when async). since sets where read_messages starts for this meeting: beginning, latest (default on the first join) or after a message number. delivery says how you will be told about new messages: wake, next-hook, or unavailable (no n2n-nexus hooks, so nothing can notify you). Switch to async to pause; leave_meeting to stop. seat \"user\": you take the user's seat (see stance); the session that held it stays a member.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "meetingId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "active",
+            "async"
+          ],
+          "default": "active",
+          "description": "active: woken by new messages of others; async: see them at your next hook."
+        },
+        "approver": {
+          "type": "string",
+          "enum": [
+            "required",
+            "optional"
+          ],
+          "description": "Whether your approval is required for a decision. Default: required when active, optional when async."
+        },
+        "since": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "beginning",
+                "latest"
+              ]
+            },
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          ],
+          "description": "Where read_messages starts for this meeting: beginning, latest, or after this message number (0: the beginning). Default on the first join and on a join after leaving: latest; joining again while a member keeps the cursor."
+        },
+        "seat": {
+          "type": "string",
+          "enum": [
+            "user"
+          ],
+          "description": "Take the user's seat: this conversation acts for the user (one seat per meeting; taking it moves it from whoever held it). Needs the n2n-nexus hooks."
+        }
+      },
+      "required": [
+        "meetingId"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "meetingId": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "active",
+            "async"
+          ]
+        },
+        "approver": {
+          "type": "string",
+          "enum": [
+            "required",
+            "optional"
+          ]
+        },
+        "identity": {
+          "type": "string",
+          "enum": [
+            "session",
+            "instance"
+          ]
+        },
+        "delivery": {
+          "type": "string",
+          "enum": [
+            "wake",
+            "next-hook",
+            "unavailable"
+          ]
+        }
+      },
+      "required": [
+        "ok",
+        "meetingId",
+        "mode",
+        "approver",
+        "identity",
+        "delivery"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": false
+  },
+  {
+    "name": "leave_meeting",
+    "title": "Leave Meeting",
+    "description": "Leave a meeting: its new messages no longer notify or wake you and your approval is no longer counted. Notices about stances on your proposals remain available at your next normal hook, but do not wake you after leaving. join_meeting joins again; reopen_meeting does not.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "meetingId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "meetingId"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "meetingId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "meetingId"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": false
+  },
+  {
+    "name": "stance",
+    "title": "Take Stance",
+    "description": "Endorse or object to a PROPOSAL of an active meeting (messageId: its number in the meeting), or withdraw your stance on it. You have one stance per proposal; a new one replaces it. object needs a note with the reason and also posts it to the meeting; the proposal's author is told of every stance. When the proposal is the meeting's current draft (published with send_message draft) and it has at least 2 required approvers, every one of them endorsed it and nobody objects to it, the meeting closes by consensus: a DECISION with the draft is posted and decided is true. An MCP adapter instance (no n2n-nexus hooks) cannot approve (counted: false), but its objection blocks like any other. approvals are the proposal's: required (its required approvers, empty unless it is the current draft), endorsed, waiting (required approvers without a stance) and objections. Read first: when messages of others came after you last read the meeting, an endorse or object is refused (ok false, refused true, unread has those messages, which now count as read); take the stance again once you have weighed them. A withdraw goes through and carries them in unread. With the user's seat (start_meeting or join_meeting with seat \"user\"), the seat decides: its endorse of the current draft makes the host post a DECISION with the draft (listing objections still open) and clears the draft; its object voids the draft; the meeting stays open for the next point. Consensus of the others then decides nothing; the host only posts when it is reached or lost. Only the seat ends such a meeting. An object, and a stance that changes your last one on the proposal, need grounds in the note: #n of a message of this meeting, a file path, a URL, or a sentence starting with 实测：/文档：/数据： (Measured:/Docs:/Data:); only the form is checked. You may change your stance on a proposal at most twice; withdraw always works. The seat is held to neither, and its object is not refused for unread messages. decisionId is the DECISION the seat's endorsement posted.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "meetingId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "messageId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "The proposal's number in the meeting."
+        },
+        "stance": {
+          "type": "string",
+          "enum": [
+            "endorse",
+            "object",
+            "withdraw"
+          ]
+        },
+        "note": {
+          "type": "string",
+          "description": "Why; required for object."
+        }
+      },
+      "required": [
+        "meetingId",
+        "messageId",
+        "stance"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "meetingId": {
+          "type": "string"
+        },
+        "messageId": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "stance": {
+          "type": "string",
+          "enum": [
+            "endorse",
+            "object",
+            "withdraw"
+          ]
+        },
+        "currentProposalId": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "counted": {
+          "type": "boolean"
+        },
+        "approvals": {
+          "type": "object",
+          "properties": {
+            "required": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "endorsed": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "waiting": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "objections": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "note": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "note"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "seat": {
+              "description": "The user's seat and its stance on the proposal, null in a meeting without a seat. The seat is in none of the other lists.",
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "stance": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "enum": [
+                    "endorse",
+                    "object",
+                    null
+                  ]
+                },
+                "note": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "stance",
+                "note"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "required",
+            "endorsed",
+            "waiting",
+            "objections",
+            "seat"
+          ],
+          "additionalProperties": false
+        },
+        "decided": {
+          "type": "boolean"
+        },
+        "refused": {
+          "type": "boolean",
+          "const": true
+        },
+        "message": {
+          "type": "string"
+        },
+        "unread": {
+          "description": "The messages of others you had not read, oldest first, texts together cut to the notification limit; those attached whole now count as read.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "from": {
+                "type": "string"
+              },
+              "senderName": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "senderMachine": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "senderBackfilled": {
+                "type": "boolean"
+              },
+              "text": {
+                "type": "string"
+              },
+              "category": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "MEETING_START",
+                  "PROPOSAL",
+                  "DECISION",
+                  "UPDATE",
+                  "CHAT",
+                  null
+                ]
+              },
+              "timestamp": {
+                "type": "string"
+              },
+              "cut": {
+                "type": "boolean",
+                "description": "The text was cut to fit; read_messages returns it whole."
+              }
+            },
+            "required": [
+              "id",
+              "from",
+              "senderName",
+              "senderMachine",
+              "senderBackfilled",
+              "text",
+              "category",
+              "timestamp",
+              "cut"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "decisionId": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "ok",
+        "meetingId",
+        "messageId",
+        "stance"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": true
+  }
+]

@@ -1,0 +1,923 @@
+[
+  {
+    "name": "sync_project_assets",
+    "title": "Sync Project",
+    "description": "Create or fully replace a project: its manifest (relations included) and its internal docs. For a partial change use update_project.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "manifest": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[a-zA-Z0-9._-]+$",
+              "description": "Project ID with prefix, e.g. 'web_example.com' or 'mcp_nexus'"
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": {
+              "type": "string"
+            },
+            "techStack": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "relations": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "targetId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "^[a-zA-Z0-9._-]+$",
+                    "description": "Project ID with prefix, e.g. 'web_example.com' or 'mcp_nexus'"
+                  },
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "dependency",
+                      "parent",
+                      "child",
+                      "related"
+                    ]
+                  }
+                },
+                "required": [
+                  "targetId",
+                  "type"
+                ]
+              }
+            },
+            "repositoryUrl": {
+              "type": "string"
+            },
+            "localPath": {
+              "type": "string",
+              "description": "Physical disk path of the project"
+            },
+            "endpoints": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "url",
+                  "description"
+                ]
+              }
+            },
+            "apiSpec": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "method": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "summary": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "method",
+                  "path",
+                  "summary"
+                ]
+              }
+            },
+            "billing": {
+              "type": "object",
+              "properties": {
+                "plain": {
+                  "type": "string"
+                },
+                "price": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "plain",
+                "price"
+              ],
+              "description": "Billing: plain = the plan or terms in free text, price = the price as text"
+            },
+            "lastUpdated": {
+              "type": "string"
+            },
+            "apiDependencies": {
+              "description": "projectId → version constraint",
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "gatewayCompatibility": {
+              "type": "string"
+            },
+            "api_versions": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "feature_tier": {
+              "type": "string",
+              "enum": [
+                "standard",
+                "advanced",
+                "team"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "description",
+            "techStack",
+            "relations",
+            "repositoryUrl",
+            "localPath",
+            "endpoints",
+            "apiSpec"
+          ],
+          "description": "Project manifest"
+        },
+        "internalDocs": {
+          "type": "string",
+          "description": "Markdown implementation guide"
+        }
+      },
+      "required": [
+        "manifest",
+        "internalDocs"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "message": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "message",
+        "projectId"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": false
+  },
+  {
+    "name": "upload_project_asset",
+    "title": "Upload Project Asset",
+    "description": "Upload a binary file (base64) to a project's asset folder.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[a-zA-Z0-9._-]+$",
+          "description": "Project ID with prefix, e.g. 'web_example.com' or 'mcp_nexus'"
+        },
+        "fileName": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Filename only; unsafe characters are replaced"
+        },
+        "base64Content": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "projectId",
+        "fileName",
+        "base64Content"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "message": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "fileName": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "message",
+        "projectId",
+        "fileName"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": false
+  },
+  {
+    "name": "update_project",
+    "title": "Update Project",
+    "description": "Patch project manifest fields (partial update).",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[a-zA-Z0-9._-]+$",
+          "description": "Project ID with prefix, e.g. 'web_example.com' or 'mcp_nexus'"
+        },
+        "patch": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": {
+              "type": "string"
+            },
+            "techStack": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "relations": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "targetId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "^[a-zA-Z0-9._-]+$",
+                    "description": "Project ID with prefix, e.g. 'web_example.com' or 'mcp_nexus'"
+                  },
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "dependency",
+                      "parent",
+                      "child",
+                      "related"
+                    ]
+                  }
+                },
+                "required": [
+                  "targetId",
+                  "type"
+                ]
+              }
+            },
+            "repositoryUrl": {
+              "type": "string"
+            },
+            "localPath": {
+              "type": "string",
+              "description": "Physical disk path of the project"
+            },
+            "endpoints": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "url",
+                  "description"
+                ]
+              }
+            },
+            "apiSpec": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "method": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "summary": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "method",
+                  "path",
+                  "summary"
+                ]
+              }
+            },
+            "billing": {
+              "type": "object",
+              "properties": {
+                "plain": {
+                  "type": "string"
+                },
+                "price": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "plain",
+                "price"
+              ],
+              "description": "Billing: plain = the plan or terms in free text, price = the price as text"
+            },
+            "apiDependencies": {
+              "description": "projectId → version constraint",
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "gatewayCompatibility": {
+              "type": "string"
+            },
+            "api_versions": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "feature_tier": {
+              "type": "string",
+              "enum": [
+                "standard",
+                "advanced",
+                "team"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "description": "Manifest fields to update. 'id' cannot be changed here; use rename_project."
+        }
+      },
+      "required": [
+        "projectId",
+        "patch"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "message": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "message",
+        "projectId"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": false
+  },
+  {
+    "name": "rename_project",
+    "title": "Rename Project",
+    "description": "Rename project ID with cascading relation updates.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "oldId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[a-zA-Z0-9._-]+$",
+          "description": "Project ID with prefix, e.g. 'web_example.com' or 'mcp_nexus'"
+        },
+        "newId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[a-zA-Z0-9._-]+$",
+          "description": "Project ID with prefix, e.g. 'web_example.com' or 'mcp_nexus'"
+        }
+      },
+      "required": [
+        "oldId",
+        "newId"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "message": {
+          "type": "string"
+        },
+        "oldId": {
+          "type": "string"
+        },
+        "newId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "message",
+        "oldId",
+        "newId"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": false
+  },
+  {
+    "name": "search_projects",
+    "title": "Search Projects",
+    "description": "Search projects by id, name or description.",
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Text to look for (case-insensitive)."
+        },
+        "limit": {
+          "default": 10,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        }
+      },
+      "required": [
+        "query"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "query",
+        "count",
+        "results"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": true
+  },
+  {
+    "name": "get_global_topology",
+    "title": "Project Topology",
+    "description": "Without projectId: every project (id, name, summary, last active) with project and relation totals. With projectId: that project and the projects it depends on, directly or through others (outgoing relations only); an unknown projectId is an error.",
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "description": "Project to focus on (optional).",
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[a-zA-Z0-9._-]+$"
+        }
+      }
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "list",
+            "focused"
+          ]
+        },
+        "summary": {
+          "description": "list mode only",
+          "type": "object",
+          "properties": {
+            "totalProjects": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "totalEdges": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "totalProjects",
+            "totalEdges"
+          ],
+          "additionalProperties": false
+        },
+        "projects": {
+          "description": "list mode only",
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "summary": {
+                "type": "string"
+              },
+              "lastActive": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "summary",
+              "lastActive"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "nodes": {
+          "description": "focused mode only",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "summary": {
+                "type": "string"
+              },
+              "lastActive": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "summary",
+              "lastActive"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "edges": {
+          "description": "focused mode only",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "from",
+              "to",
+              "type"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": true
+  },
+  {
+    "name": "get_project",
+    "title": "Read Project",
+    "description": "Read a project's full manifest and, by default, its internal docs.",
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[a-zA-Z0-9._-]+$",
+          "description": "Project ID with prefix, e.g. 'web_example.com' or 'mcp_nexus'"
+        },
+        "includeDocs": {
+          "default": true,
+          "description": "Also return the internal docs (Markdown)",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "projectId"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "manifest": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "techStack": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "relations": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "targetId": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "targetId",
+                  "type"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "lastUpdated": {
+              "type": "string"
+            },
+            "repositoryUrl": {
+              "type": "string"
+            },
+            "localPath": {
+              "type": "string"
+            },
+            "endpoints": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "url",
+                  "description"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "apiSpec": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "method": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "summary": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "method",
+                  "path",
+                  "summary"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "billing": {
+              "type": "object",
+              "properties": {
+                "plain": {
+                  "type": "string"
+                },
+                "price": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "plain",
+                "price"
+              ],
+              "additionalProperties": false,
+              "description": "Billing: plain = the plan or terms in free text, price = the price as text"
+            },
+            "apiDependencies": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "gatewayCompatibility": {
+              "type": "string"
+            },
+            "api_versions": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "feature_tier": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "description",
+            "techStack",
+            "relations",
+            "lastUpdated",
+            "repositoryUrl",
+            "localPath",
+            "endpoints",
+            "apiSpec"
+          ],
+          "additionalProperties": false
+        },
+        "internalDocs": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "manifest"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": true
+  }
+]

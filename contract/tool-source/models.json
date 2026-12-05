@@ -1,0 +1,149 @@
+{
+  "sessionProfile": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "title": {
+        "description": "The conversation's title as its client shows it, or as set with set_profile; for display only (send takes the name or id)",
+        "type": "string"
+      },
+      "client": {
+        "type": "string",
+        "enum": [
+          "claude",
+          "codex",
+          "pi",
+          "antigravity"
+        ]
+      },
+      "cwd": {
+        "type": "string"
+      },
+      "hostname": {
+        "type": "string",
+        "description": "The machine the conversation runs on, as its hooks report it (without a .local suffix)"
+      },
+      "platform": {
+        "type": "string",
+        "enum": [
+          "darwin",
+          "linux",
+          "wsl",
+          "win32"
+        ],
+        "description": "The operating system of that machine; wsl is a Linux distribution under Windows"
+      },
+      "environment": {
+        "type": "string",
+        "description": "Tells environments that share the host name apart: the WSL distribution; \"\" otherwise"
+      },
+      "utcOffset": {
+        "type": "integer",
+        "minimum": -1440,
+        "maximum": 1440,
+        "description": "The machine's local time minus UTC, in minutes"
+      },
+      "label": {
+        "type": "string",
+        "description": "A short machine label the session set with set_profile, shown in place of the hostname; \"\" when none"
+      },
+      "note": {
+        "type": "string"
+      },
+      "status": {
+        "type": "string",
+        "enum": [
+          "working",
+          "idle",
+          "listening",
+          "offline"
+        ]
+      },
+      "lastActiveAt": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "title",
+      "client",
+      "cwd",
+      "hostname",
+      "platform",
+      "environment",
+      "utcOffset",
+      "label",
+      "note",
+      "status",
+      "lastActiveAt"
+    ],
+    "additionalProperties": false
+  },
+  "taskDispatch": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "ownerId": {
+        "type": "string"
+      },
+      "assigneeId": {
+        "type": "string"
+      },
+      "assigneeName": {
+        "type": "string"
+      },
+      "brief": {
+        "type": "string"
+      },
+      "messageId": {
+        "type": "string"
+      },
+      "status": {
+        "type": "string",
+        "enum": [
+          "assigned",
+          "accepted",
+          "blocked",
+          "completed",
+          "failed"
+        ]
+      },
+      "report": {
+        "type": "string"
+      },
+      "result_uri": {
+        "type": "string"
+      },
+      "updated_at": {
+        "type": "string"
+      },
+      "revision": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      }
+    },
+    "required": [
+      "id",
+      "ownerId",
+      "assigneeId",
+      "assigneeName",
+      "brief",
+      "messageId",
+      "status",
+      "report",
+      "result_uri",
+      "updated_at",
+      "revision"
+    ],
+    "additionalProperties": false
+  }
+}

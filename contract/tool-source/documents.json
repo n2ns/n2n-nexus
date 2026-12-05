@@ -1,0 +1,232 @@
+[
+  {
+    "name": "get_global_strategy",
+    "title": "Read Strategy",
+    "description": "Read the strategy document: the one shared Markdown document all sessions treat as the overall plan.",
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "content": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "content"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": true
+  },
+  {
+    "name": "update_global_strategy",
+    "title": "Update Strategy",
+    "description": "Overwrite the strategy document (the shared overall plan) with new Markdown content.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "content": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "content"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": false
+  },
+  {
+    "name": "list_global_docs",
+    "title": "List Shared Docs",
+    "description": "List global shared documents: id, title, last update and author.",
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "docs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "docId": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "lastUpdated": {
+                "type": "string"
+              },
+              "updatedBy": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "docId",
+              "title",
+              "lastUpdated",
+              "updatedBy"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "count",
+        "docs"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": true
+  },
+  {
+    "name": "get_global_doc",
+    "title": "Read Shared Doc",
+    "description": "Read a global shared document by docId, with its title and metadata.",
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "docId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[a-zA-Z0-9._-]+$",
+          "description": "Stable document ID"
+        }
+      },
+      "required": [
+        "docId"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "docId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "lastUpdated": {
+          "type": "string"
+        },
+        "updatedBy": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "docId",
+        "title",
+        "lastUpdated",
+        "updatedBy",
+        "content"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": true
+  },
+  {
+    "name": "sync_global_doc",
+    "title": "Save Shared Doc",
+    "description": "Create/update a global shared document.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "docId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[a-zA-Z0-9._-]+$",
+          "description": "Stable document ID"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "docId",
+        "title",
+        "content"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": false
+  }
+]

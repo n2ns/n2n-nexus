@@ -83,7 +83,7 @@
     "node": "^22.14.0 || >=23.6.0"
   },
   "scripts": {
-    "build": "node -e \"fs.rmSync('build', { recursive: true, force: true })\" && tsc",
+    "build": "node contract/build-tools.mjs --check && node -e \"fs.rmSync('build', { recursive: true, force: true })\" && tsc",
     "start": "node build/index.js",
     "dev": "tsc -w",
     "test": "vitest run",

@@ -1,0 +1,399 @@
+[
+  {
+    "name": "send_message",
+    "title": "Post Message",
+    "description": "Post to a meeting or to the global chat; a direct message to one session is send (or reply). Post to a meeting (meetingId, else the active meeting) or, when no meeting is active or global is true, to the shared global chat that every session can read with read_messages; nobody is notified of a global chat message, broadcast notifies every online session. The sender is this conversation's session id (claude:<id> / codex:<id> / pi:<id> / antigravity:<id>) when the n2n-nexus hooks are installed, else the MCP adapter instance; identity says which. messageId is the message's number in its meeting (from 1), or its global chat id. draft: true publishes the message as the meeting's current draft (a PROPOSAL; currentProposalId is its number): its required approvers are the members that are required approvers and conversation sessions at that moment, and the members take a stance on it with stance. Only a draft replaces the current draft and starts its stances afresh; a PROPOSAL sent without draft changes neither. Before posting to a meeting, read what others said: when messages of others came after you last read the meeting (read_messages in unread mode, a notification that showed them whole, or an earlier refusal; history reads do not count), the message is not sent: ok is false, refused true and unread has those messages, which now count as read. Take them into account rather than resending the same text. The next send_message to that meeting goes through even if more messages arrived, with a note of the unread numbers appended to its text; a draft or a DECISION never does: it is posted only once everything is read. Global chat has no such check.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Plain text of the message."
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "MEETING_START",
+            "PROPOSAL",
+            "DECISION",
+            "UPDATE",
+            "CHAT"
+          ],
+          "description": "Optional label. DECISION is also added to the meeting's decisions list. Omitted = no category."
+        },
+        "meetingId": {
+          "description": "Target meeting. Defaults to the active meeting, or global chat when none is active (global true posts there anyway).",
+          "type": "string",
+          "minLength": 1
+        },
+        "draft": {
+          "type": "boolean",
+          "description": "Publish as the meeting's current draft for the members to endorse or object to (meetings only; category is PROPOSAL, any other category fails)."
+        },
+        "global": {
+          "type": "boolean",
+          "description": "true: post to the global chat even while a meeting is active (not with meetingId or draft)."
+        }
+      },
+      "required": [
+        "message"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "message": {
+          "type": "string"
+        },
+        "sentTo": {
+          "type": "string",
+          "enum": [
+            "meeting",
+            "global"
+          ]
+        },
+        "meetingId": {
+          "type": "string"
+        },
+        "messageId": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "identity": {
+          "type": "string",
+          "enum": [
+            "session",
+            "instance"
+          ]
+        },
+        "currentProposalId": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "refused": {
+          "type": "boolean",
+          "const": true
+        },
+        "unread": {
+          "description": "The messages of others you had not read, oldest first, texts together cut to the notification limit; those attached whole now count as read.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "from": {
+                "type": "string"
+              },
+              "senderName": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "senderMachine": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "senderBackfilled": {
+                "type": "boolean"
+              },
+              "text": {
+                "type": "string"
+              },
+              "category": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "MEETING_START",
+                  "PROPOSAL",
+                  "DECISION",
+                  "UPDATE",
+                  "CHAT",
+                  null
+                ]
+              },
+              "timestamp": {
+                "type": "string"
+              },
+              "cut": {
+                "type": "boolean",
+                "description": "The text was cut to fit; read_messages returns it whole."
+              }
+            },
+            "required": [
+              "id",
+              "from",
+              "senderName",
+              "senderMachine",
+              "senderBackfilled",
+              "text",
+              "category",
+              "timestamp",
+              "cut"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "ok",
+        "message",
+        "sentTo",
+        "identity"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": false
+  },
+  {
+    "name": "read_messages",
+    "title": "Read Chat / Meeting Messages",
+    "description": "Read a meeting or the global chat; your direct messages are read with read. Read global chat (default) or one meeting's messages (meetingId). Unread mode (default) returns the messages of others this conversation has not fetched yet and moves its cursor past them; cursors are kept per conversation session when the n2n-nexus hooks are installed, else per MCP adapter instance (identity says which). A session's first unread read of global chat starts at the newest message. Message ids number a meeting's messages from 1; global chat has its own ids. History mode (latest or afterId) reads without a cursor and includes your own messages. Message 'from' is a session id (claude:<id> / codex:<id> / pi:<id> / antigravity:<id>, senderName its name) or an adapter instance id.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "count": {
+          "default": 10,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500,
+          "description": "Most messages to return (oldest first; with latest, the newest)."
+        },
+        "meetingId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Meeting to read; omit for global chat."
+        },
+        "latest": {
+          "type": "boolean",
+          "description": "History mode: the newest count messages, oldest first. Moves no cursor. Not with afterId."
+        },
+        "afterId": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "History mode: the first count messages with an id above afterId (in a meeting, its message number). Moves no cursor. Not with latest."
+        }
+      }
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "enum": [
+            "meeting",
+            "global"
+          ]
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "unread",
+            "history"
+          ]
+        },
+        "identity": {
+          "type": "string",
+          "enum": [
+            "session",
+            "instance"
+          ]
+        },
+        "meetingId": {
+          "type": "string"
+        },
+        "messages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "from": {
+                "type": "string"
+              },
+              "senderName": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The sending session's name when it posted; null for an adapter instance"
+              },
+              "senderMachine": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The sending session's machine when it posted, \"<label or hostname> · <platform>[ <environment>]\"; null for an adapter instance"
+              },
+              "senderBackfilled": {
+                "type": "boolean",
+                "description": "senderName and senderMachine were filled in when the database was upgraded, from the session as it was then, not when the message was posted"
+              },
+              "text": {
+                "type": "string"
+              },
+              "category": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "MEETING_START",
+                      "PROPOSAL",
+                      "DECISION",
+                      "UPDATE",
+                      "CHAT"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "timestamp": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "from",
+              "senderName",
+              "senderMachine",
+              "senderBackfilled",
+              "text",
+              "category",
+              "timestamp"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "count": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "mode",
+        "messages",
+        "count"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": true
+  },
+  {
+    "name": "list_events",
+    "title": "Activity Log",
+    "description": "Activity log: structured records of state changes (project.sync, project.rename, meeting.end, ...), newest first.",
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "limit": {
+          "default": 20,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500
+        },
+        "action": {
+          "description": "Exact action or prefix such as 'project' or 'meeting'",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "timestamp": {
+                "type": "string"
+              },
+              "actor": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              },
+              "target": {
+                "type": "string"
+              },
+              "detail": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {}
+              }
+            },
+            "required": [
+              "id",
+              "timestamp",
+              "actor",
+              "action"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "count",
+        "events"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": true
+  }
+]

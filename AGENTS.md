@@ -35,7 +35,7 @@ CI (`.github/workflows/host.yml`) runs `go vet`, `go test ./host/...`, lint, bui
 Two programs share one protocol. See `docs/ARCHITECTURE.md` for the full design.
 
 ### Contract (`contract/`)
-The single source of the protocol: `tools.json` (every tool's name, title, description, annotations, input and output JSON Schema), `hook.json` (hook clients, request fields, `_meta` keys, the LAN discovery query, timings, limits, notification texts), `errors.json` (endpoints, error body, status codes). The Go host embeds them (`contract/contract.go`), the TypeScript client reads `hook.json` at run time (`src/contract.ts`), and the conformance tests read all three. Bump `nexusContractVersion` in `package.json` and `contractVersion` in all three files when a change breaks an older client or host. See `contract/README.md`.
+The Go host embeds the public tool definitions, hook settings and error formats from `contract/`. The TypeScript client reads `hook.json` at run time. The conformance tests read all three JSON files. See [the contract guide](contract/README.md) for the source files, generation command and versioning rules.
 
 ### Host (`host/`, Go module `github.com/n2ns/n2n-nexus` at the repository root)
 `n2n-nexus-host`: tray by default, `serve` in the foreground, `service install|uninstall|status`, `autostart on|off`, `auto-update on|off|run`, `install` (Windows: install or upgrade from a release folder), `version` (`host/cmd/n2n-nexus-host/main.go`).
@@ -57,7 +57,7 @@ The single source of the protocol: `tools.json` (every tool's name, title, descr
 `n2n-nexus hook <client>` forwards the hook stdin's `HOOK_INPUT_FIELDS` to `POST /api/hook` and prints `output` (`hook antigravity <Event>` maps Antigravity's camelCase input onto those fields and prints `{}` for a null output; `hook antigravity --wait` is the message waiter the model starts, see `antigravityInput` and `runAntigravityWait` in `src/cli/hook.ts`); on any error it exits 0 with nothing on stdout and one line on stderr (`[n2n-nexus] hook: …`). See docs/TOOLS_REFERENCE.md#direct-messages-between-conversations.
 
 ### Adding a tool
-1. Add it to `contract/tools.json`: name, title, description, annotations, `inputSchema`, `outputSchema`, `publishOutputSchema`.
+1. Add the tool to its group in `contract/tool-source/` with its name, title, description, annotations, `inputSchema`, `outputSchema` and `publishOutputSchema`. Run `node contract/build-tools.mjs`.
 2. Write the handler in `host/internal/core` (or `host/internal/agents` for conversation tools) and register it in that package's `Register`; the result must satisfy the output schema, which the host checks on every call.
 3. Cover it in `tests/conformance/` (`structured_output.test.ts` calls every tool and validates its result) and in the Go tests of the package.
 4. Document it in `docs/TOOLS_REFERENCE.md`, and in `docs/ASSISTANT_GUIDE.md` and `docs/ASSISTANT_GUIDE_zh.md` whenever how an assistant uses the tools changes (keep the two guides in sync).

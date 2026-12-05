@@ -1,0 +1,734 @@
+[
+  {
+    "name": "create_task",
+    "title": "Create Task",
+    "description": "Create a task. Track it yourself with update_task or hand it to another conversation with assign_task.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "source_meeting_id": {
+          "description": "Link to a meeting for traceability",
+          "type": "string",
+          "minLength": 1
+        },
+        "metadata": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {},
+          "description": "Free-form JSON object; put the task's title and description here, e.g. {\"title\": \"…\"}."
+        },
+        "ttl": {
+          "description": "TTL in milliseconds; a pending/running task past its TTL is marked failed",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "project": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Project key shared across machines, such as a repository name.",
+          "maxLength": 128
+        }
+      }
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "running",
+            "completed",
+            "failed",
+            "cancelled"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "task": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "running",
+                "completed",
+                "failed",
+                "cancelled"
+              ]
+            },
+            "progress": {
+              "type": "number"
+            },
+            "source_meeting_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "metadata": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {}
+            },
+            "result_uri": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "error_message": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "created_at": {
+              "type": "string"
+            },
+            "updated_at": {
+              "type": "string"
+            },
+            "ttl": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "project": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "status",
+            "progress",
+            "source_meeting_id",
+            "metadata",
+            "result_uri",
+            "error_message",
+            "created_at",
+            "updated_at",
+            "ttl"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "task_id",
+        "status",
+        "message",
+        "task"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": false
+  },
+  {
+    "name": "assign_task",
+    "title": "Assign Task",
+    "description": "Send an existing task to a Nexus conversation. The creating conversation makes the first assignment and owns reassignment. An unowned pending task can be assigned by any conversation. Reassign with the current dispatch ID.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "taskId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Task ID returned by create_task."
+        },
+        "to": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Recipient session ID or name; prefer IDs across machines."
+        },
+        "brief": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Work and acceptance criteria sent to the recipient.",
+          "maxLength": 4000
+        },
+        "expectedDispatchId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Current dispatch ID for reassignment. Omit for the first assignment."
+        }
+      },
+      "required": [
+        "taskId",
+        "to",
+        "brief"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "taskId": {
+          "type": "string"
+        },
+        "dispatchId": {
+          "type": "string"
+        },
+        "messageId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "taskId",
+        "dispatchId",
+        "messageId"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": true
+  },
+  {
+    "name": "report_task",
+    "title": "Report Task",
+    "description": "Report as the assigned conversation using both IDs and the current revision. Report accepted, blocked, completed or failed with a summary. A superseded dispatch can record its result without changing the active task.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "taskId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Task ID returned by create_task."
+        },
+        "dispatchId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Dispatch ID from the assignment message or assign_task receipt."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "accepted",
+            "blocked",
+            "completed",
+            "failed"
+          ]
+        },
+        "report": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Summary, blocker, or outcome with verification details.",
+          "maxLength": 2400
+        },
+        "result_uri": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional link or path to evidence or artifacts.",
+          "maxLength": 1800
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Current dispatch revision from get_task."
+        }
+      },
+      "required": [
+        "taskId",
+        "dispatchId",
+        "status",
+        "report",
+        "expectedRevision"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "taskId": {
+          "type": "string"
+        },
+        "dispatchId": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "accepted",
+            "blocked",
+            "completed",
+            "failed"
+          ]
+        },
+        "applied": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "taskId",
+        "dispatchId",
+        "status",
+        "applied",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": true
+  },
+  {
+    "name": "get_task",
+    "title": "Read Task",
+    "description": "Read a task and its dispatch history, newest first.",
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "taskId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "taskId"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "running",
+            "completed",
+            "failed",
+            "cancelled"
+          ]
+        },
+        "progress": {
+          "type": "number"
+        },
+        "source_meeting_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "metadata": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {}
+        },
+        "result_uri": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "error_message": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "ttl": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "project": {
+          "type": "string"
+        },
+        "dispatch": {
+          "$ref": "models.json#/taskDispatch"
+        },
+        "dispatches": {
+          "type": "array",
+          "items": {
+            "$ref": "models.json#/taskDispatch"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "status",
+        "progress",
+        "source_meeting_id",
+        "metadata",
+        "result_uri",
+        "error_message",
+        "created_at",
+        "updated_at",
+        "ttl"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": true
+  },
+  {
+    "name": "list_tasks",
+    "title": "List Tasks",
+    "description": "List tasks by task status, project, current assignee or current dispatch status.",
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "running",
+            "completed",
+            "failed",
+            "cancelled"
+          ]
+        },
+        "limit": {
+          "default": 50,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500
+        },
+        "project": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Project key shared across machines, such as a repository name.",
+          "maxLength": 128
+        },
+        "assigneeId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exact current assignee session ID."
+        },
+        "dispatchStatus": {
+          "type": "string",
+          "enum": [
+            "assigned",
+            "accepted",
+            "blocked",
+            "completed",
+            "failed"
+          ]
+        }
+      }
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "tasks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "running",
+                  "completed",
+                  "failed",
+                  "cancelled"
+                ]
+              },
+              "progress": {
+                "type": "number"
+              },
+              "source_meeting_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "metadata": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {}
+              },
+              "result_uri": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "error_message": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "created_at": {
+                "type": "string"
+              },
+              "updated_at": {
+                "type": "string"
+              },
+              "ttl": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "project": {
+                "type": "string"
+              },
+              "dispatch": {
+                "$ref": "models.json#/taskDispatch"
+              }
+            },
+            "required": [
+              "id",
+              "status",
+              "progress",
+              "source_meeting_id",
+              "metadata",
+              "result_uri",
+              "error_message",
+              "created_at",
+              "updated_at",
+              "ttl"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "count",
+        "tasks"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": true
+  },
+  {
+    "name": "update_task",
+    "title": "Update Task",
+    "description": "Update a self-managed task. Use report_task for assigned work.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "taskId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "running",
+            "completed",
+            "failed",
+            "cancelled"
+          ]
+        },
+        "progress": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "0 to 1."
+        },
+        "result_uri": {
+          "type": "string"
+        },
+        "error_message": {
+          "type": "string"
+        },
+        "metadata": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {},
+          "description": "Replaces the task's whole metadata object."
+        }
+      },
+      "required": [
+        "taskId"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "running",
+            "completed",
+            "failed",
+            "cancelled"
+          ]
+        },
+        "progress": {
+          "type": "number"
+        },
+        "source_meeting_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "metadata": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {}
+        },
+        "result_uri": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "error_message": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "ttl": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "project": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "status",
+        "progress",
+        "source_meeting_id",
+        "metadata",
+        "result_uri",
+        "error_message",
+        "created_at",
+        "updated_at",
+        "ttl"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": false
+  },
+  {
+    "name": "cancel_task",
+    "title": "Cancel Task",
+    "description": "Cancel pending/running task.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "taskId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "taskId"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "message": {
+          "type": "string"
+        },
+        "taskId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "message",
+        "taskId"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": false
+  }
+]
