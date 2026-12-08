@@ -1,6 +1,6 @@
 import http from "node:http";
 import { PassThrough } from "node:stream";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 
 import { NexusServer } from "../src/server/nexus.js";
@@ -245,17 +245,27 @@ describe("No daemon", () => {
 describe("ancestor processes", () => {
     it("lists the processes above one started through a shell, up to the one that started the shell", async () => {
         const { spawnSync } = await import("node:child_process");
+        const fs = await import("node:fs");
+        const os = await import("node:os");
+        const path = await import("node:path");
         const module = new URL("../build/cli/client-process.js", import.meta.url).href;
-        const script = `import(${JSON.stringify(module)}).then((m) => process.stdout.write(JSON.stringify(m.ancestorPids())))`;
-        const run = process.platform === "win32"
-            ? spawnSync(process.env.comspec || "cmd.exe", ["/d", "/s", "/c", `"${process.execPath}" -e "${script.replace(/"/g, '\\"')}" & rem`], { encoding: "utf8" })
-            : spawnSync("sh", ["-c", `"${process.execPath}" -e '${script}'; true`], { encoding: "utf8" });
-        expect(run.status, run.stderr).toBe(0);
-        const pids = JSON.parse(run.stdout) as number[];
-        expect(pids.length).toBeGreaterThanOrEqual(2);
-        expect(pids).toContain(process.pid);
-        expect(pids.indexOf(process.pid)).toBeGreaterThan(0);
-    });
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "n2n-nexus-ancestors-"));
+        const probe = path.join(dir, "probe.mjs");
+        fs.writeFileSync(probe, `import { ancestorPids } from ${JSON.stringify(module)};\nprocess.stdout.write(JSON.stringify(ancestorPids()));\n`);
+        try {
+            // sh -c with a second command keeps sh between this process and node; on Windows, shell: true runs cmd.exe /d /s /c verbatim.
+            const run = process.platform === "win32"
+                ? spawnSync(`"${process.execPath}" "${probe}"`, { encoding: "utf8", shell: true })
+                : spawnSync("sh", ["-c", `"${process.execPath}" "${probe}"; true`], { encoding: "utf8" });
+            expect(run.status, run.stderr).toBe(0);
+            const pids = JSON.parse(run.stdout) as number[];
+            expect(pids.length).toBeGreaterThanOrEqual(2);
+            expect(pids).toContain(process.pid);
+            expect(pids.indexOf(process.pid)).toBeGreaterThan(0);
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    }, 30_000);
 
     it("walks parent processes on Windows past npx and cmd.exe so pi sessions resolve", async () => {
         const childProcess = await import("node:child_process");
