@@ -4,7 +4,9 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [0.16.1] - 2026-12-08
+
+Keep `nexus.db`; there is no database migration, and the contract version remains 5.
 
 ### Fixed
 
