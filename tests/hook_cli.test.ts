@@ -336,8 +336,8 @@ process.exit(code);
         expect(waiter.stderr()).toBe("");
     }, 20_000);
 
-    it("backs off after a null answer, a refusing host and a failed send, doubling the delay", async () => {
-        const agy = fakeAgy([1]);
+    it("backs off after a null answer, a refusing host and consecutive failed sends, doubling the delay", async () => {
+        const agy = fakeAgy([1, 1]);
         stamps.length = 0;
         let n = 0;
         fake.respond = (body) => {
@@ -348,20 +348,23 @@ process.exit(code);
             if (n === 1) return { raw: JSON.stringify({ output: null }) };                                  // session not known yet
             if (n === 2) return { status: 400, raw: JSON.stringify({ ok: false, error: "Invalid hook request" }) }; // an older host
             if (n === 3) return { raw: JSON.stringify({ output: { wake: "hi", dispatchId: "d2" } }) };
+            if (n === 4) return { raw: JSON.stringify({ output: { wake: "hi", dispatchId: "d2b" } }) };     // host undid d2 and re-delivers
             return { raw: JSON.stringify({ output: { timeout: true } }), delayMs: 60_000 };
         };
         const waiter = startWaiter(env(agy.exe));
-        expect(await waitFor(() => n >= 4, 15_000)).toBe(true);
+        expect(await waitFor(() => n >= 5, 20_000)).toBe(true);
         await waiter.stop();
-        const gaps = stamps.slice(1, 4).map((t, i) => t - stamps[i]);
+        const gaps = stamps.slice(1, 5).map((t, i) => t - stamps[i]);
         expect(gaps[0]).toBeGreaterThanOrEqual(WAKE_RETRY_FIRST_DELAY_MS - 50);
         expect(gaps[1]).toBeGreaterThanOrEqual(2 * WAKE_RETRY_FIRST_DELAY_MS - 50);
-        // The wake came after the delay was reset by it; its failed send waits the first delay again.
+        // The first wake resets the host-unreachable backoff so the first failed send waits the first delay;
+        // consecutive failed sends double the delay instead of resetting it on every re-delivered wake.
         expect(gaps[2]).toBeGreaterThanOrEqual(WAKE_RETRY_FIRST_DELAY_MS - 50);
         expect(gaps[2]).toBeLessThan(2 * WAKE_RETRY_FIRST_DELAY_MS);
+        expect(gaps[3]).toBeGreaterThanOrEqual(2 * WAKE_RETRY_FIRST_DELAY_MS - 50);
         expect(fake.requests.find((r) => (r.body as { input: { hook_event_name: string } }).input.hook_event_name === "WakeResult")?.body)
             .toEqual({ client: "antigravity", input: { hook_event_name: "WakeResult", session_id: "conv-9", dispatch_id: "d2", ok: false } });
-        expect(agy.calls()).toEqual([["agentapi", "send-message", "conv-9", "hi"]]);
+        expect(agy.calls()).toEqual([["agentapi", "send-message", "conv-9", "hi"], ["agentapi", "send-message", "conv-9", "hi"]]);
         expect(waiter.stderr()).toContain("agentapi send-message failed (exit code 1)");
         expect(waiter.stderr()).not.toContain(SECRET);
     }, 30_000);
@@ -405,6 +408,30 @@ process.exit(code);
         expect(agentapiProgram(wrapper)).toBeNull();
         expect(agentapiProgram("/opt/agy/agy")).toBe("/opt/agy/agy");
     });
+
+    it("keeps running when stderr is closed and a failed wake logs a note (EPIPE)", async () => {
+        const agy = fakeAgy([1, 0]);
+        let waits = 0;
+        fake.respond = (body) => {
+            const input = body.input as { hook_event_name: string };
+            if (input.hook_event_name !== "BackgroundWait") return { raw: JSON.stringify({ output: null }) };
+            waits++;
+            return { raw: JSON.stringify({ output: waits <= 2 ? { wake: "hi", dispatchId: `d-${waits}` } : { timeout: true } }), delayMs: waits > 2 ? 60_000 : 0 };
+        };
+        const child = spawn(process.execPath, [ENTRY, "hook", "antigravity", "--wait", "--endpoint", fake.endpoint], {
+            env: cliEnv(env(agy.exe)),
+            stdio: ["ignore", "ignore", "pipe"]
+        });
+        child.stderr.destroy();
+        let prematureExit: number | null | undefined;
+        child.on("close", (code) => { prematureExit = code; });
+        try {
+            expect(await waitFor(() => waits >= 2 || prematureExit !== undefined, 5_000)).toBe(true);
+            expect(prematureExit).toBeUndefined();
+        } finally {
+            child.kill("SIGKILL");
+        }
+    }, 15_000);
 });
 
 describe("n2n-nexus hook, conversation title", () => {

@@ -4,6 +4,19 @@
 
 本项目的所有重大变更都将记录在此文件中。
 
+## [未发布]
+
+### 修复
+
+- Windows 上的 `pi` 会话现在可穿过 `npx` 与 shell 父进程链识别调用方会话，不再报 `noAgentSessionError`。
+- Antigravity 消息等待器（`n2n-nexus hook antigravity --wait`）在 `agentapi send-message` 连续失败时正常按指数退避等待，不再每秒重试一次；`stderr` 管道关闭时也不会因 `EPIPE` 退出。
+- 局域网发现（`--endpoint discover`）拒绝超出范围的端口（`> 65535`）及远端返回的 IPv6 回环或 IPv4 映射地址，并在下次查询时自动丢弃损坏的缓存地址。
+- 未注册 Antigravity 的机器上若 `~/.gemini/config/hooks.json` 含注释或无法解析，客户端自动更新会跳过该文件，与 `n2n-nexus doctor` 行为一致。
+- `pi` 扩展在切换会话或开始新一轮用户输入时终止挂起中的 listening `Stop` hook；`writePiExtension` 跟随符号链接并保留文件权限。
+- Hook 命令生成与解析转义 POSIX shell 特殊字符及 PowerShell 的 U+201A / U+201B 单引号分隔符；Codex `config.toml` 读取兼容 CRLF 行尾带注释的表头。
+- Host HTTP 服务与限流：增加空闲连接超时与 30 秒请求体读取超时，将 `/api/hook` 地址限流移至读取请求体之前并在读取请求体前的拒绝响应上关闭连接，支持带网卡 Zone ID 的 IPv6 `Host` 头，并为限流桶增加容量上限与超限重试后的满桶回收。
+- Host 会话生命周期：`SessionEnd` 清除 `pi_client_pids` 进程映射以防 PID 复用误认已结束会话，`Cleanup` 补发未过期的离线订阅通知并释放内存中的会话状态，`StopLockHolder` 在原持锁进程退出且新进程接管锁时立即结束等待。
+
 ## [0.16.0] - 2026-12-05
 
 客户端和 host 都要升到这一版才生效。Host 新增数据库迁移 0012 和 0013，协议版本仍为 5。

@@ -10,7 +10,7 @@
 
 疑似漏洞请不要提交公开 issue。
 
-请通过本仓库的 GitHub 私密漏洞报告（private vulnerability reporting）提交安全问题，或通过 Datafrog 组织主页上列出的安全渠道联系我们。
+请通过本仓库的 GitHub 私密漏洞报告（private vulnerability reporting）提交安全问题，或通过 `n2ns` GitHub 组织主页（N2NS Lab / Datafrog）上列出的安全渠道联系我们。
 
 报告时请包含：
 

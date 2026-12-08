@@ -164,6 +164,34 @@ describe("discoverEndpoint", () => {
         expect(await discoverEndpoint(udpPort, 100)).toBeNull();
     });
 
+    it("ignores out-of-range ports and remote replies advertising loopback or IPv4-mapped IPv6", async () => {
+        await responder(70000);
+        expect(await discoverEndpoint(udpPort, 100)).toBeNull();
+        for (const socket of sockets.splice(0)) socket.close();
+
+        for (const badHost of ["::1", "::ffff:0.0.0.0", "::ffff:127.0.0.1", "::ffff:192.0.2.99"]) {
+            await responder(4321, badHost);
+            const createSocket = dgram.createSocket;
+            vi.spyOn(dgram, "createSocket").mockImplementation((...args: Parameters<typeof dgram.createSocket>) => {
+                const socket = createSocket(...args);
+                socket.on("message", (_msg, source) => { source.address = "192.0.2.20"; });
+                return socket;
+            });
+            expect(await discoverEndpoint(udpPort, 80), badHost).toBeNull();
+            vi.restoreAllMocks();
+            for (const socket of sockets.splice(0)) socket.close();
+        }
+    });
+
+    it("preserves a valid hostname bound by a daemon on this machine while rejecting malformed hosts", async () => {
+        await responder(4321, "devbox.local");
+        expect(await discoverEndpoint(udpPort)).toBe("http://devbox.local:4321");
+        for (const socket of sockets.splice(0)) socket.close();
+
+        await responder(4321, "bad host/evil");
+        expect(await discoverEndpoint(udpPort)).toBe("http://127.0.0.1:4321");
+    });
+
     it("gives up with null when nothing answers", async () => {
         const before = Date.now();
         expect(await discoverEndpoint(udpPort, 300)).toBeNull();
@@ -233,6 +261,13 @@ describe("resolveEndpoint", () => {
         expect(await resolveEndpoint(DISCOVER_ENDPOINT)).toBe(LOCAL_ENDPOINT);    // still within the minute
         const now = Date.now();
         vi.spyOn(Date, "now").mockReturnValue(now + 61_000);
+        expect(portOf(await resolveEndpoint(DISCOVER_ENDPOINT))).toBe(4321);
+    });
+
+    it("discards a corrupt cached endpoint URL and looks up again", async () => {
+        fs.mkdirSync(path.dirname(CACHE), { recursive: true });
+        fs.writeFileSync(CACHE, "http://127.0.0.1:70000\n");
+        await responder(4321);
         expect(portOf(await resolveEndpoint(DISCOVER_ENDPOINT))).toBe(4321);
     });
 });

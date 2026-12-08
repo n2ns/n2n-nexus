@@ -4,14 +4,32 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 )
 
-var bracketedHost = regexp.MustCompile(`^\[([^\]]+)\](?::\d+)?$`)
+var bracketedHost = regexp.MustCompile(`^\[([^\]]+)\](?::(\d+))?$`)
 var portSuffix = regexp.MustCompile(`:\d+$`)
+
+// parseIPv6Literal parses a bracketed IPv6 host literal (without brackets),
+// allowing an RFC 6874 "%25<zone>" or raw "%<zone>" scope identifier.
+func parseIPv6Literal(raw string) bool {
+	s := raw
+	if i := strings.Index(s, "%25"); i >= 0 {
+		s = s[:i] + "%" + s[i+3:]
+	}
+	if i := strings.IndexByte(s, '%'); i >= 0 {
+		zone := s[i+1:]
+		if zone == "" || strings.ContainsAny(zone, "/@ \t\r\n") {
+			return false
+		}
+	}
+	addr, err := netip.ParseAddr(s)
+	return err == nil && addr.Is6()
+}
 
 // hostName is the Host header without its port and IPv6 brackets.
 func hostName(header string) string {
@@ -34,7 +52,7 @@ func (s *Server) guard(r *http.Request) *httpError {
 		return &httpError{status: 400, message: "Invalid request URL or Host header"}
 	}
 	name := hostName(r.Host)
-	if net.ParseIP(name) == nil && !s.allowed[name] {
+	if net.ParseIP(name) == nil && !parseIPv6Literal(name) && !s.allowed[name] {
 		return &httpError{status: 403, message: "Host '" + name + "' is not allowed; use an IP address or add it to allowedHosts in settings.json"}
 	}
 	if _, ok := r.Header["Origin"]; ok {
@@ -59,6 +77,19 @@ func validTarget(r *http.Request) bool {
 	// "//x" is a scheme-relative target naming another authority, not a path.
 	if _, err := url.ParseRequestURI(r.RequestURI); err != nil || strings.HasPrefix(r.RequestURI, "//") {
 		return false
+	}
+	if strings.HasPrefix(r.Host, "[") {
+		m := bracketedHost.FindStringSubmatch(r.Host)
+		if m == nil || !parseIPv6Literal(m[1]) {
+			return false
+		}
+		if m[2] != "" {
+			n, err := strconv.Atoi(m[2])
+			if err != nil || n < 1 || n > 65535 {
+				return false
+			}
+		}
+		return true
 	}
 	u, err := url.Parse("http://" + r.Host + "/")
 	if err != nil || u.Host != r.Host {

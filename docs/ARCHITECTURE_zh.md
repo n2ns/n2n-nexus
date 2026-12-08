@@ -183,19 +183,22 @@ host 在打开数据库之前对 `<数据目录>/host.lock` 加独占锁，并�
 
 ```
 host/
-├── cmd/n2n-nexus-host/   命令行：托盘（默认）、serve、service、autostart、install（Windows）、version
+├── cmd/n2n-nexus-host/   命令行：托盘（默认）、serve、service、autostart、install（Windows）、auto-update、version
 └── internal/
     ├── config/           数据和日志目录、settings.json
     ├── protocol/         加载嵌入的协议（contract/contract.go），编译 JSON Schema，
     │                     去掉未声明的参数键，校验参数和结果
     ├── store/            打开 nexus.db、执行迁移、事务
     ├── core/             项目、文档、会议、聊天、事件和任务工具及其表
+    ├── cursors/          core 与 agents 共用的读取游标与会议通知水位线
     ├── agents/           对话：hooks、直接消息工具、等待，以及它们的表
+    ├── taskdispatch/     任务派工与截止时间的共用 SQL 表达式与辅助函数
     ├── api/              HTTP 服务器：4 个接口、Host / Origin 检查、请求体上限、限流
     ├── discovery/        UDP 局域网发现应答
     ├── host/             组装一个 host：锁、数据库、工具、服务器、发现、每小时清理、日志
     ├── tray/             托盘菜单及中英文文本
     ├── service/          开机服务、托盘自启、`serve --supervise` 监督进程、防火墙脚本
+    ├── update/           启动和手动触发的 host 版本校验与升级
     ├── clock/            系统时钟和测试用可设置时钟
     └── testhooks/        只在测试构建（`-tags testclock`）中存在：POST /test/clock、POST /test/shutdown、--test-listen-wait-ms
 ```
@@ -219,7 +222,7 @@ POST /api/tools/call         { tool, args, instanceId, caller? } → { ok: true,
 POST /api/hook               客户端 hook 事件 { client, input } → { output }；BackgroundWait 事件即后台等待
 ```
 
-所有能力都是工具，没有其他 REST 路由（未知路由返回 404）。工具调用先去掉 schema 未声明的键，再按输入 schema 校验 `args`（400 `Invalid arguments for <tool>: ...`），结果按输出 schema 校验。调用方造成的失败（包括“找不到”）返回 400 和错误文字；未知工具返回 404。错误体为 `{ ok: false, error }`。
+所有能力都是工具，没有其他 REST 路由（未知路由返回 404）。工具调用先去掉 schema 未声明的键（设置 `additionalProperties: false` 的严格对象会拒绝未声明的键，以 `additionalProperties` 定义值 schema 的键值映射对象则保留并校验所有键），再按输入 schema 校验 `args`（400 `Invalid arguments for <tool>: ...`），结果按输出 schema 校验。调用方造成的失败（包括“找不到”）返回 400 和错误文字；未知工具返回 404。错误体为 `{ ok: false, error }`。
 
 ### 请求防护
 
@@ -227,7 +230,7 @@ host 没有身份认证，所以要挡住网页：拒绝浏览器发起的请求
 
 限流使用令牌桶（每秒 `rateLimit`，可突发 `rateBurst`；`rateLimit: 0` 关闭），超限返回 429 和 `Retry-After`：
 
-- 工具调用按对话计（hooks 根据调用方的 Claude `toolUseId`、Codex `sessionId` 或 pi 的 `clientPids` 和 `machine` 识别出的会话），识别不出时按 `instanceId` 计，另外因为这些 ID 是自报的，再按客户端地址以 5 倍额度计；
+- 工具调用按对话计（hooks 根据调用方的 Claude `toolUseId`、Codex `sessionId`、Antigravity `sessionId` 或 pi 的 `clientPids` 和 `machine` 识别出的会话），识别不出时按 `instanceId` 计，另外因为这些 ID 是自报的，再按客户端地址以 5 倍额度计；
 - hooks 按对话（`<client>:<session_id>`）计，并按客户端地址以 5 倍额度计，都是独立的桶，忙碌对话的 hooks 不会占用该地址的工具调用额度；
 - `GET /health` 和 `GET /api/tools` 不限流。
 

@@ -320,6 +320,7 @@ async function runAntigravityWait(configured: string): Promise<number> {
     }
     const note = (message: string) => process.stderr.write(`[n2n-nexus] hook --wait: ${message.replace(/\s+/g, " ").slice(0, 300)}\n`);
     let delay = WAKE_RETRY_FIRST_DELAY_MS;
+    let sendFailed = false;
     const pause = async () => {
         await new Promise((resolve) => setTimeout(resolve, delay));
         delay = Math.min(delay * 2, WAKE_RETRY_MAX_DELAY_MS);
@@ -336,14 +337,18 @@ async function runAntigravityWait(configured: string): Promise<number> {
             await pause();
             continue;
         }
-        delay = WAKE_RETRY_FIRST_DELAY_MS;
+        if (!sendFailed) delay = WAKE_RETRY_FIRST_DELAY_MS;
         // Never through a shell: the text comes from another session and spans several lines.
         const sent = spawnSync(agentapi, ["agentapi", "send-message", conversationId, wake.text], { stdio: "ignore", windowsHide: true });
         const ok = !sent.error && sent.status === 0;
         await new NexusClient({ endpoint: wake.endpoint })
             .hook({ client: "antigravity", input: { hook_event_name: WAKE_RESULT_EVENT, session_id: conversationId, dispatch_id: wake.dispatchId, ok } }, HOOK_REQUEST_TIMEOUT_MS)
             .catch(() => undefined);
-        if (!ok) {
+        if (ok) {
+            sendFailed = false;
+            delay = WAKE_RETRY_FIRST_DELAY_MS;
+        } else {
+            sendFailed = true;
             note(`agentapi send-message failed (${sent.error ? (sent.error as NodeJS.ErrnoException).code ?? sent.error.message : `exit code ${sent.status}`}); waiting again`);
             await pause();
         }
@@ -389,6 +394,8 @@ async function startDetached(file: string, args: string[], clientPid?: () => num
 
 /** Run the hook command; resolves to exit code 0, or 2 when a background wait wakes a Claude conversation. */
 export async function runHook(argv: string[]): Promise<number> {
+    process.stdout.on("error", () => { /* the client stopped reading: nothing left to do */ });
+    process.stderr.on("error", () => { /* the client closed stderr: never crash on EPIPE */ });
     if (argv.includes("--wait")) {
         try {
             return await runWait(argv);
@@ -406,7 +413,6 @@ export async function runHook(argv: string[]): Promise<number> {
         process.stderr.write(`[n2n-nexus] hook: ${message.replace(/\s+/g, " ").slice(0, 300)}\n`);
     }
     if (text) {
-        process.stdout.on("error", () => { /* the client stopped reading: nothing left to do */ });
         await new Promise<void>((resolve) => process.stdout.write(text, () => resolve()));
     }
     return 0;

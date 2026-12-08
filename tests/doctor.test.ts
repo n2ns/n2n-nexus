@@ -346,6 +346,20 @@ describe("doctor", () => {
         const named = await run(["antigravity"]);
         expect(named.code).toBe(1);
         expect(named.stderr).toContain("doctor failed");
+
+        const { registeredHooks } = await import("../src/cli/registered-hooks.js");
+        vi.stubEnv("HOME", dir);
+        vi.stubEnv("USERPROFILE", dir);
+        vi.stubEnv("CLAUDE_CONFIG_DIR", claudeDir);
+        vi.stubEnv("CODEX_HOME", codexHome);
+        vi.stubEnv("PI_CODING_AGENT_DIR", path.join(dir, ".pi", "agent"));
+        try {
+            writeClaude(hookCommand("claude"));
+            const found = registeredHooks(ENTRY);
+            expect([...found.keys()]).toEqual(["claude"]);
+        } finally {
+            vi.unstubAllEnvs();
+        }
     });
 
     it("reports what is not installed: only for a named client, and the missing half of a partial install", async () => {

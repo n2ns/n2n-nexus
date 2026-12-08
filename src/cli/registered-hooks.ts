@@ -16,7 +16,17 @@ function commands(client: HookClient): PiExtensionCommand[] {
         return [parsed];
     }
     if (client === "antigravity") {
-        const found = [...antigravityHookCommands(readJsonObject(file)).values()].flat();
+        let obj: Record<string, unknown>;
+        try {
+            obj = readJsonObject(file);
+        } catch (error) {
+            // Antigravity writes hooks.json itself (possibly with JSONC comments); skip it unless it mentions n2n-nexus.
+            let raw = "";
+            try { raw = fs.readFileSync(file, "utf8"); } catch { /* unreadable */ }
+            if (!raw.includes("n2n-nexus")) return [];
+            throw error;
+        }
+        const found = [...antigravityHookCommands(obj).values()].flat();
         return found.map((command) => {
             const parsed = parseAntigravityHookCommand(command);
             if (!parsed) throw new Error(`Cannot read the installed Antigravity hook in ${file}`);

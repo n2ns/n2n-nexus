@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { runInstall } from "../src/cli/install.js";
-import { antigravityHookCommand, parseAntigravityHookCommand } from "../src/cli/hook-command.js";
+import { antigravityHookCommand, hookCommand, parseAntigravityHookCommand } from "../src/cli/hook-command.js";
 
 // install launches claude / codex through spawnClientSync; these tests never run the real clients.
 vi.mock("../src/cli/client-command.js", () => ({ spawnClientSync: vi.fn(() => ({ status: 0, stdout: "", stderr: "" })) }));
@@ -45,7 +45,7 @@ describe("Codex Windows hooks", () => {
             expect(hook.commandWindows).toMatch(/^& '/);
             expect(hook.commandWindows).toContain("$user''s-");
             expect(hook.commandWindows).toContain("'hook' 'codex' '--endpoint' 'http://127.0.0.1:5688/?label=$nexus&quote='''");
-            expect(hook.command.replace(/ --wait$/, "")).toBe(`"${process.execPath}" "${entry}" hook codex --endpoint ${endpoint}`);
+            expect(hook.command.replace(/ --wait$/, "")).toBe(hookCommand(process.execPath, entry, "codex", endpoint));
         }
     });
 
@@ -78,10 +78,35 @@ describe("Codex Windows hooks", () => {
 
 describe("Antigravity Windows hooks", () => {
     it("encodes every argument, quotes and cmd metacharacters included, so that it reads back unchanged", () => {
+        const trickyEntry = path.join(dir, "entry \u2018O\u2019\u201a\u201bConnor script.cjs");
+        const trickyEndpoint = "http://127.0.0.1:5688/?label=$nexus&quote='\u201a\u201b";
         for (const event of ["SessionStart", "PreInvocation", "Stop"]) {
-            const command = antigravityHookCommand(process.execPath, entry, event, endpoint, "win32");
-            expect(command).toMatch(/^powershell -NoProfile -NonInteractive -EncodedCommand [A-Za-z0-9+/=]+$/);
-            expect(parseAntigravityHookCommand(command)).toEqual({ node: process.execPath, entry, event, endpoint });
+            const command = antigravityHookCommand(process.execPath, trickyEntry, event, trickyEndpoint, "win32");
+            const encoded = /^powershell -NoProfile -NonInteractive -EncodedCommand ([A-Za-z0-9+/=]+)$/.exec(command)?.[1];
+            expect(encoded).toBeDefined();
+            // PowerShell 5.1 treats U+201A (‚) and U+201B (‛) as single-quote delimiters too: both must be doubled.
+            expect(Buffer.from(encoded!, "base64").toString("utf16le")).toContain("\u201a\u201a\u201b\u201b");
+            expect(parseAntigravityHookCommand(command)).toEqual({ node: process.execPath, entry: trickyEntry, event, endpoint: trickyEndpoint });
+        }
+    });
+
+    it.runIf(process.platform !== "win32")("quotes Unix hook commands so sh -c preserves $, quotes and & without variable expansion", async () => {
+        const { hookCommand, parseHookCommand, hookEndpoint } = await import("../src/cli/hook-command.js");
+        const cmd = hookCommand(process.execPath, entry, "codex", endpoint);
+        expect(parseHookCommand(cmd)).toEqual({ node: process.execPath, entry });
+        expect(hookEndpoint(cmd)).toBe(endpoint);
+        const input = JSON.stringify({ hook_event_name: "SessionStart", session_id: "unix-shell-test" });
+        const result = spawnSync("sh", ["-c", cmd], { encoding: "utf8", input });
+        expect(result.status, result.stderr).toBe(0);
+        expect(JSON.parse(result.stdout)).toEqual({ args: ["hook", "codex", "--endpoint", endpoint], input });
+
+        for (const shellSensitive of ["http://[::1]:5688", "http://127.0.0.1:5688/?q=1", "#comment-like", "~/local"]) {
+            const c = hookCommand(process.execPath, entry, "codex", shellSensitive);
+            expect(c, shellSensitive).toContain(`--endpoint '${shellSensitive}'`);
+            expect(hookEndpoint(c)).toBe(shellSensitive);
+            const agy = antigravityHookCommand(process.execPath, entry, "Stop", shellSensitive, "linux");
+            expect(agy, shellSensitive).toContain(`--endpoint '${shellSensitive}'`);
+            expect(parseAntigravityHookCommand(agy)?.endpoint).toBe(shellSensitive);
         }
     });
 

@@ -47,7 +47,7 @@ export function readMcpCommand(client: HookClient, file: string): McpCommand | u
             ...(typeof endpoint === "string" ? { endpoint } : {}) };
     }
     // Codex: a TOML table [mcp_servers.n2n-nexus] (the key may be quoted) with command and args.
-    const lines = text.split("\n");
+    const lines = text.split(/\r?\n/);
     const readTable = (suffix = ""): string | undefined => {
         const start = lines.findIndex((line) => new RegExp(`^\\s*\\[mcp_servers\\.(["']?)${MCP_SERVER_NAME}\\1${suffix}\\]\\s*(?:#.*)?$`).test(line));
         if (start === -1) return undefined;

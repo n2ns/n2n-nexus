@@ -12,7 +12,7 @@ import dgram from "node:dgram";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { isIPv6 } from "node:net";
+import { isIPv4, isIPv6 } from "node:net";
 
 import { DISCOVERY_QUERY } from "../contract.js";
 
@@ -56,6 +56,17 @@ function queryTargets(): string[] {
     return [...targets];
 }
 
+const HOSTNAME_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*$/;
+function isValidLocalHost(h: string): boolean {
+    if (isIPv4(h)) return true;
+    if (!HOSTNAME_RE.test(h)) return false;
+    try {
+        return new URL(`http://${h}`).hostname.toLowerCase() === h.toLowerCase();
+    } catch {
+        return false;
+    }
+}
+
 /** Broadcast a query and return the endpoint of the first daemon that answers, or null. */
 export function discoverEndpoint(udpPort = discoveryPort(), waitMs = DISCOVERY_WAIT_MS): Promise<string | null> {
     // A daemon on this machine answers from loopback or one of its own addresses: use loopback when it
@@ -65,11 +76,15 @@ export function discoverEndpoint(udpPort = discoveryPort(), waitMs = DISCOVERY_W
         const local = own.has(rinfo.address) || rinfo.address.startsWith("127.");
         if (typeof reply.host === "string" && isIPv6(reply.host)) {
             const host = new URL(`http://[${reply.host}]`).hostname;
-            // The IPv4 discovery source cannot identify an IPv6-only listener on another machine.
-            return host === "[::]" ? (local ? "[::1]" : null) : host;
+            // The IPv4 discovery source cannot identify an IPv6-only listener on another machine,
+            // and a remote reply must not redirect this machine to its own loopback or a forged IPv4 target.
+            if (host === "[::]") return local ? "[::1]" : null;
+            if (host === "[::ffff:0:0]") return local ? "127.0.0.1" : null;
+            if (!local && (host === "[::1]" || host.startsWith("[::ffff:"))) return null;
+            return host;
         }
         if (!local) return rinfo.address;
-        return typeof reply.host === "string" && !ALL_INTERFACES.has(reply.host) ? reply.host : "127.0.0.1";
+        return typeof reply.host === "string" && !ALL_INTERFACES.has(reply.host) && isValidLocalHost(reply.host) ? reply.host : "127.0.0.1";
     };
     return new Promise((resolve) => {
         const socket = dgram.createSocket("udp4");
@@ -86,7 +101,7 @@ export function discoverEndpoint(udpPort = discoveryPort(), waitMs = DISCOVERY_W
         socket.on("message", (msg, rinfo) => {
             try {
                 const reply = JSON.parse(msg.toString("utf8")) as Partial<DiscoveryReply>;
-                if (reply.service === "n2n-nexus" && Number.isInteger(reply.port) && reply.port! > 0) {
+                if (reply.service === "n2n-nexus" && Number.isInteger(reply.port) && reply.port! >= 1 && reply.port! <= 65535) {
                     const host = address(rinfo, reply);
                     if (host !== null) finish(`http://${host}:${reply.port}`);
                 }
@@ -106,7 +121,10 @@ const cacheFile = () => path.join(os.homedir(), ".n2n-nexus", "discovered-endpoi
 export function cachedEndpoint(): { endpoint: string; ageMs: number } | null {
     try {
         const endpoint = fs.readFileSync(cacheFile(), "utf8").trim();
-        return endpoint ? { endpoint, ageMs: Date.now() - fs.statSync(cacheFile()).mtimeMs } : null;
+        if (!endpoint) return null;
+        const parsed = new URL(endpoint);
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+        return { endpoint, ageMs: Date.now() - fs.statSync(cacheFile()).mtimeMs };
     } catch {
         return null;
     }

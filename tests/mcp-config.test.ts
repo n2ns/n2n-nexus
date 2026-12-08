@@ -55,6 +55,13 @@ args = ["other.js"]
             command: String.raw`C:\Program Files\nodejs\node.exe`,
             args: [String.raw`C:\Users\James\[nexus]#tools\index.js`, "mcp"]
         });
+
+        const crlf = fs.readFileSync(file, "utf8").replace(/\r?\n/g, "\r\n");
+        fs.writeFileSync(file, crlf);
+        expect(readMcpCommand("codex", file)).toEqual({
+            command: String.raw`C:\Program Files\nodejs\node.exe`,
+            args: [String.raw`C:\Users\James\[nexus]#tools\index.js`, "mcp"]
+        });
     });
 
     it("continues to decode basic strings and stops at the next table", () => {

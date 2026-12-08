@@ -34,8 +34,8 @@ func (a *Agents) expireAll(now time.Time) error {
 	return nil
 }
 
-// revive: a stale session that acts again (a tool call) is working; one that
-// ended stays offline until its next prompt (mu held).
+// revive: an offline session that makes a tool call or runs PreToolUse is
+// working again (mu held); BackgroundWait does not call this.
 func (a *Agents) revive(id string) error {
 	s, err := getSession(a.storage.db(), id)
 	if err != nil || s == nil || s.Status != "offline" {
@@ -250,6 +250,11 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 	case "SessionEnd":
 		delete(a.toolAnnounced, id)
 		delete(a.toolMeetings, id)
+		if client == "pi" {
+			if _, err := a.storage.db().ExecContext(bg, "DELETE FROM pi_client_pids WHERE session_id = ?", id); err != nil {
+				return nil, nil, err
+			}
+		}
 		if err := a.storage.setStatus(id, "offline"); err != nil {
 			return nil, nil, err
 		}

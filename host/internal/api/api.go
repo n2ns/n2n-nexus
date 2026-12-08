@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/n2ns/n2n-nexus/host/internal/clock"
 	"github.com/n2ns/n2n-nexus/host/internal/protocol"
@@ -264,7 +265,7 @@ func writeJSON(w http.ResponseWriter, status int, body any, headers map[string]s
 	raw, _ := json.Marshal(body)
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Content-Length", strconv.Itoa(len(raw)))
-	if status == http.StatusRequestEntityTooLarge {
+	if status == http.StatusRequestEntityTooLarge || headers["Connection"] == "close" {
 		w.Header().Set("Connection", "close")
 	}
 	for k, v := range headers {
@@ -278,6 +279,13 @@ func writeError(w http.ResponseWriter, e *httpError) {
 	writeJSON(w, e.status, map[string]any{"ok": false, "error": e.message}, e.headers)
 }
 
+// writeCloseError answers with e and closes the connection so net/http does not
+// drain an unread request body without a read deadline before writing the reply.
+func writeCloseError(w http.ResponseWriter, e *httpError) {
+	w.Header().Set("Connection", "close")
+	writeError(w, e)
+}
+
 func rateLimited(wait int, scope string) *httpError {
 	return &httpError{http.StatusTooManyRequests, fmt.Sprintf("Rate limit exceeded for %s; retry after %ds.", scope, wait),
 		map[string]string{"Retry-After": strconv.Itoa(wait)}}
@@ -286,7 +294,7 @@ func rateLimited(wait int, scope string) *httpError {
 // ServeHTTP implements http.Handler.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if e := s.guard(r); e != nil {
-		writeError(w, e)
+		writeCloseError(w, e)
 		return
 	}
 	path := r.URL.Path
@@ -304,12 +312,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		(r.Method == http.MethodPost && path == "/api/hook")
 	if !exempt {
 		if wait := s.addresses.Take("address:" + remoteIP(r)); wait > 0 {
-			writeError(w, rateLimited(wait, "this client address"))
+			writeCloseError(w, rateLimited(wait, "this client address"))
 			return
 		}
 	}
 	switch {
 	case r.Method == http.MethodGet && path == "/health":
+		if r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
+			w.Header().Set("Connection", "close")
+		}
 		body := map[string]any{}
 		if s.opts.Health != nil {
 			for k, v := range s.opts.Health() {
@@ -321,6 +332,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, 200, body, nil)
 	case r.Method == http.MethodGet && path == "/api/tools":
+		if r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
+			w.Header().Set("Connection", "close")
+		}
 		defs := make([]map[string]any, 0, len(s.opts.Contract.Tools))
 		for _, t := range s.opts.Contract.Tools {
 			defs = append(defs, t.Definition())
@@ -331,12 +345,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && path == "/api/hook":
 		s.serveHook(w, r)
 	default:
-		writeError(w, &httpError{status: http.StatusNotFound, message: fmt.Sprintf("Not found: %s %s", r.Method, path)})
+		writeCloseError(w, &httpError{status: http.StatusNotFound, message: fmt.Sprintf("Not found: %s %s", r.Method, path)})
 	}
 }
 
 func (s *Server) serveToolCall(w http.ResponseWriter, r *http.Request) {
-	body, e := readBody(r)
+	body, e := readBody(w, r)
 	if e != nil {
 		writeError(w, e)
 		return
@@ -447,7 +461,12 @@ func parseCaller(raw json.RawMessage) *Caller {
 }
 
 func (s *Server) serveHook(w http.ResponseWriter, r *http.Request) {
-	body, e := readBody(r)
+	// Hooks are limited per conversation and per address, apart from tool calls: a busy session cannot starve the others.
+	if wait := s.hookAddresses.Take("address:" + remoteIP(r)); wait > 0 {
+		writeCloseError(w, rateLimited(wait, "this client address's hooks"))
+		return
+	}
+	body, e := readBody(w, r)
 	if e != nil {
 		writeError(w, e)
 		return
@@ -458,11 +477,6 @@ func (s *Server) serveHook(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.Unmarshal(body, &req); err != nil || req.Input == nil || (req.Client != "claude" && req.Client != "codex" && req.Client != "pi" && req.Client != "antigravity") {
 		writeError(w, &httpError{status: 400, message: "Invalid hook request: expected {client: \"claude\" | \"codex\" | \"pi\" | \"antigravity\", input: object}"})
-		return
-	}
-	// Hooks are limited per conversation and per address, apart from tool calls: a busy session cannot starve the others.
-	if wait := s.hookAddresses.Take("address:" + remoteIP(r)); wait > 0 {
-		writeError(w, rateLimited(wait, "this client address's hooks"))
 		return
 	}
 	if session, _ := req.Input["session_id"].(string); session != "" {
@@ -499,18 +513,23 @@ func (s *Server) serveHook(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"output": output}, nil)
 }
 
-func readBody(r *http.Request) ([]byte, *httpError) {
+var bodyReadTimeout = 30 * time.Second
+
+func readBody(w http.ResponseWriter, r *http.Request) ([]byte, *httpError) {
 	if r.ContentLength > MaxBodyBytes {
 		return nil, &httpError{status: 413, message: fmt.Sprintf("Request body exceeds %d bytes", MaxBodyBytes)}
 	}
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Now().Add(bodyReadTimeout))
 	body, err := readAll(http.MaxBytesReader(nil, r.Body, MaxBodyBytes))
 	if err != nil {
 		var mbe *http.MaxBytesError
 		if errors.As(err, &mbe) {
 			return nil, &httpError{status: 413, message: fmt.Sprintf("Request body exceeds %d bytes", MaxBodyBytes)}
 		}
-		return nil, &httpError{status: 400, message: "Could not read the request body"}
+		return nil, &httpError{status: 400, message: "Could not read the request body", headers: map[string]string{"Connection": "close"}}
 	}
+	_ = rc.SetReadDeadline(time.Time{})
 	if len(body) == 0 {
 		return []byte("{}"), nil
 	}

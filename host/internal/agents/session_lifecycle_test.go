@@ -303,3 +303,51 @@ func TestProfileTextsStayOnOneLine(t *testing.T) {
 	notContains(t, intro, forgedLine)
 	notContains(t, intro, " ")
 }
+
+func TestPiSessionEndClearsClientPid(t *testing.T) {
+	h := start(t)
+	h.hook("pi", "SessionStart", "p1", map[string]any{"client_pid": float64(42424)})
+	caller := map[string]any{"client": "pi", "clientPids": []any{42424}, "machine": map[string]any{"hostname": "box", "platform": "linux", "environment": ""}}
+	eq(t, h.call(caller, "peers", nil).status, 200)
+
+	h.hook("pi", "SessionEnd", "p1", map[string]any{"client_pid": float64(42424)})
+	eq(t, h.status("pi:p1"), "offline")
+
+	// Another process later reusing PID 42424 must not resolve or revive the ended pi session.
+	reused := h.call(caller, "peers", nil)
+	eq(t, reused.status, 400)
+	eq(t, reused.error, texts.NoAgentSessionError)
+	eq(t, h.status("pi:p1"), "offline")
+}
+
+func TestCleanupFiresIdleOfflineAndDropsInMemoryState(t *testing.T) {
+	h := start(t, maxTurns(5), func(o *Options) { o.RetentionDays = 1 })
+	h.hook("codex", "SessionStart", "w")
+	h.hook("claude", "SessionStart", "t")
+	h.hook("claude", "UserPromptSubmit", "t")
+	// Record in-memory automatic turn state for claude:t, then let w subscribe right before t goes inactive.
+	h.ag.mu.Lock()
+	h.ag.autoTurns["claude:t"] = 2
+	h.ag.mu.Unlock()
+	// At 20m (< 30m stale window): claude:t is still working when w subscribes, then the machine sleeps for 24h.
+	h.at(20 * time.Minute)
+	h.send("w", "claude:t", "ping", true)
+	if _, err := h.st.DB.Exec("DELETE FROM agent_messages WHERE to_id = 'claude:t'"); err != nil {
+		t.Fatal(err)
+	}
+	// At 24h10m: claude:t has been inactive > 1 day (RetentionDays=1), while w's idle subscription is 23h50m old (< 24h TTL).
+	h.at(24*time.Hour + 10*time.Minute)
+	out, err := h.ag.Cleanup(context.Background(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eq(t, len(out.Sessions), 1)
+	eq(t, out.Sessions[0].ID, "claude:t")
+	h.ag.mu.Lock()
+	_, leakedTurns := h.ag.autoTurns["claude:t"]
+	h.ag.mu.Unlock()
+	if leakedTurns {
+		t.Fatal("Cleanup deleted claude:t from DB but leaked its in-memory autoTurns entry")
+	}
+	contains(t, h.hook("codex", "UserPromptSubmit", "w").context(), "claude@proj#t (claude:t) went offline.")
+}

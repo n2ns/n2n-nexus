@@ -706,6 +706,16 @@ describe("install pi", () => {
         expect(removed.stdout).toContain(`Left ${extension()} alone`);
         expect(fs.readFileSync(extension(), "utf8")).toBe("export default function () {}\n");
     });
+
+    it.skipIf(process.platform === "win32")("follows a symlinked extension file instead of replacing the link", () => {
+        const realFile = path.join(dir, "dotfiles-n2n-nexus.ts");
+        fs.writeFileSync(realFile, PI_EXTENSION_MARK + "\n", { mode: 0o600 });
+        fs.mkdirSync(path.dirname(extension()), { recursive: true });
+        fs.symlinkSync(realFile, extension());
+        expect(run(["install", "pi"]).code).toBe(0);
+        expect(fs.lstatSync(extension()).isSymbolicLink()).toBe(true);
+        expect(fs.readFileSync(realFile, "utf8")).toContain("const NODE =");
+    });
 });
 
 describe("install antigravity", () => {

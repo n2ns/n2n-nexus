@@ -212,3 +212,33 @@ func TestStopLockHolderWithoutHolder(t *testing.T) {
 		t.Fatalf("stopped %v from the record of a lock nobody holds", stopped)
 	}
 }
+
+func TestStopLockHolderStopsWaitingOnceANewPIDTakesTheLock(t *testing.T) {
+	dir := t.TempDir()
+	l1, err := host.AcquireLock(dir, 1<<30, 0, host.RoleSupervised)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var l2 *host.Lock
+	t.Cleanup(func() {
+		l1.Release()
+		if l2 != nil {
+			l2.Release()
+		}
+	})
+	stopPID = func(pid int) error {
+		l1.Release()
+		var err error
+		l2, err = host.AcquireLock(dir, 1<<30+2, 0, host.RoleSupervised)
+		return err
+	}
+	t.Cleanup(func() { stopPID = StopPID })
+
+	started := time.Now()
+	if err := StopLockHolder(dir, io.Discard); err != nil {
+		t.Fatalf("StopLockHolder failed after original holder released lock: %v", err)
+	}
+	if time.Since(started) > 2*time.Second {
+		t.Fatalf("StopLockHolder kept waiting on a new lock holder (%s)", time.Since(started))
+	}
+}

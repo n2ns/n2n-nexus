@@ -155,11 +155,12 @@ func StopLockHolder(dataDir string, out io.Writer) error {
 		}
 	}
 	for i := 0; i < 100; i++ {
-		if info, err := host.ReadLock(dataDir); err == nil && !info.Held {
+		cur, err := host.ReadLock(dataDir)
+		if err == nil && (!cur.Held || cur.PID != info.PID) {
 			return nil
 		}
-		if i == 50 && info.PID > 0 {
-			_ = KillPID(info.PID)
+		if i == 50 && err == nil && cur.Held && cur.PID == info.PID && cur.PID > 0 {
+			_ = KillPID(cur.PID)
 		}
 		time.Sleep(100 * time.Millisecond)
 	}

@@ -10,7 +10,7 @@ Security fixes target the latest published versions of n2n-nexus (npm client) an
 
 Please do not open a public issue for suspected vulnerabilities.
 
-Report security concerns through GitHub private vulnerability reporting for this repository, or contact Datafrog through the security channel listed on the organization profile.
+Report security concerns through GitHub private vulnerability reporting for this repository, or through the security contact listed on the `n2ns` GitHub organization profile (N2NS Lab / Datafrog).
 
 When reporting, include:
 

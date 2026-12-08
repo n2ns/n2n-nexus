@@ -185,19 +185,22 @@ A host takes an exclusive lock on `<data dir>/host.lock` before it opens the dat
 
 ```
 host/
-├── cmd/n2n-nexus-host/   command line: tray (default), serve, service, autostart, install (Windows), version
+├── cmd/n2n-nexus-host/   command line: tray (default), serve, service, autostart, install (Windows), auto-update, version
 └── internal/
     ├── config/           data and log directories, settings.json
     ├── protocol/         loads the embedded contract (contract/contract.go), compiles the JSON Schemas,
     │                     strips undeclared argument keys, validates arguments and results
     ├── store/            opens nexus.db, runs the migrations, transactions
     ├── core/             project, doc, meeting, chat, event and task tools and their tables
+    ├── cursors/          read cursors and meeting notification watermarks shared by core and agents
     ├── agents/           conversations: hooks, direct-message tools, waits, their tables
+    ├── taskdispatch/     shared SQL expressions and helpers for task dispatches and deadlines
     ├── api/              HTTP server: the 4 endpoints, Host / Origin guard, body limit, rate limits
     ├── discovery/        UDP LAN discovery responder
     ├── host/             assembles one host: lock, database, tools, server, discovery, hourly cleanup, logs
     ├── tray/             tray menu and its English / Chinese texts
     ├── service/          boot service, tray autostart, the `serve --supervise` supervisor, firewall script
+    ├── update/           startup and manual host release verification and upgrade
     ├── clock/            system clock and the settable test clock
     └── testhooks/        test-build only (`-tags testclock`): POST /test/clock, POST /test/shutdown, --test-listen-wait-ms
 ```
@@ -221,7 +224,7 @@ POST /api/tools/call         { tool, args, instanceId, caller? } → { ok: true,
 POST /api/hook               Client hook event { client, input } → { output }; the BackgroundWait event is the background wait
 ```
 
-Every capability is a tool; there are no other REST routes (an unknown route is 404). A tool call validates `args` against the tool's input schema after dropping keys the schema does not declare (400 `Invalid arguments for <tool>: ...`), and the result against its output schema. A failure the caller caused, including "not found", is 400 with the error text; an unknown tool is 404. Errors have the body `{ ok: false, error }`.
+Every capability is a tool; there are no other REST routes (an unknown route is 404). A tool call validates `args` against the tool's input schema after dropping keys the schema does not declare (except on strict objects with `additionalProperties: false`, which reject undeclared keys, and map objects whose `additionalProperties` defines a value schema; 400 `Invalid arguments for <tool>: ...`), and the result against its output schema. A failure the caller caused, including "not found", is 400 with the error text; an unknown tool is 404. Errors have the body `{ ok: false, error }`.
 
 ### Request guards
 
@@ -229,7 +232,7 @@ The host has no authentication, so it keeps web pages out: it rejects browser-or
 
 Rate limits are token buckets (`rateLimit` per second, `rateBurst` at once; `rateLimit: 0` disables them), answered with 429 and `Retry-After`:
 
-- tool calls per conversation (the session the hooks identify from the caller's Claude `toolUseId`, Codex `sessionId` or pi `clientPids` and `machine`), else per `instanceId`, and, because these IDs are self-declared, per client address at 5x;
+- tool calls per conversation (the session the hooks identify from the caller's Claude `toolUseId`, Codex `sessionId`, Antigravity `sessionId` or pi `clientPids` and `machine`), else per `instanceId`, and, because these IDs are self-declared, per client address at 5x;
 - hooks per conversation (`<client>:<session_id>`) and per client address at 5x, in buckets of their own, so a busy conversation's hooks do not use up the tool-call budget of its address;
 - `GET /health` and `GET /api/tools` are not limited.
 

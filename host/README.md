@@ -15,8 +15,8 @@ The Go module is `github.com/n2ns/n2n-nexus` at the repository root (`go.mod` th
 ```
 host/
 ├── cmd/n2n-nexus-host/   command line: tray (default), serve, service, autostart, install (Windows), auto-update, version
-├── internal/             config, protocol, store (+ migrations/), core, agents, api,
-│                         discovery, host, tray, service, clock, testhooks
+├── internal/             config, protocol, store (+ migrations/), core, cursors, agents,
+│                         taskdispatch, api, discovery, host, tray, service, update, clock, testhooks
 └── release/render.mjs    renders the Homebrew formula, Scoop manifest and winget manifests of a release
 ```
 
@@ -62,4 +62,4 @@ The lefthook pre-push hook and CI (`.github/workflows/host.yml`, on ubuntu, wind
 2. Repository secrets: `HOMEBREW_TAP_DEPLOY_KEY` and `SCOOP_BUCKET_DEPLOY_KEY`, SSH deploy keys with write access to those two repositories.
 3. winget: unpack `winget-manifests.zip` from the release and submit its `winget/` manifests (`N2NS.n2n-nexus-host`) to [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs) by hand.
 
-The npm client is released separately with `v*` tags (`.github/workflows/publish.yml`); the tag must be `v` followed by the version in `package.json`, and a manual run on anything else publishes nothing. When a change breaks an older client or host, bump `contractVersion` in the three `contract/` files.
+The npm client is released separately with `v*` tags (`.github/workflows/publish.yml`); the tag must be `v` followed by the version in `package.json`, and a manual run on anything else publishes nothing. When a change breaks an older client or host, bump `nexusContractVersion` in `package.json` and `contractVersion` in `contract/hook.json` and `contract/errors.json`, then regenerate `contract/tools.json` with `node contract/build-tools.mjs`.

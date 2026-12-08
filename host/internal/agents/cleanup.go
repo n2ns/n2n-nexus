@@ -32,6 +32,17 @@ func (a *Agents) Cleanup(ctx context.Context, dryRun bool) (api.Cleanup, error) 
 		}
 		out.MessagesExpired = int64(expired)
 		a.wake(senders...)
+		stale, err := a.storage.expireStale(now.Add(-ms(a.o.Contract.Hook.Timing.StaleSessionMs)))
+		if err != nil {
+			return out, err
+		}
+		for _, id := range stale {
+			subscribers, err := a.storage.fireIdle(id, "offline", now)
+			if err != nil {
+				return out, err
+			}
+			a.wake(subscribers...)
+		}
 	}
 	cutoff := store.ISO(now.AddDate(0, 0, -a.o.RetentionDays))
 	bindingCutoff := store.ISO(now.Add(-ms(a.o.Contract.Hook.Timing.ToolUseBindingTtlMs)))
@@ -92,6 +103,15 @@ func (a *Agents) Cleanup(ctx context.Context, dryRun bool) (api.Cleanup, error) 
 	})
 	if err != nil && !errors.Is(err, store.ErrDryRun) {
 		return out, err
+	}
+	if !dryRun {
+		for _, s := range out.Sessions {
+			delete(a.autoTurns, s.ID)
+			delete(a.wokenAt, s.ID)
+			delete(a.dispatches, s.ID)
+			delete(a.toolAnnounced, s.ID)
+			delete(a.toolMeetings, s.ID)
+		}
 	}
 	return out, nil
 }

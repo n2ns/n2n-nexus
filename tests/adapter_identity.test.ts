@@ -243,16 +243,31 @@ describe("No daemon", () => {
 });
 
 describe("ancestor processes", () => {
-    it.runIf(process.platform !== "win32")("lists the processes above one started through a shell, up to the one that started the shell", async () => {
+    it("lists the processes above one started through a shell, up to the one that started the shell", async () => {
         const { spawnSync } = await import("node:child_process");
         const module = new URL("../build/cli/client-process.js", import.meta.url).href;
         const script = `import(${JSON.stringify(module)}).then((m) => process.stdout.write(JSON.stringify(m.ancestorPids())))`;
-        // sh -c with a second command keeps the shell between this process and node, as npx does.
-        const run = spawnSync("sh", ["-c", `"${process.execPath}" -e '${script}'; true`], { encoding: "utf8" });
+        const run = process.platform === "win32"
+            ? spawnSync(process.env.comspec || "cmd.exe", ["/d", "/s", "/c", `"${process.execPath}" -e "${script.replace(/"/g, '\\"')}" & rem`], { encoding: "utf8" })
+            : spawnSync("sh", ["-c", `"${process.execPath}" -e '${script}'; true`], { encoding: "utf8" });
         expect(run.status, run.stderr).toBe(0);
         const pids = JSON.parse(run.stdout) as number[];
         expect(pids.length).toBeGreaterThanOrEqual(2);
         expect(pids).toContain(process.pid);
         expect(pids.indexOf(process.pid)).toBeGreaterThan(0);
+    });
+
+    it("walks parent processes on Windows past npx and cmd.exe so pi sessions resolve", async () => {
+        const childProcess = await import("node:child_process");
+        const { ancestorPids } = await import("../src/cli/client-process.js");
+        const platformSpy = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+        const execSpy = vi.spyOn(childProcess.default, "execFileSync").mockReturnValue("3200\r\n2100\r\n900\r\n");
+        try {
+            expect(ancestorPids()).toEqual([process.ppid, 3200, 2100, 900]);
+            expect(execSpy).toHaveBeenCalledTimes(1);
+        } finally {
+            execSpy.mockRestore();
+            platformSpy.mockRestore();
+        }
     });
 });

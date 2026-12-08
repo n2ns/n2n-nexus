@@ -4,6 +4,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- Windows `pi` conversations now resolve their caller session across `npx` and shell parent processes instead of failing with `noAgentSessionError`.
+- The Antigravity message waiter (`n2n-nexus hook antigravity --wait`) now backs off exponentially across consecutive failed `agentapi send-message` attempts instead of retrying once per second, and keeps running when its `stderr` pipe is closed.
+- LAN discovery (`--endpoint discover`) now rejects out-of-range ports (`> 65535`) and remote replies advertising loopback or IPv4-mapped IPv6, and discards corrupt cached endpoint URLs on the next lookup.
+- Client auto-updates skip an unparseable `~/.gemini/config/hooks.json` (such as JSONC comments) when Antigravity has no `n2n-nexus` registration, matching `n2n-nexus doctor`.
+- The `pi` extension now cancels any held listening `Stop` hook when switching sessions or starting a new user turn, and `writePiExtension` follows symlinks and preserves file permissions.
+- Hook command generation and parsing now escape POSIX shell metacharacters and PowerShell U+201A / U+201B quote delimiters, and Codex `config.toml` MCP detection handles CRLF table headers with trailing comments.
+- Host HTTP server and rate limiting: added an idle connection timeout and a 30 s request-body read deadline, moved `/api/hook` per-address rate limiting ahead of body reading and closed connections on pre-body rejections, accepted IPv6 `Host` literals with RFC 6874 / interface zone IDs, and bounded rate-limiter buckets while reclaiming refilled buckets after rejected retries.
+- Host session lifecycle: `SessionEnd` clears `pi_client_pids` bindings so recycled PIDs cannot revive ended `pi` sessions, `Cleanup` fires pending `"went offline"` idle subscriptions and releases in-memory session state, and `StopLockHolder` stops waiting immediately if the original lock holder exits and another PID acquires the lock.
+
 ## [0.16.0] - 2026-12-05
 
 Needs both the client and the host of this version. The host adds database migrations 0012 and 0013. The contract version remains 5.

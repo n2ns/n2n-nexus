@@ -139,7 +139,7 @@ func start(o Options, lock *Lock) (*Host, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	h := &Host{Addr: ln.Addr().(*net.TCPAddr), store: st, agents: ag, cancel: cancel, done: make(chan struct{}), logger: o.Logger, lock: lock}
-	h.server = &http.Server{Handler: srv, ReadHeaderTimeout: 10 * time.Second}
+	h.server = &http.Server{Handler: srv, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 
 	// run runs a periodic job and logs its line or its error.
 	run := func(label string, job func(context.Context) (string, error)) {

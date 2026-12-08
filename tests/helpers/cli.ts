@@ -23,13 +23,15 @@ export type CliOptions = {
 export type CliResult = { code: number | null; stdout: string; stderr: string; ms: number };
 
 /**
- * The runner's environment for a CLI under test, without the variables of a Claude Code or
- * Codex session the tests may run in that the hook command reads: CLAUDE_CODE_SESSION_ATTENDED
- * and CLAUDE_PID (the background wait) and CODEX_HOME (the conversation's title).
+ * The runner's environment for a CLI under test, without the variables of a Claude Code,
+ * Codex or Antigravity session the tests may run in that the hook command reads.
  */
 export function cliEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
     const env = { ...process.env };
-    for (const name of ["CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_PID", "CODEX_HOME"]) delete env[name];
+    for (const name of [
+        "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_PID", "CODEX_HOME",
+        "ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_AGENTAPI_EXE", "ANTIGRAVITY_LS_ADDRESS", "ANTIGRAVITY_CSRF_TOKEN"
+    ]) delete env[name];
     return { ...env, ...extra };
 }
 

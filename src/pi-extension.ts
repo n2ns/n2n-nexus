@@ -73,8 +73,15 @@ export default function (pi: ExtensionAPI) {
      * (stop_hook_active), as Claude Code's does.
      */
     let continued = false;
+    let epoch = 0;
 
     const event = (name: string, extra: Record<string, unknown> = {}) => ({ hook_event_name: name, session_id: sessionId, cwd, ...extra });
+
+    function stopPendingStop(): void {
+        const pending = stopping;
+        stopping = undefined;
+        pending?.child?.kill();
+    }
 
     /** Start the background wait for this session; a wake it prints is sent to pi as the next user message. */
     function startWait(): void {
@@ -111,6 +118,8 @@ export default function (pi: ExtensionAPI) {
 
     /** After a run ends: the Stop hook continues the run when messages wait for this session; otherwise the wait starts. */
     async function settle(): Promise<void> {
+        const myEpoch = ++epoch;
+        const targetSession = sessionId;
         const current: { child?: ChildProcess; done: Promise<unknown> } = { done: Promise.resolve() };
         const done = run(hookArgs(), event("Stop", { stop_hook_active: continued }), undefined, (child) => (current.child = child));
         continued = false;
@@ -118,7 +127,7 @@ export default function (pi: ExtensionAPI) {
         stopping = current;
         const result = await done;
         if (stopping === current) stopping = undefined;
-        if (!alive) return;
+        if (!alive || epoch !== myEpoch || sessionId !== targetSession) return;
         let reason = "";
         try {
             const out = JSON.parse(result.stdout.trim() || "null");
@@ -135,7 +144,9 @@ export default function (pi: ExtensionAPI) {
     }
 
     pi.on("session_start", async (startEvent, ctx) => {
+        epoch++;
         stopWait();
+        stopPendingStop();
         sessionId = ctx.sessionManager.getSessionId() ?? "";
         cwd = ctx.cwd;
         alive = true;
@@ -152,6 +163,8 @@ export default function (pi: ExtensionAPI) {
         // finish delivery, even if this run ends before the pipe closes.
         restartWait = false;
         if (continued) return;
+        epoch++;
+        stopPendingStop();
         const result = await run(hookArgs(), event("UserPromptSubmit"), HOOK_TIMEOUT_MS);
         const text = contextOf(result);
         if (text) return { message: { customType: CUSTOM_TYPE, content: text, display: false } };

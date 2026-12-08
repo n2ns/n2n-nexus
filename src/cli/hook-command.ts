@@ -9,23 +9,33 @@
  */
 import type { HookClient } from "../contract.js";
 
+const SAFE_BARE_ENDPOINT = /^[A-Za-z0-9._:/@+-]+$/;
+const escapeShDouble = (s: string) => s.replace(/\\(?=[\\"$`])|["$`]/g, "\\$&").replace(/\\$/, "\\\\");
+const unescapeShDouble = (s: string) => s.replace(/\\([\\"$`])/g, "$1");
+const formatShEndpoint = (endpoint: string) => SAFE_BARE_ENDPOINT.test(endpoint) ? endpoint : `'${endpoint.replace(/'/g, "'\\''")}'`;
+const parseShEndpoint = (raw: string | undefined): string | undefined => {
+    if (!raw) return undefined;
+    if (raw.startsWith("'") && raw.endsWith("'")) return raw.slice(1, -1).replace(/'\\''/g, "'");
+    return raw;
+};
+
 /** The hook command: `"<node>" "<entry>" hook <client>[ --endpoint <url>]`. */
 export function hookCommand(node: string, entry: string, client: HookClient, endpoint?: string): string {
-    return `"${node}" "${entry}" hook ${client}${endpoint ? ` --endpoint ${endpoint}` : ""}`;
+    return `"${escapeShDouble(node)}" "${escapeShDouble(entry)}" hook ${client}${endpoint ? ` --endpoint ${formatShEndpoint(endpoint)}` : ""}`;
 }
 
 /** The PowerShell form Codex runs on Windows (`commandWindows`): `& '<node>' '<entry>' 'hook' '<client>' ...`. */
 export function windowsHookCommand(node: string, entry: string, client: HookClient, endpoint?: string): string {
-    return `& ${[node, entry, "hook", client, ...(endpoint ? ["--endpoint", endpoint] : [])].map((arg) => `'${arg.replace(/['‘’]/g, "$&$&")}'`).join(" ")}`;
+    return `& ${[node, entry, "hook", client, ...(endpoint ? ["--endpoint", endpoint] : [])].map((arg) => `'${arg.replace(/['‘’‚‛]/g, "$&$&")}'`).join(" ")}`;
 }
 
-const psArgs = (args: string[]) => `& ${args.map((arg) => `'${arg.replace(/['‘’]/g, "$&$&")}'`).join(" ")}`;
+const psArgs = (args: string[]) => `& ${args.map((arg) => `'${arg.replace(/['‘’‚‛]/g, "$&$&")}'`).join(" ")}`;
 const ENCODED = /^powershell -NoProfile -NonInteractive -EncodedCommand ([A-Za-z0-9+/=]+)$/;
 
 /** Antigravity's hook command for `event`: the Unix form, or on Windows `powershell ... -EncodedCommand <UTF-16LE base64 of the PowerShell form>`. */
 export function antigravityHookCommand(node: string, entry: string, event: string, endpoint?: string, platform: NodeJS.Platform = process.platform): string {
     const extra = endpoint ? ["--endpoint", endpoint] : [];
-    if (platform !== "win32") return `"${node}" "${entry}" hook antigravity ${[event, ...extra].join(" ")}`;
+    if (platform !== "win32") return `"${escapeShDouble(node)}" "${escapeShDouble(entry)}" hook antigravity ${event}${endpoint ? ` --endpoint ${formatShEndpoint(endpoint)}` : ""}`;
     const script = psArgs([node, entry, "hook", "antigravity", event, ...extra]);
     return `powershell -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(script, "utf16le").toString("base64")}`;
 }
@@ -33,20 +43,22 @@ export function antigravityHookCommand(node: string, entry: string, event: strin
 /** The arguments of an Antigravity hook command in either form, or undefined when it is not one of ours. */
 export function parseAntigravityHookCommand(command: string): { node: string; entry: string; event: string; endpoint?: string } | undefined {
     const encoded = ENCODED.exec(command)?.[1];
-    let args: string[];
     if (encoded) {
         const script = Buffer.from(encoded, "base64").toString("utf16le");
         if (!script.startsWith("& ")) return undefined;
-        args = [...script.slice(2).matchAll(/'((?:[^'‘’]|['‘’]{2})*)'/g)].map((m) => m[1].replace(/(['‘’])\1/g, "$1"));
-    } else {
-        const m = /^"([^"]+)" "([^"]+)" (.*)$/.exec(command);
-        if (!m) return undefined;
-        args = [m[1], m[2], ...m[3].split(" ")];
+        const args = [...script.slice(2).matchAll(/'((?:[^'‘’‚‛]|['‘’‚‛]{2})*)'/g)].map((m) => m[1].replace(/(['‘’‚‛])\1/g, "$1"));
+        const [node, entry, hook, client, event, ...rest] = args;
+        if (hook !== "hook" || client !== "antigravity" || !entry?.includes("n2n-nexus") || !event) return undefined;
+        const endpoint = rest[0] === "--endpoint" ? rest[1] : undefined;
+        return { node, entry, event, ...(endpoint ? { endpoint } : {}) };
     }
-    const [node, entry, hook, client, event, ...rest] = args;
-    if (hook !== "hook" || client !== "antigravity" || !entry?.includes("n2n-nexus") || !event) return undefined;
-    const endpoint = rest[0] === "--endpoint" ? rest[1] : undefined;
-    return { node, entry, event, ...(endpoint ? { endpoint } : {}) };
+    const m = /^"((?:[^"\\]|\\.)*)" "((?:[^"\\]|\\.)*)" hook antigravity ([^\s]+)(?: --endpoint ('(?:[^']|'\\'')*'|\S+))?$/.exec(command);
+    if (!m) return undefined;
+    const node = unescapeShDouble(m[1]);
+    const entry = unescapeShDouble(m[2]);
+    if (!entry.includes("n2n-nexus")) return undefined;
+    const endpoint = parseShEndpoint(m[4]);
+    return { node, entry, event: m[3], ...(endpoint ? { endpoint } : {}) };
 }
 
 /** Whether a hook entry from the client configuration is one of ours for `client`. */
@@ -82,9 +94,10 @@ export function ourCommands(config: { hooks?: Record<string, unknown> }, client:
 
 /** The Node path and the entry script of one of our hook commands, `"<node>" "<entry>" hook <client> ...`. */
 export function parseHookCommand(command: string): { node: string; entry: string } | undefined {
-    const m = /^"([^"]+)" "([^"]+)" hook /.exec(command);
-    return m ? { node: m[1], entry: m[2] } : undefined;
+    const m = /^"((?:[^"\\]|\\.)*)" "((?:[^"\\]|\\.)*)" hook /.exec(command);
+    return m ? { node: unescapeShDouble(m[1]), entry: unescapeShDouble(m[2]) } : undefined;
 }
 
 /** The `--endpoint` a hook command was installed with, if any. */
-export const hookEndpoint = (command: string): string | undefined => / --endpoint (\S+)/.exec(command)?.[1];
+export const hookEndpoint = (command: string): string | undefined =>
+    parseShEndpoint(/ --endpoint ('(?:[^']|'\\'')*'|\S+)/.exec(command)?.[1]);
