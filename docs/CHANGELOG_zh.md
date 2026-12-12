@@ -4,6 +4,12 @@
 
 本项目的所有重大变更都将记录在此文件中。
 
+## [未发布]
+
+### 变更
+
+- MCP 服务给所有客户端的说明里加上了负责人派工流程（`n2n-nexus launch --task`、`assign_task`、用 `merge --ff-only` 合回的任务、`n2n-nexus end`），并说明用户让会话下线时调用 `go_offline`。
+
 ## [0.17.0] - 2026-12-12
 
 保留 `nexus.db`，本版没有数据库迁移，协议版本仍为 5。`go_offline` 需要本版 host；`launch` 和 `end` 搭配旧版 host 也能用。

@@ -4,6 +4,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- The instructions the MCP server gives every client now describe the lead's procedure for worker conversations (`n2n-nexus launch --task`, `assign_task`, a merge-back task with `merge --ff-only`, `n2n-nexus end`) and say to call `go_offline` when the user asks the conversation to go offline.
+
 ## [0.17.0] - 2026-12-12
 
 Keep `nexus.db`; there is no database migration, and the contract version remains 5. `go_offline` needs the host of this version; `launch` and `end` work with an older host too.

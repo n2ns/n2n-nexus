@@ -37,7 +37,12 @@ const INSTRUCTIONS =
     "(without them, per MCP adapter instance id, mcp-…). join_meeting makes new messages of a meeting wake you " +
     "(mode active) or show at your next prompt (async) until leave_meeting or the meeting ends; a draft " +
     "(send_message draft) is decided with stance, and the meeting closes once its required approvers endorse it. " +
-    "Projects, global docs, the strategy document and tasks are shared through the other tools.";
+    "Projects, global docs, the strategy document and tasks are shared through the other tools. " +
+    "A lead conversation hands a task to a worker conversation: n2n-nexus launch --task <taskId> in its shell starts " +
+    "the worker in its own git worktree on a wt/ branch, assign_task gives it the work, and after accepting it the " +
+    "lead assigns a merge-back task in which the worker rebases and merges with merge --ff-only, then runs " +
+    "n2n-nexus end (details: the n2n-nexus assistant guide, docs/ASSISTANT_GUIDE.md, lead and worker conversations). " +
+    "When your user asks you to go offline, call go_offline.";
 
 type RunOptions = {
     /** MCP transport; defaults to stdio. */

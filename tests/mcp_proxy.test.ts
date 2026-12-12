@@ -84,7 +84,9 @@ describe.each(Object.entries(ERAS))("MCP proxy, %s client", (_era, versionNegoti
     it("tells the client how to find and message other AI sessions", async () => {
         const { client } = await connectProxy();
         const instructions = client.getInstructions() ?? "";
-        for (const tool of ["peers", "send", "read", "reply"]) expect(instructions).toContain(tool);
+        for (const tool of ["peers", "send", "read", "reply", "go_offline"]) expect(instructions).toContain(tool);
+        // The lead's procedure for worker conversations.
+        for (const step of ["n2n-nexus launch --task", "assign_task", "merge --ff-only", "n2n-nexus end"]) expect(instructions).toContain(step);
         await client.close();
     });
 
