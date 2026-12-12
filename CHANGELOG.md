@@ -4,7 +4,9 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [0.17.1] - 2026-12-12
+
+Client only: the host stays 0.17.0. There is no database migration, and the contract version remains 5.
 
 ### Changed
 
