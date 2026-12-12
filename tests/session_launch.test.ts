@@ -92,7 +92,7 @@ describe.runIf(posix)("n2n-nexus launch", () => {
         expect(readJson(path.join(launchDir(e), "add-pi-support.session.json"))).toEqual({ sessionId: out.sessionId });
         expect(fs.statSync(launchDir(e)).mode & 0o777).toBe(0o700);
         const [started] = stubLog(e);
-        expect(started).toMatchObject({ client: "claude", cwd: worktree, launch: "add-pi-support" });
+        expect(started).toMatchObject({ client: "claude", cwd: worktree });
         expect(started.argv).toEqual(["--permission-mode", "bypassPermissions", "--allowedTools", "mcp__n2n-nexus__*", "--", "do the task"]);
         expect(sessions(e)).toEqual(["nexus-repo-add-pi-support/nexus-repo-add-pi-support"]);
     });
@@ -277,31 +277,38 @@ describe.runIf(posix)("n2n-nexus launch: trust", () => {
 });
 
 describe.runIf(posix)("the SessionStart launch receipt", () => {
-    const sessionStart = (e: Env, extraEnv: NodeJS.ProcessEnv, sessionId: string) =>
-        runCli(["hook", "claude"], { env: { ...e.env, ...extraEnv }, stdin: JSON.stringify({ hook_event_name: "SessionStart", source: "startup", session_id: sessionId, cwd: e.dir }) });
+    const sessionStart = (e: Env, cwd: string, sessionId: string, extraEnv: NodeJS.ProcessEnv = {}) =>
+        runCli(["hook", "claude"], { env: { ...e.env, ...extraEnv }, stdin: JSON.stringify({ hook_event_name: "SessionStart", source: "startup", session_id: sessionId, cwd }) });
 
-    it("is written only with NEXUS_LAUNCH set, a record of that name, a session id and an answer from the host", async () => {
+    it("is written for the launch whose worktree is the conversation's cwd, once the host has answered", async () => {
         const e = env(endpoint());
+        const worktree = path.join(e.dir, "wt");
+        const other = path.join(e.dir, "other");
+        fs.mkdirSync(worktree);
+        fs.mkdirSync(other);
+        const link = path.join(e.dir, "link");
+        fs.symlinkSync(worktree, link);
         const receipt = path.join(launchDir(e), "one.session.json");
-        await sessionStart(e, { NEXUS_LAUNCH: "one" }, "s");
-        expect(fs.existsSync(receipt)).toBe(false);
+        await sessionStart(e, worktree, "s");                  // no launch directory yet
         fs.mkdirSync(launchDir(e), { recursive: true });
-        fs.writeFileSync(path.join(launchDir(e), "one.json"), "{}");
-        await sessionStart(e, {}, "s");
-        await sessionStart(e, { NEXUS_LAUNCH: "one" }, "");
-        await sessionStart(e, { NEXUS_LAUNCH: "one", NEXUS_ENDPOINT: `http://127.0.0.1:${await closedPort()}` }, "s");
+        fs.writeFileSync(path.join(launchDir(e), "one.json"), JSON.stringify({ name: "one", worktree }));
+        fs.writeFileSync(path.join(launchDir(e), "two.json"), JSON.stringify({ name: "two", worktree: other }));
+        await sessionStart(e, e.dir, "s");
+        await sessionStart(e, worktree, "");
+        await sessionStart(e, worktree, "s", { NEXUS_ENDPOINT: `http://127.0.0.1:${await closedPort()}` });
         const failing = http.createServer((_req, res) => { res.writeHead(500, { "Content-Type": "application/json" }); res.end(JSON.stringify({ error: "boom" })); });
         await new Promise<void>((resolve) => failing.listen(0, "127.0.0.1", () => resolve()));
         try {
-            await sessionStart(e, { NEXUS_LAUNCH: "one", NEXUS_ENDPOINT: `http://127.0.0.1:${(failing.address() as { port: number }).port}` }, "s");
+            await sessionStart(e, worktree, "s", { NEXUS_ENDPOINT: `http://127.0.0.1:${(failing.address() as { port: number }).port}` });
         } finally {
             failing.close();
         }
-        expect(fs.existsSync(receipt)).toBe(false);
-        await sessionStart(e, { NEXUS_LAUNCH: "one" }, "s");
+        expect(fs.readdirSync(launchDir(e)).sort()).toEqual(["one.json", "two.json"]);
+        await sessionStart(e, link, "s");
         expect(readJson(receipt)).toEqual({ sessionId: "claude:s" });
-        await sessionStart(e, { NEXUS_LAUNCH: "one" }, "s2");
+        await sessionStart(e, worktree, "s2");
         expect(readJson(receipt)).toEqual({ sessionId: "claude:s2" });
+        expect(fs.existsSync(path.join(launchDir(e), "two.session.json"))).toBe(false);
     });
 });
 

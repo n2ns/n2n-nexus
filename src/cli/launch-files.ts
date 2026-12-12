@@ -7,9 +7,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-/** The environment variable that tells the SessionStart hook which launch it belongs to: its name. */
-export const LAUNCH_ENV = "NEXUS_LAUNCH";
-
 export const launchDir = (): string => path.join(os.homedir(), ".n2n-nexus", "launches");
 export const recordFile = (name: string): string => path.join(launchDir(), `${name}.json`);
 export const receiptFile = (name: string): string => path.join(launchDir(), `${name}.session.json`);
@@ -61,11 +58,31 @@ export function writeJsonAtomic(file: string, value: unknown): void {
 
 /**
  * The SessionStart hook's part (src/cli/hook.ts), once the host has answered:
- * for the launch `name` (NEXUS_LAUNCH) that has a record, write the receipt with
- * the session id the host keys the conversation by, `<client>:<session_id>`.
+ * when a launch record's worktree is the conversation's `cwd` (real paths),
+ * write that launch's receipt with the session id the host keys the
+ * conversation by, `<client>:<session_id>`. Matched by directory, not by an
+ * environment variable: Codex runs its hooks in its shared app server, whose
+ * environment is not the one launch started the client with.
  */
-export function writeLaunchReceipt(name: string, client: string, input: Record<string, unknown>): void {
-    const sessionId = input.session_id;
-    if (typeof sessionId !== "string" || !sessionId || !fs.existsSync(recordFile(name))) return;
-    writeJsonAtomic(receiptFile(name), { sessionId: `${client}:${sessionId}` });
+export function writeLaunchReceipt(client: string, input: Record<string, unknown>): void {
+    const { session_id: sessionId, cwd } = input;
+    if (typeof sessionId !== "string" || !sessionId || typeof cwd !== "string" || !cwd) return;
+    let names: string[];
+    try {
+        names = fs.readdirSync(launchDir()).filter((file) => file.endsWith(".json") && !file.endsWith(".session.json")).map((file) => file.slice(0, -".json".length));
+    } catch {
+        return;
+    }
+    const here = fs.realpathSync(cwd);
+    for (const name of names) {
+        let worktree: unknown;
+        try {
+            worktree = readRecord(name)?.worktree;
+            if (typeof worktree !== "string" || fs.realpathSync(worktree) !== here) continue;
+        } catch {
+            continue;
+        }
+        writeJsonAtomic(receiptFile(name), { sessionId: `${client}:${sessionId}` });
+        return;
+    }
 }

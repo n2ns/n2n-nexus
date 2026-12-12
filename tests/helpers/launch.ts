@@ -22,7 +22,7 @@ export type Client = "claude" | "codex" | "pi" | "antigravity";
 export const COMMANDS: Record<Client, string> = { claude: "claude", codex: "codex", pi: "pi", antigravity: "agy" };
 
 /**
- * A stand-in client. It logs its arguments, NEXUS_LAUNCH and every input line
+ * A stand-in client. It logs its arguments, some environment variables and every input line
  * (and "EOF") to $STUB_LOG, then by $STUB_MODE: runs the SessionStart hook
  * (unless "nohook" or "commit-exit"), exits at once ("exit"),
  * or runs it and exits ("hook-exit"); "commit-exit" commits a file and exits;
@@ -42,7 +42,7 @@ else main();
 
 function main() {
     const log = (entry) => fs.appendFileSync(process.env.STUB_LOG, JSON.stringify(entry) + "\n");
-    log({ client, argv: args, cwd: process.cwd(), launch: process.env.NEXUS_LAUNCH, env: Object.fromEntries(["CLAUDECODE", "CLAUDE_PID", "ANTIGRAVITY_CSRF_TOKEN", "STUB_OTHER"].map((k) => [k, process.env[k] ?? null])) });
+    log({ client, argv: args, cwd: process.cwd(), env: Object.fromEntries(["CLAUDECODE", "CLAUDE_PID", "ANTIGRAVITY_CSRF_TOKEN", "STUB_OTHER"].map((k) => [k, process.env[k] ?? null])) });
     const mode = process.env.STUB_MODE || "";
     if (mode === "exit") process.exit(3);
     if (mode !== "nohook" && mode !== "commit-exit") {
@@ -177,7 +177,7 @@ export function makeEnv(endpoint: string | undefined, hookEndpoint?: string): En
         NEXUS_ENDPOINT: endpoint ?? "", NEXUS_LAUNCH_TEST_WAIT_MS: "15000", CODEX_HOME: path.join(home, ".codex"),
         PI_CODING_AGENT_DIR: path.join(home, ".pi", "agent"), NEXUS_LAUNCH_TEST: ""
     });
-    for (const key of ["CLAUDE_CONFIG_DIR", "NEXUS_CODEX_COMMAND", "NEXUS_LAUNCH", "TMUX"]) delete env[key];
+    for (const key of ["CLAUDE_CONFIG_DIR", "NEXUS_CODEX_COMMAND", "TMUX"]) delete env[key];
     if (!endpoint) delete env.NEXUS_ENDPOINT;
     return { dir, home, repo, stubs, log, tmuxDir, env };
 }

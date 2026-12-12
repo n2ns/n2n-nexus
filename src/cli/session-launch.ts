@@ -21,7 +21,7 @@ import { ANTIGRAVITY_WAIT_ENV } from "./hook.js";
 import { hookEndpoint, isOurs, parseAntigravityHookCommand } from "./hook-command.js";
 import { configFile, linkTarget, readConfig, readJsonObject, replaceFile } from "./hook-config.js";
 import { CLIENT_COMMANDS } from "./install.js";
-import { LAUNCH_ENV, type LaunchRecord, readReceipt, readRecord, receiptFile, recordFile, writeJsonAtomic } from "./launch-files.js";
+import { type LaunchRecord, readReceipt, readRecord, receiptFile, recordFile, writeJsonAtomic } from "./launch-files.js";
 import { piExtensionFile, readPiExtension, readPiExtensionFile } from "./pi.js";
 
 /** A refusal or failure, with the reason to print. */
@@ -255,7 +255,7 @@ export async function runLaunch(argv: string[]): Promise<number> {
         // 5. The client, in a tmux server of its own started with the worker's environment.
         fs.rmSync(receiptFile(name), { force: true });
         const started = tmux(record.tmuxSession, ["new-session", "-d", "-s", record.tmuxSession, "-c", record.worktree, "--",
-            ...clientArgv(client, prompt, record.worktree, repo)], { ...workerEnv(), [LAUNCH_ENV]: name });
+            ...clientArgv(client, prompt, record.worktree, repo)], workerEnv());
         if (started.status !== 0) throw new LaunchError(`tmux new-session failed: ${started.stderr.trim()}`);
         sessionStarted = true;
 
