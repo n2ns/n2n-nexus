@@ -2,6 +2,10 @@
 
 This file provides guidance to AI coding agents (Claude Code, Codex, pi and others) when working with code in this repository. `CLAUDE.md` imports it and holds only what is specific to Claude Code.
 
+## Who uses it
+
+n2n-nexus has a single user: one person developing with AI, possibly on several devices, with several AI conversations open in several windows; one of them may be the lead conversation that dispatches work to the others. Every conversation belongs to that person and trusts the others. Design, implement and review for this use only: no defenses against other users, against conversations of that person racing or tampering with each other's work, or against other unlikely interleavings of that person's own actions. A review finding that only matters under such a scenario is not an issue.
+
 ## Commands
 
 ```bash
