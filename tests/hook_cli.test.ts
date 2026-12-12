@@ -336,6 +336,16 @@ process.exit(code);
         expect(waiter.stderr()).toBe("");
     }, 20_000);
 
+    it("exits with code 0 when the host answers that the conversation has ended", async () => {
+        const agy = fakeAgy([]);
+        fake.respond = () => ({ raw: JSON.stringify({ output: { offline: true } }) });
+        const waiter = startWaiter(env(agy.exe));
+        const code = await new Promise<number | null>((resolve) => waiter.child.on("close", resolve));
+        expect(code).toBe(0);
+        expect(events()).toEqual(["BackgroundWait"]);
+        expect(agy.calls()).toEqual([]);
+    }, 20_000);
+
     it("backs off after a null answer, a refusing host and consecutive failed sends, doubling the delay", async () => {
         const agy = fakeAgy([1, 1]);
         stamps.length = 0;

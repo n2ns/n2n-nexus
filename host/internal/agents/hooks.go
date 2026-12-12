@@ -112,6 +112,10 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 			// Another request may have expired this idle session before its
 			// wait reconnected after downtime. The wait is evidence it survived.
 			// Explicit SessionEnd and expired working sessions remain offline.
+			if s.StaleFrom == "" {
+				// Ended by SessionEnd or go_offline: the client's waiter exits.
+				return map[string]any{"offline": true}, nil, nil
+			}
 			if s.StaleFrom != "idle" {
 				return nil, nil, nil
 			}
@@ -202,6 +206,7 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		text, err := a.introduce(id)
 		return contextOutput(client, "SessionStart", text), nil, err
 	case "UserPromptSubmit":
+		delete(a.goingOffline, id)
 		delete(a.toolAnnounced, id)
 		delete(a.toolMeetings, id)
 		woken, capped := a.userPrompted(id, now)
@@ -246,26 +251,37 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		text, err := a.notifyFresh(id, a.o.Contract.Hook.Texts.NotifyClosing, markNone)
 		return contextOutput(client, "PostToolUse", text), nil, err
 	case "Stop":
+		// go_offline: the turn ends here and so does the session, as with SessionEnd.
+		if a.goingOffline[id] {
+			return nil, nil, a.endSession(client, id, now)
+		}
 		return a.stop(ctx, client, id, input)
 	case "SessionEnd":
-		delete(a.toolAnnounced, id)
-		delete(a.toolMeetings, id)
-		if client == "pi" {
-			if _, err := a.storage.db().ExecContext(bg, "DELETE FROM pi_client_pids WHERE session_id = ?", id); err != nil {
-				return nil, nil, err
-			}
-		}
-		if err := a.storage.setStatus(id, "offline"); err != nil {
-			return nil, nil, err
-		}
-		if err := a.storage.setListening(id, false); err != nil {
-			return nil, nil, err
-		}
-		subscribers, err := a.storage.fireIdle(id, "offline", now)
-		a.wake(append([]string{id}, subscribers...)...)
-		return nil, nil, err
+		return nil, nil, a.endSession(client, id, now)
 	}
 	return nil, nil, nil
+}
+
+// endSession sets a session offline as its SessionEnd does: its waits end and
+// those subscribed to it are told it went offline (mu held).
+func (a *Agents) endSession(client, id string, now time.Time) error {
+	delete(a.toolAnnounced, id)
+	delete(a.toolMeetings, id)
+	delete(a.goingOffline, id)
+	if client == "pi" {
+		if _, err := a.storage.db().ExecContext(bg, "DELETE FROM pi_client_pids WHERE session_id = ?", id); err != nil {
+			return err
+		}
+	}
+	if err := a.storage.setStatus(id, "offline"); err != nil {
+		return err
+	}
+	if err := a.storage.setListening(id, false); err != nil {
+		return err
+	}
+	subscribers, err := a.storage.fireIdle(id, "offline", now)
+	a.wake(append([]string{id}, subscribers...)...)
+	return err
 }
 
 func (a *Agents) stop(ctx context.Context, client, id string, input map[string]any) (map[string]any, *waiter, error) {

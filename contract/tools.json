@@ -1617,6 +1617,34 @@
       "publishOutputSchema": true
     },
     {
+      "name": "go_offline",
+      "title": "Go Offline",
+      "description": "Leave peers when this turn ends, as if this conversation had ended: messages sent to you wait, and your background wait for messages stops. Any later activity, such as your user's next prompt, brings you back online. Call it when your user asks you to go offline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "offlineAtTurnEnd": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "offlineAtTurnEnd"
+        ],
+        "additionalProperties": false
+      },
+      "publishOutputSchema": false
+    },
+    {
       "name": "send_message",
       "title": "Post Message",
       "description": "Post to a meeting or to the global chat; a direct message to one session is send (or reply). Post to a meeting (meetingId, else the active meeting) or, when no meeting is active or global is true, to the shared global chat that every session can read with read_messages; nobody is notified of a global chat message, broadcast notifies every online session. The sender is this conversation's session id (claude:<id> / codex:<id> / pi:<id> / antigravity:<id>) when the n2n-nexus hooks are installed, else the MCP adapter instance; identity says which. messageId is the message's number in its meeting (from 1), or its global chat id. draft: true publishes the message as the meeting's current draft (a PROPOSAL; currentProposalId is its number): its required approvers are the members that are required approvers and conversation sessions at that moment, and the members take a stance on it with stance. Only a draft replaces the current draft and starts its stances afresh; a PROPOSAL sent without draft changes neither. Before posting to a meeting, read what others said: when messages of others came after you last read the meeting (read_messages in unread mode, a notification that showed them whole, or an earlier refusal; history reads do not count), the message is not sent: ok is false, refused true and unread has those messages, which now count as read. Take them into account rather than resending the same text. The next send_message to that meeting goes through even if more messages arrived, with a note of the unread numbers appended to its text; a draft or a DECISION never does: it is posted only once everything is read. Global chat has no such check.",

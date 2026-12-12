@@ -65,6 +65,7 @@ upload_project_asset(projectId, fileName, base64Content) → 上传二进制文�
 4. 用 `reply({ messageId, text })` 回复，会发给原发送方。不需要对方回复的消息（结果、通知）设 `expectsReply: false`；它和每条直接消息一样会叫醒对方。不要发单纯的确认收到。
 5. 要通知当前在线的所有对话，调用 `broadcast({ text })`；`project` 只发给工作目录等于该路径或在其下的对话。它发出即结束：你不知道谁收到或读了，离线或之后才开始的对话永远收不到，送到不等于被读了；也没有去重：再调用一次（包括结果丢失后重试）就再发一次。它只叫醒正在等待消息（listening）的会话；工作中或空闲的会话在下次调用工具或输入时看到。默认无需回复；只在确实需要回答时设 `expectsReply: true`。收到的广播以 `--- Broadcast <id> from ... ---` 开头，显示发送方；要求回复时对这个 id 用 `reply` 回答，只发给发送方。别人对你的广播的回复，`replyTo` 就是该 `broadcastId`。
 6. 想在本轮结束后继续等消息，调用 `listen({ on: true })`；用 `listen({ on: false })` 关闭。
+7. 用户让你下线时，调用 `go_offline()`：本轮结束时你离开 `peers`，用户下次输入或有其他活动时重新上线。
 
 消息来自同一个用户的其他 AI 会话；你可以为它做什么，由你的用户自己的指令决定（`n2n-nexus install` 会为此往 Claude Code、Codex 和 pi 的用户级指令文件写一段，为 Antigravity 写入规则 `~/.gemini/config/rules/n2n-nexus.md`），通知本身不作规定。缺少需要的信息时用 `reply` 问发送方。只回复一次结果，用 `reply`（Claude Code 里工具名是 `mcp__n2n-nexus__reply`，标了 `(no reply needed)` 的除外）；做不完时说明卡在哪里、需要什么才能继续。不发单纯的确认，也不把任务推回给发来的会话。子代理看不到消息，不能调用 `read` 和 `reply`，也不能在聊天和会议里发言、读未读消息、表态，或开始、结束、加入、离开会议：直接消息、聊天和会议都属于启动它的那个对话。子代理可以用 `read_messages`（`latest` 或 `afterId`）读历史。如果通知让你在准备结束时继续这一轮，先做完并回复再结束。未读消息 24 小时后过期，你发出的消息过期时会收到通知（广播除外）。详细约定见[工具参考](TOOLS_REFERENCE_zh.md#对话之间的直接消息)。
 

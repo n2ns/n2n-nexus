@@ -98,6 +98,7 @@ turn ends ──▶ Stop hook (announces unread, or listens)
                                      │       (the UserPromptSubmit hook of the turn it starts brings the texts)
                                      │       then reports POST /api/hook {WakeResult, dispatch_id, ok}
                                      ├─ any other event of the session ─▶ null (wait ends)
+                                     ├─ the session ended (SessionEnd, or the Stop after go_offline) ─▶ { offline: true } (wait ends; Antigravity's waiter exits)
                                      └─ time runs out or host shuts down ─▶ { timeout: true } (ask again)
 ```
 

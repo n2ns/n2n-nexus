@@ -38,7 +38,8 @@ describe("session activity across host restarts", () => {
         expect(context(await hook("codex", "UserPromptSubmit", s("b")))).toContain("delivered after restart");
 
         expect(await status(`codex:${s("gone")}`)).toBe("offline");
-        expect(await hook("codex", BACKGROUND_WAIT_EVENT, s("ended"))).toBeNull();
+        // An ended session does not resume: its wait is told so. A session that went stale while working gets null.
+        expect(await hook("codex", BACKGROUND_WAIT_EVENT, s("ended"))).toEqual({ offline: true });
         expect(await hook("claude", BACKGROUND_WAIT_EVENT, s("working-gone"))).toBeNull();
         expect(await status(`codex:${s("ended")}`)).toBe("offline");
         expect(await status(`claude:${s("working-gone")}`)).toBe("offline");

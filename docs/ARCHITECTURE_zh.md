@@ -96,6 +96,7 @@ Stop                           ◀── decision: block   ◀─┘  每次结�
                                     │       Node 直接派生的进程会继承 hook 的输出管道，Codex 会一直等这些管道）执行
                                     │       `codex queue --thread <id> --message <一行说明>`（正文由它开始的那一轮的 UserPromptSubmit hook 带来），再回报 POST /api/hook {WakeResult, dispatch_id, ok}
                                     ├─ 该会话有其他任何事件 ─▶ null（等待结束）
+                                    ├─ 会话已结束（SessionEnd，或 go_offline 之后的 Stop）─▶ { offline: true }（等待结束；Antigravity 的等待器退出）
                                     └─ 时间到或 host 关闭 ─▶ { timeout: true }（再次请求）
 ```
 

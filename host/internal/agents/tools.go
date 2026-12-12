@@ -273,6 +273,20 @@ func (a *Agents) toolListen(c api.Call, args listenArgs) (any, error) {
 	return map[string]any{"listening": args.On}, nil
 }
 
+type goOfflineArgs struct{}
+
+// toolGoOffline (go_offline): the conversation leaves peers when its current
+// turn ends; its Stop is handled as its SessionEnd. Any later activity brings it
+// back online as usual.
+func (a *Agents) toolGoOffline(c api.Call, _ goOfflineArgs) (any, error) {
+	self, err := a.resolveConversation(c)
+	if err != nil {
+		return nil, err
+	}
+	a.goingOffline[self.ID] = true
+	return map[string]any{"offlineAtTurnEnd": true}, nil
+}
+
 type profileArgs struct {
 	Name  *string `json:"name"`
 	Note  *string `json:"note"`

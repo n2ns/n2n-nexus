@@ -65,6 +65,8 @@ type Agents struct {
 	toolAnnounced map[string][]string
 	// toolMeetings records the boundary before news announced only that way.
 	toolMeetings map[string]map[string]int64
+	// goingOffline: sessions that called go_offline; their next Stop ends them as SessionEnd does.
+	goingOffline map[string]bool
 	// inEvent is the session whose own hook event runs now: its background waits,
 	// which an Antigravity event leaves open, deliver nothing meanwhile.
 	inEvent string
@@ -129,6 +131,7 @@ func New(o Options) (*Agents, error) {
 		dispatches:    map[string]*dispatch{},
 		toolAnnounced: map[string][]string{},
 		toolMeetings:  map[string]map[string]int64{},
+		goingOffline:  map[string]bool{},
 	}, nil
 }
 
@@ -141,6 +144,7 @@ func (a *Agents) Register(srv *api.Server) {
 	srv.Register("broadcast", a.locked(api.Tool(broadcastArgs{}, a.toolBroadcast)))
 	srv.Register("listen", a.locked(api.Tool(listenArgs{}, a.toolListen)))
 	srv.Register("set_profile", a.locked(api.Tool(profileArgs{}, a.toolSetProfile)))
+	srv.Register("go_offline", a.locked(api.Tool(goOfflineArgs{}, a.toolGoOffline)))
 	srv.Register("assign_task", a.locked(api.Tool(assignTaskArgs{}, a.toolAssignTask)))
 	srv.Register("report_task", a.locked(api.Tool(reportTaskArgs{}, a.toolReportTask)))
 	srv.SetHook(a.Hook)
@@ -368,8 +372,17 @@ func (a *Agents) backgroundWait(ctx context.Context, sessionID string) *waiter {
 			a.logErr("background wait", err)
 			return
 		}
-		if s == nil || s.Status == "offline" {
+		if s == nil {
 			stopWaiting()
+			return
+		}
+		if s.Status == "offline" {
+			if s.StaleFrom == "" {
+				// Ended (SessionEnd or go_offline): the client's waiter exits, Antigravity's too.
+				finish(map[string]any{"offline": true})
+			} else {
+				stopWaiting()
+			}
 			return
 		}
 		if s.Status == "working" || a.listeningStop(sessionID) || a.inEvent == sessionID {

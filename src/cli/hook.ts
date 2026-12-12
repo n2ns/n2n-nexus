@@ -170,12 +170,16 @@ type Wake = { text: string; dispatchId: string; endpoint: string };
 
 const WAIT_RETRY_CODES = new Set([...UNREACHABLE_CODES, "ECONNRESET", "EPIPE", "ENOTFOUND", "EAI_AGAIN", REQUEST_TIMEOUT_CODE]);
 
+/** waitForWake's answer when the host says the session has ended (SessionEnd or go_offline). */
+export const OFFLINE = "offline";
+
 /**
  * Ask the daemon until something arrives for the session (the wake), the
  * session becomes active again, the deadline passes or, checked before each
- * request, `stop` says the client is gone (null).
+ * request, `stop` says the client is gone (null), or the host says the
+ * session has ended (OFFLINE).
  */
-export async function waitForWake(client: HookClient, sessionId: string, configured: string, deadlineMs = WAIT_DEADLINE_MS, stop: () => boolean = () => false): Promise<Wake | null> {
+export async function waitForWake(client: HookClient, sessionId: string, configured: string, deadlineMs = WAIT_DEADLINE_MS, stop: () => boolean = () => false): Promise<Wake | typeof OFFLINE | null> {
     const deadline = Date.now() + deadlineMs;
     let endpoint = await resolveEndpoint(configured);
     let delay = WAKE_RETRY_FIRST_DELAY_MS;
@@ -199,6 +203,7 @@ export async function waitForWake(client: HookClient, sessionId: string, configu
         delay = WAKE_RETRY_FIRST_DELAY_MS;
         const output = isPlainObject(response) ? response.output : null;
         if (isPlainObject(output) && typeof output.wake === "string" && typeof output.dispatchId === "string") return { text: output.wake, dispatchId: output.dispatchId, endpoint };
+        if (isPlainObject(output) && output.offline === true) return OFFLINE;
         if (!(isPlainObject(output) && output.timeout === true)) return null;
     }
     return null;
@@ -265,7 +270,7 @@ async function runWait(argv: string[]): Promise<number> {
     const deadline = Date.now() + WAIT_DEADLINE_MS;
     for (let delay: number | null = WAKE_RETRY_FIRST_DELAY_MS; ; delay = nextQueueRetry(delay)) {
         const wake = await waitForWake(client, sessionId, configured, deadline - Date.now(), clientGone);
-        if (wake === null) return 0;
+        if (wake === null || wake === OFFLINE) return 0;
         if (clientGone()) {
             await report(wake, false);
             return 0;
@@ -304,7 +309,8 @@ export function agentapiProgram(file: string): string | null {
 /**
  * `n2n-nexus hook antigravity --wait`, which the model of an Antigravity conversation starts
  * as a background command (the n2n-nexus rule says how) and never stops: Antigravity starts a
- * turn when it ends. It asks the host for a wake for the conversation again and again; a null
+ * turn when it ends, except when the host answers that the conversation has ended (SessionEnd,
+ * go_offline): then it exits with code 0. It asks the host for a wake for the conversation again and again; a null
  * answer (the session is not known to this host yet) and a host that cannot be reached or
  * refuses are retried after a delay that doubles from WAKE_RETRY_FIRST_DELAY_MS up to
  * WAKE_RETRY_MAX_DELAY_MS. A wake is handed to `agentapi send-message <conversation> <text>`,
@@ -333,13 +339,15 @@ async function runAntigravityWait(configured: string): Promise<number> {
         delay = Math.min(delay * 2, WAKE_RETRY_MAX_DELAY_MS);
     };
     for (;;) {
-        let wake: Wake | null;
+        let wake: Wake | typeof OFFLINE | null;
         try {
             wake = await waitForWake("antigravity", conversationId, configured, Infinity);
         } catch (error) {
             note(error instanceof Error ? error.message : String(error));
             wake = null;
         }
+        // The conversation ended (SessionEnd, go_offline, or end of a launched worker): the waiter ends too.
+        if (wake === OFFLINE) return 0;
         if (wake === null) {
             await pause();
             continue;

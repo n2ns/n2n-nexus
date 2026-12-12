@@ -443,5 +443,33 @@
       "additionalProperties": false
     },
     "publishOutputSchema": true
+  },
+  {
+    "name": "go_offline",
+    "title": "Go Offline",
+    "description": "Leave peers when this turn ends, as if this conversation had ended: messages sent to you wait, and your background wait for messages stops. Any later activity, such as your user's next prompt, brings you back online. Call it when your user asks you to go offline.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "offlineAtTurnEnd": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "offlineAtTurnEnd"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": false
   }
 ]

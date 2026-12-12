@@ -302,14 +302,15 @@ func TestRestartAfterALongStopKeepsTheWaitingSessions(t *testing.T) {
 	h.untilStatus("codex:b", "listening")
 	h.send("s", "codex:b", "after the restart", false)
 	contains(t, h.wokenText("b", waiting.wait(t)), "after the restart")
-	if out := h.hook("codex", texts0BackgroundWait(), "ended"); out != nil {
+	// An ended session does not resume: the host tells its wait so, and the wait ends.
+	if out := h.hook("codex", texts0BackgroundWait(), "ended"); out["offline"] != true || len(out) != 1 {
 		t.Fatalf("ended session resumed waiting: %v", out)
 	}
 	eq(t, h.status("codex:ended"), "offline")
 	eq(t, h.status("codex:gone"), "offline")
 	// SessionEnd after expiry also prevents a late wait from reviving it.
 	h.hook("codex", "SessionEnd", "gone")
-	if out := h.hook("codex", texts0BackgroundWait(), "gone"); out != nil {
+	if out := h.hook("codex", texts0BackgroundWait(), "gone"); out["offline"] != true || len(out) != 1 {
 		t.Fatalf("session ended after expiry resumed waiting: %v", out)
 	}
 }
