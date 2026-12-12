@@ -68,7 +68,7 @@ export const sessionExists = (session: string): boolean => tmux(session, ["has-s
 export function unmergedCommits(record: LaunchRecord): string[] {
     const tips = [record.branch];
     if (fs.existsSync(record.worktree)) tips.push(gitOk(record.worktree, ["rev-parse", "HEAD"]));
-    return gitOk(record.repo, ["log", "--oneline", ...tips, "--not", record.base]).split("\n").filter(Boolean);
+    return gitOk(record.repo, ["log", "--oneline", ...tips, "--not", record.base, "--"]).split("\n").filter(Boolean);
 }
 
 /** Whether the worktree has its branch checked out (not a detached HEAD, as in a rebase stopped halfway). */

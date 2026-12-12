@@ -142,6 +142,17 @@ describe.runIf(posix)("n2n-nexus end", () => {
         expect(JSON.parse(out).discardedFiles).toHaveLength(3000);
     }, 30_000);
 
+    it("ends a merged launch when the main checkout has a directory named like the base branch", async () => {
+        const { e, name, worktree } = await launched("claude", "Same name dir");
+        commitIn(worktree, "a.txt");
+        git(e.repo, ["merge", "-q", "--ff-only", "wt/same-name-dir"]);
+        fs.mkdirSync(path.join(e.repo, "main"));
+        fs.writeFileSync(path.join(e.repo, "main", "x.txt"), "x\n");
+        const result = await end(e, name);
+        expect(result.stderr).toBe("");
+        expect(JSON.parse(result.stdout)).toEqual({ name, ended: true });
+    });
+
     it("refuses a name with no launch", async () => {
         const e = makeEnv(`http://127.0.0.1:${host.port}`);
         envs.push(e);
