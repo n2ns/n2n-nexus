@@ -9,7 +9,7 @@ All notable changes to this project will be documented in this file.
 ### Added
 
 - `n2n-nexus launch --repo <path> --base <branch> --client <claude|codex|pi|antigravity> --task <taskId> --prompt <text>` starts a worker conversation for a task (Linux, WSL and macOS, with tmux): a git worktree on the branch `wt/<name>` named from the task's title (or its ID), the client in a tmux server of its own (socket and session `nexus-<project>-<name>`) with its widest permissions and without the lead's client session variables and the worktree trusted, and prints the n2n-nexus session id its SessionStart hook reports.
-- `n2n-nexus end --name <name> [--discard]` ends a launched worker (its exit command, then its tmux server is closed after 10 s) and removes its worktree, branch and launch record; it refuses while the branch is not merged into the base branch, the worktree has uncommitted changes or is not on its branch (a detached HEAD), unless `--discard`, which lists the discarded commits and files.
+- `n2n-nexus end --name <name> [--discard]` ends a launched worker (Ctrl-D twice, then its tmux server is closed after 10 s) and removes its worktree, branch and launch record; it refuses while the branch is not merged into the base branch, the worktree has uncommitted changes or is not on its branch (a detached HEAD), unless `--discard`, which lists the discarded commits and files.
 
 ## [0.16.1] - 2026-12-08
 

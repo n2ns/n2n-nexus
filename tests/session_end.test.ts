@@ -70,12 +70,12 @@ describe.runIf(posix)("n2n-nexus end", () => {
         expect(fs.existsSync(worktree)).toBe(true);
         expect(git(e.repo, ["rev-parse", "--verify", "refs/heads/wt/unmerged"])).not.toBe("");
         expect(sessions(e)).toEqual(["nexus-repo-unmerged/nexus-repo-unmerged"]);
-        expect(stubLog(e).filter((entry) => entry.line)).toEqual([]);
+        expect(stubLog(e).filter((entry) => entry.key)).toEqual([]);
     });
 
     it.each([
-        ["claude", "/exit"], ["codex", "/exit"], ["antigravity", "/exit"], ["pi", "EOF"]
-    ] as const)("after a fast-forward merge, ends %s with its exit keys and removes everything", async (client, received) => {
+        ["claude", 2], ["codex", 1], ["antigravity", 2], ["pi", 1]
+    ] as const)("after a fast-forward merge, ends %s with Ctrl-D (twice when it asks) and removes everything", async (client, presses) => {
         const { e, name, worktree } = await launched(client, "Merged");
         commitIn(worktree, "a.txt");
         git(e.repo, ["merge", "-q", "--ff-only", "wt/merged"]);
@@ -85,19 +85,19 @@ describe.runIf(posix)("n2n-nexus end", () => {
         const result = await end(e, name);
         expect(result.stderr).toBe("");
         expect(JSON.parse(result.stdout)).toEqual({ name, ended: true });
-        expect(stubLog(e).filter((entry) => entry.line).map((entry) => entry.line)).toEqual([received]);
+        expect(stubLog(e).filter((entry) => entry.key)).toHaveLength(presses);
         git(e.repo, ["checkout", "-q", "main"]);
         git(e.repo, ["branch", "-D", "elsewhere"]);
         nothingLeft(e);
     });
 
-    it("closes the tmux server of a client that ignores its exit keys after 10 s", async () => {
+    it("closes the tmux server of a client that ignores Ctrl-D after 10 s", async () => {
         const { e, name, worktree } = await launched("claude", "Stubborn", { STUB_MODE: "ignore-exit" });
         const started = Date.now();
         const result = await end(e, name);
         expect(result.code).toBe(0);
         expect(Date.now() - started).toBeGreaterThanOrEqual(10_000);
-        expect(stubLog(e).filter((entry) => entry.line).map((entry) => entry.line)).toEqual(["/exit"]);
+        expect(stubLog(e).filter((entry) => entry.key)).toHaveLength(2);
         expect(fs.existsSync(worktree)).toBe(false);
         nothingLeft(e);
     }, 40_000);

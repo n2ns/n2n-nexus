@@ -275,20 +275,20 @@ export async function runLaunch(argv: string[]): Promise<number> {
         return 0;
     } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        const kept = record ? undo(record, worktreeAdded, sessionStarted) : "";
+        const kept = record ? await undo(record, worktreeAdded, sessionStarted) : "";
         process.stderr.write(`[n2n-nexus] launch: ${message}${kept}\n`);
         return 1;
     }
 }
 
 /**
- * After a failure: close the session this run started, then remove the
+ * After a failure: end the client this run started, as end does, then remove the
  * worktree, the branch, the record and the receipt when the branch and the
  * worktree hold no work; returns the note about what was kept.
  */
-function undo(record: LaunchRecord, worktreeAdded: boolean, sessionStarted: boolean): string {
+async function undo(record: LaunchRecord, worktreeAdded: boolean, sessionStarted: boolean): Promise<string> {
     try {
-        if (sessionStarted && sessionExists(record.tmuxSession)) tmux(record.tmuxSession, ["kill-server"]);
+        if (sessionStarted) await endClient(record);
         if (worktreeAdded) {
             if (!onBranch(record) || unmergedCommits(record).length > 0 || uncommittedFiles(record).length > 0) {
                 return `. Kept the worktree ${record.worktree} and the branch ${record.branch}, which have work in them: finish with "n2n-nexus end --name ${record.name}" (or with --discard)`;
@@ -308,15 +308,20 @@ function undo(record: LaunchRecord, worktreeAdded: boolean, sessionStarted: bool
 // end
 // ---------------------------------------------------------------------------
 
-/** What ends each client from its input line: /exit, or Ctrl-D for pi (which takes /exit as an ordinary message). */
-const EXIT_KEYS: Record<HookClient, string[]> = { claude: ["/exit", "Enter"], codex: ["/exit", "Enter"], pi: ["C-d"], antigravity: ["/exit", "Enter"] };
-
 const END_USAGE = "Usage: n2n-nexus end --name <name> [--discard]";
 
-/** End the client: its exit keys, up to 10 s for its session to end, then its tmux server is closed. */
+/**
+ * End the client: Ctrl-D, and about 0.5 s later Ctrl-D again unless its
+ * server is gone (pi and Codex exit on the first; Claude Code and Antigravity
+ * ask for a second; Codex does not exit on /exit typed into its pane), then
+ * up to 10 s for its session to end, after which its tmux server is closed.
+ */
 async function endClient(record: LaunchRecord): Promise<void> {
     if (!sessionExists(record.tmuxSession)) return;
-    tmux(record.tmuxSession, ["send-keys", "-t", `=${record.tmuxSession}:`, ...EXIT_KEYS[record.client as HookClient]]);
+    const ctrlD = () => tmux(record.tmuxSession, ["send-keys", "-t", `=${record.tmuxSession}:`, "C-d"]);
+    ctrlD();
+    await sleep(500);
+    if (sessionExists(record.tmuxSession)) ctrlD();
     const deadline = Date.now() + 10_000;
     while (Date.now() < deadline) {
         if (!sessionExists(record.tmuxSession)) return;

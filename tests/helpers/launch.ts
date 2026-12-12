@@ -22,12 +22,12 @@ export type Client = "claude" | "codex" | "pi" | "antigravity";
 export const COMMANDS: Record<Client, string> = { claude: "claude", codex: "codex", pi: "pi", antigravity: "agy" };
 
 /**
- * A stand-in client. It logs its arguments, some environment variables and every input line
- * (and "EOF") to $STUB_LOG, then by $STUB_MODE: runs the SessionStart hook
+ * A stand-in client. It logs its arguments, some environment variables and each
+ * Ctrl-D it gets to $STUB_LOG, then by $STUB_MODE: runs the SessionStart hook
  * (unless "nohook" or "commit-exit"), exits at once ("exit"),
  * or runs it and exits ("hook-exit"); "commit-exit" commits a file and exits;
- * "ignore-exit" ignores /exit and Ctrl-D, "ignore-term" also SIGTERM. /exit
- * ends it unless it is pi; Ctrl-D (EOF) ends it. As codex with "app-server" it
+ * "ignore-exit" ignores Ctrl-D. Claude Code and Antigravity exit on a second Ctrl-D,
+ * Codex and pi on the first. As codex with "app-server" it
  * answers hooks/list, config/read and config/value/write from files in CODEX_HOME.
  */
 const STUB = String.raw`
@@ -61,21 +61,19 @@ function main() {
         spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "work"]);
         process.exit(5);
     }
-    const stubborn = mode === "ignore-exit" || mode === "ignore-term";
-    if (mode === "ignore-term") process.on("SIGTERM", () => log({ signal: "SIGTERM" }));
-    process.stdin.setEncoding("utf8");
-    let buffer = "";
+    const stubborn = mode === "ignore-exit";
+    // Like the real clients: Claude Code and Antigravity exit on a second Ctrl-D, Codex and pi on the first.
+    const needed = client === "claude" || client === "antigravity" ? 2 : 1;
+    let presses = 0;
+    if (process.stdin.isTTY) process.stdin.setRawMode(true);
     process.stdin.on("data", (chunk) => {
-        buffer += chunk;
-        let end;
-        while ((end = buffer.search(/[\r\n]/)) >= 0) {
-            const line = buffer.slice(0, end);
-            buffer = buffer.slice(end + 1);
-            log({ line });
-            if (line === "/exit" && client !== "pi" && !stubborn) process.exit(0);
+        for (const byte of chunk) {
+            if (byte !== 4) continue;
+            presses++;
+            log({ key: "C-d" });
+            if (presses >= needed && !stubborn) process.exit(0);
         }
     });
-    process.stdin.on("end", () => { log({ line: "EOF" }); if (!stubborn) process.exit(0); });
     setInterval(() => {}, 1000);
 }
 
