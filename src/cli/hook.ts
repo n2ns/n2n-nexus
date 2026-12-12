@@ -172,6 +172,8 @@ const WAIT_RETRY_CODES = new Set([...UNREACHABLE_CODES, "ECONNRESET", "EPIPE", "
 
 /** waitForWake's answer when the host says the session has ended (SessionEnd or go_offline). */
 export const OFFLINE = "offline";
+/** How long the Antigravity waiter waits before it asks again about a conversation that has ended. */
+export const OFFLINE_RECHECK_MS = 60_000;
 
 /**
  * Ask the daemon until something arrives for the session (the wake), the
@@ -309,8 +311,8 @@ export function agentapiProgram(file: string): string | null {
 /**
  * `n2n-nexus hook antigravity --wait`, which the model of an Antigravity conversation starts
  * as a background command (the n2n-nexus rule says how) and never stops: Antigravity starts a
- * turn when it ends, except when the host answers that the conversation has ended (SessionEnd,
- * go_offline): then it exits with code 0. It asks the host for a wake for the conversation again and again; a null
+ * turn when it ends. When the host answers that the conversation has ended (SessionEnd, go_offline)
+ * it does not exit (that would start a turn) but asks again after OFFLINE_RECHECK_MS. It asks the host for a wake for the conversation again and again; a null
  * answer (the session is not known to this host yet) and a host that cannot be reached or
  * refuses are retried after a delay that doubles from WAKE_RETRY_FIRST_DELAY_MS up to
  * WAKE_RETRY_MAX_DELAY_MS. A wake is handed to `agentapi send-message <conversation> <text>`,
@@ -346,8 +348,13 @@ async function runAntigravityWait(configured: string): Promise<number> {
             note(error instanceof Error ? error.message : String(error));
             wake = null;
         }
-        // The conversation ended (SessionEnd, go_offline, or end of a launched worker): the waiter ends too.
-        if (wake === OFFLINE) return 0;
+        // The conversation ended (SessionEnd, go_offline, or end of a launched worker). The waiter keeps
+        // running and asks again later: Antigravity starts a new turn when a background command ends, which
+        // would bring the conversation straight back online. Once it is back, the waiter waits as usual.
+        if (wake === OFFLINE) {
+            await new Promise((resolve) => setTimeout(resolve, OFFLINE_RECHECK_MS));
+            continue;
+        }
         if (wake === null) {
             await pause();
             continue;

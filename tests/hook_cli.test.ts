@@ -10,7 +10,7 @@ import { pathToFileURL } from "node:url";
 
 import { DISCOVERY_QUERY, MAX_TITLE_CHARS, WAKE_RETRY_FIRST_DELAY_MS, WAKE_RETRY_MAX_DELAY_MS } from "../src/contract.js";
 import { hookClientPid } from "../src/cli/client-process.js";
-import { agentapiProgram, nextQueueRetry, waitForWake } from "../src/cli/hook.js";
+import { OFFLINE_RECHECK_MS, agentapiProgram, nextQueueRetry, waitForWake } from "../src/cli/hook.js";
 import { machineInfo } from "../src/cli/machine.js";
 import { NexusClient, NexusToolError, NexusTransportError, REQUEST_TIMEOUT_CODE } from "../src/client/nexus-client.js";
 import { ENTRY, REPO, cliEnv, runCli, type CliResult } from "./helpers/cli.js";
@@ -336,14 +336,19 @@ process.exit(code);
         expect(waiter.stderr()).toBe("");
     }, 20_000);
 
-    it("exits with code 0 when the host answers that the conversation has ended", async () => {
+    it("keeps running when the host answers that the conversation has ended, and asks again only later", async () => {
+        // An ended background command would make Antigravity start a new turn and bring the conversation back.
         const agy = fakeAgy([]);
         fake.respond = () => ({ raw: JSON.stringify({ output: { offline: true } }) });
         const waiter = startWaiter(env(agy.exe));
-        const code = await new Promise<number | null>((resolve) => waiter.child.on("close", resolve));
-        expect(code).toBe(0);
+        let exited = false;
+        waiter.child.on("close", () => { exited = true; });
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        expect(exited).toBe(false);
         expect(events()).toEqual(["BackgroundWait"]);
+        expect(OFFLINE_RECHECK_MS).toBe(60_000);
         expect(agy.calls()).toEqual([]);
+        await waiter.stop();
     }, 20_000);
 
     it("backs off after a null answer, a refusing host and consecutive failed sends, doubling the delay", async () => {

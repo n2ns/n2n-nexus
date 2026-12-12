@@ -64,3 +64,15 @@ func TestBackgroundWaitAfterSessionEndSaysOffline(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+func TestSessionEndTellsAWaitingBackgroundWaitOffline(t *testing.T) {
+	h := start(t, listenWait(5*time.Second))
+	h.hook("codex", "SessionStart", "r")
+	h.hook("codex", "Stop", "r")
+	waiting := h.openHook("codex", texts0BackgroundWait(), "r")
+	h.untilStatus("codex:r", "listening")
+	h.hook("codex", "SessionEnd", "r")
+	if out := waiting.wait(t); out["offline"] != true || len(out) != 1 {
+		t.Fatal(out)
+	}
+}

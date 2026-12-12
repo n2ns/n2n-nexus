@@ -166,7 +166,8 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 	// Before the expiry check: what that finds for this session reaches the event itself,
 	// not a background wait that the event ends anyway. An Antigravity waiter outlives
 	// turns: its waits stay open and deliver nothing while the session is working.
-	if event != "Stop" && client != "antigravity" {
+	// SessionEnd leaves them to endSession, which tells them the session went offline.
+	if event != "Stop" && event != "SessionEnd" && client != "antigravity" {
 		a.cancelBackgroundWaits(id)
 	}
 	// The waits left open do not deliver until the event is handled: what it finds is its own.

@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { useHost } from "./conformance/harness.js";
 import { ENTRY, runCli } from "./helpers/cli.js";
+import { closedPort } from "./helpers/http.js";
 import { type Client, type Env, end, git, gitCommit, killServers, launch, makeEnv, nothingLeft, sessions, stubLog } from "./helpers/launch.js";
 
 const host = useHost();
@@ -155,6 +156,16 @@ describe.runIf(posix)("n2n-nexus end", () => {
         const result = await end(e, name);
         expect(result.stderr).toBe("");
         expect(JSON.parse(result.stdout)).toEqual({ name, ended: true });
+    });
+
+    it("warns, naming the session, when the host does not confirm its SessionEnd", async () => {
+        const { e, name } = await launched("claude", "Unconfirmed");
+        const sessionId = JSON.parse(fs.readFileSync(path.join(e.home, ".n2n-nexus", "launches", `${name}.session.json`), "utf8")).sessionId;
+        const result = await runCli(["end", "--name", name, "--discard"], { env: { ...e.env, NEXUS_ENDPOINT: `http://127.0.0.1:${await closedPort()}` } });
+        expect(result.code).toBe(0);
+        expect(result.stderr).toContain(`the host did not confirm that session ${sessionId} ended`);
+        expect(result.stderr).toContain("it may stay online in peers");
+        nothingLeft(e);
     });
 
     it("refuses a name with no launch", async () => {

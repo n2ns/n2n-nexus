@@ -299,7 +299,7 @@ async function undo(record: LaunchRecord, worktreeAdded: boolean, sessionStarted
             await endClient(record);
             // A client whose SessionStart hook ran before it failed: its session ends on the host too.
             const ended = await sendSessionEnd(record);
-            if (ended) process.stderr.write(`[n2n-nexus] launch: could not tell the host that the session ended (${ended})\n`);
+            if (ended) process.stderr.write(`[n2n-nexus] launch: the host did not confirm that session ${readReceipt(record.name)} ended (${ended}); it may stay online in peers\n`);
         }
         if (worktreeAdded) {
             if (!onBranch(record) || unmergedCommits(record).length > 0 || uncommittedFiles(record).length > 0) {
@@ -393,7 +393,7 @@ export async function runEnd(argv: string[]): Promise<number> {
         // conversation's cwd exists; Antigravity has none.
         await endClient(record);
         const ended = await sendSessionEnd(record);
-        if (ended) process.stderr.write(`[n2n-nexus] end: could not tell the host that the session ended (${ended}); it goes offline by the host's own rules\n`);
+        if (ended) process.stderr.write(`[n2n-nexus] end: the host did not confirm that session ${readReceipt(record.name)} ended (${ended}); it may stay online in peers (a Codex session's own SessionEnd cannot run once its worktree is removed)\n`);
 
         // 4. The worktree and the branch.
         if (hasWorktree) gitOk(record.repo, ["worktree", "remove", ...(discard === true ? ["--force"] : []), record.worktree]);
