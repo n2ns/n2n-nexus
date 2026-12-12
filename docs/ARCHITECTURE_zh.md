@@ -133,6 +133,7 @@ Antigravity 没有能在后台等待的 hook，所以它的等待器是一条由
 - 尚未用真实客户端验证：pi 和 Antigravity 工作会话，以及用 `-i` 启动的 Antigravity 对话会不会发 SessionStart。
 - `launch` 写 `.claude.json` 时不加 Claude Code 的配置锁：正在运行的 Claude Code 同时保存，可能覆盖这条信任记录；这时工作会话会显示信任对话框，`launch` 在 60 秒后超时。
 - Antigravity 工作会话要等模型启动了消息等待器，空闲时才能被叫醒。Codex 在进程退出约 60 秒后才由共享的 app server 发 SessionEnd，而且只在对话目录还在时才发（`end` 会删掉它）；Antigravity 没有 SessionEnd hook。所以 `end` 在客户端退出后、删除工作树之前，对四种客户端都用回执里的会话 ID 自己向 host 发 SessionEnd；客户端已报告过的失败 `launch` 也这样做，工作会话会立刻从 `peers` 消失。
+- Antigravity 对话下线后（`go_offline`、SessionEnd），它的消息等待器不退出，每 60 秒再问一次 host。用户在这 60 秒内又发提示词时，host 看不到正在休眠的等待器，提示里会说等待器没有运行，模型于是再启动一个。两个等待器都在等，但一条消息只送达一次；多出来的那个只是闲着，agy 退出时一起结束。
 - 工作会话总是交互式客户端，不支持 print 模式（`claude -p`）。
 
 ## 💾 数据持久化

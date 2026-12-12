@@ -135,6 +135,7 @@ Limits:
 - Not verified with the real clients yet: pi and Antigravity workers, and whether an Antigravity conversation started with `-i` sends SessionStart.
 - `launch` writes `.claude.json` without Claude Code's configuration lock: a save by a running Claude Code at the same moment can overwrite the trust entry; the worker then shows the trust dialog and `launch` times out after 60 s.
 - An Antigravity worker is woken while idle only once its model has started the message waiter. Codex sends its SessionEnd from its shared app server about 60 s after its process exits, and only while the conversation's directory still exists (which `end` removes); Antigravity has no SessionEnd hook. So `end`, once the client has exited and before it removes the worktree, sends the SessionEnd to the host itself, for all four clients, with the session id of the receipt, and so does a failed `launch` whose client had reported: the worker leaves `peers` at once.
+- After an Antigravity conversation went offline (`go_offline`, SessionEnd), its message waiter keeps running and asks the host again every 60 s. When the user prompts within those 60 s, the host does not see the sleeping waiter and its notice says that the waiter is not running, so the model starts a second one. Both wait, but a message is delivered once; the extra waiter stays idle and ends when agy exits.
 - A worker is always an interactive client; print mode (`claude -p`) is not supported.
 
 ## 💾 Data Persistence
