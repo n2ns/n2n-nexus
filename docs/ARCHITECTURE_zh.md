@@ -124,15 +124,14 @@ Antigravity 没有能在后台等待的 hook，所以它的等待器是一条由
 
 ### 工作会话：launch 与 end
 
-`n2n-nexus launch` 和 `n2n-nexus end`（`src/cli/session-launch.ts`）是客户端命令，不是 host 工具：host 可能和仓库不在同一个操作系统上（例如 WSL 里的仓库用的是 Windows 上的 host），所以只有客户端（由负责人会话在自己的 shell 里运行）能在仓库和工作会话所在的地方运行 `git` 和 `tmux`。`launch` 创建工作树和分支 `wt/<name>`，写入信任，在独立的 tmux 服务器里（套接字与会话名都是 `nexus-<项目>-<name>`）启动客户端，然后等 SessionStart hook 在 host 应答该事件后写下回执（`~/.n2n-nexus/launches/<name>.session.json`，会话 ID 为 `<client>:<session_id>`）。hook 按目录找到对应的启动：工作树等于对话 `cwd` 的那条记录；之所以不用环境变量，是因为 Codex 在它共享的 app server 里运行 hooks，那里的环境不是工作会话的环境。`end` 检查合并和未提交改动，结束客户端，删除工作树、分支和启动记录。它们按单个用户设计（一个人，可以开多个窗口）：不为并发或中断的运行加锁或做恢复。
+`n2n-nexus launch` 和 `n2n-nexus end`（`src/cli/session-launch.ts`）是客户端命令，不是 host 工具：host 可能和仓库不在同一个操作系统上（例如 WSL 里的仓库用的是 Windows 上的 host），所以只有客户端（由负责人会话在自己的 shell 里运行）能在仓库和工作会话所在的地方运行 `git` 和 `tmux`。`launch` 创建工作树和分支 `wt/<name>`，写入信任，在独立的 tmux 服务器里（套接字与会话名都是 `nexus-<项目>-<name>`）启动客户端，然后等 SessionStart hook 在 host 应答该事件后写下回执（`~/.n2n-nexus/launches/<name>.session.json`，会话 ID 为 `<client>:<session_id>`）。hook 按目录找到对应的启动：工作树等于对话 `cwd` 的那条记录；之所以不用环境变量，是因为 Codex 在它共享的 app server 里运行 hooks，那里的环境不是工作会话的环境。`end` 检查合并和未提交改动，结束客户端，向 host 发送它的 SessionEnd，删除工作树、分支和启动记录。它们按单个用户设计（一个人，可以开多个窗口）：不为并发或中断的运行加锁或做恢复。
 
 限制：
 
 - 只支持装有 tmux 的 Linux、WSL 和 macOS，原生 Windows 上拒绝执行。工作会话运行在执行 `launch` 的那台机器上。
 - 尚未用真实客户端验证：pi 和 Antigravity 工作会话，以及用 `-i` 启动的 Antigravity 对话会不会发 SessionStart。
-- 进程已结束的 Codex 工作会话可能仍以 `listening` 留在 `peers` 里：它的 hooks 在 Codex 共享的 app server 里运行，进程结束不会发 SessionEnd，而 `listening` 的会话不受 30 分钟规则影响。
 - `launch` 写 `.claude.json` 时不加 Claude Code 的配置锁：正在运行的 Claude Code 同时保存，可能覆盖这条信任记录；这时工作会话会显示信任对话框，`launch` 在 60 秒后超时。
-- Antigravity 工作会话要等模型启动了消息等待器，空闲时才能被叫醒；它不发 SessionEnd，所以 `end` 之后会以 `idle` 留在 `peers` 里，直到最后一次活动 30 分钟后下线。`end` 不得不关闭其 tmux 服务器的工作会话也可能不发 SessionEnd：`idle` 和 `working` 的会话 30 分钟后下线，`listening` 的会话不受这条规则影响。
+- Antigravity 工作会话要等模型启动了消息等待器，空闲时才能被叫醒。Codex 在进程退出约 60 秒后才由共享的 app server 发 SessionEnd，而且只在对话目录还在时才发（`end` 会删掉它）；Antigravity 没有 SessionEnd hook。所以 `end` 在客户端退出后、删除工作树之前，对四种客户端都用回执里的会话 ID 自己向 host 发 SessionEnd；客户端已报告过的失败 `launch` 也这样做，工作会话会立刻从 `peers` 消失。
 - 工作会话总是交互式客户端，不支持 print 模式（`claude -p`）。
 
 ## 💾 数据持久化

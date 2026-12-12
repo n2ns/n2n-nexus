@@ -31,7 +31,7 @@ Claude 桌面版里有两种对话：
 负责人会话可以在自己的 shell 里用两条命令为一个任务启动工作会话、再把它结束（Linux、WSL 和 macOS，需要 tmux；原生 Windows 上拒绝执行）：
 
 - `n2n-nexus launch --repo <路径> --base <分支> --client <claude|codex|pi|antigravity> --task <任务ID> --prompt <文本>` 从客户端 hooks 所连的 host 读取任务，按任务标题给分支命名为 `wt/<name>`（小写字母、数字和连字符，最多 40 个字符；标题转不出名字时用任务 ID；名字已被占用时依次加 `-2`、`-3` …）。它创建不设上游的工作树 `<仓库的上级目录>/<仓库名>.worktrees/<name>` 并信任它（Claude Code 写 `.claude.json`；Codex 通过它的 app server 写入；pi 和 Antigravity 只在命令行里为这次运行信任），在独立的 tmux 服务器里（套接字与会话名都是 `nexus-<项目>-<name>`，用 `tmux -L nexus-<项目>-<name> attach` 查看）以最宽权限启动客户端，然后打印其 SessionStart hook 报告的会话 ID，可直接用于 `assign_task`。工作会话拿到的是 `launch` 的环境，但去掉了负责人自己的客户端为其会话设置的变量。
-- `n2n-nexus end --name <name> [--discard]` 在分支未合并进基础分支、或工作树有未提交改动时拒绝执行，并列出这些提交或文件；否则向客户端发 Ctrl-D（约 0.5 秒后再发一次，Claude Code 和 Antigravity 要按两次才退出），10 秒后仍在运行就关闭它的 tmux 服务器，再删除工作树、分支和启动记录。加 `--discard` 时不做这两项检查，照样删除，并列出丢弃的提交和文件。
+- `n2n-nexus end --name <name> [--discard]` 在分支未合并进基础分支、或工作树有未提交改动时拒绝执行，并列出这些提交或文件；否则向客户端发 Ctrl-D（约 0.5 秒后再发一次，Claude Code 和 Antigravity 要按两次才退出），10 秒后仍在运行就关闭它的 tmux 服务器，告诉 host 该会话已结束（Codex 和 Antigravity 也会立刻从 `peers` 消失），再删除工作树、分支和启动记录。加 `--discard` 时不做这两项检查，照样删除，并列出丢弃的提交和文件。
 
 启动记录在 `~/.n2n-nexus/launches/`。负责人的操作步骤见 [AI 助手指南](ASSISTANT_GUIDE_zh.md#负责人会话与工作会话)，限制见[架构说明](ARCHITECTURE_zh.md#工作会话launch-与-end)。
 

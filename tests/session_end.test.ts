@@ -75,17 +75,21 @@ describe.runIf(posix)("n2n-nexus end", () => {
 
     it.each([
         ["claude", 2], ["codex", 1], ["antigravity", 2], ["pi", 1]
-    ] as const)("after a fast-forward merge, ends %s with Ctrl-D (twice when it asks) and removes everything", async (client, presses) => {
+    ] as const)("after a fast-forward merge, ends %s with Ctrl-D (twice when it asks), sends its SessionEnd and removes everything", async (client, presses) => {
         const { e, name, worktree } = await launched(client, "Merged");
         commitIn(worktree, "a.txt");
         git(e.repo, ["merge", "-q", "--ff-only", "wt/merged"]);
         git(e.repo, ["checkout", "-q", "-b", "elsewhere"]);
         fs.mkdirSync(path.join(worktree, "ignored"));
         fs.writeFileSync(path.join(worktree, "ignored", "build.out"), "x\n");
+        const online = async () => (await host.request<{ sessions: { online: number } }>("GET", "/health")).payload.sessions.online;
+        const before = await online();
         const result = await end(e, name);
         expect(result.stderr).toBe("");
         expect(JSON.parse(result.stdout)).toEqual({ name, ended: true });
         expect(stubLog(e).filter((entry) => entry.key)).toHaveLength(presses);
+        // The stand-ins send no SessionEnd themselves: end sends it, so the session is offline at once.
+        expect(await online()).toBe(before - 1);
         git(e.repo, ["checkout", "-q", "main"]);
         git(e.repo, ["branch", "-D", "elsewhere"]);
         nothingLeft(e);

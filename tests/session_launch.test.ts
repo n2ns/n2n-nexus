@@ -330,6 +330,18 @@ describe.runIf(posix)("n2n-nexus launch: failures", () => {
         nothingLeft(e);
     });
 
+    it("ends on the host the session of a client whose SessionStart hook ran before it exited", async () => {
+        const e = env(endpoint());
+        const online = async () => (await host.request<{ sessions: { online: number } }>("GET", "/health")).payload.sessions.online;
+        const before = await online();
+        // launch looks only after 3 s, when the stand-in has reported and exited.
+        const result = await launch(e, "claude", await createTask("Reported"), { STUB_MODE: "hook-exit", NEXUS_LAUNCH_TEST_FIRST_POLL_MS: "3000" });
+        expect(result.code).toBe(1);
+        expect(stubLog(e).some((entry) => entry.hook)).toBe(true);
+        expect(await online()).toBe(before);
+        nothingLeft(e);
+    });
+
     it("keeps the worktree, branch and record when the client committed before it exited", async () => {
         const e = env(endpoint());
         const result = await launch(e, "claude", await createTask("Committed"), { STUB_MODE: "commit-exit" });

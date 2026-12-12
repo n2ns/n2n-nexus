@@ -18,6 +18,7 @@ import { onPath } from "./client-command.js";
 import { claudeJsonDir } from "./client-dirs.js";
 import { codexProgram, codexProjectTrust } from "./codex-trust.js";
 import { ANTIGRAVITY_WAIT_ENV } from "./hook.js";
+import { machineInfo } from "./machine.js";
 import { hookEndpoint, isOurs, parseAntigravityHookCommand } from "./hook-command.js";
 import { configFile, linkTarget, readConfig, readJsonObject, replaceFile } from "./hook-config.js";
 import { CLIENT_COMMANDS } from "./install.js";
@@ -261,10 +262,16 @@ export async function runLaunch(argv: string[]): Promise<number> {
 
         // 6. The session id from its SessionStart hook.
         const waitMs = Number(process.env.NEXUS_LAUNCH_TEST_WAIT_MS) || 60_000;
+        // Tests only: a late first look, so that a client can report and exit before it.
+        await sleep(Number(process.env.NEXUS_LAUNCH_TEST_FIRST_POLL_MS) || 0);
         const deadline = Date.now() + waitMs;
         let sessionId: string | undefined;
-        while ((sessionId = readReceipt(name)) === undefined) {
-            if (!sessionExists(record.tmuxSession)) throw new LaunchError("the client exited");
+        for (;;) {
+            // Whether the client still runs is asked first: one that reported and then exited is no worker.
+            const running = sessionExists(record.tmuxSession);
+            sessionId = readReceipt(name);
+            if (!running) throw new LaunchError("the client exited");
+            if (sessionId !== undefined) break;
             if (Date.now() >= deadline) throw new LaunchError(`no SessionStart hook reported within ${Math.round(waitMs / 1000)} s: run "n2n-nexus doctor ${client}"`);
             await sleep(500);
         }
@@ -288,7 +295,12 @@ export async function runLaunch(argv: string[]): Promise<number> {
  */
 async function undo(record: LaunchRecord, worktreeAdded: boolean, sessionStarted: boolean): Promise<string> {
     try {
-        if (sessionStarted) await endClient(record);
+        if (sessionStarted) {
+            await endClient(record);
+            // A client whose SessionStart hook ran before it failed: its session ends on the host too.
+            const ended = await sendSessionEnd(record);
+            if (ended) process.stderr.write(`[n2n-nexus] launch: could not tell the host that the session ended (${ended})\n`);
+        }
         if (worktreeAdded) {
             if (!onBranch(record) || unmergedCommits(record).length > 0 || uncommittedFiles(record).length > 0) {
                 return `. Kept the worktree ${record.worktree} and the branch ${record.branch}, which have work in them: finish with "n2n-nexus end --name ${record.name}" (or with --discard)`;
@@ -330,6 +342,25 @@ async function endClient(record: LaunchRecord): Promise<void> {
     tmux(record.tmuxSession, ["kill-server"]);
 }
 
+/**
+ * Send the host the SessionEnd of the launch's conversation (the session id in
+ * its receipt), through POST /api/hook as the client's own hook would, to the host
+ * its hooks use. Returns "" when sent or when there is no receipt, else the error.
+ */
+async function sendSessionEnd(record: LaunchRecord): Promise<string> {
+    const sessionId = readReceipt(record.name);
+    const client = record.client as HookClient;
+    const prefix = `${client}:`;
+    if (!sessionId?.startsWith(prefix)) return "";
+    try {
+        const endpoint = await resolveEndpoint(configuredEndpoint(installedEndpoint(client)));
+        await new NexusClient({ endpoint }).hook({ client, input: { hook_event_name: "SessionEnd", session_id: sessionId.slice(prefix.length), machine: machineInfo() } });
+        return "";
+    } catch (error) {
+        return (error as Error).message;
+    }
+}
+
 /** `n2n-nexus end`; resolves to the exit code. */
 export async function runEnd(argv: string[]): Promise<number> {
     try {
@@ -357,8 +388,12 @@ export async function runEnd(argv: string[]): Promise<number> {
             if (files.length) throw new LaunchError(`${record.worktree} has uncommitted changes:\n${files.join("\n")}`);
         }
 
-        // 3. The client.
+        // 3. The client, then the end of its session on the host, while the worktree still exists: Codex runs
+        // its own SessionEnd hook from its shared app server about 60 s after it exits, and only while the
+        // conversation's cwd exists; Antigravity has none.
         await endClient(record);
+        const ended = await sendSessionEnd(record);
+        if (ended) process.stderr.write(`[n2n-nexus] end: could not tell the host that the session ended (${ended}); it goes offline by the host's own rules\n`);
 
         // 4. The worktree and the branch.
         if (hasWorktree) gitOk(record.repo, ["worktree", "remove", ...(discard === true ? ["--force"] : []), record.worktree]);

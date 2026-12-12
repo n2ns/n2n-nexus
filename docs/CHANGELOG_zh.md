@@ -9,7 +9,7 @@
 ### 新增
 
 - `n2n-nexus launch --repo <路径> --base <分支> --client <claude|codex|pi|antigravity> --task <任务ID> --prompt <文本>` 为一个任务启动 worker 会话（Linux、WSL 与 macOS，需要 tmux）：按任务标题（无法转换时用任务 ID）命名的分支 `wt/<name>` 上的 git 工作树，在独立的 tmux 服务器中（套接字与会话名均为 `nexus-<项目>-<name>`）以最宽权限、不带负责人会话的客户端会话变量启动客户端，并信任该工作树，打印其 SessionStart hook 报告的 n2n-nexus 会话 ID。
-- `n2n-nexus end --name <name> [--discard]` 结束启动的 worker（发两次 Ctrl-D，10 秒后关闭其 tmux 服务器），并删除其工作树、分支与启动记录；分支未合并进基础分支、工作树有未提交改动或不在其分支上（detached HEAD）时拒绝，`--discard` 除外，此时列出丢弃的提交与文件。
+- `n2n-nexus end --name <name> [--discard]` 结束启动的 worker（发两次 Ctrl-D，10 秒后关闭其 tmux 服务器），向 host 发送其 SessionEnd 使其立刻从 `peers` 消失，并删除其工作树、分支与启动记录；分支未合并进基础分支、工作树有未提交改动或不在其分支上（detached HEAD）时拒绝，`--discard` 除外，此时列出丢弃的提交与文件。
 
 ## [0.16.1] - 2026-12-08
 
