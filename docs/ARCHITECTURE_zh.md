@@ -129,7 +129,7 @@ Antigravity 没有能在后台等待的 hook，所以它的等待器是一条由
 
 限制：
 
-- 只支持装有 tmux 的 Linux、WSL 和 macOS，原生 Windows 上拒绝执行。工作会话运行在执行 `launch` 的那台机器上。
+- 只支持装有 tmux 的 Linux、WSL 和 macOS，原生 Windows 上拒绝执行。工作会话运行在执行 `launch` 的那台机器上。在 macOS 上要在「终端」App 里运行 `launch`：从 SSH 登录启动的工作会话在 SSH 断开后会连不上局域网 host（「本地网络」权限），而且登录钥匙串是锁着的，Claude Code 会显示未登录（macOS 26.7.3）。
 - 尚未用真实客户端验证：pi 和 Antigravity 工作会话，以及用 `-i` 启动的 Antigravity 对话会不会发 SessionStart。
 - `launch` 写 `.claude.json` 时不加 Claude Code 的配置锁：正在运行的 Claude Code 同时保存，可能覆盖这条信任记录；这时工作会话会显示信任对话框，`launch` 在 60 秒后超时。
 - Antigravity 工作会话要等模型启动了消息等待器，空闲时才能被叫醒。Codex 在进程退出约 60 秒后才由共享的 app server 发 SessionEnd，而且只在对话目录还在时才发（`end` 会删掉它）；Antigravity 没有 SessionEnd hook。所以 `end` 在客户端退出后、删除工作树之前，对四种客户端都用回执里的会话 ID 自己向 host 发 SessionEnd；客户端已报告过的失败 `launch` 也这样做，工作会话会立刻从 `peers` 消失。

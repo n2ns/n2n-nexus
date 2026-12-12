@@ -131,7 +131,7 @@ Antigravity has no hook that can wait in the background, so its waiter is a comm
 
 Limits:
 
-- Linux, WSL and macOS with tmux; refused on native Windows. The worker runs on the machine where `launch` runs.
+- Linux, WSL and macOS with tmux; refused on native Windows. The worker runs on the machine where `launch` runs. On macOS `launch` has to run in the Terminal app: a worker started from an SSH login loses the LAN host when the SSH connection closes (Local Network permission), and its login keychain is locked, so Claude Code shows itself signed out (macOS 26.7.3).
 - Not verified with the real clients yet: pi and Antigravity workers, and whether an Antigravity conversation started with `-i` sends SessionStart.
 - `launch` writes `.claude.json` without Claude Code's configuration lock: a save by a running Claude Code at the same moment can overwrite the trust entry; the worker then shows the trust dialog and `launch` times out after 60 s.
 - An Antigravity worker is woken while idle only once its model has started the message waiter. Codex sends its SessionEnd from its shared app server about 60 s after its process exits, and only while the conversation's directory still exists (which `end` removes); Antigravity has no SessionEnd hook. So `end`, once the client has exited and before it removes the worktree, sends the SessionEnd to the host itself, for all four clients, with the session id of the receipt, and so does a failed `launch` whose client had reported: the worker leaves `peers` at once.
