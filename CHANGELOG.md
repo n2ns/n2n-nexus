@@ -4,7 +4,9 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [0.17.0] - 2026-12-12
+
+Keep `nexus.db`; there is no database migration, and the contract version remains 5. `go_offline` needs the host of this version; `launch` and `end` work with an older host too.
 
 ### Added
 
