@@ -103,12 +103,15 @@ async function main() {
 
     if (command === "launch") {
         const { runLaunch } = await import("./cli/session-launch.js");
-        process.exit(await runLaunch(process.argv.slice(3)));
+        // Not process.exit: a long output to a slow pipe must be written out first.
+        process.exitCode = await runLaunch(process.argv.slice(3));
+        return;
     }
 
     if (command === "end") {
         const { runEnd } = await import("./cli/session-launch.js");
-        process.exit(await runEnd(process.argv.slice(3)));
+        process.exitCode = await runEnd(process.argv.slice(3));
+        return;
     }
 
     // Default: mcp

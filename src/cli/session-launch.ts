@@ -64,9 +64,16 @@ export const tmux = (session: string, args: string[], env?: NodeJS.ProcessEnv): 
 
 export const sessionExists = (session: string): boolean => tmux(session, ["has-session", "-t", `=${session}`]).status === 0;
 
-/** Commits on the branch that `base` lacks, one line each. */
-export const unmergedCommits = (record: LaunchRecord): string[] =>
-    gitOk(record.repo, ["log", "--oneline", `${record.base}..${record.branch}`]).split("\n").filter(Boolean);
+/** Commits on the branch, or on the worktree's HEAD, that `base` lacks, one line each. */
+export function unmergedCommits(record: LaunchRecord): string[] {
+    const tips = [record.branch];
+    if (fs.existsSync(record.worktree)) tips.push(gitOk(record.worktree, ["rev-parse", "HEAD"]));
+    return gitOk(record.repo, ["log", "--oneline", ...tips, "--not", record.base]).split("\n").filter(Boolean);
+}
+
+/** Whether the worktree has its branch checked out (not a detached HEAD, as in a rebase stopped halfway). */
+export const onBranch = (record: LaunchRecord): boolean =>
+    git(record.worktree, ["symbolic-ref", "-q", "HEAD"]).stdout.trim() === `refs/heads/${record.branch}`;
 
 /** Tracked changes and untracked files (not ignored) in the worktree, as `git status --porcelain` lines. */
 export function uncommittedFiles(record: LaunchRecord): string[] {
@@ -283,7 +290,7 @@ function undo(record: LaunchRecord, worktreeAdded: boolean, sessionStarted: bool
     try {
         if (sessionStarted && sessionExists(record.tmuxSession)) tmux(record.tmuxSession, ["kill-server"]);
         if (worktreeAdded) {
-            if (unmergedCommits(record).length > 0 || uncommittedFiles(record).length > 0) {
+            if (!onBranch(record) || unmergedCommits(record).length > 0 || uncommittedFiles(record).length > 0) {
                 return `. Kept the worktree ${record.worktree} and the branch ${record.branch}, which have work in them: finish with "n2n-nexus end --name ${record.name}" (or with --discard)`;
             }
             // Nothing in them (checked above): removed without --force, and the branch has no commit its base lacks.
@@ -340,6 +347,7 @@ export async function runEnd(argv: string[]): Promise<number> {
         const merged = !hasBranch || git(record.repo, ["merge-base", "--is-ancestor", record.branch, record.base]).status === 0;
         const files = hasWorktree ? uncommittedFiles(record) : [];
         if (discard !== true) {
+            if (hasWorktree && !onBranch(record)) throw new LaunchError(`${record.worktree} does not have ${record.branch} checked out (a detached HEAD, such as a rebase stopped halfway): finish or abort that first, or end with --discard`);
             if (!merged) throw new LaunchError(`${record.branch} is not merged into ${record.base}:\n${commits.join("\n")}`);
             if (files.length) throw new LaunchError(`${record.worktree} has uncommitted changes:\n${files.join("\n")}`);
         }

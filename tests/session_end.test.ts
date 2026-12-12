@@ -2,12 +2,13 @@
  * n2n-nexus end (src/cli/session-launch.ts): real git and tmux, the test host
  * and stand-in clients launched by n2n-nexus launch (tests/helpers/launch.ts).
  */
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { useHost } from "./conformance/harness.js";
-import { runCli } from "./helpers/cli.js";
+import { ENTRY, runCli } from "./helpers/cli.js";
 import { type Client, type Env, end, git, gitCommit, killServers, launch, makeEnv, nothingLeft, sessions, stubLog } from "./helpers/launch.js";
 
 const host = useHost();
@@ -111,6 +112,35 @@ describe.runIf(posix)("n2n-nexus end", () => {
         expect(JSON.parse(result.stdout)).toEqual({ name, ended: true, discardedCommits: [commit], discardedFiles: [" M a.txt", "?? new.txt"] });
         nothingLeft(e);
     });
+
+    it("refuses a worktree on a detached HEAD, and with --discard lists the commits on that HEAD", async () => {
+        const { e, name, worktree } = await launched("claude", "Detached");
+        git(worktree, ["switch", "-q", "--detach"]);
+        const commit = commitIn(worktree, "lost.txt");
+        const result = await end(e, name);
+        expect(result.code).toBe(1);
+        expect(result.stderr).toContain("does not have wt/detached checked out");
+        expect(fs.existsSync(worktree)).toBe(true);
+        const discarded = await end(e, name, true);
+        expect(discarded.stderr).toBe("");
+        expect(JSON.parse(discarded.stdout).discardedCommits).toEqual([commit]);
+        nothingLeft(e);
+    });
+
+    it("writes a long list to a pipe in full", async () => {
+        const { e, name, worktree } = await launched("claude", "Many files");
+        fs.mkdirSync(path.join(worktree, "many"));
+        for (let i = 0; i < 3000; i++) fs.writeFileSync(path.join(worktree, "many", `a-file-with-a-name-long-enough-to-make-the-list-several-pipe-buffers-long-${i}.txt`), "");
+        // A slow reader: nothing is read from the pipe for the first 2 s.
+        const child = spawn(process.execPath, [ENTRY, "end", "--name", name, "--discard"], { env: e.env, stdio: ["ignore", "pipe", "inherit"] });
+        child.stdout.pause();
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        let out = "";
+        child.stdout.setEncoding("utf8").on("data", (chunk: string) => { out += chunk; }).resume();
+        await new Promise((resolve) => child.once("close", resolve));
+        expect(out.length).toBeGreaterThan(4 * 65536);
+        expect(JSON.parse(out).discardedFiles).toHaveLength(3000);
+    }, 30_000);
 
     it("refuses a name with no launch", async () => {
         const e = makeEnv(`http://127.0.0.1:${host.port}`);
