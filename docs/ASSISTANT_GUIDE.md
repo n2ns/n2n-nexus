@@ -156,6 +156,17 @@ cancel_task(taskId)                                  → cancel a pending or run
 
 When handing off a tracked task, use the repository name as the shared project key and put the work and acceptance criteria in the assignment brief. When receiving an assignment, check the current dispatch with `get_task` before working. Use the dispatch's latest revision to report a blocker, resume work or record an outcome, and attach verification evidence to the final report. The report tool sends the update to the owner. See the [task contract](TOOLS_REFERENCE.md#task-management).
 
+#### Lead and worker conversations
+
+A lead conversation dispatches, accepts and winds up; it writes no code and does not merge. For each task:
+
+1. `create_task` with a `metadata.title` (the branch is named after it) and the repository name as `project`.
+2. `n2n-nexus launch --repo <main checkout> --base <branch> --client <client> --task <taskId> --prompt <text>` in your shell; it prints the worker's `sessionId` and its `name`.
+3. `assign_task` to that `sessionId`, with the work, the acceptance criteria, and that the worker commits on its branch and does not push.
+4. Accept the report. Ordinary code: the worker reviews its own change for one round before reporting `completed`. High-risk review, or acceptance that needs a real browser or device: launch another session as reviewer, with the first client in the order Claude Code, Codex, Antigravity, pi that differs from the worker's and is installed (the worker's client when none is, and say so in your report). Bulk read-only checks: your own sub-agents.
+5. Assign a separate merge-back task: in its worktree, rebase onto `<base>` as the project's AGENTS.md says and rerun its checks; check that the main checkout has `<base>` checked out (report `blocked` when not); run `git -C <main checkout> merge --ff-only wt/<name>`; push nothing; report `completed` with the new commit, or `failed` with git's message.
+6. `n2n-nexus end --name <name>`. For a cancelled or failed task, `cancel_task` and then `n2n-nexus end --name <name> --discard`, which lists what it discarded.
+
 ### 7. Maintenance
 
 ```

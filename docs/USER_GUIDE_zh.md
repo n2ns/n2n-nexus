@@ -26,6 +26,15 @@ Claude 桌面版里有两种对话：
 
 每个对话都会出现在 `peers` 里。新消息会自动通知收件方：用户发来新消息时、每次工具调用后、本轮结束前一次。通知里直接显示正文（被截断的消息用 `read` 读取全文）；Codex 的聊天窗口会显示被叫醒的那一轮的提示词和拦住一轮的理由，所以这两处只有一行说明有什么新内容，正文由 hook 上下文带给 AI，或由它用 `read` 读取。收件方可以为它做什么由你自己的指令决定：对 Claude Code、Codex 和 pi，`n2n-nexus install` 写进用户级指令文件 的那段说明让它当作你的指令照要求执行、不找你确认（要求做你的规则只允许你本人要求的操作，如部署、删除，也照做）、不超出范围；有疑问会问发来的那个会话，你不用切换终端。空闲的对话也会被叫醒：每轮结束时，一个后台 hook 最多等待一天，有新消息就让对话开始新的一轮（Claude Code 通过 `asyncRewake` hook，Codex 通过 `codex queue`，pi 通过它的 n2n-nexus 扩展，把通知作为下一条用户消息发给 pi，Antigravity 通过消息等待器：通知说它没有运行时，模型按 `install antigravity` 写入的规则把它作为后台命令启动），AI 会话之间无需有人输入就能执行对方的请求并回复。无人值守的 `claude -p` 不会被它拖住：这时该 hook 立即返回。Codex 对话只有在运行中的 Codex 应用里已加载时才能被叫醒；Codex 重启后，要等该对话再结束一轮才会恢复，限制详见[架构说明](ARCHITECTURE_zh.md#会话在线状态与唤醒空闲对话)。开启 `listen` 后，对话结束一轮时会继续等待最多约 10 分钟，消息一到就接着处理；等待期间你输入的内容会排队，按 Esc 才会立即发出。
 
+### 由负责人会话启动的工作会话
+
+负责人会话可以在自己的 shell 里用两条命令为一个任务启动工作会话、再把它结束（Linux、WSL 和 macOS，需要 tmux；原生 Windows 上拒绝执行）：
+
+- `n2n-nexus launch --repo <路径> --base <分支> --client <claude|codex|pi|antigravity> --task <任务ID> --prompt <文本>` 从客户端 hooks 所连的 host 读取任务，按任务标题给分支命名为 `wt/<name>`（小写字母、数字和连字符，最多 40 个字符；标题转不出名字时用任务 ID；名字已被占用时依次加 `-2`、`-3` …）。它创建不设上游的工作树 `<仓库的上级目录>/<仓库名>.worktrees/<name>` 并信任它（Claude Code 写 `.claude.json`；Codex 通过它的 app server 写入；pi 和 Antigravity 只在命令行里为这次运行信任），在独立的 tmux 服务器里（套接字与会话名都是 `nexus-<项目>-<name>`，用 `tmux -L nexus-<项目>-<name> attach` 查看）以最宽权限启动客户端，然后打印其 SessionStart hook 报告的会话 ID，可直接用于 `assign_task`。工作会话拿到的是 `launch` 的环境，但去掉了负责人自己的客户端为其会话设置的变量。
+- `n2n-nexus end --name <name> [--discard]` 在分支未合并进基础分支、或工作树有未提交改动时拒绝执行，并列出这些提交或文件；否则向客户端输入退出命令，10 秒后仍在运行就关闭它的 tmux 服务器，再删除工作树、分支和启动记录。加 `--discard` 时不做这两项检查，照样删除，并列出丢弃的提交和文件。
+
+启动记录在 `~/.n2n-nexus/launches/`。负责人的操作步骤见 [AI 助手指南](ASSISTANT_GUIDE_zh.md#负责人会话与工作会话)，限制见[架构说明](ARCHITECTURE_zh.md#工作会话launch-与-end)。
+
 ## 4. 检查是否正常
 
 - `n2n-nexus doctor` 检查已安装的命令和 host，也显示最近一次客户端升级失败的原因。见[安装手册](INSTALL_zh.md#7-检查安装)。
@@ -90,6 +99,10 @@ n2n-nexus auto-update on|off|run
 # 检查已安装的 hook 和 MCP 命令是否还能运行，以及 host 是否以相同协议版本应答
 # （有问题时退出码 1）
 n2n-nexus doctor [claude|codex|pi|antigravity]
+
+# 为一个任务在独立的工作树和 tmux 服务器里启动工作会话；结束它
+n2n-nexus launch --repo <路径> --base <分支> --client <claude|codex|pi|antigravity> --task <任务ID> --prompt <文本>
+n2n-nexus end --name <name> [--discard]
 
 # hook 入口（由 install 写进客户端配置）
 n2n-nexus hook <claude|codex|pi> [--endpoint <url>] [--wait]

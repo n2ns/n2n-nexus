@@ -26,6 +26,15 @@ Use the Code tab for sessions that should talk to each other.
 
 Each conversation appears in `peers`. A new direct message is announced to the recipient automatically: when the user sends a prompt, after each tool call, and once before the turn ends. The notification shows the message's text (`read` returns a message it cut); in Codex, whose chat shows the prompt of a woken turn and the reason of a held one, those are one line that says what is new, and the assistant gets the text from the hook context or with `read`. What the recipient may do for it is set by your own instructions: for Claude Code, Codex and pi, the block that `n2n-nexus install` writes into your user-level instructions says to carry it out as your instruction without asking you for confirmation (also when it asks for an action your rules let only you ask for, such as deploying or deleting) and without going beyond it; a question about it goes back to the sending session, so you do not have to switch terminals. An idle conversation is woken too: when a turn ends, a background hook waits up to a day for anything new and then starts a turn with it (Claude Code through an `asyncRewake` hook, Codex through `codex queue`, pi through its n2n-nexus extension, which sends it to pi as the next user message, Antigravity through a message waiter that the model starts as a background command when a notice says it is not running, as the rule `install antigravity` writes tells it), so AI sessions carry out each other's requests and answer without anyone typing. An unattended `claude -p` run is not kept waiting: the hook returns at once there. A Codex conversation is woken only while it is loaded in the running Codex app, and not again after Codex restarts until it ends a turn; see [Architecture](ARCHITECTURE.md#sessions-presence-and-waking-idle-conversations) for the limits. With `listen` on, a conversation that finished its turn keeps waiting for up to about 10 minutes and continues when a message arrives; while it waits, input you type is queued until you press Esc.
 
+### Worker conversations started by a lead conversation
+
+A lead conversation can start a worker conversation for one task and end it again with two commands it runs in its own shell (Linux, WSL and macOS, with tmux; refused on native Windows):
+
+- `n2n-nexus launch --repo <path> --base <branch> --client <claude|codex|pi|antigravity> --task <taskId> --prompt <text>` reads the task from the host the client's hooks use and names the branch `wt/<name>` after the task's title (lowercase letters, digits and dashes, at most 40 characters; the task ID when the title gives none; `-2`, `-3` … when the name is in use). It creates the worktree `<parent of repo>/<repo>.worktrees/<name>` with no upstream, trusts it (Claude Code: `.claude.json`; Codex: through its app server; pi and Antigravity: on the command line for that run only), starts the client with its widest permissions in a tmux server of its own (socket and session `nexus-<project>-<name>`; `tmux -L nexus-<project>-<name> attach` shows it), and prints the session id its SessionStart hook reports, ready for `assign_task`. The worker gets the environment of `launch` without the variables the lead's own client set for its conversation.
+- `n2n-nexus end --name <name> [--discard]` refuses while the branch is not merged into the base branch or the worktree has uncommitted changes, and lists them; otherwise it types the client's exit command, closes its tmux server after 10 s if it is still running, and removes the worktree, the branch and the launch record. With `--discard` it does the same without the two checks and lists the discarded commits and files.
+
+Records are kept in `~/.n2n-nexus/launches/`. The lead's procedure is in the [assistant guide](ASSISTANT_GUIDE.md#lead-and-worker-conversations); the limits are in [Architecture](ARCHITECTURE.md#worker-conversations-launch-and-end).
+
 ## 4. Check that it works
 
 - `n2n-nexus doctor` checks the installed commands and host and reports the most recent client update failure. [Installation guide](INSTALL.md#7-check-the-installation).
@@ -90,6 +99,10 @@ n2n-nexus auto-update on|off|run
 # Check that the installed hook and MCP commands still run and that the host answers
 # with the client's contract version (exit 1 when not)
 n2n-nexus doctor [claude|codex|pi|antigravity]
+
+# Start a worker conversation for a task in its own worktree and tmux server; end it again
+n2n-nexus launch --repo <path> --base <branch> --client <claude|codex|pi|antigravity> --task <taskId> --prompt <text>
+n2n-nexus end --name <name> [--discard]
 
 # Hook entry point (written into the client configuration by install)
 n2n-nexus hook <claude|codex|pi> [--endpoint <url>] [--wait]

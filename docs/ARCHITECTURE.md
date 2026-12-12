@@ -124,6 +124,18 @@ Antigravity has no hook that can wait in the background, so its waiter is a comm
 
 ---
 
+### Worker conversations (launch and end)
+
+`n2n-nexus launch` and `n2n-nexus end` (`src/cli/session-launch.ts`) are client commands, not host tools: the host can run on another OS than the repositories (a Windows host for WSL repositories), so only the client, run by the lead conversation in its own shell, can run `git` and `tmux` where the repository and the worker live. `launch` creates the worktree and the branch `wt/<name>`, records the trust, starts the client in a tmux server of its own (socket and session `nexus-<project>-<name>`) with `NEXUS_LAUNCH=<name>` set, and waits for the receipt the SessionStart hook writes (`~/.n2n-nexus/launches/<name>.session.json`, the session id `<client>:<session_id>`) after the host has answered that event. `end` checks the merge and the uncommitted changes, ends the client and removes the worktree, the branch and the record. They are built for one user (one person, possibly in several windows): no locks or recovery for concurrent or interrupted runs.
+
+Limits:
+
+- Linux, WSL and macOS with tmux; refused on native Windows. The worker runs on the machine where `launch` runs.
+- Not verified with the real clients yet: that their hooks see `NEXUS_LAUNCH` (Codex runs hooks through its app server, Antigravity from its own agent process), that an Antigravity conversation started with `-i` sends SessionStart, and that `codex` accepts `--` before the prompt.
+- `launch` writes `.claude.json` without Claude Code's configuration lock: a save by a running Claude Code at the same moment can overwrite the trust entry; the worker then shows the trust dialog and `launch` times out after 60 s.
+- An Antigravity worker is woken while idle only once its model has started the message waiter; it sends no SessionEnd, so after `end` it stays `idle` in `peers` until it goes offline 30 minutes after its last activity. A worker whose tmux server `end` had to close may skip SessionEnd too: `idle` and `working` sessions go offline after 30 minutes; a `listening` one is not expired by that rule.
+- A worker is always an interactive client; print mode (`claude -p`) is not supported.
+
 ## 💾 Data Persistence
 
 All data lives in one SQLite file, `nexus.db`, in the host's data directory, next to `settings.json` and `host.lock` (locations per OS: [User guide](USER_GUIDE.md#data-and-logs)).

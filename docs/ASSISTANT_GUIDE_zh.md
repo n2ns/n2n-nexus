@@ -155,6 +155,17 @@ cancel_task(taskId)                                  → 取消待处理或运�
 
 用仓库名作为共同的项目名，把工作内容和验收标准写进派工说明。接到派工后先用 `get_task` 核对当前派工，再用最新修订号报告阻塞、恢复或最终结果。最终报告附上验证证据，工具会把回报发给任务负责人。详见[任务工具契约](TOOLS_REFERENCE_zh.md#任务管理)。
 
+#### 负责人会话与工作会话
+
+负责人会话只负责派工、验收和收尾，不写代码，也不合并。每个任务：
+
+1. 用 `create_task` 建任务，写上 `metadata.title`（分支按它命名），`project` 用仓库名。
+2. 在自己的 shell 里运行 `n2n-nexus launch --repo <主检出目录> --base <分支> --client <客户端> --task <任务ID> --prompt <文本>`，它会打印工作会话的 `sessionId` 和 `name`。
+3. 用 `assign_task` 派给这个 `sessionId`，写明工作内容、验收标准，以及在自己的分支上提交、不推送。
+4. 验收回报。普通代码：工作会话在报告 `completed` 前自己评审一轮。高风险评审，或需要真实浏览器、设备的验收：再启动一个会话当评审者，客户端按 Claude Code、Codex、Antigravity、pi 的顺序取第一个与工作会话不同且已安装的（都没有时用工作会话的客户端，并在报告里说明）。大批只读检查：用你自己的子代理。
+5. 另派一个合并回去的任务：在它的工作树里按项目 AGENTS.md 变基到 `<base>` 并重跑检查；确认主检出目录检出的是 `<base>`（不是就报告 `blocked`）；运行 `git -C <主检出目录> merge --ff-only wt/<name>`；不推送任何东西；报告 `completed` 并附上新提交，或报告 `failed` 并附上 git 的输出。
+6. 运行 `n2n-nexus end --name <name>`。任务取消或失败时，先 `cancel_task`，再运行 `n2n-nexus end --name <name> --discard`，它会列出丢弃的内容。
+
 ### 7. 维护工具
 
 ```
