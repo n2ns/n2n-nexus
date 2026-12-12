@@ -22,6 +22,9 @@ import { SHELL_NAMES, hookClientPid, parsePid, processAlive } from "./client-pro
 import { machineInfo } from "./machine.js";
 import { cleanTitle, readTitle } from "./title.js";
 
+/** NEXUS_LAUNCH, as launch-files.ts names it (that module is loaded only when it is set). */
+const LAUNCH_ENV = "NEXUS_LAUNCH";
+
 /** Errors after which a discovered daemon is looked up again: it was never reached, so resending is safe. */
 const UNREACHABLE_CODES = new Set(["ECONNREFUSED", "EHOSTUNREACH", "ENETUNREACH", "ETIMEDOUT", "EADDRNOTAVAIL"]);
 /** Events whose forwarded input carries the conversation's title. */
@@ -149,6 +152,13 @@ async function forward(argv: string[]): Promise<string> {
     }
 
     if (!isPlainObject(response) || !("output" in response)) throw new Error("invalid response from n2n-nexus-host");
+    // A conversation `n2n-nexus launch` started: tell it the session id, now that the host knows the session.
+    if (event === "SessionStart" && process.env[LAUNCH_ENV]) {
+        try {
+            const { writeLaunchReceipt } = await import("./launch-files.js");
+            writeLaunchReceipt(process.env[LAUNCH_ENV]!, client, input);
+        } catch { /* ignored like any hook failure: the event has been forwarded */ }
+    }
     const { output } = response;
     if (output === null) return nothing;
     if (!isPlainObject(output)) throw new Error("invalid output from n2n-nexus-host");

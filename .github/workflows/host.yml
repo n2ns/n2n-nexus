@@ -32,6 +32,11 @@ jobs:
       - run: go test ./host/...
       - run: npm run lint
       - run: npm run build
+      # tests/session_launch.test.ts runs launch and end with a real tmux.
+      - if: runner.os == 'Linux'
+        run: sudo apt-get install -y tmux
+      - if: runner.os == 'macOS'
+        run: brew install tmux
       - run: npm test
       - run: npm run host:build-test
       - run: npm run test:conformance

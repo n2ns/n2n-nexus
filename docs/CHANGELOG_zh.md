@@ -4,6 +4,12 @@
 
 本项目的所有重大变更都将记录在此文件中。
 
+## [未发布]
+
+### 新增
+
+- `n2n-nexus launch --repo <路径> --base <分支> --client <claude|codex|pi|antigravity> --task <任务ID> --prompt <文本>` 为一个任务启动 worker 会话（Linux、WSL 与 macOS，需要 tmux）：按任务标题（无法转换时用任务 ID）命名的分支 `wt/<name>` 上的 git 工作树，在 `n2n-nexus` 套接字的 tmux 会话 `nexus-<项目>-<name>` 中以最宽权限启动客户端并信任该工作树，打印其 SessionStart hook 报告的 n2n-nexus 会话 ID。
+
 ## [0.16.1] - 2026-12-08
 
 保留 `nexus.db`，本版没有数据库迁移，协议版本仍为 5。

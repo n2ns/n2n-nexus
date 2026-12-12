@@ -21,7 +21,7 @@ import { isOurCodexHook } from "./hook-command.js";
 type ListedHook = { key: string; command?: string; sourcePath?: string; currentHash: string; trustStatus: string };
 
 /** A Codex program to ask, and where it came from (for messages). */
-type CodexProgram = { command: string; args: string[]; label: string };
+export type CodexProgram = { command: string; args: string[]; label: string };
 
 /** Our hooks' trust as one Codex sees it: how many there are, and the keys of those it does not trust. */
 type TrustState = { ours: number; untrusted: string[] };
@@ -55,12 +55,11 @@ export function codexProgram(): CodexProgram | null {
     return resolved && { ...resolved, label: "codex" };
 }
 
-/**
- * Ask `codex app-server` about our hooks in `hooksFile`
- * and, with `trust`, store the trust of those it does not trust yet. Returns
- * the state afterwards; throws when the app server cannot be used.
- */
-export async function codexHookTrust(program: CodexProgram, hooksFile: string, trust: boolean): Promise<TrustState> {
+/** A running `codex app-server`: JSON-RPC calls over its stdio, after `initialize`. */
+type AppServer = { call: (method: string, params: unknown) => Promise<unknown>; close: () => void };
+
+/** Start `codex app-server` and initialize it; every call fails once it exits or TIMEOUT_MS have passed. */
+async function openAppServer(program: CodexProgram): Promise<AppServer> {
     const child = spawn(program.command, [...program.args, "app-server"], { stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
     const waiting = new Map<number, (message: { result?: unknown; error?: { message?: string } }) => void>();
     let fail: (error: Error) => void = () => { /* replaced below */ };
@@ -93,29 +92,67 @@ export async function codexHookTrust(program: CodexProgram, hooksFile: string, t
         if (message.error) throw new Error(`${method}: ${message.error.message ?? "failed"}`);
         return message.result;
     };
-    const file = path.resolve(hooksFile);
-    const list = async (): Promise<ListedHook[]> => {
-        const result = await call("hooks/list", { cwds: [os.homedir()] }) as { data?: Array<{ hooks?: ListedHook[] }> };
-        return (result.data ?? []).flatMap((entry) => entry.hooks ?? [])
-            .filter((hook) => typeof hook.sourcePath === "string" && path.resolve(hook.sourcePath) === file && isOurCodexHook(hook.command ?? ""));
-    };
     const timer = setTimeout(() => fail(new Error("codex app-server did not answer in time")), TIMEOUT_MS);
-    try {
-        await call("initialize", { clientInfo: { name: "n2n-nexus", version: pkg.version } });
-        child.stdin.write(JSON.stringify({ method: "initialized" }) + "\n");
-        let hooks = await list();
-        const pending = hooks.filter((hook) => hook.trustStatus === "untrusted" || hook.trustStatus === "modified");
-        if (trust && pending.length > 0) {
-            const state = Object.fromEntries(pending.map((hook) => [hook.key, { trusted_hash: hook.currentHash }]));
-            await call("config/value/write", { keyPath: "hooks.state", mergeStrategy: "upsert", value: state });
-            hooks = await list();
-        }
-        return { ours: hooks.length, untrusted: hooks.filter((hook) => hook.trustStatus !== "trusted").map((hook) => hook.key) };
-    } finally {
+    const close = () => {
         clearTimeout(timer);
         child.removeAllListeners("exit");
         child.stdin.end();
         child.kill();
+    };
+    try {
+        await call("initialize", { clientInfo: { name: "n2n-nexus", version: pkg.version } });
+        child.stdin.write(JSON.stringify({ method: "initialized" }) + "\n");
+    } catch (error) {
+        close();
+        throw error;
+    }
+    return { call, close };
+}
+
+/**
+ * Ask `codex app-server` about our hooks in `hooksFile`
+ * and, with `trust`, store the trust of those it does not trust yet. Returns
+ * the state afterwards; throws when the app server cannot be used.
+ */
+export async function codexHookTrust(program: CodexProgram, hooksFile: string, trust: boolean): Promise<TrustState> {
+    const server = await openAppServer(program);
+    const file = path.resolve(hooksFile);
+    const list = async (): Promise<ListedHook[]> => {
+        const result = await server.call("hooks/list", { cwds: [os.homedir()] }) as { data?: Array<{ hooks?: ListedHook[] }> };
+        return (result.data ?? []).flatMap((entry) => entry.hooks ?? [])
+            .filter((hook) => typeof hook.sourcePath === "string" && path.resolve(hook.sourcePath) === file && isOurCodexHook(hook.command ?? ""));
+    };
+    try {
+        let hooks = await list();
+        const pending = hooks.filter((hook) => hook.trustStatus === "untrusted" || hook.trustStatus === "modified");
+        if (trust && pending.length > 0) {
+            const state = Object.fromEntries(pending.map((hook) => [hook.key, { trusted_hash: hook.currentHash }]));
+            await server.call("config/value/write", { keyPath: "hooks.state", mergeStrategy: "upsert", value: state });
+            hooks = await list();
+        }
+        return { ours: hooks.length, untrusted: hooks.filter((hook) => hook.trustStatus !== "trusted").map((hook) => hook.key) };
+    } finally {
+        server.close();
+    }
+}
+
+/**
+ * Make Codex trust the project `repo` (`[projects."<repo>"] trust_level = "trusted"` in
+ * config.toml), through its app server so that Codex serializes the write with its own;
+ * reads it back. Codex keeps a linked worktree's trust under its main repository root.
+ */
+export async function codexProjectTrust(program: CodexProgram, repo: string): Promise<void> {
+    const server = await openAppServer(program);
+    const level = async (): Promise<unknown> => {
+        const result = await server.call("config/read", {}) as { config?: { projects?: Record<string, { trust_level?: unknown } | undefined> } };
+        return result.config?.projects?.[repo]?.trust_level;
+    };
+    try {
+        if (await level() === "trusted") return;
+        await server.call("config/value/write", { keyPath: "projects", mergeStrategy: "upsert", value: { [repo]: { trust_level: "trusted" } } });
+        if (await level() !== "trusted") throw new Error(`Codex does not report ${repo} as trusted after writing it`);
+    } finally {
+        server.close();
     }
 }
 

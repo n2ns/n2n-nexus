@@ -4,6 +4,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- `n2n-nexus launch --repo <path> --base <branch> --client <claude|codex|pi|antigravity> --task <taskId> --prompt <text>` starts a worker conversation for a task (Linux, WSL and macOS, with tmux): a git worktree on the branch `wt/<name>` named from the task's title (or its ID), the client in the tmux session `nexus-<project>-<name>` on the socket `n2n-nexus` with its widest permissions and the worktree trusted, and prints the n2n-nexus session id its SessionStart hook reports.
+
 ## [0.16.1] - 2026-12-08
 
 Keep `nexus.db`; there is no database migration, and the contract version remains 5.

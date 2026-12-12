@@ -29,6 +29,10 @@ USAGE:
                      the Node path and npx in the MCP command exist and run, and that the
                      host answers with the same contract version; exit 1 and say how to
                      fix them when not. Also reports the last client update failure.
+  n2n-nexus launch --repo <path> --base <branch> --client <claude|codex|pi|antigravity>
+                   --task <taskId> --prompt <text>
+                     Start a worker conversation for a task in its own git worktree (branch
+                     wt/<name>, named from the task's title) and tmux server; print its session id
   n2n-nexus hook <claude|codex|pi> [--endpoint <url>] [--wait]
   n2n-nexus hook antigravity <Event>|--wait [--endpoint <url>]
                      Forward a client hook event to the host (run by the hooks)
@@ -92,6 +96,11 @@ async function main() {
     if (command === "doctor") {
         const { runDoctor } = await import("./cli/doctor.js");
         process.exit(await runDoctor(process.argv.slice(3)));
+    }
+
+    if (command === "launch") {
+        const { runLaunch } = await import("./cli/session-launch.js");
+        process.exit(await runLaunch(process.argv.slice(3)));
     }
 
     // Default: mcp
