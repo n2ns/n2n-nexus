@@ -33,6 +33,9 @@ USAGE:
                    --task <taskId> --prompt <text>
                      Start a worker conversation for a task in its own git worktree (branch
                      wt/<name>, named from the task's title) and tmux server; print its session id
+  n2n-nexus end --name <name> [--discard]
+                     End a launched worker and remove its worktree and branch; refused while the
+                     branch is unmerged or the worktree has changes, unless --discard (which lists them)
   n2n-nexus hook <claude|codex|pi> [--endpoint <url>] [--wait]
   n2n-nexus hook antigravity <Event>|--wait [--endpoint <url>]
                      Forward a client hook event to the host (run by the hooks)
@@ -101,6 +104,11 @@ async function main() {
     if (command === "launch") {
         const { runLaunch } = await import("./cli/session-launch.js");
         process.exit(await runLaunch(process.argv.slice(3)));
+    }
+
+    if (command === "end") {
+        const { runEnd } = await import("./cli/session-launch.js");
+        process.exit(await runEnd(process.argv.slice(3)));
     }
 
     // Default: mcp

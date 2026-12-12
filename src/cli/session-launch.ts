@@ -1,8 +1,9 @@
 /**
  * `n2n-nexus launch`: start an interactive client (Claude Code, Codex, pi or
- * Antigravity) for one task in its own git worktree, in the shared tmux server
- * `n2n-nexus`, and print the n2n-nexus session id its SessionStart hook reports.
- * The lead conversation runs it with its own shell. Linux, WSL and macOS only
+ * Antigravity) for one task in its own git worktree, in a tmux server of its own,
+ * and print the n2n-nexus session id its SessionStart hook reports.
+ * `n2n-nexus end` ends the worker again and removes its worktree and branch.
+ * The lead conversation runs both with its own shell. Linux, WSL and macOS only
  * (tmux). See docs/USER_GUIDE.md.
  */
 import { spawnSync } from "node:child_process";
@@ -20,14 +21,11 @@ import { ANTIGRAVITY_WAIT_ENV } from "./hook.js";
 import { hookEndpoint, isOurs, parseAntigravityHookCommand } from "./hook-command.js";
 import { configFile, linkTarget, readConfig, readJsonObject, replaceFile } from "./hook-config.js";
 import { CLIENT_COMMANDS } from "./install.js";
-import { LAUNCH_ENV, type LaunchRecord, readReceipt, receiptFile, recordFile, writeJsonAtomic } from "./launch-files.js";
+import { LAUNCH_ENV, type LaunchRecord, readReceipt, readRecord, receiptFile, recordFile, writeJsonAtomic } from "./launch-files.js";
 import { piExtensionFile, readPiExtension, readPiExtensionFile } from "./pi.js";
 
 /** A refusal or failure, with the reason to print. */
 export class LaunchError extends Error { }
-
-/** The tmux socket all launches share: the user's own tmux server is never touched. */
-export const TMUX_SOCKET = "n2n-nexus";
 
 /**
  * Variables a running client sets for its own conversation and its commands:
@@ -61,17 +59,21 @@ export function gitOk(dir: string, args: string[]): string {
     return result.stdout.trim();
 }
 
-export const tmux = (args: string[], env?: NodeJS.ProcessEnv): Run => run("tmux", ["-L", TMUX_SOCKET, ...args], env);
+/** tmux on a launch's own server, whose socket is named after its session (the user's own tmux server is never touched). */
+export const tmux = (session: string, args: string[], env?: NodeJS.ProcessEnv): Run => run("tmux", ["-L", session, ...args], env);
 
-export const sessionExists = (session: string): boolean => tmux(["has-session", "-t", `=${session}`]).status === 0;
+export const sessionExists = (session: string): boolean => tmux(session, ["has-session", "-t", `=${session}`]).status === 0;
 
 /** Commits on the branch that `base` lacks, one line each. */
 export const unmergedCommits = (record: LaunchRecord): string[] =>
     gitOk(record.repo, ["log", "--oneline", `${record.base}..${record.branch}`]).split("\n").filter(Boolean);
 
 /** Tracked changes and untracked files (not ignored) in the worktree, as `git status --porcelain` lines. */
-export const uncommittedFiles = (record: LaunchRecord): string[] =>
-    gitOk(record.worktree, ["status", "--porcelain", "--untracked-files=all"]).split("\n").filter(Boolean);
+export function uncommittedFiles(record: LaunchRecord): string[] {
+    const status = git(record.worktree, ["status", "--porcelain", "--untracked-files=all"]);
+    if (status.status !== 0) throw new LaunchError(`git status failed in ${record.worktree}: ${status.stderr.trim()}`);
+    return status.stdout.split("\n").filter(Boolean);
+}
 
 /** Remove the record and the receipt of a launch that is over. */
 export function removeLaunchFiles(name: string): void {
@@ -117,11 +119,12 @@ export const worktreePath = (repo: string, name: string): string => path.join(pa
 /** The tmux session: nexus-<project>-<name>, the project being the repository's directory name as tmux keeps it. */
 export const sessionName = (repo: string, name: string): string => `nexus-${path.basename(repo).replace(/[^A-Za-z0-9_-]/g, "_")}-${name}`;
 
-/** Whether `name` is in use: the branch wt/<name>, its worktree path or its record exists. */
+/** Whether `name` is in use: the branch wt/<name>, its worktree path, its record or its tmux session exists. */
 const taken = (repo: string, name: string): boolean =>
     git(repo, ["show-ref", "--verify", "--quiet", `refs/heads/wt/${name}`]).status === 0
     || fs.existsSync(worktreePath(repo, name))
-    || fs.existsSync(recordFile(name));
+    || fs.existsSync(recordFile(name))
+    || sessionExists(sessionName(repo, name));
 
 // ---------------------------------------------------------------------------
 // launch
@@ -179,7 +182,7 @@ function clientArgv(client: HookClient, prompt: string, worktree: string, repo: 
     }
 }
 
-/** The environment of this process without the client session variables (CLIENT_SESSION_ENV). */
+/** The environment of this process without the client session variables (CLIENT_SESSION_ENV): the worker's environment. */
 function workerEnv(): NodeJS.ProcessEnv {
     const env = { ...process.env };
     for (const name of CLIENT_SESSION_ENV) delete env[name];
@@ -192,6 +195,7 @@ const LAUNCH_USAGE = "Usage: n2n-nexus launch --repo <path> --base <branch> --cl
 export async function runLaunch(argv: string[]): Promise<number> {
     let record: LaunchRecord | undefined;
     let worktreeAdded = false;
+    let sessionStarted = false;
     try {
         let options;
         try {
@@ -241,13 +245,12 @@ export async function runLaunch(argv: string[]): Promise<number> {
             await codexProjectTrust(program, repo);
         }
 
-        // 5. The client, in its tmux session.
+        // 5. The client, in a tmux server of its own started with the worker's environment.
         fs.rmSync(receiptFile(name), { force: true });
-        // Every variable with its own -e: a session on a running server would otherwise get the server's environment.
-        const env = Object.entries(workerEnv()).flatMap(([key, value]) => ["-e", `${key}=${value ?? ""}`]);
-        const started = tmux(["new-session", "-d", "-s", record.tmuxSession, "-c", record.worktree, ...env, "-e", `${LAUNCH_ENV}=${name}`, "--",
-            ...clientArgv(client, prompt, record.worktree, repo)], workerEnv());
+        const started = tmux(record.tmuxSession, ["new-session", "-d", "-s", record.tmuxSession, "-c", record.worktree, "--",
+            ...clientArgv(client, prompt, record.worktree, repo)], { ...workerEnv(), [LAUNCH_ENV]: name });
         if (started.status !== 0) throw new LaunchError(`tmux new-session failed: ${started.stderr.trim()}`);
+        sessionStarted = true;
 
         // 6. The session id from its SessionStart hook.
         const waitMs = Number(process.env.NEXUS_LAUNCH_TEST_WAIT_MS) || 60_000;
@@ -265,30 +268,95 @@ export async function runLaunch(argv: string[]): Promise<number> {
         return 0;
     } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        const kept = record ? undo(record, worktreeAdded) : "";
+        const kept = record ? undo(record, worktreeAdded, sessionStarted) : "";
         process.stderr.write(`[n2n-nexus] launch: ${message}${kept}\n`);
         return 1;
     }
 }
 
 /**
- * After a failure: close the session, then remove the worktree, the branch,
- * the record and the receipt when the branch and the worktree hold no work;
- * returns the note about what was kept.
+ * After a failure: close the session this run started, then remove the
+ * worktree, the branch, the record and the receipt when the branch and the
+ * worktree hold no work; returns the note about what was kept.
  */
-function undo(record: LaunchRecord, worktreeAdded: boolean): string {
+function undo(record: LaunchRecord, worktreeAdded: boolean, sessionStarted: boolean): string {
     try {
-        if (sessionExists(record.tmuxSession)) tmux(["kill-session", "-t", `=${record.tmuxSession}`]);
+        if (sessionStarted && sessionExists(record.tmuxSession)) tmux(record.tmuxSession, ["kill-server"]);
         if (worktreeAdded) {
             if (unmergedCommits(record).length > 0 || uncommittedFiles(record).length > 0) {
                 return `. Kept the worktree ${record.worktree} and the branch ${record.branch}, which have work in them: finish with "n2n-nexus end --name ${record.name}" (or with --discard)`;
             }
-            gitOk(record.repo, ["worktree", "remove", "--force", record.worktree]);
+            // Nothing in them (checked above): removed without --force, and the branch has no commit its base lacks.
+            gitOk(record.repo, ["worktree", "remove", record.worktree]);
             gitOk(record.repo, ["branch", "-D", record.branch]);
         }
         removeLaunchFiles(record.name);
         return "";
     } catch (error) {
         return `. Could not remove what the launch created (${(error as Error).message}): finish with "n2n-nexus end --name ${record.name} --discard"`;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// end
+// ---------------------------------------------------------------------------
+
+/** What ends each client from its input line: /exit, or Ctrl-D for pi (which takes /exit as an ordinary message). */
+const EXIT_KEYS: Record<HookClient, string[]> = { claude: ["/exit", "Enter"], codex: ["/exit", "Enter"], pi: ["C-d"], antigravity: ["/exit", "Enter"] };
+
+const END_USAGE = "Usage: n2n-nexus end --name <name> [--discard]";
+
+/** End the client: its exit keys, up to 10 s for its session to end, then its tmux server is closed. */
+async function endClient(record: LaunchRecord): Promise<void> {
+    if (!sessionExists(record.tmuxSession)) return;
+    tmux(record.tmuxSession, ["send-keys", "-t", `=${record.tmuxSession}:`, ...EXIT_KEYS[record.client as HookClient]]);
+    const deadline = Date.now() + 10_000;
+    while (Date.now() < deadline) {
+        if (!sessionExists(record.tmuxSession)) return;
+        await sleep(200);
+    }
+    tmux(record.tmuxSession, ["kill-server"]);
+}
+
+/** `n2n-nexus end`; resolves to the exit code. */
+export async function runEnd(argv: string[]): Promise<number> {
+    try {
+        let options;
+        try {
+            options = parseOptions(argv, ["--name"], ["--discard"]);
+        } catch (error) {
+            throw new LaunchError(`${(error as Error).message}\n${END_USAGE}`);
+        }
+        const { name, discard } = options;
+        if (typeof name !== "string") throw new LaunchError(END_USAGE);
+        if (process.platform === "win32") throw new LaunchError("end needs tmux, which native Windows does not have: run it in WSL");
+        const record = readRecord(name);
+        if (!record) throw new LaunchError(`there is no launch named ${name}`);
+
+        // 2. Merged and committed, unless discarding.
+        const hasBranch = git(record.repo, ["show-ref", "--verify", "--quiet", `refs/heads/${record.branch}`]).status === 0;
+        const hasWorktree = fs.existsSync(record.worktree);
+        const commits = hasBranch ? unmergedCommits(record) : [];
+        const merged = !hasBranch || git(record.repo, ["merge-base", "--is-ancestor", record.branch, record.base]).status === 0;
+        const files = hasWorktree ? uncommittedFiles(record) : [];
+        if (discard !== true) {
+            if (!merged) throw new LaunchError(`${record.branch} is not merged into ${record.base}:\n${commits.join("\n")}`);
+            if (files.length) throw new LaunchError(`${record.worktree} has uncommitted changes:\n${files.join("\n")}`);
+        }
+
+        // 3. The client.
+        await endClient(record);
+
+        // 4. The worktree and the branch.
+        if (hasWorktree) gitOk(record.repo, ["worktree", "remove", ...(discard === true ? ["--force"] : []), record.worktree]);
+        if (hasBranch) gitOk(record.repo, ["branch", "-D", record.branch]);
+
+        // 5.
+        removeLaunchFiles(name);
+        process.stdout.write(JSON.stringify({ name, ended: true, ...(discard === true ? { discardedCommits: commits, discardedFiles: files } : {}) }) + "\n");
+        return 0;
+    } catch (error) {
+        process.stderr.write(`[n2n-nexus] end: ${error instanceof Error ? error.message : String(error)}\n`);
+        return 1;
     }
 }

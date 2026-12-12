@@ -94,7 +94,7 @@ describe.runIf(posix)("n2n-nexus launch", () => {
         const [started] = stubLog(e);
         expect(started).toMatchObject({ client: "claude", cwd: worktree, launch: "add-pi-support" });
         expect(started.argv).toEqual(["--permission-mode", "bypassPermissions", "--allowedTools", "mcp__n2n-nexus__*", "--", "do the task"]);
-        expect(sessions(e)).toEqual(["nexus-repo-add-pi-support"]);
+        expect(sessions(e)).toEqual(["nexus-repo-add-pi-support/nexus-repo-add-pi-support"]);
     });
 
     it.each([
@@ -123,20 +123,35 @@ describe.runIf(posix)("n2n-nexus launch", () => {
         const result = await runCli(["launch", "--repo", dotted, "--base", "main", "--client", "claude", "--task", await createTask("Fix nav"), "--prompt", "p"], { env: e.env });
         expect(result.stderr).toBe("");
         expect(JSON.parse(result.stdout).tmuxSession).toBe("nexus-web_site-fix-nav");
-        expect(sessions(e)).toEqual(["nexus-web_site-fix-nav"]);
+        expect(sessions(e)).toEqual(["nexus-web_site-fix-nav/nexus-web_site-fix-nav"]);
     });
 
-    it("gives the client the environment of launch without the client session variables, also on a running tmux server", async () => {
+    it("gives each client the environment of its own launch without the client session variables", async () => {
         const e = env(endpoint());
         const session = { CLAUDECODE: "1", CLAUDE_PID: "12345", ANTIGRAVITY_CSRF_TOKEN: "x" };
         expect((await launch(e, "claude", await createTask("First"), { ...session, STUB_OTHER: "one" })).code).toBe(0);
-        expect((await launch(e, "claude", await createTask("Second"), { ...session, STUB_OTHER: "two" })).code).toBe(0);
+        expect((await launch(e, "claude", await createTask("Second"), session)).code).toBe(0);
         const starts = stubLog(e).filter((entry) => entry.argv);
         expect(starts.map((entry) => entry.env)).toEqual([
             { CLAUDECODE: null, CLAUDE_PID: null, ANTIGRAVITY_CSRF_TOKEN: null, STUB_OTHER: "one" },
-            { CLAUDECODE: null, CLAUDE_PID: null, ANTIGRAVITY_CSRF_TOKEN: null, STUB_OTHER: "two" }
+            { CLAUDECODE: null, CLAUDE_PID: null, ANTIGRAVITY_CSRF_TOKEN: null, STUB_OTHER: null }
         ]);
-        expect(sessions(e)).toEqual(["nexus-repo-first", "nexus-repo-second"]);
+        expect(sessions(e)).toEqual(["nexus-repo-first/nexus-repo-first", "nexus-repo-second/nexus-repo-second"]);
+    });
+
+    it("takes <name>-2 when another project's launch already has the tmux session name, and leaves that session alone", async () => {
+        const e = env(endpoint());
+        const webApp = path.join(path.dirname(e.repo), "web-app");
+        const web = path.join(path.dirname(e.repo), "web");
+        fs.renameSync(e.repo, webApp);
+        fs.cpSync(webApp, web, { recursive: true });
+        const run = async (repo: string, title: string) => runCli(["launch", "--repo", repo, "--base", "main", "--client", "claude", "--task", await createTask(title), "--prompt", "p"], { env: e.env });
+        const first = await run(webApp, "Fix");
+        expect(JSON.parse(first.stdout).tmuxSession).toBe("nexus-web-app-fix");
+        const second = await run(web, "App fix");
+        expect(second.stderr).toBe("");
+        expect(JSON.parse(second.stdout)).toMatchObject({ name: "app-fix-2", tmuxSession: "nexus-web-app-fix-2" });
+        expect(sessions(e)).toEqual(["nexus-web-app-fix-2/nexus-web-app-fix-2", "nexus-web-app-fix/nexus-web-app-fix"]);
     });
 
     it("names the branch from the task ID when the title gives no name", async () => {

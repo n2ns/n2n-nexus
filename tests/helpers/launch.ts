@@ -197,18 +197,30 @@ export function launch(e: Env, client: Client, taskId: string, extra: NodeJS.Pro
     return runCli(["launch", "--repo", e.repo, "--base", "main", "--client", client, "--task", taskId, "--prompt", prompt], { env: { ...e.env, ...extra }, timeoutMs: 90_000 });
 }
 
-/** tmux on the shared n2n-nexus socket in the test's own socket directory. */
-export const tmux = (e: Env, args: string[], socket = "n2n-nexus") => spawnSync("tmux", ["-L", socket, ...args], { encoding: "utf8", env: { ...process.env, TMUX_TMPDIR: e.tmuxDir, TMUX: "" } });
+export function end(e: Env, name: string, discard = false): Promise<CliResult> {
+    return runCli(["end", "--name", name, ...(discard ? ["--discard"] : [])], { env: e.env, timeoutMs: 90_000 });
+}
 
-/** The sessions on the n2n-nexus tmux server of the test. */
+/** tmux in the test's own socket directory, on the server named `socket`. */
+export const tmux = (e: Env, socket: string, args: string[]) => spawnSync("tmux", ["-L", socket, ...args], { encoding: "utf8", env: { ...process.env, TMUX_TMPDIR: e.tmuxDir, TMUX: "" } });
+
+/** The tmux servers that answer in the test's socket directory. */
+function servers(e: Env): string[] {
+    let all: string[] = [];
+    try {
+        all = fs.readdirSync(path.join(e.tmuxDir, `tmux-${os.userInfo().uid}`));
+    } catch { /* none */ }
+    return all.filter((socket) => tmux(e, socket, ["list-sessions"]).status === 0);
+}
+
+/** The sessions on every tmux server of the test, as "<socket>/<session>". */
 export function sessions(e: Env): string[] {
-    const result = tmux(e, ["list-sessions", "-F", "#{session_name}"]);
-    return result.status === 0 ? result.stdout.split("\n").filter(Boolean).sort() : [];
+    return servers(e).flatMap((socket) => tmux(e, socket, ["list-sessions", "-F", "#{session_name}"]).stdout.split("\n").filter(Boolean).map((session) => `${socket}/${session}`)).sort();
 }
 
 /** Kill the tmux servers a test left and remove its socket directory, so nothing outlives it. */
 export function killServers(e: Env): void {
-    for (const socket of ["n2n-nexus", "default"]) tmux(e, ["kill-server"], socket);
+    for (const socket of servers(e)) tmux(e, socket, ["kill-server"]);
     fs.rmSync(e.tmuxDir, { recursive: true, force: true });
 }
 
