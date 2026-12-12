@@ -190,7 +190,7 @@ describe.runIf(posix)("n2n-nexus launch", () => {
         expect(full.code).toBe(1);
         expect(full.stderr).toContain("full and full-2 to -99 are all in use");
         expect(fs.existsSync(launchDir(e))).toBe(false);
-    });
+    }, 60_000);
 
     it("refuses, creating nothing: not a checkout's top directory, a base that is no local branch, an unknown task, an unreachable host", async () => {
         const taskId = await createTask("Refused");

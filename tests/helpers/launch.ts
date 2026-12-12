@@ -168,7 +168,9 @@ export function makeEnv(endpoint: string | undefined, hookEndpoint?: string): En
     gitCommit(repo, "init");
     const log = path.join(dir, "stub.log");
     // Every tmux server of the test, the default one included, lives here: none of the user's is reached.
-    const tmuxDir = fs.mkdtempSync(path.join(os.tmpdir(), "nxl-"));
+    // Under /tmp, not os.tmpdir(): macOS's /var/folders/... is so long that a socket path of a long
+    // session name passes the 104-byte limit of a Unix socket ("File name too long").
+    const tmuxDir = fs.mkdtempSync(process.platform === "win32" ? path.join(os.tmpdir(), "nxl-") : "/tmp/nxl-");
     const env = cliEnv({
         TMUX_TMPDIR: tmuxDir,
         STUB_HOOK_ENDPOINT: hookEndpoint ?? "", HOME: home, PATH: `${stubs}:${process.env.PATH}`, STUB_LOG: log, STUB_NODE: node, STUB_ENTRY: ENTRY,
