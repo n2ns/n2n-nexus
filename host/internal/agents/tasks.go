@@ -132,8 +132,13 @@ func (a *Agents) toolAssignTask(c api.Call, args assignTaskArgs) (any, error) {
 			return api.Errorf("An expired, completed or cancelled task cannot be assigned.")
 		}
 		receipt.DispatchID = uuid.NewString()
-		text := fmt.Sprintf("Task %s, dispatch %s. Check get_task before starting; report with report_task using both IDs.\n\n%s",
-			args.TaskID, receipt.DispatchID, args.Brief)
+		// A new dispatch starts at revision 0 (task_dispatches.revision).
+		const revision = 0
+		text := fmt.Sprintf("Task %s, dispatch %s, revision %d. Report with report_task(taskId, dispatchId, status, report, expectedRevision): "+
+			"accepted when you start, completed or failed at the end. expectedRevision is %d for your first report, then the revision each report returns. "+
+			"A report holds at most 2400 characters: put a longer result into a file and its path into result_uri. "+
+			"Use reply only to ask the sender a question.\n\n%s",
+			args.TaskID, receipt.DispatchID, revision, revision, args.Brief)
 		receipt.MessageID, err = a.storage.insertMessage(tx, owner.ID, assignee.ID, text, nil, false, now, expiresAt)
 		if err != nil {
 			return err

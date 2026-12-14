@@ -3481,7 +3481,7 @@
           "report": {
             "type": "string",
             "minLength": 1,
-            "description": "Summary, blocker, or outcome with verification details.",
+            "description": "Summary, blocker, or outcome with verification details. At most 2400 characters: put a longer result into a file and its path into result_uri.",
             "maxLength": 2400
           },
           "result_uri": {
@@ -3494,7 +3494,7 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 9007199254740991,
-            "description": "Current dispatch revision from get_task."
+            "description": "The dispatch revision: the one in the assignment message for your first report, then the revision the previous report_task returned (get_task shows it too)."
           }
         },
         "required": [

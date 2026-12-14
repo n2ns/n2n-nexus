@@ -29,6 +29,8 @@ type message struct {
 	// ExpectsReply: the sender wants an answer; Wake: the item may wake the
 	// recipient (every direct message; a broadcast delivered while it was listening).
 	ExpectsReply, Wake bool
+	// Assignment: the message is a task assignment, reported with report_task.
+	Assignment bool
 }
 
 type notice struct {
@@ -99,7 +101,8 @@ func (a *conversationStore) addBroadcast(fromID string, to []*session, text stri
 
 const messageSelect = `
     SELECT m.kind, m.id, m.from_id, s.name AS from_name, s.title AS from_title, s.hostname, s.platform, s.environment, s.label, m.to_id, m.text,
-           m.reply_to, m.reply_kind, m.scope, m.status, m.created_at, m.expires_at, m.notified_at, m.read_at, m.expects_reply, m.wake
+           m.reply_to, m.reply_kind, m.scope, m.status, m.created_at, m.expires_at, m.notified_at, m.read_at, m.expects_reply, m.wake,
+           EXISTS (SELECT 1 FROM task_dispatches d WHERE d.message_id = m.id) AS assignment
     FROM agent_inbox m JOIN agent_sessions s ON s.id = m.from_id`
 
 func queryMessages(q querier, query string, args ...any) ([]*message, error) {
@@ -108,7 +111,7 @@ func queryMessages(q querier, query string, args ...any) ([]*message, error) {
 		var m message
 		var from session
 		err := rows.Scan(&m.Kind, &m.ID, &m.FromID, &m.FromName, &m.FromTitle, &from.Hostname, &from.Platform, &from.Environment, &from.Label, &m.ToID, &m.Text,
-			&m.ReplyTo, &m.ReplyKind, &m.Scope, &m.Status, &m.CreatedAt, &m.ExpiresAt, &m.NotifiedAt, &m.ReadAt, &m.ExpectsReply, &m.Wake)
+			&m.ReplyTo, &m.ReplyKind, &m.Scope, &m.Status, &m.CreatedAt, &m.ExpiresAt, &m.NotifiedAt, &m.ReadAt, &m.ExpectsReply, &m.Wake, &m.Assignment)
 		m.FromMachine = from.machineName()
 		return &m, err
 	})

@@ -1,6 +1,6 @@
 // Task tools: create, get, list, cancel, update_task (Go), and TTL expiry at host start.
 import { describe, expect, it } from "vitest";
-import { sleep, until, useHost } from "./harness.js";
+import { HOOK, sleep, until, useHost } from "./harness.js";
 import { agentKit, BACKGROUND_WAIT_EVENT, TEST_MACHINE, WAKE_RESULT_EVENT } from "./agents.js";
 
 type Task = {
@@ -109,6 +109,10 @@ describe("task tools", () => {
             const assigned = (await waiting.response).payload.output?.wake;
             expect(assigned).toContain(args.brief);
             expect(assigned).toContain(dispatchId);
+            // The assignment says how to report it, not that it needs no reply.
+            expect(assigned).toContain(`dispatch ${dispatchId}, revision 0.`);
+            expect(assigned).toContain(HOOK.texts.taskAssignmentNote);
+            expect(assigned).not.toContain(HOOK.texts.noReplyMark);
             expect((await codexTool<Assignment>(sender, "assign_task", args)).payload.result).toEqual(first.payload.result);
 
             const report = (stage: string, text: string, expectedRevision: number) => ({ taskId, dispatchId, status: stage, report: text, expectedRevision });

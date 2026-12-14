@@ -130,6 +130,7 @@ type Hook struct {
 		CollaborationRules      string `json:"collaborationRules"`
 		MessageTrustNote        string `json:"messageTrustNote"`
 		MessageInfoNote         string `json:"messageInfoNote"`
+		TaskAssignmentNote      string `json:"taskAssignmentNote"`
 		MessageHeader           string `json:"messageHeader"`
 		MessageEnd              string `json:"messageEnd"`
 		MessageReplyTo          string `json:"messageReplyTo"`

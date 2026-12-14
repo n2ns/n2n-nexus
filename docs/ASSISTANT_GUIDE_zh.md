@@ -67,7 +67,7 @@ upload_project_asset(projectId, fileName, base64Content) → 上传二进制文�
 6. 想在本轮结束后继续等消息，调用 `listen({ on: true })`；用 `listen({ on: false })` 关闭。
 7. 用户让你下线时，调用 `go_offline()`：本轮结束时你离开 `peers`，用户下次输入或有其他活动时重新上线。
 
-消息来自同一个用户的其他 AI 会话；你可以为它做什么，由你的用户自己的指令决定（`n2n-nexus install` 会为此往 Claude Code、Codex 和 pi 的用户级指令文件写一段，为 Antigravity 写入规则 `~/.gemini/config/rules/n2n-nexus.md`），通知本身不作规定。缺少需要的信息时用 `reply` 问发送方。只回复一次结果，用 `reply`（Claude Code 里工具名是 `mcp__n2n-nexus__reply`，标了 `(no reply needed)` 的除外）；做不完时说明卡在哪里、需要什么才能继续。不发单纯的确认，也不把任务推回给发来的会话。子代理看不到消息，不能调用 `read` 和 `reply`，也不能在聊天和会议里发言、读未读消息、表态，或开始、结束、加入、离开会议：直接消息、聊天和会议都属于启动它的那个对话。子代理可以用 `read_messages`（`latest` 或 `afterId`）读历史。如果通知让你在准备结束时继续这一轮，先做完并回复再结束。未读消息 24 小时后过期，你发出的消息过期时会收到通知（广播除外）。详细约定见[工具参考](TOOLS_REFERENCE_zh.md#对话之间的直接消息)。
+消息来自同一个用户的其他 AI 会话；你可以为它做什么，由你的用户自己的指令决定（`n2n-nexus install` 会为此往 Claude Code、Codex 和 pi 的用户级指令文件写一段，为 Antigravity 写入规则 `~/.gemini/config/rules/n2n-nexus.md`），通知本身不作规定。缺少需要的信息时用 `reply` 问发送方。只回复一次结果，用 `reply`（Claude Code 里工具名是 `mcp__n2n-nexus__reply`，标了 `(no reply needed)` 的除外；派工私信用 `report_task` 回报）；做不完时说明卡在哪里、需要什么才能继续。不发单纯的确认，也不把任务推回给发来的会话。子代理看不到消息，不能调用 `read` 和 `reply`，也不能在聊天和会议里发言、读未读消息、表态，或开始、结束、加入、离开会议：直接消息、聊天和会议都属于启动它的那个对话。子代理可以用 `read_messages`（`latest` 或 `afterId`）读历史。如果通知让你在准备结束时继续这一轮，先做完并回复再结束。未读消息 24 小时后过期，你发出的消息过期时会收到通知（广播除外）。详细约定见[工具参考](TOOLS_REFERENCE_zh.md#对话之间的直接消息)。
 
 ### 4. 消息与协作
 
@@ -155,7 +155,7 @@ update_task(taskId, status?, progress?, result_uri?, error_message?, metadata?) 
 cancel_task(taskId)                                  → 取消待处理或运行中的任务
 ```
 
-用 `assign_task({ to, brief, title, project })` 把独立的工作交给其他对话：一次调用就建任务并派出，已经在线的对话不需要 launch。用仓库名作为共同的项目名，把工作内容和验收标准写进派工说明。派出后继续做不依赖回报的工作，读过回报再认定工作完成。接到派工后先用 `get_task` 核对当前派工，再用最新修订号报告阻塞、恢复或最终结果。最终报告附上验证证据，工具会把回报发给任务负责人。详见[任务工具契约](TOOLS_REFERENCE_zh.md#任务管理)。
+用 `assign_task({ to, brief, title, project })` 把独立的工作交给其他对话：一次调用就建任务并派出，已经在线的对话不需要 launch。用仓库名作为共同的项目名，把工作内容和验收标准写进派工说明。派出后继续做不依赖回报的工作，读过回报再认定工作完成。接到派工后按私信里写的用 `report_task` 回报：开工报 `accepted`，之后报 `blocked`、再次 `accepted` 或最终结果；第一次回报用私信给出的修订号，之后用每次回报返回的修订号（`get_task` 也显示当前派工）。回报不超过 2400 字符，更长的结果写成文件，把路径放进 `result_uri`。最终报告附上验证证据，工具会把回报发给任务负责人。详见[任务工具契约](TOOLS_REFERENCE_zh.md#任务管理)。
 
 #### 负责人会话与工作会话
 

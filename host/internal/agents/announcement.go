@@ -60,9 +60,12 @@ func renderAnnouncement(h *protocol.Hook, b batch, client, label, closing string
 				shown = append(shown, m.ID)
 			}
 			lines = append(lines, fmt.Sprintf(h.Texts.MessageEnd, m.ID))
-			if m.ExpectsReply {
+			switch {
+			case m.ExpectsReply:
 				lines = append(lines, fmt.Sprintf(h.Texts.ReplyInstruction, m.ID))
-			} else {
+			case m.Assignment:
+				lines = append(lines, h.Texts.TaskAssignmentNote)
+			default:
 				lines = append(lines, h.Texts.NoReplyMark)
 			}
 		}
@@ -91,7 +94,8 @@ func renderAnnouncement(h *protocol.Hook, b batch, client, label, closing string
 			if client == "claude" {
 				lines = append(lines, fmt.Sprintf(h.Texts.ReplyTool, "mcp__"+h.MCPServerName+"__reply"))
 			}
-		} else {
+		} else if !slices.ContainsFunc(b.messages, func(m *message) bool { return m.Assignment }) {
+			// A task assignment is reported, not left unanswered: its own note says how.
 			lines = append(lines, h.Texts.MessageInfoNote)
 		}
 		if rest {
