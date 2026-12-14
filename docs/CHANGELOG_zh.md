@@ -4,9 +4,9 @@
 
 本项目的所有重大变更都将记录在此文件中。
 
-## [未发布]
+## [0.19.0] - 2026-12-14
 
-保留 `nexus.db`：迁移 `0014_task_notices.sql` 给私信加 `wake` 列（已有私信都为 1），给派工加 `accept_reminded` 列。协议版本仍为 6。
+保留 `nexus.db`：迁移 `0014_task_notices.sql` 给私信加 `wake` 列（已有私信都为 1），给派工加 `accept_reminded` 列，迁移后旧版 host 会拒绝打开这个数据库。协议版本仍为 6。先升级 host，再用 `npm i -g n2n-nexus@latest` 升级客户端（见[升级](INSTALL_zh.md#8-升级)），并重启 host 升级期间开着的对话：它们的 MCP 适配器仍用旧的 `assign_task` 输出结构，可能拒收新回执。
 
 ### 变更
 
