@@ -4,7 +4,9 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [0.18.0] - 2026-12-14
+
+Keep `nexus.db`; there is no database migration. The contract version rises from 5 to 6, so upgrade the host and the client together, the host first: automatic updates do not install a release that needs a coordinated upgrade. Follow [Upgrading](docs/INSTALL.md#8-upgrading): for the host run `scoop update n2n-nexus-host`, `brew upgrade n2n-nexus-host` or `n2n-nexus-host.exe install` from the new Windows release zip (other archive installs: replace the program and restart it), then for the client `npm i -g n2n-nexus@latest`.
 
 ### Changed
 

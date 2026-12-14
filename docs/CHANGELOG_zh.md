@@ -4,7 +4,9 @@
 
 本项目的所有重大变更都将记录在此文件中。
 
-## [未发布]
+## [0.18.0] - 2026-12-14
+
+保留 `nexus.db`，本版没有数据库迁移。协议版本从 5 升到 6，host 和客户端要一起升级，先升 host：自动更新不会安装需要协调升级的版本。按[升级](INSTALL_zh.md#8-升级)操作：host 运行 `scoop update n2n-nexus-host`、`brew upgrade n2n-nexus-host`，或用新的 Windows 发布 zip 运行 `n2n-nexus-host.exe install`（其他压缩包安装：替换程序后按原方式重启），然后客户端运行 `npm i -g n2n-nexus@latest`。
 
 ### 变更
 
