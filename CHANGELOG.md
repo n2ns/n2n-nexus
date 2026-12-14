@@ -4,6 +4,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+Keep `nexus.db`: migration `0014_task_notices.sql` adds a `wake` column to direct messages (1 for every existing message) and an `accept_reminded` column to task dispatches. The contract version stays at 6.
+
+### Changed
+
+- Reporting `accepted` with `report_task` only updates the task: the owner gets no direct message for it, so it is not woken and its turn is not held; `get_task`, `list_tasks` and `peers` show the state. `blocked`, `completed` and `failed` still reach the owner as a direct message.
+- An assignee's notice to its task's owner no longer wakes the owner or holds its turn: a `send` with `expectsReply: false` to the conversation that assigned the sender a task whose current dispatch is `assigned`, `accepted` or `blocked` waits for the owner's next prompt, tool call or waking message, and expires without telling its sender. This is the one exception to "every direct message wakes its recipient" (0.12.6); a `reply`, a message that expects a reply, a notice from any other session and the owner's own messages to the assignee wake as before.
+- When a task assignment is still not accepted two minutes after it was made (`assignmentAcceptMs` in the contract), its owner gets one notice that wakes it, naming the recipient, the task, the dispatch and the recipient's status, so it can wait or reassign. The host checks every 15 seconds and on every hook event and tool call.
+- The `assign_task` receipt names the recipient with its status (`to: { id, name, status }`, as `send` returns it) and has a `note` when the recipient is `idle` or `offline`, which says it may not see the task until its user prompts it. A conversation whose MCP adapter started before the host upgrade keeps the old `assign_task` output schema and may refuse the new receipt until it restarts (see TODO).
+
 ## [0.18.0] - 2026-12-14
 
 Keep `nexus.db`; there is no database migration. The contract version rises from 5 to 6, so upgrade the host and the client together, the host first: automatic updates do not install a release that needs a coordinated upgrade. Follow [Upgrading](docs/INSTALL.md#8-upgrading): for the host run `scoop update n2n-nexus-host`, `brew upgrade n2n-nexus-host` or `n2n-nexus-host.exe install` from the new Windows release zip (other archive installs: replace the program and restart it), then for the client `npm i -g n2n-nexus@latest`.

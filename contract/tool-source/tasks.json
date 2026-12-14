@@ -146,7 +146,7 @@
   {
     "name": "assign_task",
     "title": "Assign Task",
-    "description": "Hand work to a Nexus conversation as a task. Without taskId it creates the task and assigns it in one call (title names it; without title the first line of brief is used). With taskId it assigns an existing task: the creating conversation makes the first assignment and owns reassignment, an unowned pending task can be assigned by any conversation, and a reassignment gives the current dispatch ID. The brief holds the work and what a finished result looks like; the recipient reports with report_task.",
+    "description": "Hand work to a Nexus conversation as a task. Without taskId it creates the task and assigns it in one call (title names it; without title the first line of brief is used). With taskId it assigns an existing task: the creating conversation makes the first assignment and owns reassignment, an unowned pending task can be assigned by any conversation, and a reassignment gives the current dispatch ID. The brief holds the work and what a finished result looks like; the recipient reports with report_task. The receipt names the recipient with its status, and note says when it is not listening and may not see the task soon. Accepting sends you no message (get_task, list_tasks and peers show it); you are told when the task is not accepted within two minutes, and blocked and final reports reach you as direct messages.",
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": false,
@@ -212,12 +212,43 @@
         },
         "messageId": {
           "type": "string"
+        },
+        "to": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "working",
+                "idle",
+                "listening",
+                "offline"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "status"
+          ],
+          "additionalProperties": false
+        },
+        "note": {
+          "type": "string",
+          "description": "Set when the recipient is idle or offline: it may not see the task until its user prompts it."
         }
       },
       "required": [
         "taskId",
         "dispatchId",
-        "messageId"
+        "messageId",
+        "to"
       ],
       "additionalProperties": false
     },
@@ -226,7 +257,7 @@
   {
     "name": "report_task",
     "title": "Report Task",
-    "description": "Report as the assigned conversation using both IDs and the current revision. Report accepted, blocked, completed or failed with a summary. A superseded dispatch can record its result without changing the active task.",
+    "description": "Report as the assigned conversation using both IDs and the current revision. Report accepted, blocked, completed or failed with a summary: accepted only updates the task, blocked, completed and failed also reach the owner as a direct message. A superseded dispatch can record its result without changing the active task.",
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": false,

@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -42,9 +43,25 @@ func newTaskTitle(title, brief string) string {
 }
 
 type assignmentReceipt struct {
-	TaskID     string `json:"taskId"`
-	DispatchID string `json:"dispatchId"`
-	MessageID  string `json:"messageId"`
+	TaskID     string    `json:"taskId"`
+	DispatchID string    `json:"dispatchId"`
+	MessageID  string    `json:"messageId"`
+	To         recipient `json:"to"`
+	// Note: the recipient is not listening, so it may not see the task soon.
+	Note string `json:"note,omitempty"`
+}
+
+// acceptMinutes is how long an assignment may stay unaccepted before its owner is told.
+func (a *Agents) acceptMinutes() int64 {
+	return a.o.Contract.Hook.Timing.AssignmentAcceptMs / 60000
+}
+
+// notListeningNote is the receipt's note for a recipient that is idle or offline, "" otherwise.
+func (a *Agents) notListeningNote(s *session) string {
+	if s.Status != "idle" && s.Status != "offline" {
+		return ""
+	}
+	return fmt.Sprintf(a.o.Contract.Hook.Texts.AssignedNotListening, s.Name, s.Status, a.acceptMinutes())
 }
 
 func (a *Agents) toolAssignTask(c api.Call, args assignTaskArgs) (any, error) {
@@ -75,7 +92,8 @@ func (a *Agents) toolAssignTask(c api.Call, args assignTaskArgs) (any, error) {
 	if newTask {
 		args.TaskID = taskdispatch.NewTaskID(now)
 	}
-	receipt := assignmentReceipt{TaskID: args.TaskID}
+	receipt := assignmentReceipt{TaskID: args.TaskID, To: recipient{ID: assignee.ID, Name: assignee.Name, Status: assignee.Status},
+		Note: a.notListeningNote(assignee)}
 	created := false
 	err = a.storage.tx(func(tx *sql.Tx) error {
 		if newTask {
@@ -140,7 +158,7 @@ func (a *Agents) toolAssignTask(c api.Call, args assignTaskArgs) (any, error) {
 			"A report holds at most 2400 characters: put a longer result into a file and its path into result_uri. "+
 			"Use reply only to ask the sender a question.\n\n%s",
 			args.TaskID, receipt.DispatchID, revision, revision, args.Brief)
-		receipt.MessageID, err = a.storage.insertMessage(tx, owner.ID, assignee.ID, text, nil, false, now, expiresAt)
+		receipt.MessageID, err = a.storage.insertMessage(tx, owner.ID, assignee.ID, text, nil, false, true, now, expiresAt)
 		if err != nil {
 			return err
 		}
@@ -264,14 +282,20 @@ func (a *Agents) toolReportTask(c api.Call, args reportTaskArgs) (any, error) {
 			updated_at = ? WHERE id = ?`, taskStatus, progress, result, failure, store.ISO(now), args.TaskID); err != nil {
 			return err
 		}
+		receipt.Applied = true
+		// Accepting changes only the task's state, which get_task, list_tasks and peers show:
+		// the owner gets no message for it. Blocked and final reports reach the owner.
+		if args.Status == "accepted" {
+			return nil
+		}
 		text := fmt.Sprintf("Task %s, dispatch %s: %s.\n\n%s", args.TaskID, args.DispatchID, args.Status, args.Report)
 		if args.ResultURI != "" {
 			text += "\n\nEvidence: " + args.ResultURI
 		}
-		if _, err := a.storage.insertMessage(tx, self.ID, owner, text, nil, false, now, a.storage.messageDeadline(now)); err != nil {
+		if _, err := a.storage.insertMessage(tx, self.ID, owner, text, nil, false, true, now, a.storage.messageDeadline(now)); err != nil {
 			return err
 		}
-		receipt.Applied, notify = true, owner
+		notify = owner
 		return nil
 	})
 	if err != nil {
@@ -281,4 +305,56 @@ func (a *Agents) toolReportTask(c api.Call, args reportTaskArgs) (any, error) {
 		a.wake(notify)
 	}
 	return receipt, nil
+}
+
+// remindUnaccepted tells the owner of each current assignment that is still not
+// accepted assignmentAcceptMs after it was made, once per dispatch, with a notice
+// that wakes it (mu held).
+func (a *Agents) remindUnaccepted(now time.Time) error {
+	cutoff := store.ISO(now.Add(-ms(a.o.Contract.Hook.Timing.AssignmentAcceptMs)))
+	var owners []string
+	err := a.storage.tx(func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(bg, `SELECT d.id, d.task_id, d.owner_id, d.assignee_id, d.assignee_name, COALESCE(s.status, 'offline')
+			FROM tasks t JOIN task_dispatches d ON `+taskdispatch.Current+`
+			LEFT JOIN agent_sessions s ON s.id = d.assignee_id
+			WHERE d.status = 'assigned' AND d.accept_reminded = 0 AND d.updated_at <= ? AND t.status = 'pending'
+				AND COALESCE(`+taskdispatch.Deadline+` > ?, 1)
+			ORDER BY d.seq`, cutoff, now.UnixMilli())
+		type row struct{ dispatch, task, owner, assignee, name, status string }
+		list, err := store.Append(nil, rows, err, func(rows *sql.Rows) (row, error) {
+			var r row
+			return r, rows.Scan(&r.dispatch, &r.task, &r.owner, &r.assignee, &r.name, &r.status)
+		})
+		if err != nil {
+			return err
+		}
+		seen := map[string]bool{}
+		for _, r := range list {
+			if _, err := tx.ExecContext(bg, "UPDATE task_dispatches SET accept_reminded = 1 WHERE id = ?", r.dispatch); err != nil {
+				return err
+			}
+			text := fmt.Sprintf(a.o.Contract.Hook.Texts.AssignmentNotAccepted, r.name, r.assignee, r.task, r.dispatch, a.acceptMinutes(), r.status)
+			if err := a.storage.addNotice(tx, r.owner, text, "", now); err != nil {
+				return err
+			}
+			if !seen[r.owner] {
+				seen[r.owner] = true
+				owners = append(owners, r.owner)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	a.wake(owners...)
+	return nil
+}
+
+// RemindAssignments runs remindUnaccepted for the host's periodic check; the
+// hook events and tool calls run it too.
+func (a *Agents) RemindAssignments(context.Context) (string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return "", a.remindUnaccepted(a.o.Clock.Now())
 }

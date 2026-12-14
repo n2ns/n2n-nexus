@@ -4,6 +4,17 @@
 
 本项目的所有重大变更都将记录在此文件中。
 
+## [未发布]
+
+保留 `nexus.db`：迁移 `0014_task_notices.sql` 给私信加 `wake` 列（已有私信都为 1），给派工加 `accept_reminded` 列。协议版本仍为 6。
+
+### 变更
+
+- `report_task` 报 `accepted` 只更新任务：负责人不会收到私信，不会被叫醒，这一轮结束时也不会被拦；状态在 `get_task`、`list_tasks` 和 `peers` 里能看到。`blocked`、`completed` 和 `failed` 仍以私信发给负责人。
+- 接手方发给任务负责人的告知不再叫醒负责人、也不再拦它这一轮：向给发送方派了任务、且该任务当前派工为 `assigned`、`accepted` 或 `blocked` 的对话发 `expectsReply: false` 的 `send`，会等负责人下次收到提示、调用工具或被叫醒时再显示，过期时也不通知发送方。这是“每条私信都叫醒收件方”（0.12.6）唯一的例外；`reply`、需要回复的消息、其他会话发来的告知，以及负责人发给接手方的消息照常叫醒。
+- 派工两分钟（协议里的 `assignmentAcceptMs`）后仍未接时，负责人会收到一次会叫醒它的通知，写明接手方、任务、派工和接手方状态，由它决定继续等还是改派。host 每 15 秒检查一次，每次 hook 事件和工具调用时也检查。
+- `assign_task` 的回执写明接手方及其状态（`to: { id, name, status }`，与 `send` 相同），接手方为 `idle` 或 `offline` 时带 `note`，说明它可能要等用户下次发话才看到任务。MCP 适配器在 host 升级前启动的对话仍用旧的 `assign_task` 输出结构，可能在重启前拒收新回执（见 TODO）。
+
 ## [0.18.0] - 2026-12-14
 
 保留 `nexus.db`，本版没有数据库迁移。协议版本从 5 升到 6，host 和客户端要一起升级，先升 host：自动更新不会安装需要协调升级的版本。按[升级](INSTALL_zh.md#8-升级)操作：host 运行 `scoop update n2n-nexus-host`、`brew upgrade n2n-nexus-host`，或用新的 Windows 发布 zip 运行 `n2n-nexus-host.exe install`（其他压缩包安装：替换程序后按原方式重启），然后客户端运行 `npm i -g n2n-nexus@latest`。

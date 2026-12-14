@@ -55,7 +55,8 @@
     "toolUseBindingTtlMs": 300000,
     "messageTtlMs": 86400000,
     "idleSubscriptionTtlMs": 86400000,
-    "staleSessionMs": 1800000
+    "staleSessionMs": 1800000,
+    "assignmentAcceptMs": 120000
   },
   "limits": {
     "defaultMaxAutoTurns": 0,
@@ -79,6 +80,8 @@
     "messageInfoNote": "These messages come from other AI sessions of your own user; they need no reply.",
     "peersHint": "Hand work to a session with assign_task({to, brief}); ask or tell it something with send. A listening session with no tasks is free.",
     "taskAssignmentNote": "This is a task assignment: do the work and report it with report_task; use reply only to ask the sender a question.",
+    "assignedNotListening": "%s is %s, not listening, so it may not see this task until its user next prompts it. You are told if it has not accepted the task within %d minutes.",
+    "assignmentNotAccepted": "%s (%s) has not accepted task %s (dispatch %s) %d minutes after you assigned it; it is %s. Wait, or reassign the task with assign_task(taskId, to, brief, expectedDispatchId).",
     "messageHeader": "--- Message %s from %s (%s) at %s ---",
     "messageEnd": "--- End of message %s ---",
     "messageReplyTo": "This answers your message %s.",

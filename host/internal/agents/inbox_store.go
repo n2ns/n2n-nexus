@@ -27,7 +27,8 @@ type message struct {
 	Status, CreatedAt, ExpiresAt string
 	NotifiedAt, ReadAt           *string
 	// ExpectsReply: the sender wants an answer; Wake: the item may wake the
-	// recipient (every direct message; a broadcast delivered while it was listening).
+	// recipient (every direct message but an assignee's notice to its task's
+	// owner; a broadcast delivered while it was listening).
 	ExpectsReply, Wake bool
 	// Assignment: the message is a task assignment, reported with report_task.
 	Assignment bool
@@ -43,16 +44,17 @@ type notice struct {
 }
 
 // addMessage adds an unread direct message and returns its id; replyTo is
-// the inbox item it answers, nil for none.
-func (a *conversationStore) addMessage(fromID, toID, text string, replyTo *message, expectsReply bool, now time.Time) (string, error) {
-	return a.insertMessage(a.db(), fromID, toID, text, replyTo, expectsReply, now, a.messageDeadline(now))
+// the inbox item it answers, nil for none; wake false: it never wakes the
+// recipient or holds its Stop.
+func (a *conversationStore) addMessage(fromID, toID, text string, replyTo *message, expectsReply, wake bool, now time.Time) (string, error) {
+	return a.insertMessage(a.db(), fromID, toID, text, replyTo, expectsReply, wake, now, a.messageDeadline(now))
 }
 
 func (a *conversationStore) messageDeadline(now time.Time) time.Time {
 	return now.Add(ms(a.hook.Timing.MessageTtlMs))
 }
 
-func (a *conversationStore) insertMessage(q querier, fromID, toID, text string, replyTo *message, expectsReply bool, now, expiresAt time.Time) (string, error) {
+func (a *conversationStore) insertMessage(q querier, fromID, toID, text string, replyTo *message, expectsReply, wake bool, now, expiresAt time.Time) (string, error) {
 	var direct, broadcast *string
 	if replyTo != nil {
 		if replyTo.Kind == "broadcast" {
@@ -63,8 +65,8 @@ func (a *conversationStore) insertMessage(q querier, fromID, toID, text string, 
 	}
 	id := uuid.NewString()
 	_, err := q.ExecContext(bg,
-		"INSERT INTO agent_messages (id, from_id, to_id, text, reply_to, reply_to_broadcast, status, created_at, expires_at, expects_reply) VALUES (?, ?, ?, ?, ?, ?, 'unread', ?, ?, ?)",
-		id, fromID, toID, text, direct, broadcast, store.ISO(now), store.ISO(expiresAt), expectsReply)
+		"INSERT INTO agent_messages (id, from_id, to_id, text, reply_to, reply_to_broadcast, status, created_at, expires_at, expects_reply, wake) VALUES (?, ?, ?, ?, ?, ?, 'unread', ?, ?, ?, ?)",
+		id, fromID, toID, text, direct, broadcast, store.ISO(now), store.ISO(expiresAt), expectsReply, wake)
 	return id, err
 }
 
@@ -225,13 +227,16 @@ func (a *conversationStore) expireMessages(now time.Time) ([]string, int, error)
 	var n int
 	err := a.tx(func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(bg, `
-            SELECT m.id, m.from_id, m.to_id, m.text, s.name
+            SELECT m.id, m.from_id, m.to_id, m.text, s.name, m.wake
             FROM agent_messages m JOIN agent_sessions s ON s.id = m.to_id
             WHERE m.status = 'unread' AND m.expires_at <= ?`, store.ISO(now))
-		type row struct{ id, from, to, text, toName string }
+		type row struct {
+			id, from, to, text, toName string
+			wake                       bool
+		}
 		list, err := store.Append(nil, rows, err, func(rows *sql.Rows) (row, error) {
 			var r row
-			return r, rows.Scan(&r.id, &r.from, &r.to, &r.text, &r.toName)
+			return r, rows.Scan(&r.id, &r.from, &r.to, &r.text, &r.toName, &r.wake)
 		})
 		if err != nil {
 			return err
@@ -240,6 +245,10 @@ func (a *conversationStore) expireMessages(now time.Time) ([]string, int, error)
 		for _, r := range list {
 			if _, err := tx.ExecContext(bg, "UPDATE agent_messages SET status = 'expired' WHERE id = ?", r.id); err != nil {
 				return err
+			}
+			// A notice that never wakes its recipient expires as a broadcast does, telling nobody.
+			if !r.wake {
+				continue
 			}
 			text := fmt.Sprintf("Your message to %s (%s) expired unread: \"%s\"", r.toName, r.to, a.preview(r.text))
 			if err := a.addNotice(tx, r.from, text, "", now); err != nil {

@@ -113,7 +113,11 @@ describe("task tools", () => {
             expect(assigned).toContain(`dispatch ${dispatchId}, revision 0.`);
             expect(assigned).toContain(HOOK.texts.taskAssignmentNote);
             expect(assigned).not.toContain(HOOK.texts.noReplyMark);
-            expect((await codexTool<Assignment>(sender, "assign_task", args)).payload.result).toEqual(first.payload.result);
+            // The receipt names the recipient as it was then: listening, so no note.
+            expect(first.payload.result).toMatchObject({ to: { id: assigneeId, status: "listening" } });
+            expect(first.payload.result).not.toHaveProperty("note");
+            const { to: _to, ...firstIds } = first.payload.result as Assignment & { to: unknown };
+            expect((await codexTool<Assignment>(sender, "assign_task", args)).payload.result).toMatchObject(firstIds);
 
             const report = (stage: string, text: string, expectedRevision: number) => ({ taskId, dispatchId, status: stage, report: text, expectedRevision });
             expect((await codexTool(replacement, "report_task", report("completed", "Not mine", 0))).status).toBe(400);
@@ -135,7 +139,7 @@ describe("task tools", () => {
             expect(second.status, second.body).toBe(200);
             const secondID = second.payload.result!.dispatchId;
             expect(secondID).not.toBe(dispatchId);
-            expect((await codexTool<Assignment>(sender, "assign_task", reassign)).payload.result).toEqual(second.payload.result);
+            expect((await codexTool<Assignment>(sender, "assign_task", reassign)).payload.result).toMatchObject({ dispatchId: secondID });
             expect((await codexTool(sender, "assign_task", { ...args, expectedDispatchId: dispatchId })).status).toBe(400);
             expect((await codexTool(sender, "update_task", { taskId, status: "completed" })).status).toBe(400);
             expect((await codexTool(replacement, "cancel_task", { taskId })).status).toBe(400);
@@ -155,11 +159,10 @@ describe("task tools", () => {
             });
             const inbox = await codexTool<{ messages: { text: string }[] }>(sender, "read");
             const texts = inbox.payload.result!.messages.map(({ text }) => text);
-            expect(texts).toHaveLength(4);
-            expect(texts[0]).toContain("Checking");
-            expect(texts[1]).toContain("Waiting for a device");
-            expect(texts[2]).toContain("Device available");
-            expect(texts[3]).toContain(completed.result_uri);
+            // Accepting only updates the task: the owner gets the blocked and final reports.
+            expect(texts).toHaveLength(2);
+            expect(texts[0]).toContain("Waiting for a device");
+            expect(texts[1]).toContain(completed.result_uri);
 
             await host.restart();
             expect(await get(taskId)).toEqual(taskResult);

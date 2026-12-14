@@ -12,8 +12,8 @@ import (
 func sessionKey(client, clientSessionID string) string { return client + ":" + clientSessionID }
 
 // expireAll expires overdue messages (waking the senders that got a
-// notice) and sets stale sessions offline, telling their idle subscribers as
-// SessionEnd would (mu held).
+// notice), sets stale sessions offline, telling their idle subscribers as
+// SessionEnd would, and tells owners of assignments not accepted in time (mu held).
 func (a *Agents) expireAll(now time.Time) error {
 	senders, _, err := a.storage.expireMessages(now)
 	if err != nil {
@@ -31,7 +31,7 @@ func (a *Agents) expireAll(now time.Time) error {
 		}
 		a.wake(subscribers...)
 	}
-	return nil
+	return a.remindUnaccepted(now)
 }
 
 // revive: an offline session that makes a tool call or runs PreToolUse is

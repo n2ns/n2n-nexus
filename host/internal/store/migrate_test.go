@@ -43,7 +43,7 @@ func historicalDatabase(t *testing.T, version int, rows ...string) string {
 
 func assertLatestVersion(t *testing.T, s *Store) {
 	t.Helper()
-	const latest = 13
+	const latest = 14
 	var got int
 	if err := s.DB.QueryRow("PRAGMA user_version").Scan(&got); err != nil || got != latest {
 		t.Fatalf("user_version %d, want %d: %v", got, latest, err)
@@ -384,4 +384,34 @@ func TestMigrationToolUseAgentKeepsBindings(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertLatestVersion(t, s)
+}
+
+func TestMigrationTaskNoticesKeepMessagesWaking(t *testing.T) {
+	dir := historicalDatabase(t, 13,
+		`INSERT INTO agent_sessions (id, client, name, cwd, status, created_at, last_active_at, hostname, platform, utc_offset)
+			VALUES ('codex:a', 'codex', 'a', '/p', 'idle', 'created', 'active', 'box', 'linux', 0),
+			       ('codex:b', 'codex', 'b', '/p', 'idle', 'created', 'active', 'box', 'linux', 0)`,
+		`INSERT INTO agent_messages (id, from_id, to_id, text, status, created_at, expires_at, expects_reply)
+			VALUES ('m', 'codex:a', 'codex:b', 'kept', 'unread', 'created', 'expires', 0)`,
+		`INSERT INTO tasks (id, status, progress, created_at, updated_at) VALUES ('t', 'pending', 0, 'created', 'updated')`,
+		`INSERT INTO task_dispatches (id, task_id, owner_id, assignee_id, assignee_name, brief, message_id, updated_at)
+			VALUES ('d', 't', 'codex:a', 'codex:b', 'b', 'work', 'm', 'updated')`,
+	)
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	assertLatestVersion(t, s)
+	for q, want := range map[string]int{
+		`SELECT COUNT(*) FROM agent_messages WHERE id = 'm' AND wake = 1 AND text = 'kept'`: 1,
+		`SELECT COUNT(*) FROM agent_inbox WHERE id = 'm' AND kind = 'direct' AND wake = 1`:  1,
+		`SELECT COUNT(*) FROM task_dispatches WHERE id = 'd' AND accept_reminded = 0`:       1,
+		`SELECT COUNT(*) FROM pragma_foreign_key_check`:                                     0,
+	} {
+		var got int
+		if err := s.DB.QueryRow(q).Scan(&got); err != nil || got != want {
+			t.Fatalf("%s = %d, want %d: %v", q, got, want, err)
+		}
+	}
 }

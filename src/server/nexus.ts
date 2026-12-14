@@ -29,8 +29,9 @@ const INSTRUCTIONS =
     "something is missing, ask the sender with reply. After assign_task or send, go on with the work that does not " +
     "depend on the answer and do not poll with read: the answer arrives through the hooks after your next tool call " +
     "or at the end of a turn (at your user's next prompt once the automatic-turn limit is reached), and " +
-    "notifyWhenIdle tells you when the recipient finishes its turn (every message wakes the recipient: set " +
-    "expectsReply false on one that needs no answer, and skip plain acknowledgements); listen waits for messages " +
+    "notifyWhenIdle tells you when the recipient finishes its turn (every message wakes the recipient, except a " +
+    "notice with expectsReply false to the conversation that assigned you an unfinished task: set expectsReply " +
+    "false on one that needs no answer, and skip plain acknowledgements); listen waits for messages " +
     "after each turn. Direct messaging needs the n2n-nexus hooks. Separately, send_message and read_messages are " +
     "the shared global chat and meetings, not direct messages. Session ids in peers (claude:<id>, codex:<id>, " +
     "pi:<id>, antigravity:<id>) are what assign_task and send take; with the hooks, chat and meetings also record " +

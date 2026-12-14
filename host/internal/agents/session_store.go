@@ -345,6 +345,17 @@ func (a *conversationStore) openTasks(now time.Time) (map[string][]openTask, err
 	return open, nil
 }
 
+// holdsTaskFrom: assigneeID has a task from ownerID that it has not finished (a
+// current dispatch as openTasks lists it).
+func (a *conversationStore) holdsTaskFrom(assigneeID, ownerID string, now time.Time) (bool, error) {
+	var held bool
+	err := a.db().QueryRowContext(bg, `SELECT EXISTS (SELECT 1 FROM tasks t JOIN task_dispatches d ON `+taskdispatch.Current+`
+		WHERE d.assignee_id = ? AND d.owner_id = ? AND d.status IN ('assigned', 'accepted', 'blocked')
+			AND t.status IN ('pending', 'running') AND COALESCE(`+taskdispatch.Deadline+` > ?, 1))`,
+		assigneeID, ownerID, now.UnixMilli()).Scan(&held)
+	return held, err
+}
+
 // onlineSessions: the sessions other than selfID that are not offline, most recent first.
 func (a *conversationStore) onlineSessions(selfID string) ([]*session, error) {
 	return querySessions(a.db(), "SELECT "+sessionColumns+" FROM agent_sessions WHERE id != ? AND status != 'offline' ORDER BY last_active_at DESC", selfID)

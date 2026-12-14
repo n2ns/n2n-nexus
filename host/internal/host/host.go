@@ -30,6 +30,9 @@ const MaintainInterval = time.Hour
 // RemindInterval is how often meetings are checked for missing stances on their drafts.
 const RemindInterval = time.Minute
 
+// AssignmentCheckInterval is how often assignments are checked for ones not accepted in time.
+const AssignmentCheckInterval = 15 * time.Second
+
 // Options configure a host.
 type Options struct {
 	Version  string
@@ -178,6 +181,7 @@ func start(o Options, lock *Lock) (*Host, error) {
 		after := time.Duration(o.Settings.StanceReminderMinutes) * time.Minute
 		every(RemindInterval, "stance reminders", func(ctx context.Context) (string, error) { return c.RemindStances(ctx, after) })
 	}
+	every(AssignmentCheckInterval, "assignment reminders", ag.RemindAssignments)
 	go func() {
 		defer close(h.done)
 		if err := h.server.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {

@@ -89,14 +89,25 @@ func (a *Agents) resolve(c api.Call) (*session, error) {
 	return getSession(a.storage.db(), id)
 }
 
-// deliver stores a direct message and wakes its recipient: every direct message
-// may wake it or hold its Stop, whether or not it expects a reply.
+// deliver stores a direct message and wakes its recipient: a direct message may
+// wake it or hold its Stop, whether or not it expects a reply, except a notice
+// (no reply wanted, not a reply) from a session that holds an unfinished task the
+// recipient assigned to it, which waits for the recipient's next prompt, tool
+// call or wake.
 func (a *Agents) deliver(from, to *session, text string, replyTo *message, notifyWhenIdle, expectsReply bool) (any, error) {
 	if to.ID == from.ID {
 		return nil, api.Errorf("You cannot send a message to yourself.")
 	}
 	now := a.o.Clock.Now()
-	id, err := a.storage.addMessage(from.ID, to.ID, text, replyTo, expectsReply, now)
+	wake := true
+	if !expectsReply && replyTo == nil {
+		held, err := a.storage.holdsTaskFrom(from.ID, to.ID, now)
+		if err != nil {
+			return nil, err
+		}
+		wake = !held
+	}
+	id, err := a.storage.addMessage(from.ID, to.ID, text, replyTo, expectsReply, wake, now)
 	if err != nil {
 		return nil, err
 	}
@@ -105,7 +116,9 @@ func (a *Agents) deliver(from, to *session, text string, replyTo *message, notif
 			return nil, err
 		}
 	}
-	a.wake(to.ID)
+	if wake {
+		a.wake(to.ID)
+	}
 	return sent{MessageID: id, To: recipient{ID: to.ID, Name: to.Name, Status: to.Status}}, nil
 }
 

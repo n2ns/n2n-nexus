@@ -110,6 +110,7 @@ type Hook struct {
 		MessageTtlMs          int64 `json:"messageTtlMs"`
 		IdleSubscriptionTtlMs int64 `json:"idleSubscriptionTtlMs"`
 		StaleSessionMs        int64 `json:"staleSessionMs"`
+		AssignmentAcceptMs    int64 `json:"assignmentAcceptMs"`
 	} `json:"timing"`
 	Limits struct {
 		DefaultMaxAutoTurns int `json:"defaultMaxAutoTurns"`
@@ -132,6 +133,8 @@ type Hook struct {
 		MessageInfoNote         string `json:"messageInfoNote"`
 		TaskAssignmentNote      string `json:"taskAssignmentNote"`
 		PeersHint               string `json:"peersHint"`
+		AssignedNotListening    string `json:"assignedNotListening"`
+		AssignmentNotAccepted   string `json:"assignmentNotAccepted"`
 		MessageHeader           string `json:"messageHeader"`
 		MessageEnd              string `json:"messageEnd"`
 		MessageReplyTo          string `json:"messageReplyTo"`
