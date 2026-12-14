@@ -45,6 +45,16 @@ func TestPiDoesNotHoldStopForAReportShownWithAToolResult(t *testing.T) {
 	}
 }
 
+func TestPiKeepsABroadcastShownWithAToolResultUnread(t *testing.T) {
+	h := start(t)
+	h.hook("codex", "SessionStart", "s")
+	h.hook("pi", "SessionStart", "p", map[string]any{"client_pid": 4242})
+	h.hook("pi", "UserPromptSubmit", "p", map[string]any{"client_pid": 4242})
+	eq(t, h.codex("s", "broadcast", map[string]any{"text": "sample"}).status, 200)
+	contains(t, h.hook("pi", "PostToolUse", "p", map[string]any{"tool_use_id": "t1", "tool_name": "bash"}).context(), "sample")
+	eq(t, h.count("SELECT count(*) FROM broadcast_deliveries WHERE to_id = 'pi:p' AND status = 'unread'"), 1)
+}
+
 func TestClaudeStillHoldsStopForAReportShownWithAToolResult(t *testing.T) {
 	shown, stop := reportedLead(t, "claude")
 	contains(t, shown, "Checked every field.")

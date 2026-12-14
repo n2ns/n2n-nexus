@@ -120,8 +120,8 @@ const (
 	// continued offers those still unread again (stop).
 	markNone readMark = iota
 	// markToolNoReply: a pi tool call, whose context reaches the conversation (pi has no
-	// sub-agents sharing it): a direct message that needs no reply is done once shown
-	// whole; the rest is handled as with markNone.
+	// sub-agents sharing it): a direct message (not a broadcast) that needs no reply is
+	// done once shown whole; the rest is handled as with markNone.
 	markToolNoReply
 	// markBrief: a brief listening Stop shows no text; every message stays unread for read.
 	markBrief
