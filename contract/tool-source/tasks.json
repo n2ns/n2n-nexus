@@ -188,6 +188,11 @@
           "minLength": 1,
           "description": "Project key shared across machines, such as a repository name.",
           "maxLength": 128
+        },
+        "notifyWhenIdle": {
+          "default": false,
+          "description": "Get one notice when the recipient next finishes its turn or goes offline, as with send",
+          "type": "boolean"
         }
       },
       "required": [

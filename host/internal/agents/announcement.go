@@ -56,7 +56,7 @@ func renderAnnouncement(h *protocol.Hook, b batch, client, label, closing string
 			if cut {
 				rest = true
 				lines = append(lines, fmt.Sprintf(h.Texts.MessageCut, protocol.UnitLen(text), protocol.UnitLen(m.Text)))
-			} else if mark == markShown || (mark == markNoReply && !m.ExpectsReply) {
+			} else if mark == markShown || ((mark == markNoReply || mark == markToolNoReply) && !m.ExpectsReply) {
 				shown = append(shown, m.ID)
 			}
 			lines = append(lines, fmt.Sprintf(h.Texts.MessageEnd, m.ID))
@@ -113,7 +113,7 @@ func renderAnnouncement(h *protocol.Hook, b batch, client, label, closing string
 			lines = append(lines, h.Texts.MeetingReadRest)
 		}
 		lines = append(lines, h.Texts.MeetingClosing)
-		if mark != markNone {
+		if mark != markNone && mark != markToolNoReply {
 			read = whole
 		}
 	}

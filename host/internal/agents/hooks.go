@@ -248,8 +248,14 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 			return nil, nil, nil
 		}
 		// A client that does not name its sub-agents: the call can still be one's, whose
-		// context the conversation never sees, so nothing is marked read.
-		text, err := a.notifyFresh(id, a.o.Contract.Hook.Texts.NotifyClosing, markNone)
+		// context the conversation never sees, so nothing is marked read. pi has no
+		// sub-agents sharing a session and skips nested calls, so a message it shows
+		// whole there reaches the conversation: one that needs no reply is done.
+		mark := markNone
+		if client == "pi" {
+			mark = markToolNoReply
+		}
+		text, err := a.notifyFresh(id, a.o.Contract.Hook.Texts.NotifyClosing, mark)
 		return contextOutput(client, "PostToolUse", text), nil, err
 	case "Stop":
 		// go_offline: the turn ends here and so does the session, as with SessionEnd.

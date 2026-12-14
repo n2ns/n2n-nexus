@@ -61,7 +61,7 @@ upload_project_asset(projectId, fileName, base64Content) → 上传二进制文�
 
 1. `peers()` 列出其他对话（名字、标题、客户端、工作目录、机器：主机名、平台、环境（如 WSL 发行版）、UTC 偏移和标签、备注、状态、派给它且未完成的任务）和你自己的资料；不同机器或不同 WSL 发行版上的会话可能工作目录一样，要靠机器区分；客户端自带的代理列表（如 Claude Code 的 `ListAgents`）看不到它们。标题来自你的客户端；用 `set_profile({ name, note, title, label })` 让别人知道你在做什么、在哪台机器上（`label` 如 `mac-air`，别人看到时取代主机名）。 host 重启后仍按最后实际活动时间判断失活；因空闲超时离线的对话会在后台等待重连时重新出现。重连前没列出它，不代表客户端一定已退出。
 2. `send({ to: 名字或 ID, text })` 发消息；对方在通知里看到完整正文（Codex 的收件方可能用 `read` 取得）。要交出独立的工作，改用 `assign_task({ to, brief })`（第 6 节）；`send` 用于提问、通知和对已派工作的追问。派出或发出后，继续做不依赖答复的工作，不要用 `read` 轮询：回报或回复会在你下一次工具调用后或本轮结束时由 hooks 送到。只有离开它就什么都做不了时，才结束这一轮。加上 `notifyWhenIdle: true`，对方这一轮结束时你会收到一次通知，不用反复查 `peers`。
-3. 不需要主动查收。消息到了会有 `[n2n-nexus]` 通知，连同正文一起显示（用户发来新消息时、工具调用后、本轮结束前）；通知截断或没显示的消息、工具调用后显示的消息，以及随提示词显示但你还没回复的消息，用 `read()` 读取。在 Codex 里，被叫醒的那一轮的提示词和让本轮继续的通知只说明有什么新内容：前者的正文在那条提示词的 hook 上下文里，后者要调用 `read`（会议用 `read_messages`）读取。
+3. 不需要主动查收。消息到了会有 `[n2n-nexus]` 通知，连同正文一起显示（用户发来新消息时、工具调用后、本轮结束前）；通知截断或没显示的消息、工具调用后显示的消息（pi 里只有需要回复的那些），以及随提示词显示但你还没回复的消息，用 `read()` 读取。在 Codex 里，被叫醒的那一轮的提示词和让本轮继续的通知只说明有什么新内容：前者的正文在那条提示词的 hook 上下文里，后者要调用 `read`（会议用 `read_messages`）读取。
 4. 用 `reply({ messageId, text })` 回复，会发给原发送方。不需要对方回复的消息（结果、通知）设 `expectsReply: false`；它和每条直接消息一样会叫醒对方。不要发单纯的确认收到。
 5. 要通知当前在线的所有对话，调用 `broadcast({ text })`；`project` 只发给工作目录等于该路径或在其下的对话。它发出即结束：你不知道谁收到或读了，离线或之后才开始的对话永远收不到，送到不等于被读了；也没有去重：再调用一次（包括结果丢失后重试）就再发一次。它只叫醒正在等待消息（listening）的会话；工作中或空闲的会话在下次调用工具或输入时看到。默认无需回复；只在确实需要回答时设 `expectsReply: true`。收到的广播以 `--- Broadcast <id> from ... ---` 开头，显示发送方；要求回复时对这个 id 用 `reply` 回答，只发给发送方。别人对你的广播的回复，`replyTo` 就是该 `broadcastId`。
 6. 想在本轮结束后继续等消息，调用 `listen({ on: true })`；用 `listen({ on: false })` 关闭。
@@ -146,7 +146,7 @@ reopen_meeting(meetingId)         → 重新开启已关闭或已存档的会议
 
 ```
 create_task(project?, source_meeting_id?, metadata?) → 创建任务并取得任务编号
-assign_task(to, brief, title?, project?)             → 一次调用建任务并派工
+assign_task(to, brief, title?, project?, notifyWhenIdle?) → 一次调用建任务并派工
 assign_task(taskId, to, brief, expectedDispatchId?)  → 通过私信派出已有任务或改派
 report_task(taskId, dispatchId, expectedRevision, status, report, result_uri?) → 接手会话回报状态
 get_task(taskId)                                     → 查询任务、当前派工和历史

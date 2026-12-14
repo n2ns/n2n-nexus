@@ -3,6 +3,7 @@ package agents
 import (
 	"database/sql"
 	"fmt"
+	"slices"
 
 	"github.com/n2ns/n2n-nexus/host/internal/store"
 )
@@ -118,6 +119,10 @@ const (
 	// no text, so every message stays unread for read; the Stop of a turn that an earlier Stop
 	// continued offers those still unread again (stop).
 	markNone readMark = iota
+	// markToolNoReply: a pi tool call, whose context reaches the conversation (pi has no
+	// sub-agents sharing it): a direct message that needs no reply is done once shown
+	// whole; the rest is handled as with markNone.
+	markToolNoReply
 	// markBrief: a brief listening Stop shows no text; every message stays unread for read.
 	markBrief
 	// markNoReply: a prompt's context reaches the conversation; a message that needs no reply is done once shown.
@@ -176,7 +181,7 @@ func (a *Agents) markAnnounced(sessionID string, b batch, shown []string, read m
 	if err != nil {
 		return err
 	}
-	if mark == markNone {
+	if mark == markNone || mark == markToolNoReply {
 		for _, n := range b.news {
 			if !n.active {
 				continue
@@ -191,7 +196,7 @@ func (a *Agents) markAnnounced(sessionID string, b batch, shown []string, read m
 		// A tool call's announcement may have reached a sub-agent only: the Stop of a turn
 		// that an earlier Stop continued offers these again (stop).
 		for _, m := range b.messages {
-			if m.Wake {
+			if m.Wake && !slices.Contains(shown, m.ID) {
 				a.toolAnnounced[sessionID] = append(a.toolAnnounced[sessionID], m.ID)
 			}
 		}

@@ -12,6 +12,7 @@
 - 每个会话看到的文字改为用任务交出工作：会话启动介绍（`sessionStartClosing`、`collaborationRules`）、MCP 服务器 instructions（前 240 个字符，也就是 pi 能看到的部分，写明 `assign_task` 和 `send`）、`send` 和 `peers` 的说明都写明，独立的工作用 `assign_task({to, brief})` 交出，已在线的会话不需要 launch，提问、通知和追问用 `send`。派出或发出后，会话继续做不依赖答复的工作，而不是结束本轮。协议版本升为 6，因为这些文字要求 host 支持不带 `taskId` 的 `assign_task`。
 - 派工私信写明了回报方式：第一次 `report_task` 用的派工修订号，开工报 `accepted`、结束报 `completed` 或 `failed`，回报上限 2400 字符、更长的结果放进 `result_uri`，`reply` 只用来向派工方提问。接手方因此不必先调 `get_task`。它的通知结尾改为派工说明，不再是 `(no reply needed)` 和“这些消息无需回复”。`report_task` 的 `report` 和 `expectedRevision` 说明也相应改写。
 - `peers` 显示每个会话手上未完成的任务（`tasks`：派给它、还没做完的任务的 `taskId` 和 `title`），并附一行 `hint`，说明用 `assign_task` 交出工作、用 `send` 提问。
+- `assign_task` 支持 `notifyWhenIdle`，与 `send` 相同。在 pi 里，随工具结果完整显示、无需回复的私信（例如任务回报）会当场标为已读，本轮结束时不再为它多拦一轮；其他客户端不变。
 
 ## [0.17.1] - 2026-12-12
 

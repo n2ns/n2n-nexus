@@ -21,6 +21,7 @@ type assignTaskArgs struct {
 	ExpectedDispatchID string `json:"expectedDispatchId"`
 	Title              string `json:"title"`
 	Project            string `json:"project"`
+	NotifyWhenIdle     bool   `json:"notifyWhenIdle"`
 }
 
 // titleMax is the longest title assign_task stores for a task it creates.
@@ -163,6 +164,11 @@ func (a *Agents) toolAssignTask(c api.Call, args assignTaskArgs) (any, error) {
 		return nil, err
 	}
 	if created {
+		if args.NotifyWhenIdle {
+			if err := a.storage.subscribeIdle(owner.ID, assignee.ID, now); err != nil {
+				return nil, err
+			}
+		}
 		a.wake(assignee.ID)
 	}
 	return receipt, nil
