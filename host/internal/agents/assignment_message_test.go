@@ -20,6 +20,22 @@ func TestAssignmentNotificationSaysToReportWithReportTask(t *testing.T) {
 	}
 }
 
+func TestStopAfterAShownAssignmentDoesNotSayItNeedsNoReply(t *testing.T) {
+	h := start(t)
+	h.hook("codex", "SessionStart", "s")
+	h.hook("claude", "SessionStart", "r")
+	eq(t, h.codex("s", "assign_task", map[string]any{"to": "claude:r", "brief": "Check the form"}).status, 200)
+	shown := h.hook("claude", "PostToolUse", "r", map[string]any{"tool_use_id": "t1", "tool_name": "Bash"}).context()
+	contains(t, shown, texts.TaskAssignmentNote)
+	// Still unread, the assignment is now one of the earlier messages the Stop counts.
+	out := h.hook("claude", "Stop", "r", stopInactive)
+	reason := out.str("reason")
+	contains(t, reason, "1")
+	if strings.Contains(reason, texts.MessageInfoNote) {
+		t.Fatalf("Stop says an unread assignment needs no reply:\n%s", reason)
+	}
+}
+
 func TestAssigneeReportsWithTheRevisionInTheMessage(t *testing.T) {
 	h := start(t)
 	h.hook("codex", "SessionStart", "s")
