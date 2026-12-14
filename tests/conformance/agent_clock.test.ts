@@ -169,14 +169,14 @@ describe("agent sessions over time", () => {
         const { payload } = await claudeTool<{ self: Profile; peers: Profile[] }>(s("me"), "peers");
         expect(payload.result?.self).toEqual({
             id: `claude:${s("me")}`, name: nameOf("claude", "mine", s("me")), title: "", client: "claude", cwd: "/work/mine", hostname: "box", platform: "linux", environment: "", utcOffset: 0, label: "",
-            note: "", status: "idle", lastActiveAt: iso(t0)
+            note: "", status: "idle", lastActiveAt: iso(t0), tasks: []
         });
         expect(payload.result?.peers.map((p) => [p.id, p.status])).toEqual(others);
 
         // includeOffline is gone (undeclared arguments are dropped): a recently ended session is not listed either.
         const all = await claudeTool<{ self: Profile; peers: Profile[] }>(s("me"), "peers", { includeOffline: true });
         expect(all.payload.result?.peers.map((p) => [p.id, p.status])).toEqual(others);
-        expect(Object.keys(payload.result!.peers[0]).sort()).toEqual(["client", "cwd", "environment", "hostname", "id", "label", "lastActiveAt", "name", "note", "platform", "status", "title", "utcOffset"]);
+        expect(Object.keys(payload.result!.peers[0]).sort()).toEqual(["client", "cwd", "environment", "hostname", "id", "label", "lastActiveAt", "name", "note", "platform", "status", "tasks", "title", "utcOffset"]);
         expect((await sessions()).map((p) => p.id)).not.toContain(`codex:${s("stale")}`);
     });
 });

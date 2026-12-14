@@ -77,7 +77,7 @@ func TestPeers(t *testing.T) {
 	h.at(0)
 
 	r := h.claude("me", "peers", nil)
-	want := map[string]any{"id": "claude:me", "name": "claude@mine#me", "title": "", "client": "claude", "cwd": "/work/mine", "hostname": "box", "platform": "linux", "environment": "", "utcOffset": float64(0), "label": "", "note": "", "status": "idle", "lastActiveAt": store.ISO(h.t0)}
+	want := map[string]any{"id": "claude:me", "name": "claude@mine#me", "title": "", "client": "claude", "cwd": "/work/mine", "hostname": "box", "platform": "linux", "environment": "", "utcOffset": float64(0), "label": "", "note": "", "status": "idle", "lastActiveAt": store.ISO(h.t0), "tasks": []any{}}
 	if !reflect.DeepEqual(r.result["self"], want) {
 		t.Fatalf("self = %v", r.result["self"])
 	}
@@ -95,7 +95,7 @@ func TestPeers(t *testing.T) {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	eq(t, strings.Join(keys, ","), "client,cwd,environment,hostname,id,label,lastActiveAt,name,note,platform,status,title,utcOffset")
+	eq(t, strings.Join(keys, ","), "client,cwd,environment,hostname,id,label,lastActiveAt,name,note,platform,status,tasks,title,utcOffset")
 }
 
 func TestListenTool(t *testing.T) {

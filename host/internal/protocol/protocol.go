@@ -131,6 +131,7 @@ type Hook struct {
 		MessageTrustNote        string `json:"messageTrustNote"`
 		MessageInfoNote         string `json:"messageInfoNote"`
 		TaskAssignmentNote      string `json:"taskAssignmentNote"`
+		PeersHint               string `json:"peersHint"`
 		MessageHeader           string `json:"messageHeader"`
 		MessageEnd              string `json:"messageEnd"`
 		MessageReplyTo          string `json:"messageReplyTo"`

@@ -925,7 +925,7 @@
     {
       "name": "peers",
       "title": "List Peers",
-      "description": "List the AI sessions (Claude Code / Codex / pi / Antigravity conversations) of your own user that you can hand work to with assign_task or message with send, and your own profile; your client's own agent list (such as ListAgents) does not show them. Each profile says which machine the conversation runs on: hostname, platform (darwin, linux, wsl or win32), environment (the WSL distribution, else \"\") and utcOffset (local time minus UTC, in minutes), as its hooks report them with every event, and the label it set with set_profile. title is the conversation's title (from its client, or set with set_profile), for display only. status: listening (waiting for messages, answers right away), working or idle (sees a message when its user next sends a prompt or it next calls a tool). Sessions that are offline (ended, or no activity for 30 minutes) are not listed, but a message sent to one's session id waits for it.",
+      "description": "List the AI sessions (Claude Code / Codex / pi / Antigravity conversations) of your own user that you can hand work to with assign_task or message with send, and your own profile; your client's own agent list (such as ListAgents) does not show them. Each profile says which machine the conversation runs on: hostname, platform (darwin, linux, wsl or win32), environment (the WSL distribution, else \"\") and utcOffset (local time minus UTC, in minutes), as its hooks report them with every event, and the label it set with set_profile. title is the conversation's title (from its client, or set with set_profile), for display only. status: listening (waiting for messages, answers right away), working or idle (sees a message when its user next sends a prompt or it next calls a tool). tasks lists the open tasks assigned to each session (a listening session with no tasks is free), and hint says how to hand work over. Sessions that are offline (ended, or no activity for 30 minutes) are not listed, but a message sent to one's session id waits for it.",
       "annotations": {
         "readOnlyHint": true,
         "openWorldHint": false
@@ -1004,6 +1004,26 @@
               },
               "lastActiveAt": {
                 "type": "string"
+              },
+              "tasks": {
+                "type": "array",
+                "description": "peers only: the tasks assigned to this session that are still open (dispatch assigned, accepted or blocked; task pending or running); [] when none",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "taskId": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "taskId",
+                    "title"
+                  ],
+                  "additionalProperties": false
+                }
               }
             },
             "required": [
@@ -1092,6 +1112,26 @@
                 },
                 "lastActiveAt": {
                   "type": "string"
+                },
+                "tasks": {
+                  "type": "array",
+                  "description": "peers only: the tasks assigned to this session that are still open (dispatch assigned, accepted or blocked; task pending or running); [] when none",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "taskId": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "taskId",
+                      "title"
+                    ],
+                    "additionalProperties": false
+                  }
                 }
               },
               "required": [
@@ -1111,11 +1151,16 @@
               ],
               "additionalProperties": false
             }
+          },
+          "hint": {
+            "type": "string",
+            "description": "How to hand work to a session or ask it something"
           }
         },
         "required": [
           "self",
-          "peers"
+          "peers",
+          "hint"
         ],
         "additionalProperties": false
       },
@@ -1589,6 +1634,26 @@
               },
               "lastActiveAt": {
                 "type": "string"
+              },
+              "tasks": {
+                "type": "array",
+                "description": "peers only: the tasks assigned to this session that are still open (dispatch assigned, accepted or blocked; task pending or running); [] when none",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "taskId": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "taskId",
+                    "title"
+                  ],
+                  "additionalProperties": false
+                }
               }
             },
             "required": [

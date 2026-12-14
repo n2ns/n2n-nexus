@@ -10,6 +10,7 @@ import (
 
 	"github.com/n2ns/n2n-nexus/host/internal/api"
 	"github.com/n2ns/n2n-nexus/host/internal/store"
+	"github.com/n2ns/n2n-nexus/host/internal/taskdispatch"
 )
 
 type session struct {
@@ -315,6 +316,32 @@ func (a *conversationStore) expireStale(before time.Time) ([]string, error) {
 // listPeers: other sessions that are not offline, most recent first.
 func (a *conversationStore) listPeers(selfID string) ([]*session, error) {
 	return querySessions(a.db(), "SELECT "+sessionColumns+" FROM agent_sessions WHERE id != ? AND status != 'offline' ORDER BY last_active_at DESC", selfID)
+}
+
+// openTasks returns, per assignee, the tasks whose current dispatch is assigned,
+// accepted or blocked and that are pending or running and not past their deadline, oldest first.
+func (a *conversationStore) openTasks(now time.Time) (map[string][]openTask, error) {
+	rows, err := a.db().QueryContext(bg, `SELECT d.assignee_id, t.id, COALESCE(json_extract(t.metadata, '$.title'), '')
+		FROM tasks t JOIN task_dispatches d ON `+taskdispatch.Current+`
+		WHERE d.status IN ('assigned', 'accepted', 'blocked') AND t.status IN ('pending', 'running')
+			AND COALESCE(`+taskdispatch.Deadline+` > ?, 1)
+		ORDER BY t.created_at, t.id`, now.UnixMilli())
+	type row struct {
+		assignee string
+		task     openTask
+	}
+	list, err := store.Append(nil, rows, err, func(rows *sql.Rows) (row, error) {
+		var r row
+		return r, rows.Scan(&r.assignee, &r.task.TaskID, &r.task.Title)
+	})
+	if err != nil {
+		return nil, err
+	}
+	open := map[string][]openTask{}
+	for _, r := range list {
+		open[r.assignee] = append(open[r.assignee], r.task)
+	}
+	return open, nil
 }
 
 // onlineSessions: the sessions other than selfID that are not offline, most recent first.

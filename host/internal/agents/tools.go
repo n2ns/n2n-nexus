@@ -21,6 +21,14 @@ type profile struct {
 	Note         string `json:"note"`
 	Status       string `json:"status"`
 	LastActiveAt string `json:"lastActiveAt"`
+	// Tasks: in peers only, the open tasks assigned to the session.
+	Tasks *[]openTask `json:"tasks,omitempty"`
+}
+
+// openTask is a task assigned to a session and not done yet, as peers lists it.
+type openTask struct {
+	TaskID string `json:"taskId"`
+	Title  string `json:"title"`
 }
 
 func profileOf(s *session) profile {
@@ -112,11 +120,24 @@ func (a *Agents) toolPeers(c api.Call, args peersArgs) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	open, err := a.storage.openTasks(a.o.Clock.Now())
+	if err != nil {
+		return nil, err
+	}
+	withTasks := func(s *session) profile {
+		p := profileOf(s)
+		tasks := open[s.ID]
+		if tasks == nil {
+			tasks = []openTask{}
+		}
+		p.Tasks = &tasks
+		return p
+	}
 	peers := []profile{}
 	for _, p := range list {
-		peers = append(peers, profileOf(p))
+		peers = append(peers, withTasks(p))
 	}
-	return map[string]any{"self": profileOf(self), "peers": peers}, nil
+	return map[string]any{"self": withTasks(self), "peers": peers, "hint": a.o.Contract.Hook.Texts.PeersHint}, nil
 }
 
 type sendArgs struct {

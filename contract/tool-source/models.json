@@ -66,6 +66,26 @@
       },
       "lastActiveAt": {
         "type": "string"
+      },
+      "tasks": {
+        "type": "array",
+        "description": "peers only: the tasks assigned to this session that are still open (dispatch assigned, accepted or blocked; task pending or running); [] when none",
+        "items": {
+          "type": "object",
+          "properties": {
+            "taskId": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "taskId",
+            "title"
+          ],
+          "additionalProperties": false
+        }
       }
     },
     "required": [
