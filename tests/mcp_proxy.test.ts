@@ -87,6 +87,8 @@ describe.each(Object.entries(ERAS))("MCP proxy, %s client", (_era, versionNegoti
         for (const tool of ["peers", "send", "read", "reply", "go_offline"]) expect(instructions).toContain(tool);
         // The lead's procedure for worker conversations.
         for (const step of ["n2n-nexus launch --task", "assign_task", "merge --ff-only", "n2n-nexus end"]) expect(instructions).toContain(step);
+        // pi shows only the start of the instructions, which must still name how to hand work over and how to ask.
+        for (const tool of ["assign_task", "send"]) expect(instructions.slice(0, 240)).toContain(tool);
         await client.close();
     });
 

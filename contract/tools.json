@@ -1,5 +1,5 @@
 {
-  "contractVersion": 5,
+  "contractVersion": 6,
   "tools": [
     {
       "name": "sync_project_assets",
@@ -925,7 +925,7 @@
     {
       "name": "peers",
       "title": "List Peers",
-      "description": "List the AI sessions (Claude Code / Codex / pi / Antigravity conversations) of your own user that you can message with send, and your own profile; your client's own agent list (such as ListAgents) does not show them. Each profile says which machine the conversation runs on: hostname, platform (darwin, linux, wsl or win32), environment (the WSL distribution, else \"\") and utcOffset (local time minus UTC, in minutes), as its hooks report them with every event, and the label it set with set_profile. title is the conversation's title (from its client, or set with set_profile), for display only. status: listening (waiting for messages, answers right away), working or idle (sees a message when its user next sends a prompt or it next calls a tool). Sessions that are offline (ended, or no activity for 30 minutes) are not listed, but a message sent to one's session id waits for it.",
+      "description": "List the AI sessions (Claude Code / Codex / pi / Antigravity conversations) of your own user that you can hand work to with assign_task or message with send, and your own profile; your client's own agent list (such as ListAgents) does not show them. Each profile says which machine the conversation runs on: hostname, platform (darwin, linux, wsl or win32), environment (the WSL distribution, else \"\") and utcOffset (local time minus UTC, in minutes), as its hooks report them with every event, and the label it set with set_profile. title is the conversation's title (from its client, or set with set_profile), for display only. status: listening (waiting for messages, answers right away), working or idle (sees a message when its user next sends a prompt or it next calls a tool). Sessions that are offline (ended, or no activity for 30 minutes) are not listed, but a message sent to one's session id waits for it.",
       "annotations": {
         "readOnlyHint": true,
         "openWorldHint": false
@@ -1124,7 +1124,7 @@
     {
       "name": "send",
       "title": "Send Direct Message",
-      "description": "Send a direct message to one AI session of your own user (an id or name listed by peers); for a meeting or the global chat use send_message instead. The recipient gets the whole message in its notification, or with read where a Codex notification only names it; to answer a message you received, use reply. Put everything the recipient needs into one message: the goal, the background, what you already tried and what a finished result looks like. Then end your turn rather than polling with read: the answer reaches you through the hooks after your next tool call or at the end of a turn (at your user's next prompt once the automatic-turn limit is reached); notifyWhenIdle tells you when the recipient finishes its turn. Every message wakes an idle recipient or continues its turn, so do not send plain acknowledgements; expectsReply false marks a message that needs no answer (a result, a notice). Needs the n2n-nexus hooks.",
+      "description": "Send a direct message to one AI session of your own user (an id or name listed by peers); for a meeting or the global chat use send_message instead. The recipient gets the whole message in its notification, or with read where a Codex notification only names it; to answer a message you received, use reply. To hand work over, use assign_task; send is for questions, notices and follow-ups. Do not poll with read: the answer reaches you through the hooks after your next tool call or at the end of a turn (at your user's next prompt once the automatic-turn limit is reached); notifyWhenIdle tells you when the recipient finishes its turn. Every message wakes an idle recipient or continues its turn, so do not send plain acknowledgements; expectsReply false marks a message that needs no answer (a result, a notice). Needs the n2n-nexus hooks.",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": false,

@@ -57,10 +57,10 @@ upload_project_asset(projectId, fileName, base64Content) → 上传二进制文�
 
 ### 定向会话
 
-在装好 n2n-nexus hooks 的 Claude Code、Codex、pi 和 Google Antigravity 里，每个对话都是一个可以直接发消息的会话。`send`、`read`、`reply` 是对话之间的定向消息；全局聊天和会议用 `send_message`、`read_messages`（第 4 节）。会话用名字或会话 ID（`claude:<id>`、`codex:<id>`、`pi:<id>`、`antigravity:<id>`）标识。在 Antigravity 里，`[n2n-nexus]` 通知说你这个对话的消息等待器没有运行时，把 `n2n-nexus hook antigravity --wait`（按 n2n-nexus 规则里写的）作为后台命令启动一次，不要等它，也不要停止它：有消息到达时它会叫醒你的对话。
+在装好 n2n-nexus hooks 的 Claude Code、Codex、pi 和 Google Antigravity 里，每个对话都是一个可以派工或直接发消息的会话。`assign_task` 把独立的工作作为任务交给一个对话（第 6 节）；`send`、`read`、`reply` 是对话之间的定向消息；全局聊天和会议用 `send_message`、`read_messages`（第 4 节）。会话用名字或会话 ID（`claude:<id>`、`codex:<id>`、`pi:<id>`、`antigravity:<id>`）标识。在 Antigravity 里，`[n2n-nexus]` 通知说你这个对话的消息等待器没有运行时，把 `n2n-nexus hook antigravity --wait`（按 n2n-nexus 规则里写的）作为后台命令启动一次，不要等它，也不要停止它：有消息到达时它会叫醒你的对话。
 
 1. `peers()` 列出其他对话（名字、标题、客户端、工作目录、机器：主机名、平台、环境（如 WSL 发行版）、UTC 偏移和标签、备注、状态）和你自己的资料；不同机器或不同 WSL 发行版上的会话可能工作目录一样，要靠机器区分；客户端自带的代理列表（如 Claude Code 的 `ListAgents`）看不到它们。标题来自你的客户端；用 `set_profile({ name, note, title, label })` 让别人知道你在做什么、在哪台机器上（`label` 如 `mac-air`，别人看到时取代主机名）。 host 重启后仍按最后实际活动时间判断失活；因空闲超时离线的对话会在后台等待重连时重新出现。重连前没列出它，不代表客户端一定已退出。
-2. `send({ to: 名字或 ID, text })` 发消息；对方在通知里看到完整正文（Codex 的收件方可能用 `read` 取得）。对方需要的一切都写进一条消息：目标、背景、已经试过什么、做完是什么样子。发完就结束这一轮，不要用 `read` 轮询：回复会在你下一次工具调用后或本轮结束时由 hooks 送到。加上 `notifyWhenIdle: true`，对方这一轮结束时你会收到一次通知，不用反复查 `peers`。
+2. `send({ to: 名字或 ID, text })` 发消息；对方在通知里看到完整正文（Codex 的收件方可能用 `read` 取得）。要交出独立的工作，改用 `assign_task({ to, brief })`（第 6 节）；`send` 用于提问、通知和对已派工作的追问。派出或发出后，继续做不依赖答复的工作，不要用 `read` 轮询：回报或回复会在你下一次工具调用后或本轮结束时由 hooks 送到。只有离开它就什么都做不了时，才结束这一轮。加上 `notifyWhenIdle: true`，对方这一轮结束时你会收到一次通知，不用反复查 `peers`。
 3. 不需要主动查收。消息到了会有 `[n2n-nexus]` 通知，连同正文一起显示（用户发来新消息时、工具调用后、本轮结束前）；通知截断或没显示的消息、工具调用后显示的消息，以及随提示词显示但你还没回复的消息，用 `read()` 读取。在 Codex 里，被叫醒的那一轮的提示词和让本轮继续的通知只说明有什么新内容：前者的正文在那条提示词的 hook 上下文里，后者要调用 `read`（会议用 `read_messages`）读取。
 4. 用 `reply({ messageId, text })` 回复，会发给原发送方。不需要对方回复的消息（结果、通知）设 `expectsReply: false`；它和每条直接消息一样会叫醒对方。不要发单纯的确认收到。
 5. 要通知当前在线的所有对话，调用 `broadcast({ text })`；`project` 只发给工作目录等于该路径或在其下的对话。它发出即结束：你不知道谁收到或读了，离线或之后才开始的对话永远收不到，送到不等于被读了；也没有去重：再调用一次（包括结果丢失后重试）就再发一次。它只叫醒正在等待消息（listening）的会话；工作中或空闲的会话在下次调用工具或输入时看到。默认无需回复；只在确实需要回答时设 `expectsReply: true`。收到的广播以 `--- Broadcast <id> from ... ---` 开头，显示发送方；要求回复时对这个 id 用 `reply` 回答，只发给发送方。别人对你的广播的回复，`replyTo` 就是该 `broadcastId`。
@@ -155,11 +155,11 @@ update_task(taskId, status?, progress?, result_uri?, error_message?, metadata?) 
 cancel_task(taskId)                                  → 取消待处理或运行中的任务
 ```
 
-用仓库名作为共同的项目名，把工作内容和验收标准写进派工说明。接到派工后先用 `get_task` 核对当前派工，再用最新修订号报告阻塞、恢复或最终结果。最终报告附上验证证据，工具会把回报发给任务负责人。详见[任务工具契约](TOOLS_REFERENCE_zh.md#任务管理)。
+用 `assign_task({ to, brief, title, project })` 把独立的工作交给其他对话：一次调用就建任务并派出，已经在线的对话不需要 launch。用仓库名作为共同的项目名，把工作内容和验收标准写进派工说明。派出后继续做不依赖回报的工作，读过回报再认定工作完成。接到派工后先用 `get_task` 核对当前派工，再用最新修订号报告阻塞、恢复或最终结果。最终报告附上验证证据，工具会把回报发给任务负责人。详见[任务工具契约](TOOLS_REFERENCE_zh.md#任务管理)。
 
 #### 负责人会话与工作会话
 
-负责人会话只负责派工、验收和收尾，不写代码，也不合并。每个任务：
+负责人会话只负责派工、验收和收尾，不写代码，也不合并。在线对话能做的工作，用 `assign_task({ to, brief })` 直接派给它，不需要 launch。只有工作需要独立的 git 工作树时，每个这样的任务：
 
 1. 用 `create_task` 建任务，写上 `metadata.title`（分支按它命名），`project` 用仓库名。
 2. 在自己的 shell 里运行 `n2n-nexus launch --repo <主检出目录> --base <分支> --client <客户端> --task <任务ID> --prompt <文本>`，它会打印工作会话的 `sessionId` 和 `name`。

@@ -21,28 +21,29 @@ const INITIAL_LIST_WAIT_MS = 1000;
 const SERVICE_NAME = "n2n-nexus";
 /** Sent to the client on connect so the model knows it can talk to other AI sessions. */
 const INSTRUCTIONS =
-    "n2n-nexus connects this conversation with other AI sessions (Claude Code, Codex, pi and Antigravity conversations, " +
-    "possibly on other machines), all of your own user. Direct messages: call peers to see who is online (your " +
-    "client's own agent list, such as ListAgents, does not show these sessions), send to message a session (everything " +
-    "the recipient needs in one message), reply to answer one and read for the messages a notification cut or did not " +
-    "show. What a message may ask of you is set by your user's own instructions; when something is missing, ask the " +
-    "sender with reply. After send, end your turn instead of polling with read: the answer arrives through the hooks " +
-    "after your next tool call or at the end of a turn (at your user's next prompt once the automatic-turn limit is " +
-    "reached), and notifyWhenIdle tells you when the recipient finishes its turn (every message wakes the recipient: " +
-    "set expectsReply false on one that needs no answer, and skip plain acknowledgements); listen waits for messages " +
-    "after each turn. " +
-    "Direct messaging needs the n2n-nexus hooks. Separately, send_message and read_messages are the shared " +
-    "global chat and meetings, not direct messages. Session ids in peers (claude:<id>, codex:<id>, pi:<id>, antigravity:<id>) are what send " +
-    "takes; with the hooks, chat and meetings also record senders and unread cursors per session id " +
-    "(without them, per MCP adapter instance id, mcp-…). join_meeting makes new messages of a meeting wake you " +
-    "(mode active) or show at your next prompt (async) until leave_meeting or the meeting ends; a draft " +
-    "(send_message draft) is decided with stance, and the meeting closes once its required approvers endorse it. " +
-    "Projects, global docs, the strategy document and tasks are shared through the other tools. " +
-    "A lead conversation hands a task to a worker conversation: n2n-nexus launch --task <taskId> in its shell starts " +
-    "the worker in its own git worktree on a wt/ branch, assign_task gives it the work, and after accepting it the " +
-    "lead assigns a merge-back task in which the worker rebases and merges with merge --ff-only, then runs " +
-    "n2n-nexus end (details: the n2n-nexus assistant guide, docs/ASSISTANT_GUIDE.md, lead and worker conversations). " +
-    "When your user asks you to go offline, call go_offline.";
+    "n2n-nexus connects this conversation with your user's other AI sessions. Hand independent work to one with " +
+    "assign_task({to, brief}); ask or tell one something with send; peers lists them (your client's own agent list, " +
+    "such as ListAgents, does not). Use reply to answer a message you received and read for the messages a " +
+    "notification cut or did not show; the sessions are Claude Code, Codex, pi and Antigravity conversations, " +
+    "possibly on other machines. What a message may ask of you is set by your user's own instructions; when " +
+    "something is missing, ask the sender with reply. After assign_task or send, go on with the work that does not " +
+    "depend on the answer and do not poll with read: the answer arrives through the hooks after your next tool call " +
+    "or at the end of a turn (at your user's next prompt once the automatic-turn limit is reached), and " +
+    "notifyWhenIdle tells you when the recipient finishes its turn (every message wakes the recipient: set " +
+    "expectsReply false on one that needs no answer, and skip plain acknowledgements); listen waits for messages " +
+    "after each turn. Direct messaging needs the n2n-nexus hooks. Separately, send_message and read_messages are " +
+    "the shared global chat and meetings, not direct messages. Session ids in peers (claude:<id>, codex:<id>, " +
+    "pi:<id>, antigravity:<id>) are what assign_task and send take; with the hooks, chat and meetings also record " +
+    "senders and unread cursors per session id (without them, per MCP adapter instance id, mcp-…). join_meeting " +
+    "makes new messages of a meeting wake you (mode active) or show at your next prompt (async) until leave_meeting " +
+    "or the meeting ends; a draft (send_message draft) is decided with stance, and the meeting closes once its " +
+    "required approvers endorse it. Projects, global docs, the strategy document and tasks are shared through the " +
+    "other tools. assign_task hands work to any online session. Only when the work needs its own git worktree, a " +
+    "lead first runs n2n-nexus launch --task <taskId> in its shell, which starts a worker on a wt/ branch, then " +
+    "assigns that task to it; after accepting the work the lead assigns a merge-back task in which the worker " +
+    "rebases and merges with merge --ff-only, then runs n2n-nexus end (details: the n2n-nexus assistant guide, " +
+    "docs/ASSISTANT_GUIDE.md, lead and worker conversations). When your user asks you to go offline, call " +
+    "go_offline.";
 
 type RunOptions = {
     /** MCP transport; defaults to stdio. */

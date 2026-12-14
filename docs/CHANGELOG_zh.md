@@ -9,6 +9,7 @@
 ### 变更
 
 - 不带 `taskId` 的 `assign_task` 一次调用就建任务并派出：`title` 作为任务标题（不传则取 `brief` 第一行），`project` 设定所属项目。`brief` 上限提高到 32000 字符，与 `send` 的正文相同；`assign_task` 和 `report_task` 不再标为破坏性。按 `taskId` 派出已有任务的用法不变。需要本版本的 host。
+- 每个会话看到的文字改为用任务交出工作：会话启动介绍（`sessionStartClosing`、`collaborationRules`）、MCP 服务器 instructions（前 240 个字符，也就是 pi 能看到的部分，写明 `assign_task` 和 `send`）、`send` 和 `peers` 的说明都写明，独立的工作用 `assign_task({to, brief})` 交出，已在线的会话不需要 launch，提问、通知和追问用 `send`。派出或发出后，会话继续做不依赖答复的工作，而不是结束本轮。协议版本升为 6，因为这些文字要求 host 支持不带 `taskId` 的 `assign_task`。
 
 ## [0.17.1] - 2026-12-12
 

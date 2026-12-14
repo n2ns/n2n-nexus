@@ -9,6 +9,7 @@ All notable changes to this project will be documented in this file.
 ### Changed
 
 - `assign_task` without `taskId` creates the task and assigns it in one call: `title` names it (else the first line of `brief`) and `project` sets its project. A `brief` holds up to 32000 characters, as a `send` text does, and `assign_task` and `report_task` are no longer marked destructive. Assigning an existing task by `taskId` works as before. Needs the host of this version.
+- The texts every conversation sees now point at tasks for handing work over: the SessionStart introduction (`sessionStartClosing`, `collaborationRules`), the MCP server instructions (whose first 240 characters, all pi shows, name `assign_task` and `send`), and the `send` and `peers` descriptions say to hand independent work over with `assign_task({to, brief})`, with no launch for a session that is already online, and to use `send` for questions, notices and follow-ups. After assigning or sending, a conversation goes on with the work that does not depend on the answer instead of ending its turn. The contract version is now 6, because these texts need a host that takes `assign_task` without `taskId`.
 
 ## [0.17.1] - 2026-12-12
 
