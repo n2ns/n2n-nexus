@@ -111,7 +111,7 @@ func (c *Core) createTask(call api.Call, a createTaskArgs) (any, error) {
 		return nil, api.Errorf("Enter a project key or omit project.")
 	}
 	now := c.d.Clock.Now()
-	id := "task_" + compactTime(now) + "_" + randomSuffix()
+	id := taskdispatch.NewTaskID(now)
 	var t task
 	err := c.tx(call, func(tx *sql.Tx) error {
 		if a.SourceMeetingID != "" {

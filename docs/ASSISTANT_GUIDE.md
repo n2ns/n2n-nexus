@@ -147,7 +147,8 @@ Meetings among AIs agree on numbers nobody checked. These rules keep what a meet
 
 ```
 create_task(project?, source_meeting_id?, metadata?) → create a task and get its ID
-assign_task(taskId, to, brief, expectedDispatchId?)  → assign or reassign it by direct message
+assign_task(to, brief, title?, project?)             → create a task and assign it in one call
+assign_task(taskId, to, brief, expectedDispatchId?)  → assign or reassign an existing task by direct message
 report_task(taskId, dispatchId, expectedRevision, status, report, result_uri?) → report as the assignee
 get_task(taskId)                                     → query the task, current dispatch and history
 list_tasks(status?, project?, assigneeId?, dispatchStatus?) → filter the task list

@@ -3374,10 +3374,10 @@
     {
       "name": "assign_task",
       "title": "Assign Task",
-      "description": "Send an existing task to a Nexus conversation. The creating conversation makes the first assignment and owns reassignment. An unowned pending task can be assigned by any conversation. Reassign with the current dispatch ID.",
+      "description": "Hand work to a Nexus conversation as a task. Without taskId it creates the task and assigns it in one call (title names it; without title the first line of brief is used). With taskId it assigns an existing task: the creating conversation makes the first assignment and owns reassignment, an unowned pending task can be assigned by any conversation, and a reassignment gives the current dispatch ID. The brief holds the work and what a finished result looks like; the recipient reports with report_task.",
       "annotations": {
         "readOnlyHint": false,
-        "destructiveHint": true,
+        "destructiveHint": false,
         "idempotentHint": false,
         "openWorldHint": false
       },
@@ -3387,7 +3387,7 @@
           "taskId": {
             "type": "string",
             "minLength": 1,
-            "description": "Task ID returned by create_task."
+            "description": "Task ID of an existing task, as create_task returned it. Omit it to create the task in this call."
           },
           "to": {
             "type": "string",
@@ -3398,16 +3398,27 @@
             "type": "string",
             "minLength": 1,
             "description": "Work and acceptance criteria sent to the recipient.",
-            "maxLength": 4000
+            "maxLength": 32000
           },
           "expectedDispatchId": {
             "type": "string",
             "minLength": 1,
             "description": "Current dispatch ID for reassignment. Omit for the first assignment."
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Title of the task this call creates (without taskId). Without it the first line of brief is used."
+          },
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Project key shared across machines, such as a repository name.",
+            "maxLength": 128
           }
         },
         "required": [
-          "taskId",
           "to",
           "brief"
         ],
@@ -3441,7 +3452,7 @@
       "description": "Report as the assigned conversation using both IDs and the current revision. Report accepted, blocked, completed or failed with a summary. A superseded dispatch can record its result without changing the active task.",
       "annotations": {
         "readOnlyHint": false,
-        "destructiveHint": true,
+        "destructiveHint": false,
         "idempotentHint": false,
         "openWorldHint": false
       },

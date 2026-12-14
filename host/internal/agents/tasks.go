@@ -2,6 +2,7 @@ package agents
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -18,6 +19,25 @@ type assignTaskArgs struct {
 	To                 string `json:"to"`
 	Brief              string `json:"brief"`
 	ExpectedDispatchID string `json:"expectedDispatchId"`
+	Title              string `json:"title"`
+	Project            string `json:"project"`
+}
+
+// titleMax is the longest title assign_task stores for a task it creates.
+const titleMax = 128
+
+// newTaskTitle is the title of a task assign_task creates: the given title, else
+// the first line of the brief, cut to titleMax characters.
+func newTaskTitle(title, brief string) string {
+	if t := strings.TrimSpace(title); t != "" {
+		return t
+	}
+	first, _, _ := strings.Cut(strings.TrimSpace(brief), "\n")
+	first = strings.TrimSpace(first)
+	if r := []rune(first); len(r) > titleMax {
+		first = string(r[:titleMax])
+	}
+	return first
 }
 
 type assignmentReceipt struct {
@@ -34,6 +54,14 @@ func (a *Agents) toolAssignTask(c api.Call, args assignTaskArgs) (any, error) {
 	if strings.TrimSpace(args.Brief) == "" {
 		return nil, api.Errorf("Enter the work to assign.")
 	}
+	newTask := args.TaskID == ""
+	if newTask && args.ExpectedDispatchID != "" {
+		return nil, api.Errorf("Give the taskId of the task to reassign with expectedDispatchId, or omit both to create a task.")
+	}
+	project := strings.TrimSpace(args.Project)
+	if args.Project != "" && project == "" {
+		return nil, api.Errorf("Enter a project key or omit project.")
+	}
 	assignee, err := a.storage.findRecipient(args.To)
 	if err != nil {
 		return nil, err
@@ -43,9 +71,22 @@ func (a *Agents) toolAssignTask(c api.Call, args assignTaskArgs) (any, error) {
 	}
 
 	now := a.o.Clock.Now()
+	if newTask {
+		args.TaskID = taskdispatch.NewTaskID(now)
+	}
 	receipt := assignmentReceipt{TaskID: args.TaskID}
 	created := false
 	err = a.storage.tx(func(tx *sql.Tx) error {
+		if newTask {
+			metadata, err := json.Marshal(map[string]string{"title": newTaskTitle(args.Title, args.Brief)})
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(bg, `INSERT INTO tasks (id, status, progress, metadata, created_at, updated_at, project, creator_id)
+				VALUES (?, 'pending', 0.0, ?, ?, ?, ?, ?)`, args.TaskID, string(metadata), store.ISO(now), store.ISO(now), project, owner.ID); err != nil {
+				return err
+			}
+		}
 		var status, creator string
 		var deadline sql.NullInt64
 		err := tx.QueryRowContext(bg, `SELECT status, creator_id,

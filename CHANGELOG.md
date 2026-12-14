@@ -4,6 +4,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- `assign_task` without `taskId` creates the task and assigns it in one call: `title` names it (else the first line of `brief`) and `project` sets its project. A `brief` holds up to 32000 characters, as a `send` text does, and `assign_task` and `report_task` are no longer marked destructive. Assigning an existing task by `taskId` works as before. Needs the host of this version.
+
 ## [0.17.1] - 2026-12-12
 
 Client only: the host stays 0.17.0. There is no database migration, and the contract version remains 5.

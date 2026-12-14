@@ -146,7 +146,8 @@ reopen_meeting(meetingId)         → 重新开启已关闭或已存档的会议
 
 ```
 create_task(project?, source_meeting_id?, metadata?) → 创建任务并取得任务编号
-assign_task(taskId, to, brief, expectedDispatchId?)  → 通过私信派工或改派
+assign_task(to, brief, title?, project?)             → 一次调用建任务并派工
+assign_task(taskId, to, brief, expectedDispatchId?)  → 通过私信派出已有任务或改派
 report_task(taskId, dispatchId, expectedRevision, status, report, result_uri?) → 接手会话回报状态
 get_task(taskId)                                     → 查询任务、当前派工和历史
 list_tasks(status?, project?, assigneeId?, dispatchStatus?) → 筛选任务
