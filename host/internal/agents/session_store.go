@@ -321,7 +321,8 @@ func (a *conversationStore) listPeers(selfID string) ([]*session, error) {
 // openTasks returns, per assignee, the tasks whose current dispatch is assigned,
 // accepted or blocked and that are pending or running and not past their deadline, oldest first.
 func (a *conversationStore) openTasks(now time.Time) (map[string][]openTask, error) {
-	rows, err := a.db().QueryContext(bg, `SELECT d.assignee_id, t.id, COALESCE(json_extract(t.metadata, '$.title'), '')
+	rows, err := a.db().QueryContext(bg, `SELECT d.assignee_id, t.id,
+		CASE WHEN json_valid(t.metadata) THEN COALESCE(json_extract(t.metadata, '$.title'), '') ELSE '' END
 		FROM tasks t JOIN task_dispatches d ON `+taskdispatch.Current+`
 		WHERE d.status IN ('assigned', 'accepted', 'blocked') AND t.status IN ('pending', 'running')
 			AND COALESCE(`+taskdispatch.Deadline+` > ?, 1)

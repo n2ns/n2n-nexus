@@ -69,7 +69,7 @@
       },
       "tasks": {
         "type": "array",
-        "description": "peers only: the tasks assigned to this session that are still open (dispatch assigned, accepted or blocked; task pending or running); [] when none",
+        "description": "peers only: the tasks assigned to this session that are still open (dispatch assigned, accepted or blocked; task pending or running and not past its deadline); [] when none",
         "items": {
           "type": "object",
           "properties": {
