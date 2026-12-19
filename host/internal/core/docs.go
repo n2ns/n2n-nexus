@@ -53,7 +53,9 @@ func (c *Core) listGlobalDocs(call api.Call, _ struct{}) (any, error) {
 		rows, err := tx.Query(`SELECT id, title, updated_at, updated_by FROM global_docs ORDER BY updated_at DESC, rowid`)
 		docs, err = store.Append(docs, rows, err, func(rows *sql.Rows) (docEntry, error) {
 			var d docEntry
-			return d, rows.Scan(&d.DocID, &d.Title, &d.LastUpdated, &d.UpdatedBy)
+			err := rows.Scan(&d.DocID, &d.Title, &d.LastUpdated, &d.UpdatedBy)
+			d.LastUpdated = store.Local(d.LastUpdated)
+			return d, err
 		})
 		return err
 	})
@@ -81,7 +83,7 @@ func (c *Core) getGlobalDoc(call api.Call, a docIDArgs) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"docId": d.DocID, "title": d.Title, "lastUpdated": d.LastUpdated, "updatedBy": d.UpdatedBy, "content": content}, nil
+	return map[string]any{"docId": d.DocID, "title": d.Title, "lastUpdated": store.Local(d.LastUpdated), "updatedBy": d.UpdatedBy, "content": content}, nil
 }
 
 type syncDocArgs struct {

@@ -101,7 +101,7 @@ func TestBroadcastNotificationAndRead(t *testing.T) {
 		t.Fatalf("Stop held by a broadcast: %v", out)
 	}
 	ctx := h.hook("codex", "UserPromptSubmit", "r").context()
-	contains(t, ctx, fmt.Sprintf(texts.BroadcastHeader, id, "codex@proj#s (box · Linux)", "codex:s", store.ISO(h.t0), fmt.Sprintf(texts.BroadcastToProject, "/work"))+"\nfyi all\n")
+	contains(t, ctx, fmt.Sprintf(texts.BroadcastHeader, id, "codex@proj#s (box · Linux)", "codex:s", store.Local(store.ISO(h.t0)), fmt.Sprintf(texts.BroadcastToProject, "/work"))+"\nfyi all\n")
 	contains(t, ctx, texts.MessageEnd[:len("--- End of message ")]+id+" ---")
 	contains(t, ctx, " ---\n"+texts.NoReplyMark+"\n")
 	contains(t, ctx, texts.MessageInfoNote)
@@ -127,7 +127,7 @@ func TestBroadcastToEveryOnlineSessionIsNamed(t *testing.T) {
 	h.hook("codex", "SessionStart", "s")
 	h.hook("codex", "SessionStart", "r")
 	id := h.codex("s", "broadcast", map[string]any{"text": "hello"}).result["broadcastId"].(string)
-	contains(t, h.hook("codex", "UserPromptSubmit", "r").context(), fmt.Sprintf(texts.BroadcastHeader, id, "codex@proj#s (box · Linux)", "codex:s", store.ISO(h.t0), texts.BroadcastToAll))
+	contains(t, h.hook("codex", "UserPromptSubmit", "r").context(), fmt.Sprintf(texts.BroadcastHeader, id, "codex@proj#s (box · Linux)", "codex:s", store.Local(store.ISO(h.t0)), texts.BroadcastToAll))
 }
 
 func TestBroadcastWakesListeningSessionsOnly(t *testing.T) {

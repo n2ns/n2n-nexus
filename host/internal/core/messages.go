@@ -298,6 +298,7 @@ func (s messageSource) query(tx *sql.Tx, cond, tail string, args ...any) ([]chat
 		var m chatMessage
 		var category, name, machine sql.NullString
 		err := rows.Scan(&m.row, &m.ID, &m.From, &m.Text, &category, &m.Timestamp, &name, &machine, &m.SenderBackfilled)
+		m.Timestamp = store.Local(m.Timestamp)
 		m.Category, m.SenderName, m.SenderMachine = nullable(category), nullable(name), nullable(machine)
 		return m, err
 	})
@@ -438,6 +439,7 @@ func (c *Core) listEvents(call api.Call, a listEventsArgs) (any, error) {
 			var e event
 			var target, detail sql.NullString
 			err := rows.Scan(&e.ID, &e.Timestamp, &e.Actor, &e.Action, &target, &detail)
+			e.Timestamp = store.Local(e.Timestamp)
 			e.Target = target.String
 			if detail.Valid && detail.String != "" {
 				e.Detail = json.RawMessage(detail.String)

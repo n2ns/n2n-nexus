@@ -23,6 +23,7 @@ import { hookEndpoint, isOurs, parseAntigravityHookCommand } from "./hook-comman
 import { configFile, linkTarget, readConfig, readJsonObject, replaceFile } from "./hook-config.js";
 import { CLIENT_COMMANDS } from "./install.js";
 import { type LaunchRecord, readReceipt, readRecord, receiptFile, recordFile, writeJsonAtomic } from "./launch-files.js";
+import { localTimestamp } from "./local-time.js";
 import { piExtensionFile, readPiExtension, readPiExtensionFile } from "./pi.js";
 
 /** A refusal or failure, with the reason to print. */
@@ -236,7 +237,7 @@ export async function runLaunch(argv: string[]): Promise<number> {
         if (!name) throw new LaunchError(`${derived} and ${derived}-2 to -99 are all in use`);
         record = {
             name, taskId, client, repo, base, branch: `wt/${name}`, worktree: worktreePath(repo, name),
-            tmuxSession: sessionName(repo, name), createdAt: new Date().toISOString()
+            tmuxSession: sessionName(repo, name), createdAt: localTimestamp()
         };
         fs.mkdirSync(path.dirname(recordFile(name)), { recursive: true, mode: 0o700 });
         writeJsonAtomic(recordFile(name), record);

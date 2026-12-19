@@ -32,7 +32,7 @@ type openTask struct {
 }
 
 func profileOf(s *session) profile {
-	return profile{ID: s.ID, Name: s.Name, Title: s.Title, Client: s.Client, Cwd: s.Cwd, Hostname: s.Hostname, Platform: s.Platform, Environment: s.Environment, UTCOffset: s.UTCOffset, Label: s.Label, Note: s.Note, Status: s.Status, LastActiveAt: s.LastActiveAt}
+	return profile{ID: s.ID, Name: s.Name, Title: s.Title, Client: s.Client, Cwd: s.Cwd, Hostname: s.Hostname, Platform: s.Platform, Environment: s.Environment, UTCOffset: s.UTCOffset, Label: s.Label, Note: s.Note, Status: s.Status, LastActiveAt: store.Local(s.LastActiveAt)}
 }
 
 type recipient struct {
@@ -286,7 +286,7 @@ func (a *Agents) toolRead(c api.Call, args readArgs) (any, error) {
 	items := []item{}
 	for _, m := range messages {
 		items = append(items, item{MessageID: m.ID, Kind: m.Kind, From: from{m.FromID, m.FromName}, Scope: m.Scope, ReplyTo: m.ReplyTo, ReplyToKind: m.ReplyKind,
-			Text: m.Text, CreatedAt: m.CreatedAt, ExpectsReply: m.ExpectsReply})
+			Text: m.Text, CreatedAt: store.Local(m.CreatedAt), ExpectsReply: m.ExpectsReply})
 	}
 	return map[string]any{"messages": items, "remaining": remaining}, nil
 }

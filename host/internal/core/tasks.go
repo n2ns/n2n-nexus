@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/n2ns/n2n-nexus/host/internal/api"
-	"github.com/n2ns/n2n-nexus/host/internal/taskdispatch"
 	"github.com/n2ns/n2n-nexus/host/internal/store"
+	"github.com/n2ns/n2n-nexus/host/internal/taskdispatch"
 )
 
 func notFoundTask(id string) error { return api.Errorf("Task '%s' not found.", id) }
@@ -34,6 +34,30 @@ const dispatchJSON = `json_object('id', d.id, 'ownerId', d.owner_id, 'assigneeId
 	'assigneeName', d.assignee_name, 'brief', d.brief, 'messageId', d.message_id, 'status', d.status,
 	'revision', d.revision, 'report', d.report, 'result_uri', d.result_uri, 'updated_at', d.updated_at)`
 
+// dispatchOut is a dispatchJSON object with its updated_at shown in local time (store.Local).
+type dispatchOut struct {
+	ID           string `json:"id"`
+	OwnerID      string `json:"ownerId"`
+	AssigneeID   string `json:"assigneeId"`
+	AssigneeName string `json:"assigneeName"`
+	Brief        string `json:"brief"`
+	MessageID    string `json:"messageId"`
+	Status       string `json:"status"`
+	Revision     int64  `json:"revision"`
+	Report       string `json:"report"`
+	ResultURI    string `json:"result_uri"`
+	UpdatedAt    string `json:"updated_at"`
+}
+
+func localDispatch(data []byte) (json.RawMessage, error) {
+	var d dispatchOut
+	if err := json.Unmarshal(data, &d); err != nil {
+		return nil, err
+	}
+	d.UpdatedAt = store.Local(d.UpdatedAt)
+	return json.Marshal(d)
+}
+
 const dispatchExpired = `d.id IS NOT NULL AND t.status IN ('pending', 'running')
 	AND ` + taskdispatch.Deadline + ` <= :now`
 const taskStatus = `CASE WHEN ` + dispatchExpired + ` THEN 'failed' ELSE t.status END`
@@ -53,7 +77,13 @@ func scanTask(s scanner) (task, error) {
 		&t.Project, &dispatch); err != nil {
 		return t, err
 	}
-	t.Dispatch = dispatch
+	t.CreatedAt, t.UpdatedAt = store.Local(t.CreatedAt), store.Local(t.UpdatedAt)
+	if dispatch != nil {
+		var err error
+		if t.Dispatch, err = localDispatch(dispatch); err != nil {
+			return t, err
+		}
+	}
 	// Empty strings read as null, as they always have.
 	str := func(v sql.NullString) *string {
 		if !v.Valid || v.String == "" {
@@ -162,8 +192,10 @@ func (c *Core) getTask(call api.Call, a taskIDArgs) (any, error) {
 		rows, err := tx.Query(`SELECT `+dispatchJSON+` FROM task_dispatches d WHERE d.task_id = ? ORDER BY d.seq DESC`, a.TaskID)
 		t.Dispatches, err = store.Append(t.Dispatches, rows, err, func(rows *sql.Rows) (json.RawMessage, error) {
 			var data []byte
-			err := rows.Scan(&data)
-			return data, err
+			if err := rows.Scan(&data); err != nil {
+				return nil, err
+			}
+			return localDispatch(data)
 		})
 		return err
 	})

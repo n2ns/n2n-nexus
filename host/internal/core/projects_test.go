@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+
+	"github.com/n2ns/n2n-nexus/host/internal/store"
 )
 
 func manifest(id, name, description string, relations ...map[string]any) map[string]any {
@@ -47,7 +49,7 @@ func TestSyncAndGetProject(t *testing.T) {
 		"manifest": map[string]any{
 			"id": "web_a", "name": "A", "description": "storefront", "techStack": []any{"go"},
 			"relations":   []any{map[string]any{"targetId": "web_b", "type": "dependency"}},
-			"lastUpdated": "2026-10-23T12:00:00.000Z", "repositoryUrl": "https://example.com/web_a", "localPath": "/src/web_a",
+			"lastUpdated": store.Local("2026-10-23T12:00:00.000Z"), "repositoryUrl": "https://example.com/web_a", "localPath": "/src/web_a",
 			"endpoints": []any{map[string]any{"name": "api", "url": "http://x", "description": "main"}},
 			"apiSpec":   []any{}, "billing": map[string]any{"plain": "free", "price": "0"}, "apiDependencies": map[string]any{},
 		},
@@ -67,7 +69,7 @@ func TestSyncAndGetProject(t *testing.T) {
 	m2["lastUpdated"] = "2020-01-01T00:00:00.000Z"
 	h.sync(m2)
 	got = h.ok("get_project", map[string]any{"projectId": "web_a"}, "")["manifest"].(map[string]any)
-	if got["name"] != "A2" || got["lastUpdated"] != "2020-01-01T00:00:00.000Z" || len(got["relations"].([]any)) != 0 || got["billing"] != nil {
+	if got["name"] != "A2" || got["lastUpdated"] != store.Local("2020-01-01T00:00:00.000Z") || len(got["relations"].([]any)) != 0 || got["billing"] != nil {
 		t.Fatalf("resync: %v", got)
 	}
 	if n := h.count(`SELECT COUNT(*) FROM project_assets WHERE project_id = 'web_a'`); n != 1 {
@@ -84,7 +86,7 @@ func TestUpdateProject(t *testing.T) {
 	}}, "ide-b")
 	m := h.ok("get_project", map[string]any{"projectId": "web_a"}, "")["manifest"].(map[string]any)
 	if m["description"] != "new" || m["name"] != "A" || m["feature_tier"] != "team" || m["gatewayCompatibility"] != "" ||
-		m["lastUpdated"] != "2026-10-23T12:01:00.000Z" || len(m["relations"].([]any)) != 1 {
+		m["lastUpdated"] != store.Local("2026-10-23T12:01:00.000Z") || len(m["relations"].([]any)) != 1 {
 		t.Fatalf("patched manifest: %v", m)
 	}
 	ev := h.ok("list_events", map[string]any{"action": "project.update"}, "")["events"].([]any)[0].(map[string]any)

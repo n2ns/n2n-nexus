@@ -116,9 +116,9 @@ func randomSuffix() string {
 	return b.String()
 }
 
-// compactTime is the ISO timestamp without separators, to the second: 20261023123456.
+// compactTime is the host's local time without separators, to the second: 20261023123456.
 func compactTime(t time.Time) string {
-	return t.UTC().Format("20060102150405")
+	return t.In(time.Local).Format("20060102150405")
 }
 
 func nullString(s string) any {

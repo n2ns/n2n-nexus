@@ -184,6 +184,7 @@ func (c projectTools) getProject(call api.Call, a getProjectArgs) (any, error) {
 		if m.Name == "" {
 			m.Name = m.ID
 		}
+		m.LastUpdated = store.Local(m.LastUpdated)
 		m.TechStack, m.Endpoints, m.APISpec = json.RawMessage(techStack), json.RawMessage(endpoints), json.RawMessage(apiSpec)
 		if bill.Valid {
 			m.Billing = json.RawMessage(bill.String)

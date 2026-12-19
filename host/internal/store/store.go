@@ -114,7 +114,20 @@ func ScanString(rows *sql.Rows) (string, error) {
 }
 
 // ISO formats t like JavaScript's toISOString (UTC, milliseconds), the format stored in every timestamp column.
+// Stored values stay in UTC so that they compare as strings; results and texts show them with Local.
 func ISO(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
+
+// Local shows a stored timestamp in the host's local time zone with its offset
+// (2026-12-20T01:51:12.829+07:00), the form of every time in results and texts:
+// never UTC "Z". A value that is not a timestamp (such as a manifest's
+// lastUpdated a client wrote) is returned unchanged.
+func Local(iso string) string {
+	t, err := time.Parse(time.RFC3339Nano, iso)
+	if err != nil {
+		return iso
+	}
+	return t.In(time.Local).Format("2006-01-02T15:04:05.000-07:00")
+}
 
 // MigrationDigest identifies the complete migration series, including a reset or rewrite
 // that reuses an earlier migration number. Directory entries are in filename order.

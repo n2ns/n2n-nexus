@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/n2ns/n2n-nexus/host/internal/protocol"
+	"github.com/n2ns/n2n-nexus/host/internal/store"
 )
 
 type announcement struct {
@@ -41,9 +42,9 @@ func renderAnnouncement(h *protocol.Hook, b batch, client, label, closing string
 				if m.Scope != nil {
 					to = fmt.Sprintf(h.Texts.BroadcastToProject, *m.Scope)
 				}
-				lines = append(lines, fmt.Sprintf(h.Texts.BroadcastHeader, m.ID, from, m.FromID, m.CreatedAt, to))
+				lines = append(lines, fmt.Sprintf(h.Texts.BroadcastHeader, m.ID, from, m.FromID, store.Local(m.CreatedAt), to))
 			} else {
-				lines = append(lines, fmt.Sprintf(h.Texts.MessageHeader, m.ID, from, m.FromID, m.CreatedAt))
+				lines = append(lines, fmt.Sprintf(h.Texts.MessageHeader, m.ID, from, m.FromID, store.Local(m.CreatedAt)))
 			}
 			switch {
 			case m.ReplyKind != nil && *m.ReplyKind == "broadcast":
@@ -144,7 +145,7 @@ func newsLines(h *protocol.Hook, news []meetingNews) ([]string, bool, map[string
 			if m.category != "" {
 				category = " (" + m.category + ")"
 			}
-			lines = append(lines, fmt.Sprintf(h.Texts.MeetingMessageHeader, m.seq, displayName(m.name, m.machine, ""), m.at, category))
+			lines = append(lines, fmt.Sprintf(h.Texts.MeetingMessageHeader, m.seq, displayName(m.name, m.machine, ""), store.Local(m.at), category))
 			text, textCut := protocol.CutBudget(m.text, &budget)
 			lines = append(lines, text)
 			if textCut {

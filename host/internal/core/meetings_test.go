@@ -24,12 +24,14 @@ func (h *harness) activeMeeting() any {
 }
 
 func TestMeetingIDs(t *testing.T) {
+	at := start.In(time.Local).Format("20060102150405")
 	for topic, pattern := range map[string]string{
-		"Release plan!":                         `^20261023120000-release-plan-[0-9a-z]{4}$`,
-		"发布计划":                                  `^20261023120000-5yr5bid6-[0-9a-z]{4}$`,
-		"--Hi--":                                `^20261023120000-hi-[0-9a-z]{4}$`,
-		"a very long topic that goes on and on": `^20261023120000-a-very-long-topic-that-goes-on-[0-9a-z]{4}$`,
+		"Release plan!":                         `-release-plan-[0-9a-z]{4}$`,
+		"发布计划":                                  `-5yr5bid6-[0-9a-z]{4}$`,
+		"--Hi--":                                `-hi-[0-9a-z]{4}$`,
+		"a very long topic that goes on and on": `-a-very-long-topic-that-goes-on-[0-9a-z]{4}$`,
 	} {
+		pattern = "^" + at + pattern
 		if id := meetingID(topic, start); !regexp.MustCompile(pattern).MatchString(id) {
 			t.Errorf("%q: %s does not match %s", topic, id, pattern)
 		}

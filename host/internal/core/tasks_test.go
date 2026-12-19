@@ -5,18 +5,21 @@ import (
 	"reflect"
 	"regexp"
 	"testing"
+	"time"
+
+	"github.com/n2ns/n2n-nexus/host/internal/store"
 )
 
 func TestTaskLifecycle(t *testing.T) {
 	h := newHarness(t)
 	created := h.ok("create_task", map[string]any{"metadata": map[string]any{"kind": "review", "n": 1}, "ttl": 5000}, "")
 	id := created["task_id"].(string)
-	if !regexp.MustCompile(`^task_20261023120000_[0-9a-z]{4}$`).MatchString(id) || created["status"] != "pending" || created["message"] != "Task created." {
+	if !regexp.MustCompile(`^task_`+start.In(time.Local).Format("20060102150405")+`_[0-9a-z]{4}$`).MatchString(id) || created["status"] != "pending" || created["message"] != "Task created." {
 		t.Fatalf("create %v", created)
 	}
 	want := map[string]any{
 		"id": id, "status": "pending", "progress": 0.0, "source_meeting_id": nil, "metadata": map[string]any{"kind": "review", "n": 1.0},
-		"result_uri": nil, "error_message": nil, "created_at": "2026-10-23T12:00:00.000Z", "updated_at": "2026-10-23T12:00:00.000Z", "ttl": 5000.0,
+		"result_uri": nil, "error_message": nil, "created_at": store.Local("2026-10-23T12:00:00.000Z"), "updated_at": store.Local("2026-10-23T12:00:00.000Z"), "ttl": 5000.0,
 	}
 	if !reflect.DeepEqual(created["task"], want) {
 		t.Fatalf("task\n got %v\nwant %v", created["task"], want)
@@ -39,7 +42,7 @@ func TestTaskLifecycle(t *testing.T) {
 
 	h.clock.Set(start.Add(2e9))
 	updated := h.ok("update_task", map[string]any{"taskId": id, "status": "running", "progress": 0.5, "result_uri": "", "error_message": "warn"}, "")
-	want["status"], want["progress"], want["error_message"], want["updated_at"] = "running", 0.5, "warn", "2026-10-23T12:00:02.000Z"
+	want["status"], want["progress"], want["error_message"], want["updated_at"] = "running", 0.5, "warn", store.Local("2026-10-23T12:00:02.000Z")
 	// An empty result_uri reads as null.
 	if !reflect.DeepEqual(updated, want) {
 		t.Fatalf("update\n got %v\nwant %v", updated, want)

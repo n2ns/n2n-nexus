@@ -346,6 +346,10 @@ func loadMembers(tx *sql.Tx, meetingID, staleBefore string) ([]meetingMember, er
 		var name, title, machine, status, woken sql.NullString
 		err := rows.Scan(&m.ID, &name, &title, &machine, &m.Backfilled, &m.Mode, &m.Approver, &status, &m.JoinedAt, &m.Wakes, &woken)
 		m.Name, m.Title, m.Machine, m.Status, m.LastWokenAt = nullable(name), nullable(title), nullable(machine), nullable(status), nullable(woken)
+		m.JoinedAt = store.Local(m.JoinedAt)
+		if m.LastWokenAt != nil {
+			*m.LastWokenAt = store.Local(*m.LastWokenAt)
+		}
 		return m, err
 	})
 }
@@ -371,6 +375,7 @@ func (c *Core) listMeetings(call api.Call, a listMeetingsArgs) (any, error) {
 				&m.MessageCount, &m.DecisionCount, &m.Wakes)
 			m.Participants = json.RawMessage(participants)
 			m.EndTime, m.Summary, m.EndReason, m.Seat = closed.String, summary.String, nullable(reason), nullable(seat)
+			m.StartTime, m.EndTime = store.Local(m.StartTime), store.Local(m.EndTime)
 			return m, err
 		})
 		if err != nil {

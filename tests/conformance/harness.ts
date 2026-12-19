@@ -17,6 +17,16 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll } from "vitest";
 
+/** A time as the host shows it: in the local time zone (the host runs with this process's environment) with its offset. */
+export function localTime(ms: number): string {
+    const date = new Date(ms);
+    const pad = (n: number, width = 2) => String(n).padStart(width, "0");
+    const offset = -date.getTimezoneOffset();
+    const abs = Math.abs(offset);
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}`
+        + `${offset < 0 ? "-" : "+"}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
+}
+
 export const READY_LINE = /listening on http:\/\/(\S+)/;
 
 // ---------------------------------------------------------------------------

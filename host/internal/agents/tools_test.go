@@ -77,7 +77,7 @@ func TestPeers(t *testing.T) {
 	h.at(0)
 
 	r := h.claude("me", "peers", nil)
-	want := map[string]any{"id": "claude:me", "name": "claude@mine#me", "title": "", "client": "claude", "cwd": "/work/mine", "hostname": "box", "platform": "linux", "environment": "", "utcOffset": float64(0), "label": "", "note": "", "status": "idle", "lastActiveAt": store.ISO(h.t0), "tasks": []any{}}
+	want := map[string]any{"id": "claude:me", "name": "claude@mine#me", "title": "", "client": "claude", "cwd": "/work/mine", "hostname": "box", "platform": "linux", "environment": "", "utcOffset": float64(0), "label": "", "note": "", "status": "idle", "lastActiveAt": store.Local(store.ISO(h.t0)), "tasks": []any{}}
 	if !reflect.DeepEqual(r.result["self"], want) {
 		t.Fatalf("self = %v", r.result["self"])
 	}
@@ -180,7 +180,7 @@ func TestReadPages(t *testing.T) {
 	for i, m := range msgs {
 		m := m.(map[string]any)
 		eq(t, m["messageId"], any(ids[i]))
-		if !reflect.DeepEqual(m["from"], map[string]any{"id": "codex:s", "name": "codex@proj#s"}) || m["replyTo"] != nil || m["createdAt"] != store.ISO(h.t0) {
+		if !reflect.DeepEqual(m["from"], map[string]any{"id": "codex:s", "name": "codex@proj#s"}) || m["replyTo"] != nil || m["createdAt"] != store.Local(store.ISO(h.t0)) {
 			t.Fatal(m)
 		}
 		eq(t, m["text"], any([]string{"m1", "m2"}[i]))

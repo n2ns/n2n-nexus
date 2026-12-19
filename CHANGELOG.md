@@ -4,6 +4,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- Times are shown in local time, never in UTC: every time in tool results and notification texts (for example `lastActiveAt` in `peers`, `createdAt` in `read`, `timestamp` in `read_messages`, the "at" of message headers) is the host's local time with its offset, such as `2026-12-20T01:51:12.829+07:00`, instead of `2026-12-19T18:51:12.829Z`. Meeting and task IDs start with the host's local time. The client writes local times too: `createdAt` in `n2n-nexus launch` records and the time in the auto-update failure note. The database keeps storing UTC.
+
 ## [0.19.0] - 2026-12-14
 
 Keep `nexus.db`: migration `0014_task_notices.sql` adds a `wake` column to direct messages (1 for every existing message) and an `accept_reminded` column to task dispatches, so an older host refuses the database afterwards. The contract version stays at 6. Upgrade the host first, then the client with `npm i -g n2n-nexus@latest` (see [Upgrading](docs/INSTALL.md#8-upgrading)), and restart the conversations that were open during the host upgrade: their MCP adapter keeps the old `assign_task` output schema and may refuse the new receipt.

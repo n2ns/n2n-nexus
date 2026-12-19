@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/n2ns/n2n-nexus/host/internal/api"
+	"github.com/n2ns/n2n-nexus/host/internal/store"
 )
 
 func (h *harness) texts(args map[string]any, instance string) []string {
@@ -227,7 +228,7 @@ func TestStrategyAndGlobalDocs(t *testing.T) {
 		t.Fatalf("list %v", list)
 	}
 	doc := h.ok("get_global_doc", map[string]any{"docId": "protocol"}, "")
-	want := map[string]any{"docId": "protocol", "title": "Sync Protocol", "content": "# v1", "updatedBy": "ide-a", "lastUpdated": "2026-10-23T12:00:00.000Z"}
+	want := map[string]any{"docId": "protocol", "title": "Sync Protocol", "content": "# v1", "updatedBy": "ide-a", "lastUpdated": store.Local("2026-10-23T12:00:00.000Z")}
 	if !reflect.DeepEqual(doc, want) {
 		t.Fatalf("doc %v", doc)
 	}

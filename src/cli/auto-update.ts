@@ -8,6 +8,7 @@ import { pkg } from "../config/index.js";
 import { CONTRACT_VERSION, type HookClient } from "../contract.js";
 import { entryScript } from "./entry.js";
 import { type InstructionClient, defaultAntigravityRuleHash, hasInstructions, hookTemplate, instructionsFor } from "./install.js";
+import { localTimestamp } from "./local-time.js";
 import { npxFor, probeNode, satisfiesEngines, stableNodePath } from "./node-runtime.js";
 import { registeredHooks } from "./registered-hooks.js";
 import { clientUpdateStateDir, packagePrefix } from "./startup-update.js";
@@ -186,7 +187,7 @@ export async function updateGlobalClient(): Promise<void> {
         if (locked && !(error instanceof NotGlobalClientError) && !(error instanceof ClientAlreadyChanged)) {
             const reason = error instanceof UpdateFailure ? error.message : `Could not ${stage}.`;
             const tmp = failureFile + ".tmp";
-            fs.writeFileSync(tmp, `${new Date().toISOString()}  ${reason}\n`, { mode: 0o600 });
+            fs.writeFileSync(tmp, `${localTimestamp()}  ${reason}\n`, { mode: 0o600 });
             fs.renameSync(tmp, failureFile);
         }
         throw error;

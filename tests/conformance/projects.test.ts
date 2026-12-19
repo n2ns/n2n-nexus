@@ -1,6 +1,6 @@
 // Project tools: sync, update, rename, delete and asset upload.
 import { describe, expect, it } from "vitest";
-import { useHost } from "./harness.js";
+import { localTime, useHost } from "./harness.js";
 
 type Manifest = { id: string; name: string; description: string };
 
@@ -19,7 +19,7 @@ describe("project tools", () => {
             description: "Original",
             techStack: ["node"],
             relations: [],
-            lastUpdated: new Date().toISOString(),
+            lastUpdated: localTime(Date.now()),
             repositoryUrl: "https://example.com/demo",
             localPath: "/tmp/demo",
             endpoints: [{ name: "api", url: "http://localhost:3000", description: "main" }],

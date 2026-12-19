@@ -2,13 +2,12 @@
 // Each test pins the clock to its own base, ten days after the previous one, so
 // sessions and messages of earlier tests are far outside every time window.
 import { afterEach, describe, expect, it } from "vitest";
-import { HOOK, until, useHost, type Caller } from "./harness.js";
+import { HOOK, localTime, until, useHost, type Caller } from "./harness.js";
 import { BACKGROUND_WAIT_EVENT, NOTICE_PREFIX, NO_AGENT_SESSION_ERROR, agentKit, context, ids, nameOf, type Profile } from "./agents.js";
 
 const { staleSessionMs: STALE_SESSION_MS, idleSubscriptionTtlMs: IDLE_SUBSCRIPTION_TTL_MS,
     messageTtlMs: MESSAGE_TTL_MS, toolUseBindingTtlMs: TOOL_USE_BINDING_TTL_MS } = HOOK.timing;
 const DAY = 24 * 60 * 60 * 1000;
-const iso = (ms: number) => new Date(ms).toISOString();
 
 describe("agent sessions over time", () => {
     const host = useHost({ listenWaitMs: 1000, rateLimit: 0 });
@@ -24,16 +23,16 @@ describe("agent sessions over time", () => {
         const t0 = nextBase();
         await host.setClock(t0);
         await hook("claude", "SessionStart", s("a"));
-        expect((await profile(a))?.lastActiveAt).toBe(iso(t0));
+        expect((await profile(a))?.lastActiveAt).toBe(localTime(t0));
         await host.setClock(t0 + 5000);
         await hook("claude", "PreToolUse", s("a"), { tool_use_id: `toolu_x_${s("a")}` });
-        expect((await profile(a))?.lastActiveAt).toBe(iso(t0 + 5000));
+        expect((await profile(a))?.lastActiveAt).toBe(localTime(t0 + 5000));
         expect(await status(a)).toBe("idle");
 
         await hook("codex", "SessionStart", s("b"));
         await host.setClock(t0 + 65_000);
         expect((await codexTool(s("b"), "listen", { on: false })).status).toBe(200);
-        expect((await profile(`codex:${s("b")}`))?.lastActiveAt).toBe(iso(t0 + 65_000));
+        expect((await profile(`codex:${s("b")}`))?.lastActiveAt).toBe(localTime(t0 + 65_000));
     });
 
     it("counts idle and working sessions without activity for STALE_SESSION_MS as offline until they are active again", async () => {
@@ -169,7 +168,7 @@ describe("agent sessions over time", () => {
         const { payload } = await claudeTool<{ self: Profile; peers: Profile[] }>(s("me"), "peers");
         expect(payload.result?.self).toEqual({
             id: `claude:${s("me")}`, name: nameOf("claude", "mine", s("me")), title: "", client: "claude", cwd: "/work/mine", hostname: "box", platform: "linux", environment: "", utcOffset: 0, label: "",
-            note: "", status: "idle", lastActiveAt: iso(t0), tasks: []
+            note: "", status: "idle", lastActiveAt: localTime(t0), tasks: []
         });
         expect(payload.result?.peers.map((p) => [p.id, p.status])).toEqual(others);
 

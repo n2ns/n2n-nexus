@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+
+	"github.com/n2ns/n2n-nexus/host/internal/store"
 )
 
 // exportMeeting writes a meeting as markdown: its state, members (left ones
@@ -24,9 +26,9 @@ func exportMeeting(tx *sql.Tx, id string) (string, error) {
 	if reason.Valid {
 		fmt.Fprintf(&b, " (%s)", reason.String)
 	}
-	fmt.Fprintf(&b, "\n- Started: %s\n", created)
+	fmt.Fprintf(&b, "\n- Started: %s\n", store.Local(created))
 	if closed.Valid {
-		fmt.Fprintf(&b, "- Ended: %s\n", closed.String)
+		fmt.Fprintf(&b, "- Ended: %s\n", store.Local(closed.String))
 	}
 	if summary.Valid && summary.String != "" {
 		fmt.Fprintf(&b, "- Summary: %s\n", summary.String)
@@ -51,9 +53,9 @@ func exportMeeting(tx *sql.Tx, id string) (string, error) {
 		if title.String != "" {
 			fmt.Fprintf(&b, " \"%s\"", title.String)
 		}
-		fmt.Fprintf(&b, ", joined %s", joined)
+		fmt.Fprintf(&b, ", joined %s", store.Local(joined))
 		if left.Valid {
-			fmt.Fprintf(&b, ", left %s", left.String)
+			fmt.Fprintf(&b, ", left %s", store.Local(left.String))
 		}
 		b.WriteString("\n")
 		backfilled = backfilled || filled
@@ -78,7 +80,7 @@ func exportMeeting(tx *sql.Tx, id string) (string, error) {
 			b.WriteString("\n## Decisions\n")
 			first = false
 		}
-		fmt.Fprintf(&b, "\n### %s\n\n%s\n", at, content)
+		fmt.Fprintf(&b, "\n### %s\n\n%s\n", store.Local(at), content)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
