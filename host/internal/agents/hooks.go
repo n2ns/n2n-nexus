@@ -167,7 +167,11 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 	// not a background wait that the event ends anyway. An Antigravity waiter outlives
 	// turns: its waits stay open and deliver nothing while the session is working.
 	// SessionEnd leaves them to endSession, which tells them the session went offline.
-	if event != "Stop" && event != "SessionEnd" && client != "antigravity" {
+	// Claude Code compacts an idle conversation on its own (SessionStart, source compact)
+	// with no Stop after it to start a new wait: that is not activity of the conversation.
+	source, _ := input["source"].(string)
+	compacted := event == "SessionStart" && source == "compact"
+	if event != "Stop" && event != "SessionEnd" && client != "antigravity" && !compacted {
 		a.cancelBackgroundWaits(id)
 	}
 	// The waits left open do not deliver until the event is handled: what it finds is its own.

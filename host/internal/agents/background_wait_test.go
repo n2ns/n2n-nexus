@@ -49,6 +49,21 @@ func TestWokenPromptDoesNotCountWhatTheWakeAnnounced(t *testing.T) {
 	}
 }
 
+// Claude Code compacts an idle conversation on its own and runs SessionStart (source compact)
+// without a Stop after it: the conversation's background wait stays open and still wakes it.
+func TestCompactingAnIdleSessionKeepsItsBackgroundWait(t *testing.T) {
+	h := start(t, listenWait(5*time.Second))
+	h.hook("codex", "SessionStart", "s")
+	h.hook("claude", "SessionStart", "r")
+	h.hook("claude", "Stop", "r", stopInactive)
+	waiting := h.openHook("claude", texts0BackgroundWait(), "r")
+	h.untilStatus("claude:r", "listening")
+	h.hook("claude", "SessionStart", "r", map[string]any{"source": "compact"})
+	eq(t, h.status("claude:r"), "listening")
+	h.send("s", "claude:r", "after the compaction", false)
+	contains(t, waiting.wait(t).str("wake"), "after the compaction")
+}
+
 func texts0BackgroundWait() string { return testContract.Hook.BackgroundWaitEvent }
 
 func TestBackgroundWaitWhileTurnEnds(t *testing.T) {

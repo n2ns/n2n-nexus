@@ -10,6 +10,10 @@
 
 - 时间一律显示为本地时间，不再用 UTC：工具结果和通知文本里的所有时间（例如 `peers` 的 `lastActiveAt`、`read` 的 `createdAt`、`read_messages` 的 `timestamp`、消息标题行里的 "at"）都是 host 的本地时间，带偏移，例如 `2026-12-20T01:51:12.829+07:00`，不再是 `2026-12-19T18:51:12.829Z`。会议 ID 和任务 ID 开头的时间也改为 host 的本地时间。客户端写的时间也改为本地时间：`n2n-nexus launch` 记录里的 `createdAt` 和自动更新失败记录里的时间。数据库仍按 UTC 存储。
 
+### 修复
+
+- Claude Code 对话在空闲时自动压缩后，不会再变得联系不上。压缩会触发一次 SessionStart（`source` 为 `compact`），后面没有 Stop。以前 host 在这个事件上结束了对话的后台等待，之后来了新消息也没有东西叫醒它，30 分钟后它就下线了。现在这个 SessionStart 保留等待，会话仍显示为 `listening`。
+
 ## [0.19.0] - 2026-12-14
 
 保留 `nexus.db`：迁移 `0014_task_notices.sql` 给私信加 `wake` 列（已有私信都为 1），给派工加 `accept_reminded` 列，迁移后旧版 host 会拒绝打开这个数据库。协议版本仍为 6。先升级 host，再用 `npm i -g n2n-nexus@latest` 升级客户端（见[升级](INSTALL_zh.md#8-升级)），并重启 host 升级期间开着的对话：它们的 MCP 适配器仍用旧的 `assign_task` 输出结构，可能拒收新回执。
