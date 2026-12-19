@@ -13,6 +13,7 @@
 ### 修复
 
 - Claude Code 对话在空闲时自动压缩后，不会再变得联系不上。压缩会触发一次 SessionStart（`source` 为 `compact`），后面没有 Stop。以前 host 在这个事件上结束了对话的后台等待，之后来了新消息也没有东西叫醒它，30 分钟后它就下线了。现在这个 SessionStart 保留等待，会话仍显示为 `listening`。
+- Antigravity 的子代理不再作为单独的会话出现在 `peers` 里，被终止后也不会继续留在列表上。子代理是一个子对话，它的 hook 输入会把另一个对话写成它的根对话（`rootConversationId`，即这一串子代理最初由哪个对话启动）。hook 命令不转发它的任何事件。它的工具调用带 `antigravity.google/root_conversation_id`，适配器把它作为 `caller` 里的 `rootSessionId` 发给 host，host 把这次调用当作那个对话的子代理，和 Claude Code、Codex 一样处理：`read` 和 `reply` 被拒，`peers` 和 `send` 可用。先升级 host，再升级客户端：客户端还是旧版时，子代理仍和以前一样列出；新客户端配旧 host 时，子代理没有会话，它调用 n2n-nexus 工具会失败。
 
 ## [0.19.0] - 2026-12-14
 

@@ -91,6 +91,33 @@ func TestSubagentCannotReadOrAnswer(t *testing.T) {
 	eq(t, codexSub("peers", nil).status, 200)
 }
 
+// An Antigravity sub-agent is a conversation of its own whose calls name its root
+// conversation (rootSessionId): they act for that session as a sub-agent.
+func TestAntigravitySubConversationIsASubagent(t *testing.T) {
+	h := start(t)
+	h.hook("codex", "SessionStart", "s")
+	h.hook("antigravity", "SessionStart", "g")
+	id := h.send("s", "antigravity:g", "for the conversation", false)
+	sub := func(tool string, args map[string]any) toolReply {
+		return h.call(map[string]any{"client": "antigravity", "sessionId": "g-sub", "rootSessionId": "g"}, tool, args)
+	}
+	for tool, args := range map[string]map[string]any{
+		"read":  nil,
+		"reply": {"messageId": id, "text": "answered by a sub-agent", "expectsReply": false},
+	} {
+		r := sub(tool, args)
+		if r.status != 400 {
+			t.Fatalf("sub-conversation %s: status %d, result %v", tool, r.status, r.result)
+		}
+		eq(t, r.error, texts.SubagentError)
+	}
+	eq(t, sub("peers", nil).status, 200)
+	eq(t, h.count("SELECT COUNT(*) FROM agent_sessions WHERE id = 'antigravity:g-sub'"), 0)
+	own := h.call(map[string]any{"client": "antigravity", "sessionId": "g", "rootSessionId": "g"}, "read", nil)
+	eq(t, own.status, 200)
+	eq(t, len(own.result["messages"].([]any)), 1)
+}
+
 // The chat and meeting tools learn from Identity that a sub-agent calls, whether
 // or not the server already resolved the caller's session (Call.Session).
 func TestIdentityNamesASubagent(t *testing.T) {

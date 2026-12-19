@@ -16,7 +16,8 @@
     "claudeToolUseKey": "claudecode/toolUseId",
     "codexSessionKey": "sessionId",
     "codexThreadKey": "threadId",
-    "antigravityConversationKey": "antigravity.google/conversation_id"
+    "antigravityConversationKey": "antigravity.google/conversation_id",
+    "antigravityRootConversationKey": "antigravity.google/root_conversation_id"
   },
   "mcpServerName": "n2n-nexus",
   "discoveryQuery": "n2n-nexus/discover",
@@ -208,6 +209,11 @@
               "const": "antigravity"
             },
             "sessionId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "rootSessionId": {
+              "description": "The root conversation of a sub-conversation (Antigravity sub-agent): the call acts for it as a sub-agent",
               "type": "string",
               "minLength": 1
             }

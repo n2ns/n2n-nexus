@@ -96,14 +96,17 @@ for (const stateless of [false, true]) {
             expect(caller.machine).toEqual({ hostname, platform, environment });
         });
 
-        it("names an Antigravity caller by its conversation id, not the root conversation's, and invents none", async () => {
+        it("names an Antigravity caller by its conversation id, and a sub-conversation's root, and invents none", async () => {
             await fakeDaemon();
             const client = await connect("antigravity-client", stateless);
             expect((await callEcho(client, { "antigravity.google/conversation_id": "conv-a" })).caller)
                 .toEqual({ client: "antigravity", sessionId: "conv-a" });
+            // A conversation that names itself as its root is no sub-conversation.
+            expect((await callEcho(client, { "antigravity.google/conversation_id": "conv-a", "antigravity.google/root_conversation_id": "conv-a" })).caller)
+                .toEqual({ client: "antigravity", sessionId: "conv-a" });
             // A second conversation through the same adapter, a sub-conversation naming its root.
             expect((await callEcho(client, { "antigravity.google/conversation_id": "conv-b", "antigravity.google/root_conversation_id": "conv-a" })).caller)
-                .toEqual({ client: "antigravity", sessionId: "conv-b" });
+                .toEqual({ client: "antigravity", sessionId: "conv-b", rootSessionId: "conv-a" });
             for (const meta of [{}, { "antigravity.google/conversation_id": "" }, { "antigravity.google/conversation_id": 7 }, { "antigravity.google/root_conversation_id": "conv-a" }, { sessionId: "conv-a" }]) {
                 expect(await callEcho(client, meta), JSON.stringify(meta)).not.toHaveProperty("caller");
             }

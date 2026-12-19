@@ -37,12 +37,14 @@ export function isHookClient(value: unknown): value is HookClient {
  * starts it through npx and a shell), and its machine; the pi extension
  * reports the pi process's session with every hook event. Antigravity:
  * `_meta["antigravity.google/conversation_id"]`, the conversation id its hooks
- * report as `conversationId` (not the root conversation's id).
+ * report as `conversationId`; a sub-agent is a sub-conversation whose
+ * `_meta["antigravity.google/root_conversation_id"]` names another conversation,
+ * sent as `rootSessionId`.
  */
 export type Caller =
     | { client: "claude"; toolUseId: string }
     | { client: "codex"; sessionId: string; threadId?: string }
-    | { client: "antigravity"; sessionId: string }
+    | { client: "antigravity"; sessionId: string; rootSessionId?: string }
     | { client: "pi"; clientPids: number[]; machine: { hostname: string; platform: string; environment: string } };
 
 /** MCP clientInfo names the adapter maps to a hook client. */
@@ -51,6 +53,7 @@ export const CLAUDE_TOOL_USE_META_KEY: string = contract.meta.claudeToolUseKey;
 export const CODEX_SESSION_META_KEY: string = contract.meta.codexSessionKey;
 export const CODEX_THREAD_META_KEY: string = contract.meta.codexThreadKey;
 export const ANTIGRAVITY_CONVERSATION_META_KEY: string = contract.meta.antigravityConversationKey;
+export const ANTIGRAVITY_ROOT_CONVERSATION_META_KEY: string = contract.meta.antigravityRootConversationKey;
 
 /**
  * Hook stdin fields the host uses. The hook command forwards only these (plus

@@ -59,6 +59,9 @@ function clientAndEndpoint(argv: string[]): { client: HookClient; configured: st
  */
 export function antigravityInput(argv: string[], stdin: Record<string, unknown>): Record<string, unknown> | undefined {
     const event = argv[1] && !argv[1].startsWith("--") ? argv[1] : stdin.hookEventName;
+    // A sub-agent is a sub-conversation whose rootConversationId names another conversation, its root:
+    // it is not a session of its own, and its events are not the conversation's, so none is forwarded.
+    if (typeof stdin.rootConversationId === "string" && stdin.rootConversationId && stdin.rootConversationId !== stdin.conversationId) return undefined;
     const input: Record<string, unknown> = {};
     if (typeof stdin.conversationId === "string") input.session_id = stdin.conversationId;
     const workspace = Array.isArray(stdin.workspacePaths) ? stdin.workspacePaths.find((p): p is string => typeof p === "string" && p !== "") : undefined;

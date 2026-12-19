@@ -39,6 +39,9 @@ type Caller struct {
 	SessionID string `json:"sessionId,omitempty"`
 	// ThreadID is the Codex thread making the call: the session's own, or a sub-agent's.
 	ThreadID string `json:"threadId,omitempty"`
+	// RootSessionID is the root Antigravity conversation of the calling
+	// sub-conversation (a sub-agent); "" for a conversation of its own.
+	RootSessionID string `json:"rootSessionId,omitempty"`
 	// ClientPIDs are the processes above the pi adapter, nearest first: pi
 	// starts it through npx and a shell, so one of them is the pi process
 	// (Client "pi"). Machine is where they run: process IDs are per machine.
@@ -447,7 +450,7 @@ func parseCaller(raw json.RawMessage) *Caller {
 	case c.Client == "codex" && c.SessionID != "":
 		return &Caller{Client: "codex", SessionID: c.SessionID, ThreadID: c.ThreadID}
 	case c.Client == "antigravity" && c.SessionID != "":
-		return &Caller{Client: "antigravity", SessionID: c.SessionID}
+		return &Caller{Client: "antigravity", SessionID: c.SessionID, RootSessionID: c.RootSessionID}
 	case c.Client == "pi" && len(c.ClientPIDs) > 0 && len(c.ClientPIDs) <= maxCallerPIDs && c.Machine != nil && c.Machine.Hostname != "":
 		for _, pid := range c.ClientPIDs {
 			if pid <= 0 {

@@ -10,7 +10,7 @@ import { serveStdio, StdioServerTransport, type StdioServerHandle } from "@model
 import { NexusClient, NexusToolError, NexusTransportError, REQUEST_TIMEOUT_CODE } from "../client/nexus-client.js";
 import { DISCOVER_ENDPOINT, LOCAL_ENDPOINT, cachedEndpoint, configuredEndpoint, resolveEndpoint } from "../client/discovery.js";
 import { pkg } from "../config/index.js";
-import { ANTIGRAVITY_CONVERSATION_META_KEY, CLAUDE_TOOL_USE_META_KEY, CLIENT_INFO_NAMES, CODEX_SESSION_META_KEY, CODEX_THREAD_META_KEY, noDaemonHint, type Caller } from "../contract.js";
+import { ANTIGRAVITY_CONVERSATION_META_KEY, ANTIGRAVITY_ROOT_CONVERSATION_META_KEY, CLAUDE_TOOL_USE_META_KEY, CLIENT_INFO_NAMES, CODEX_SESSION_META_KEY, CODEX_THREAD_META_KEY, noDaemonHint, type Caller } from "../contract.js";
 import { ancestorPids } from "../cli/client-process.js";
 import { machineInfo } from "../cli/machine.js";
 import { resolveInstanceId } from "./instance-id.js";
@@ -230,9 +230,13 @@ export class NexusServer {
             return typeof threadId === "string" && threadId ? { client: "codex", sessionId, threadId } : { client: "codex", sessionId };
         }
         if (this.clientName === CLIENT_INFO_NAMES.antigravity) {
-            // The calling conversation, not antigravity.google/root_conversation_id (its root, for a sub-conversation).
+            // The calling conversation; a sub-conversation (a sub-agent) also names its root conversation.
             const sessionId = fields?.[ANTIGRAVITY_CONVERSATION_META_KEY];
-            return typeof sessionId === "string" && sessionId ? { client: "antigravity", sessionId } : undefined;
+            if (typeof sessionId !== "string" || !sessionId) return undefined;
+            const rootSessionId = fields?.[ANTIGRAVITY_ROOT_CONVERSATION_META_KEY];
+            return typeof rootSessionId === "string" && rootSessionId && rootSessionId !== sessionId
+                ? { client: "antigravity", sessionId, rootSessionId }
+                : { client: "antigravity", sessionId };
         }
         return undefined;
     }

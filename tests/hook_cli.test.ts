@@ -239,6 +239,18 @@ describe("n2n-nexus hook antigravity, forwarding", () => {
         expect((await hook(["Stop"], { conversationId: "c" })).input).not.toHaveProperty("cwd");
     });
 
+    it("forwards nothing for a sub-agent's events: its rootConversationId names another conversation", async () => {
+        const sub = { ...base, conversationId: "conv-sub", rootConversationId: "conv-1" };
+        for (const [args, stdin] of [[["SessionStart"], { ...sub, hookEventName: "SessionStart", lastUserInput: "task" }], [["PreInvocation"], { ...sub, invocationNum: 0 }],
+            [["PreInvocation"], { ...sub, invocationNum: 2 }], [["Stop"], { ...sub, executionNum: 0 }]] as [string[], Record<string, unknown>][]) {
+            const { result, input } = await hook(args, stdin);
+            expect(result, args[0]).toMatchObject({ code: 0, stdout: "{}\n", stderr: "" });
+            expect(input, args[0]).toBeUndefined();
+        }
+        // The root conversation names itself as its root.
+        expect((await hook(["PreInvocation"], { ...base, rootConversationId: "conv-1", invocationNum: 0 })).input).toMatchObject({ hook_event_name: "UserPromptSubmit", session_id: "conv-1" });
+    });
+
     it("prints the host's output as one JSON line and skips events the host does not handle", async () => {
         const output = { injectSteps: [{ systemMessage: { systemMessage: "[n2n-nexus] 1 new direct message" } }] };
         fake.respond = () => ({ raw: JSON.stringify({ output }) });

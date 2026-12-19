@@ -306,6 +306,23 @@ describe("direct-message tools: sub-agents", () => {
         }
     });
 
+    it("treats an Antigravity sub-conversation's calls as its root conversation's sub-agent", async () => {
+        const s = ids();
+        const g = s("g");
+        await hook("codex", "SessionStart", s("s"));
+        await hook("antigravity", "SessionStart", g);
+        const id = await kit.send(s("s"), `antigravity:${g}`, "for the conversation");
+        const sub = { client: "antigravity", sessionId: s("g-sub"), rootSessionId: g } satisfies Caller;
+        for (const [tool, args] of [["read", {}], ["reply", { messageId: id, text: "from the sub-agent" }]] as [string, Record<string, unknown>][]) {
+            const res = await callAs(sub, tool, args);
+            expect(res.status, tool).toBe(400);
+            expect(res.payload, tool).toEqual({ ok: false, error: SUBAGENT_ERROR });
+        }
+        expect((await callAs(sub, "peers")).status).toBe(200);
+        const own = await callAs<Read>({ client: "antigravity", sessionId: g } satisfies Caller, "read");
+        expect(own.payload.result?.messages.map((m) => m.messageId)).toEqual([id]);
+    });
+
     it("refuses a sub-agent's chat and meeting calls, except reading the history", async () => {
         const s = ids();
         await hook("codex", "SessionStart", s("chair"));

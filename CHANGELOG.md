@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - A Claude Code conversation that compacts itself while idle stays reachable. The compaction runs SessionStart (`source` `compact`) with no Stop after it; the host used to end the conversation's background wait at that event, so nothing woke the conversation for new messages, and 30 minutes later it went offline. That SessionStart now keeps the wait, and the session stays `listening`.
+- Antigravity sub-agents no longer show up in `peers` as sessions of their own, and they no longer linger there after they are stopped. A sub-agent is a sub-conversation whose hook input names another conversation as its root (`rootConversationId`, the conversation its chain of sub-agents started from). The hook command forwards none of its events. Its tool calls carry `antigravity.google/root_conversation_id`; the adapter sends that as `rootSessionId` in `caller`, and the host treats the call as a sub-agent of that conversation, as it does for Claude Code and Codex (`read` and `reply` are refused, `peers` and `send` work). Upgrade the host first, then the client: with an older client sub-agents stay listed as before, and a new client with an older host leaves a sub-agent without a session, so its n2n-nexus tool calls fail.
 
 ## [0.19.0] - 2026-12-14
 

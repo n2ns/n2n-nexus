@@ -86,7 +86,8 @@ func (a *Agents) callerSession(c api.Call, prune bool) (string, error) {
 // callerAgent is callerSession and whether the call comes from a sub-agent of
 // that session rather than the conversation itself: Claude Code names it in the
 // PreToolUse hook that bound the toolUseId, Codex in the call (a thread that is
-// not the session's own). The other clients do not say; false for them.
+// not the session's own), Antigravity too (a sub-conversation naming another
+// conversation as its root). pi does not say; false for it.
 func (a *Agents) callerAgent(c api.Call, prune bool) (id string, subagent bool, err error) {
 	if c.Caller == nil {
 		return "", false, nil
@@ -110,7 +111,15 @@ func (a *Agents) callerAgent(c api.Call, prune bool) (id string, subagent bool, 
 		return id, agentID != "", err
 	}
 	id, err = a.otherCallerSession(c)
-	return id, id != "" && c.Caller.Client == "codex" && c.Caller.ThreadID != "" && c.Caller.ThreadID != c.Caller.SessionID, err
+	subagent = c.Caller.Client == "codex" && c.Caller.ThreadID != "" && c.Caller.ThreadID != c.Caller.SessionID ||
+		c.Caller.Client == "antigravity" && antigravitySubConversation(c.Caller)
+	return id, id != "" && subagent, err
+}
+
+// antigravitySubConversation: the call comes from an Antigravity sub-agent, a
+// conversation of its own that names another conversation as its root.
+func antigravitySubConversation(c *api.Caller) bool {
+	return c.RootSessionID != "" && c.RootSessionID != c.SessionID
 }
 
 // otherCallerSession is callerSession for the clients whose call names the session itself.
@@ -124,6 +133,9 @@ func (a *Agents) otherCallerSession(c api.Call) (string, error) {
 	case "antigravity":
 		if c.Caller.SessionID == "" {
 			return "", nil
+		}
+		if antigravitySubConversation(c.Caller) {
+			return sessionKey("antigravity", c.Caller.RootSessionID), nil
 		}
 		return sessionKey("antigravity", c.Caller.SessionID), nil
 	case "pi":
