@@ -183,4 +183,4 @@ host 按用途提供以下工具：
 
 ---
 
-由 [N2NS Lab](https://n2ns.com) 出品，它是 [datafrog.io](https://datafrog.io) 旗下面向实用 AI 开发者工具的开源实验室。
+由 [N2NS Lab](https://n2ns.com) 出品。

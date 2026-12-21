@@ -30,7 +30,7 @@ Project IDs should follow the `[prefix]_[name]` convention (the schema accepts `
 
 | Prefix | Category | Example |
 |--------|----------|---------|
-| `web_` | Websites | `web_datafrog.io` |
+| `web_` | Websites | `web_example.com` |
 | `api_` | Backend services | `api_user-auth` |
 | `mcp_` | MCP servers | `mcp_nexus` |
 | `lib_` | Libraries / SDKs | `lib_crypto-core` |

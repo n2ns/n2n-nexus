@@ -30,7 +30,7 @@ read_messages(count)            → 获取你尚未读取的消息（增量，�
 
 | 前缀 | 分类 | 示例 |
 |------|------|------|
-| `web_` | 网站 | `web_datafrog.io` |
+| `web_` | 网站 | `web_example.com` |
 | `api_` | 后端服务 | `api_user-auth` |
 | `mcp_` | MCP 服务器 | `mcp_nexus` |
 | `lib_` | 库/SDK | `lib_crypto-core` |
