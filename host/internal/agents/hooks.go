@@ -20,7 +20,7 @@ func (a *Agents) expireAll(now time.Time) error {
 		return err
 	}
 	a.wake(senders...)
-	stale, err := a.storage.expireStale(now.Add(-ms(a.o.Contract.Hook.Timing.StaleSessionMs)))
+	stale, err := a.expireStale(now)
 	if err != nil {
 		return err
 	}
@@ -92,6 +92,71 @@ func (a *Agents) Hook(ctx context.Context, client string, input map[string]any) 
 	return a.await(ctx, w), nil
 }
 
+// Claude omits the call ID from PermissionRequest. A fingerprint identifies
+// a request only if a single call is in flight when it arrives.
+type approvalKey struct{ tool, digest string }
+type approvalGroup struct {
+	calls     map[string]bool
+	pending   int
+	ambiguous bool // once a pending request is ambiguous, wait for PostToolBatch
+}
+type approvalBatch map[approvalKey]*approvalGroup
+
+func (b approvalBatch) count() int {
+	total := 0
+	for _, group := range b {
+		total += group.pending
+	}
+	return total
+}
+
+func (a *Agents) observeTool(id, event string, input map[string]any) {
+	name, _ := input["tool_name"].(string)
+	call, _ := input["tool_use_id"].(string)
+	batch := a.approvals[id]
+	switch event {
+	case "PostToolBatch":
+		delete(a.approvals, id)
+		return
+	case "PostToolUse", "PostToolUseFailure":
+		// An approval may edit the arguments. Match the original call ID.
+		if call != "" {
+			for key, group := range batch {
+				if group.calls[call] && (name == "" || name == key.tool) {
+					delete(group.calls, call)
+					if len(group.calls) == 0 && !group.ambiguous {
+						delete(batch, key)
+					}
+					break
+				}
+			}
+		}
+		return
+	}
+	digest, _ := input["tool_input_digest"].(string)
+	if len(digest) != 64 || strings.Trim(digest, "0123456789abcdef") != "" {
+		digest = ""
+	}
+	key := approvalKey{name, digest}
+	if batch == nil {
+		batch = approvalBatch{}
+		a.approvals[id] = batch
+	}
+	group := batch[key]
+	if group == nil {
+		group = &approvalGroup{calls: make(map[string]bool)}
+		batch[key] = group
+	}
+	if event == "PreToolUse" {
+		group.calls[call] = true
+	} else if event == "PermissionRequest" {
+		group.pending++
+	}
+	if group.pending > 0 && (group.pending > 1 || len(group.calls) != 1 || group.calls[""] || name == "" || digest == "") {
+		group.ambiguous = true
+	}
+}
+
 // hook runs an event with mu held; a returned waiter is a hook to hold open.
 func (a *Agents) hook(ctx context.Context, client string, input map[string]any) (map[string]any, *waiter, error) {
 	clientSession, _ := input["session_id"].(string)
@@ -104,11 +169,23 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 	agentID, _ := input["agent_id"].(string)
 	now := a.o.Clock.Now()
 	if event == a.o.Contract.Hook.BackgroundWaitEvent {
+		delete(a.disconnected, id)
 		s, err := getSession(a.storage.db(), id)
 		if err != nil || s == nil {
 			return nil, nil, err
 		}
-		if s.Status == "offline" {
+		turnWait, _ := input["turn_wait"].(bool)
+		turnWait = turnWait && client == "claude"
+		if !s.HasRuntime {
+			// A reconnecting client can establish presence after a restart.
+			// A standby wait for a Claude turn cannot establish reachability.
+			if turnWait {
+				return nil, a.backgroundWait(ctx, id, true), nil
+			}
+			if err := a.storage.setStatus(id, "idle"); err != nil {
+				return nil, nil, err
+			}
+		} else if s.Status == "offline" {
 			// Another request may have expired this idle session before its
 			// wait reconnected after downtime. The wait is evidence it survived.
 			// Explicit SessionEnd and expired working sessions remain offline.
@@ -117,6 +194,9 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 				return map[string]any{"offline": true}, nil, nil
 			}
 			if s.StaleFrom != "idle" {
+				if turnWait {
+					return nil, a.backgroundWait(ctx, id, true), nil
+				}
 				return nil, nil, nil
 			}
 			if err := a.storage.setStatus(id, "idle"); err != nil {
@@ -135,13 +215,54 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		if err := a.expireAll(now); err != nil {
 			return nil, nil, err
 		}
-		return nil, a.backgroundWait(ctx, id), nil
+		return nil, a.backgroundWait(ctx, id, turnWait), nil
 	}
 	if event == a.o.Contract.Hook.WakeResultEvent {
 		// A report from the background wait's client, not activity of the conversation.
 		dispatchID, _ := input["dispatch_id"].(string)
 		ok, _ := input["ok"].(bool)
 		return nil, nil, a.wakeResult(id, dispatchID, ok)
+	}
+	// Approval-only events must not consume messages, cancel waiters or revive a stopped turn.
+	tool, _ := input["tool_name"].(string)
+	nexusTool := strings.HasPrefix(tool, "mcp__"+a.o.Contract.Hook.MCPServerName+"__")
+	if client == "claude" && ((event == "PreToolUse" && !nexusTool) || event == "PermissionRequest" || event == "PostToolUseFailure" || event == "PostToolBatch") {
+		if agentID != "" {
+			return nil, nil, nil
+		}
+		s, err := getSession(a.storage.db(), id)
+		if err != nil || s == nil || (s.Status != "working" && (s.HasRuntime || event != "PreToolUse")) {
+			return nil, nil, err
+		}
+		if _, err := a.machineOf(input); err != nil {
+			return nil, nil, err
+		}
+		if err := a.storage.refresh(s, now); err != nil {
+			return nil, nil, err
+		}
+		if !s.HasRuntime {
+			if err := a.storage.setStatus(id, "working"); err != nil {
+				return nil, nil, err
+			}
+		}
+		a.observeTool(id, event, input)
+		return nil, nil, nil
+	}
+	promptID, _ := input["prompt_id"].(string)
+	interrupted := client == "claude" && (event == "Interrupt" || event == "StopFailure")
+	if interrupted {
+		if agentID != "" {
+			return nil, nil, nil
+		}
+		// Interrupt runs without blocking Claude. It may arrive after SessionEnd
+		// or after the next prompt, whose turn must go on.
+		if current := a.prompts[id]; current != "" && promptID != "" && promptID != current {
+			return nil, nil, nil
+		}
+		s, err := getSession(a.storage.db(), id)
+		if err != nil || s == nil || (s.HasRuntime && s.Status == "offline" && s.StaleFrom != "working") {
+			return nil, nil, err
+		}
 	}
 	// Any real event of the session follows a wake it was handed: delivered, or overtaken by real input.
 	delete(a.dispatches, id)
@@ -153,6 +274,12 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 	cwd = oneLine(cwd)
 	if err := a.storage.touch(id, client, cwd, m, now); err != nil {
 		return nil, nil, err
+	}
+	delete(a.disconnected, id)
+	if event == "SessionStart" {
+		for _, w := range a.backgroundWaits(id) {
+			w.superseded = true
+		}
 	}
 	// A pi process names its own process ID with each event: tool calls it makes later are attributed by it.
 	if client == "pi" {
@@ -171,8 +298,26 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 	// with no Stop after it to start a new wait: that is not activity of the conversation.
 	source, _ := input["source"].(string)
 	compacted := event == "SessionStart" && source == "compact"
-	if event != "Stop" && event != "SessionEnd" && client != "antigravity" && !compacted {
-		a.cancelBackgroundWaits(id)
+	if event == "SessionEnd" || (event == "SessionStart" && !compacted) {
+		delete(a.interrupted, id)
+	}
+	if client == "claude" && agentID == "" {
+		if event == "UserPromptSubmit" {
+			a.prompts[id] = promptID
+		} else if event == "SessionStart" && !compacted {
+			delete(a.prompts, id)
+		}
+		switch event {
+		case "UserPromptSubmit", "Stop", "SessionStart":
+			if !compacted {
+				delete(a.approvals, id)
+			}
+		case "PostToolUse", "PreToolUse":
+			a.observeTool(id, event, input)
+		}
+	}
+	if event != "Stop" && !interrupted && event != "SessionEnd" && client != "antigravity" && !compacted {
+		a.cancelBackgroundWaits(id, event != "SessionStart")
 	}
 	// The waits left open do not deliver until the event is handled: what it finds is its own.
 	if event != "Stop" {
@@ -181,6 +326,22 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 	}
 	if err := a.expireAll(now); err != nil {
 		return nil, nil, err
+	}
+	if interrupted {
+		// No Stop will follow. Keep the prompt's asyncRewake but do not
+		// restart work the user stopped or repeat a failed API request.
+		delete(a.toolAnnounced, id)
+		delete(a.toolMeetings, id)
+		delete(a.wokenAt, id)
+		delete(a.interrupted, id)
+		delete(a.approvals, id)
+		before, err := a.gather(id, true, false)
+		if err != nil {
+			return nil, nil, err
+		}
+		a.interrupted[id] = before.interrupt()
+		a.inEvent = ""
+		return nil, nil, a.idle(id, now)
 	}
 	// The client reports the conversation's title with these events only;
 	// Antigravity's is the first prompt of its SessionStart, set once.
@@ -202,8 +363,17 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 	case "SessionStart":
 		// An Antigravity waiter's wait outlives the event: the session stays reachable.
 		status := "idle"
-		if len(a.backgroundWaits(id)) > 0 {
+		if a.hasActiveWait(id) {
 			status = "listening"
+		}
+		if client == "claude" && compacted {
+			s, err := getSession(a.storage.db(), id)
+			if err != nil {
+				return nil, nil, err
+			}
+			if s != nil && s.Status == "working" {
+				status = "working"
+			}
 		}
 		if err := a.storage.setStatus(id, status); err != nil {
 			return nil, nil, err
@@ -215,6 +385,11 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		delete(a.toolAnnounced, id)
 		delete(a.toolMeetings, id)
 		woken, capped := a.userPrompted(id, now)
+		if !woken {
+			delete(a.interrupted, id)
+		} else if prior := a.interrupted[id]; prior != nil {
+			prior.armed = false
+		}
 		if err := a.storage.setStatus(id, "working"); err != nil {
 			return nil, nil, err
 		}
@@ -236,7 +411,7 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		}
 		return contextOutput(client, "UserPromptSubmit", text), nil, err
 	case "PreToolUse":
-		if toolUseID, _ := input["tool_use_id"].(string); toolUseID != "" {
+		if toolUseID, _ := input["tool_use_id"].(string); client == "claude" && nexusTool && toolUseID != "" {
 			if err := a.storage.bindToolUse(toolUseID, id, agentID, now); err != nil {
 				return nil, nil, err
 			}
@@ -279,6 +454,9 @@ func (a *Agents) endSession(client, id string, now time.Time) error {
 	delete(a.toolAnnounced, id)
 	delete(a.toolMeetings, id)
 	delete(a.goingOffline, id)
+	delete(a.interrupted, id)
+	delete(a.prompts, id)
+	delete(a.approvals, id)
 	if client == "pi" {
 		if _, err := a.storage.db().ExecContext(bg, "DELETE FROM pi_client_pids WHERE session_id = ?", id); err != nil {
 			return err
@@ -340,15 +518,22 @@ func (a *Agents) stop(ctx context.Context, client, id string, input map[string]a
 		}
 		return nil, a.waitForMessages(ctx, client, id), nil
 	}
+	// A blocked Stop continues without a new prompt. Retire its fallback
+	// only once the turn really ends, including after a listening Stop.
+	a.endTurnWait(id)
+	return nil, nil, a.idle(id, now)
+}
+
+func (a *Agents) idle(id string, now time.Time) error {
 	// A background wait keeps the session reachable: it counts as listening, and the wake lets it check now.
 	status := "idle"
-	if len(a.backgroundWaits(id)) > 0 {
+	if a.hasActiveWait(id) {
 		status = "listening"
 	}
 	if err := a.storage.setStatus(id, status); err != nil {
-		return nil, nil, err
+		return err
 	}
 	subscribers, err := a.storage.fireIdle(id, "idle", now)
 	a.wake(append([]string{id}, subscribers...)...)
-	return nil, nil, err
+	return err
 }

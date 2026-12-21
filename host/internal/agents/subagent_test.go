@@ -53,7 +53,7 @@ func TestSubagentCannotReadOrAnswer(t *testing.T) {
 	h.hook("codex", "SessionStart", "x")
 	claudeSub := func(tool string, args map[string]any) toolReply {
 		id := "toolu_sub_" + tool
-		h.hook("claude", "PreToolUse", "r", map[string]any{"tool_use_id": id, "agent_id": "agent-1"})
+		h.hook("claude", "PreToolUse", "r", map[string]any{"tool_use_id": id, "tool_name": "mcp__n2n-nexus__" + tool, "agent_id": "agent-1"})
 		return h.call(map[string]any{"client": "claude", "toolUseId": id}, tool, args)
 	}
 	codexSub := func(tool string, args map[string]any) toolReply {
@@ -123,8 +123,8 @@ func TestAntigravitySubConversationIsASubagent(t *testing.T) {
 func TestIdentityNamesASubagent(t *testing.T) {
 	h := start(t)
 	h.hook("claude", "SessionStart", "c1")
-	h.hook("claude", "PreToolUse", "c1", map[string]any{"tool_use_id": "toolu_main"})
-	h.hook("claude", "PreToolUse", "c1", map[string]any{"tool_use_id": "toolu_sub", "agent_id": "agent-1"})
+	h.hook("claude", "PreToolUse", "c1", map[string]any{"tool_use_id": "toolu_main", "tool_name": "mcp__n2n-nexus__peers"})
+	h.hook("claude", "PreToolUse", "c1", map[string]any{"tool_use_id": "toolu_sub", "tool_name": "mcp__n2n-nexus__peers", "agent_id": "agent-1"})
 	h.hook("codex", "SessionStart", "x1")
 	for name, c := range map[string]struct {
 		caller  *api.Caller

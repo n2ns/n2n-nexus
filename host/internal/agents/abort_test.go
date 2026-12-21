@@ -72,3 +72,84 @@ func TestAbortedBeforeFirstCheckBackground(t *testing.T) {
 		t.Errorf("wake delivered to a gone client: notified=%d status=%s", notified, h.status("codex:r"))
 	}
 }
+
+func TestDisconnectedClientExpiry(t *testing.T) {
+	for _, client := range []string{"codex", "antigravity"} {
+		t.Run(client, func(t *testing.T) {
+			h := start(t, listenWait(time.Minute))
+			id := client + ":r"
+			h.hook(client, "SessionStart", "r")
+			h.hook(client, "SessionStart", "other")
+			wait := h.openHook(client, testContract.Hook.BackgroundWaitEvent, "r")
+			h.untilStatus(id, "listening")
+			wait.cancel()
+			h.untilStatus(id, "idle")
+			h.at(59 * time.Second)
+			h.hook(client, "SessionStart", "other")
+			eq(t, h.status(id), "idle")
+			h.at(time.Minute)
+			n, err := h.ag.OnlineSessions()
+			if err != nil {
+				t.Fatal(err)
+			}
+			eq(t, n, 1)
+			h.hook(client, "SessionStart", "other")
+			eq(t, h.status(id), "offline")
+			eq(t, h.session(id).StaleFrom, "idle")
+			wait = h.openHook(client, testContract.Hook.BackgroundWaitEvent, "r")
+			h.untilStatus(id, "listening")
+			wait.cancel()
+			h.untilStatus(id, "idle")
+			h.hook(client, "SessionStart", "r")
+			h.at(3 * time.Minute)
+			h.hook(client, "SessionStart", "other")
+			eq(t, h.status(id), "idle")
+		})
+	}
+}
+
+func TestDisconnectDoesNotExpireResumedAntigravity(t *testing.T) {
+	h := start(t, listenWait(time.Minute))
+	h.hook("antigravity", "SessionStart", "r")
+	wait := h.openHook("antigravity", testContract.Hook.BackgroundWaitEvent, "r")
+	h.untilStatus("antigravity:r", "listening")
+	h.hook("antigravity", "SessionStart", "r")
+	wait.cancel()
+	h.untilStatus("antigravity:r", "idle")
+	h.at(2 * time.Minute)
+	h.hook("codex", "SessionStart", "other")
+	eq(t, h.status("antigravity:r"), "idle")
+}
+
+func TestBackgroundTimeoutKeepsIdleSession(t *testing.T) {
+	h := start(t, listenWait(20 * time.Millisecond))
+	h.hook("codex", "SessionStart", "r")
+	h.hook("codex", testContract.Hook.BackgroundWaitEvent, "r")
+	h.at(2 * time.Minute)
+	h.hook("codex", "SessionStart", "other")
+	eq(t, h.status("codex:r"), "idle")
+}
+
+func TestDisconnectFollowedByActivityKeepsClient(t *testing.T) {
+	h := start(t, listenWait(time.Minute))
+	for _, id := range []string{"prompt", "tool", "reconnect"} {
+		h.hook("codex", "SessionStart", id)
+		wait := h.openHook("codex", testContract.Hook.BackgroundWaitEvent, id)
+		h.untilStatus("codex:"+id, "listening")
+		wait.cancel()
+		h.untilStatus("codex:"+id, "idle")
+	}
+	h.at(30 * time.Second)
+	h.hook("codex", "UserPromptSubmit", "prompt")
+	h.hook("codex", "Stop", "prompt")
+	h.codex("tool", "peers", nil)
+	wait := h.openHook("codex", testContract.Hook.BackgroundWaitEvent, "reconnect")
+	h.untilStatus("codex:reconnect", "listening")
+	h.at(2 * time.Minute)
+	h.hook("codex", "SessionStart", "other")
+	eq(t, h.status("codex:prompt"), "idle")
+	eq(t, h.status("codex:tool"), "idle")
+	eq(t, h.status("codex:reconnect"), "listening")
+	wait.cancel()
+	h.untilStatus("codex:reconnect", "idle")
+}

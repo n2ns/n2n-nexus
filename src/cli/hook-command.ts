@@ -9,6 +9,9 @@
  */
 import type { HookClient } from "../contract.js";
 
+export const CLAUDE_EVENTS = ["SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "PostToolUseFailure", "PostToolBatch", "Stop", "Interrupt", "StopFailure"];
+export const CLAUDE_WAIT_EVENTS = ["Stop", "UserPromptSubmit"];
+
 const SAFE_BARE_ENDPOINT = /^[A-Za-z0-9._:/@+-]+$/;
 const escapeShDouble = (s: string) => s.replace(/\\(?=[\\"$`])|["$`]/g, "\\$&").replace(/\\$/, "\\\\");
 const unescapeShDouble = (s: string) => s.replace(/\\([\\"$`])/g, "$1");

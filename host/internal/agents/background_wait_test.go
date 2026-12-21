@@ -9,6 +9,224 @@ import (
 	"github.com/n2ns/n2n-nexus/host/internal/store"
 )
 
+func TestClaudeInterruptedTurn(t *testing.T) {
+	for _, event := range []string{"Interrupt", "StopFailure"} {
+		t.Run(event, func(t *testing.T) {
+			h := start(t, listenWait(5*time.Second))
+			h.hook("codex", "SessionStart", "s")
+			h.hook("claude", "SessionStart", "r")
+			// The two prompt hooks can run in either order.
+			wait := h.openHook("claude", texts0BackgroundWait(), "r", map[string]any{"turn_wait": true})
+			h.until("prompt waiter registered", func() bool {
+				h.ag.mu.Lock()
+				defer h.ag.mu.Unlock()
+				return len(h.ag.backgroundWaits("claude:r")) == 1
+			})
+			h.hook("claude", "UserPromptSubmit", "r")
+			h.hook("claude", "PostToolUse", "r")
+			h.hook("claude", event, "r", map[string]any{"agent_id": "sub"})
+			eq(t, h.status("claude:r"), "working")
+			old := h.send("s", "claude:r", "cancelled", false)
+			if out := h.hook("claude", event, "r"); out != nil {
+				t.Fatal(out)
+			}
+			eq(t, h.status("claude:r"), "listening")
+			h.send("s", "claude:r", "new request", false)
+			text := wait.wait(t).str("wake")
+			contains(t, text, "new request")
+			notContains(t, text, "cancelled")
+			eq(t, h.count("SELECT COUNT(*) FROM agent_messages WHERE id = ? AND status = 'unread'", old), 1)
+			eq(t, h.status("claude:r"), "working")
+			if out := h.hook("claude", "UserPromptSubmit", "r"); out != nil {
+				t.Fatal(out)
+			}
+			if out := h.hook("claude", "Stop", "r"); out != nil {
+				t.Fatal(out)
+			}
+			manual := h.hook("claude", "UserPromptSubmit", "r")
+			contains(t, fmt.Sprint(manual), "cancelled")
+		})
+	}
+}
+
+// Claude does not wait for its Interrupt hook: the next prompt can arrive first.
+func TestLateInterruptKeepsTheNextTurn(t *testing.T) {
+	for _, event := range []string{"Interrupt", "StopFailure"} {
+		t.Run(event, func(t *testing.T) {
+			h := start(t, listenWait(5*time.Second))
+			h.hook("codex", "SessionStart", "s")
+			one, two := map[string]any{"prompt_id": "one"}, map[string]any{"prompt_id": "two"}
+			h.hook("claude", "UserPromptSubmit", "r", one)
+			h.hook("claude", "UserPromptSubmit", "r", two)
+			wait := h.openHook("claude", texts0BackgroundWait(), "r", map[string]any{"turn_wait": true})
+			h.until("prompt waiter registered", func() bool {
+				h.ag.mu.Lock()
+				defer h.ag.mu.Unlock()
+				return len(h.ag.backgroundWaits("claude:r")) == 1
+			})
+			h.send("s", "claude:r", "pending", false)
+			h.hook("claude", event, "r", one)
+			eq(t, h.status("claude:r"), "working")
+			contains(t, h.hook("claude", "PostToolUse", "r", two).context(), "pending")
+			h.hook("claude", event, "r", two)
+			eq(t, h.status("claude:r"), "listening")
+			h.send("s", "claude:r", "after interrupt", false)
+			contains(t, wait.wait(t).str("wake"), "after interrupt")
+		})
+	}
+}
+
+func TestClaudeInterruptMatchesCurrentPrompt(t *testing.T) {
+	for _, event := range []string{"Interrupt", "StopFailure"} {
+		t.Run(event, func(t *testing.T) {
+			h := start(t)
+			one := map[string]any{"prompt_id": "one"}
+			two := map[string]any{"prompt_id": "two"}
+			three := map[string]any{"prompt_id": "three"}
+			h.hook("claude", "UserPromptSubmit", "r", one)
+			h.hook("claude", "UserPromptSubmit", "r", two)
+			h.hook("claude", "UserPromptSubmit", "r", three)
+			h.hook("claude", "PermissionRequest", "r", three)
+			h.hook("claude", "SessionStart", "r", map[string]any{"source": "compact"})
+			h.hook("claude", event, "r", one)
+			h.hook("claude", event, "r", two)
+			eq(t, h.status("claude:r"), "working")
+			eq(t, h.claude("r", "peers", nil).result["self"].(map[string]any)["pendingApprovals"], any(float64(1)))
+			h.hook("claude", event, "r", three)
+			eq(t, h.status("claude:r"), "idle")
+
+			// A restart forgets previous IDs. The first new submission suffices.
+			h.restart()
+			h.hook("claude", "UserPromptSubmit", "r", two)
+			h.hook("claude", event, "r", three)
+			eq(t, h.status("claude:r"), "working")
+			h.hook("claude", event, "r")
+			eq(t, h.status("claude:r"), "idle")
+
+			// Missing IDs and a fresh start must not inherit the preceding ID.
+			h.hook("claude", "UserPromptSubmit", "r", one)
+			h.hook("claude", "UserPromptSubmit", "r")
+			h.hook("claude", event, "r", two)
+			eq(t, h.status("claude:r"), "idle")
+			h.hook("claude", "UserPromptSubmit", "r", one)
+			h.hook("claude", "SessionStart", "r")
+			h.hook("claude", "PostToolUse", "r", two)
+			h.hook("claude", event, "r", two)
+			eq(t, h.status("claude:r"), "idle")
+		})
+	}
+}
+
+func TestScheduledExpiryClearsClaudeTurnState(t *testing.T) {
+	h := start(t)
+	current := map[string]any{"prompt_id": "current"}
+	h.hook("claude", "UserPromptSubmit", "r", current)
+	h.hook("claude", "PermissionRequest", "r", map[string]any{"tool_name": "Bash"})
+	h.hook("claude", "UserPromptSubmit", "other")
+	h.hook("claude", "Interrupt", "other")
+	h.at(ms(timing.StaleSessionMs) + time.Minute)
+	if _, err := h.ag.Cleanup(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	eq(t, h.status("claude:r"), "offline")
+	h.ag.mu.Lock()
+	_, interrupted := h.ag.interrupted["claude:other"]
+	h.ag.mu.Unlock()
+	eq(t, interrupted, false)
+	h.hook("claude", "Interrupt", "r", map[string]any{"prompt_id": "older"})
+	eq(t, h.status("claude:r"), "offline")
+	h.hook("claude", "PostToolUse", "r", current)
+	eq(t, h.status("claude:r"), "working")
+	eq(t, h.claude("r", "peers", nil).result["self"].(map[string]any)["pendingApprovals"], any(float64(0)))
+}
+
+// A long tool call or an unanswered permission prompt can outlast the stale limit.
+func TestInterruptAfterASilentTurnStillWakes(t *testing.T) {
+	h := start(t, listenWait(50*time.Millisecond))
+	h.hook("codex", "SessionStart", "s")
+	h.hook("claude", "UserPromptSubmit", "r")
+	h.at(ms(timing.StaleSessionMs) + time.Minute)
+	turn := map[string]any{"turn_wait": true}
+	for range 2 {
+		if out := h.hook("claude", texts0BackgroundWait(), "r", turn); out["timeout"] != true {
+			t.Fatalf("the standby wait ended: %v", out)
+		}
+		eq(t, h.status("claude:r"), "offline")
+	}
+	h.hook("claude", "Interrupt", "r")
+	eq(t, h.status("claude:r"), "idle")
+	h.send("s", "claude:r", "after interrupt", false)
+	contains(t, h.hook("claude", texts0BackgroundWait(), "r", turn).str("wake"), "after interrupt")
+}
+
+func TestClaudePromptWaitSurvivesContinuedStop(t *testing.T) {
+	h := start(t, listenWait(5*time.Second))
+	h.hook("codex", "SessionStart", "s")
+	h.hook("claude", "UserPromptSubmit", "r")
+	prompt := h.openHook("claude", texts0BackgroundWait(), "r", map[string]any{"turn_wait": true})
+	stop := h.openHook("claude", texts0BackgroundWait(), "r")
+	h.until("both waits registered", func() bool {
+		h.ag.mu.Lock()
+		defer h.ag.mu.Unlock()
+		return len(h.ag.backgroundWaits("claude:r")) == 2
+	})
+	h.send("s", "claude:r", "continue", false)
+	eq(t, h.hook("claude", "Stop", "r", stopInactive).str("decision"), "block")
+	h.hook("claude", "PostToolUse", "r")
+	if out := stop.wait(t); out != nil {
+		t.Fatal(out)
+	}
+	h.hook("claude", "Interrupt", "r")
+	eq(t, h.status("claude:r"), "listening")
+	h.send("s", "claude:r", "after interrupt", false)
+	contains(t, prompt.wait(t).str("wake"), "after interrupt")
+}
+
+func TestClaudePromptWaitYieldsToNormalStop(t *testing.T) {
+	h := start(t, listenWait(5*time.Second))
+	h.hook("codex", "SessionStart", "s")
+	h.hook("claude", "UserPromptSubmit", "r")
+	prompt := h.openHook("claude", texts0BackgroundWait(), "r", map[string]any{"turn_wait": true})
+	stop := h.openHook("claude", texts0BackgroundWait(), "r")
+	h.until("both waits registered", func() bool {
+		h.ag.mu.Lock()
+		defer h.ag.mu.Unlock()
+		return len(h.ag.backgroundWaits("claude:r")) == 2
+	})
+	h.hook("claude", "Stop", "r")
+	if out := prompt.wait(t); out != nil {
+		t.Fatal(out)
+	}
+	h.send("s", "claude:r", "once", false)
+	contains(t, stop.wait(t).str("wake"), "once")
+	h.hook("claude", "UserPromptSubmit", "r")
+	h.hook("claude", "Interrupt", "r")
+	eq(t, h.status("claude:r"), "idle")
+	h.hook("claude", "SessionEnd", "r")
+	h.hook("claude", "Interrupt", "r")
+	eq(t, h.status("claude:r"), "offline")
+}
+
+func TestLateClaudePromptWaitDoesNotKeepListening(t *testing.T) {
+	h := start(t, listenWait(5*time.Second))
+	h.hook("claude", "UserPromptSubmit", "r")
+	h.hook("claude", "Stop", "r")
+	stop := h.openHook("claude", texts0BackgroundWait(), "r")
+	h.untilStatus("claude:r", "listening")
+	late := h.openHook("claude", texts0BackgroundWait(), "r", map[string]any{"turn_wait": true})
+	h.until("late prompt registered", func() bool {
+		h.ag.mu.Lock()
+		defer h.ag.mu.Unlock()
+		return len(h.ag.backgroundWaits("claude:r")) == 2
+	})
+	stop.cancel()
+	h.untilStatus("claude:r", "idle")
+	h.hook("claude", "SessionEnd", "r")
+	if out := late.wait(t); out["offline"] != true {
+		t.Fatal(out)
+	}
+}
+
 func TestBackgroundWaitWakes(t *testing.T) {
 	h := start(t, listenWait(5*time.Second))
 	h.hook("codex", "SessionStart", "s")
@@ -185,10 +403,10 @@ func TestBackgroundWaitDoesNotKeepAWorkingSessionAlive(t *testing.T) {
 	}
 	eq(t, h.status("codex:r"), "offline")
 	h.restart()
-	if out := h.hook("codex", texts0BackgroundWait(), "r"); out != nil {
-		t.Fatalf("expired working session resumed waiting: %v", out)
+	if out := h.hook("codex", texts0BackgroundWait(), "r"); out["timeout"] != true {
+		t.Fatalf("fresh wait did not reconnect after restart: %v", out)
 	}
-	eq(t, h.status("codex:r"), "offline")
+	eq(t, h.status("codex:r"), "idle")
 }
 
 // A session's own event ends its background wait before the expiry check runs:

@@ -8,6 +8,7 @@
  * is silent: exit 0 with nothing on stdout, so the client carries on unaffected.
  */
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { entryScript } from "./entry.js";
@@ -85,6 +86,16 @@ export function antigravityInput(argv: string[], stdin: Record<string, unknown>)
     return undefined;
 }
 
+// Claude omits tool_use_id on permission requests. Sort object keys at every
+// level so a change in field order does not change the local fingerprint.
+function canonicalInput(value: unknown): string {
+    if (Array.isArray(value)) return "[" + value.map(canonicalInput).join(",") + "]";
+    if (isPlainObject(value)) {
+        return "{" + Object.keys(value).sort().map(key => JSON.stringify(key) + ":" + canonicalInput(value[key])).join(",") + "}";
+    }
+    return JSON.stringify(value);
+}
+
 /** Returns the text to print on stdout ("" for nothing); throws on any failure. */
 async function forward(argv: string[]): Promise<string> {
     const { client, configured } = clientAndEndpoint(argv);
@@ -100,7 +111,13 @@ async function forward(argv: string[]): Promise<string> {
         input = mapped;
     } else {
         for (const field of HOOK_INPUT_FIELDS) {
-            if (Object.prototype.hasOwnProperty.call(stdin, field)) input[field] = stdin[field];
+            if (field !== "tool_input_digest" && Object.prototype.hasOwnProperty.call(stdin, field)) input[field] = stdin[field];
+        }
+        if (client === "claude" && (input.hook_event_name === "PreToolUse" || input.hook_event_name === "PermissionRequest")
+            && isPlainObject(stdin.tool_input)) {
+            try {
+                input.tool_input_digest = createHash("sha256").update(canonicalInput(stdin.tool_input)).digest("hex");
+            } catch { /* Deeply nested input must not prevent delivery of the event itself. */ }
         }
         // The title is read only where the host updates it, not on the frequent tool events.
         if (typeof stdin.hook_event_name === "string" && TITLE_EVENTS.has(stdin.hook_event_name)) {
@@ -184,7 +201,7 @@ export const OFFLINE_RECHECK_MS = 60_000;
  * request, `stop` says the client is gone (null), or the host says the
  * session has ended (OFFLINE).
  */
-export async function waitForWake(client: HookClient, sessionId: string, configured: string, deadlineMs = WAIT_DEADLINE_MS, stop: () => boolean = () => false): Promise<Wake | typeof OFFLINE | null> {
+export async function waitForWake(client: HookClient, sessionId: string, configured: string, deadlineMs = WAIT_DEADLINE_MS, stop: () => boolean = () => false, turnWait = false): Promise<Wake | typeof OFFLINE | null> {
     const deadline = Date.now() + deadlineMs;
     let endpoint = await resolveEndpoint(configured);
     let delay = WAKE_RETRY_FIRST_DELAY_MS;
@@ -195,7 +212,7 @@ export async function waitForWake(client: HookClient, sessionId: string, configu
         if (remaining <= 0 || stop()) return null;
         let response: HookResponse;
         try {
-            response = await new NexusClient({ endpoint }).hook({ client, input: { hook_event_name: BACKGROUND_WAIT_EVENT, session_id: sessionId } }, Math.min(HOOK_STOP_REQUEST_TIMEOUT_MS, remaining));
+            response = await new NexusClient({ endpoint }).hook({ client, input: { hook_event_name: BACKGROUND_WAIT_EVENT, session_id: sessionId, ...(turnWait ? { turn_wait: true } : {}) } }, Math.min(HOOK_STOP_REQUEST_TIMEOUT_MS, remaining));
         } catch (error) {
             if (!(error instanceof NexusTransportError) || !WAIT_RETRY_CODES.has(error.code ?? "")) throw error;
             if (Date.now() + delay >= deadline) return null;
@@ -252,11 +269,13 @@ async function runWait(argv: string[]): Promise<number> {
     if (client === "antigravity") return runAntigravityWait(configured);
     // claude -p (unattended) waits for this hook before it exits, and nobody would see a woken turn.
     if (client === "claude" && process.env.CLAUDE_CODE_SESSION_ATTENDED === "0") return 0;
+    let turnWait = false;
     let sessionId = argValue(argv, "--session");
     if (!sessionId) {
         const stdin: unknown = JSON.parse(await readStdin());
         if (!isPlainObject(stdin) || typeof stdin.session_id !== "string" || !stdin.session_id) return 0;
         sessionId = stdin.session_id;
+        turnWait = client === "claude" && stdin.hook_event_name === "UserPromptSubmit";
         if (client === "codex") {
             const { entryScript } = await import("./entry.js");
             const args = [entryScript(), "hook", "codex", "--wait", "--session", sessionId, ...(argValue(argv, "--endpoint") ? ["--endpoint", configured] : [])];
@@ -274,7 +293,7 @@ async function runWait(argv: string[]): Promise<number> {
         .then(() => true, () => false);
     const deadline = Date.now() + WAIT_DEADLINE_MS;
     for (let delay: number | null = WAKE_RETRY_FIRST_DELAY_MS; ; delay = nextQueueRetry(delay)) {
-        const wake = await waitForWake(client, sessionId, configured, deadline - Date.now(), clientGone);
+        const wake = await waitForWake(client, sessionId, configured, deadline - Date.now(), clientGone, turnWait);
         if (wake === null || wake === OFFLINE) return 0;
         if (clientGone()) {
             await report(wake, false);

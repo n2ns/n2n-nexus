@@ -21,7 +21,7 @@ import {
     ANTIGRAVITY_EVENTS, ANTIGRAVITY_HOOK_NAME, RULE_MARK, antigravityGrantFiles, antigravityHookCommands, antigravityHooksFile, antigravityRuleFile, grantsIn, waiterCommand, waiterGrant
 } from "./antigravity.js";
 import { onPath } from "./client-command.js";
-import { hookEndpoint, isOurs, ourCommands, parseAntigravityHookCommand, parseHookCommand } from "./hook-command.js";
+import { CLAUDE_EVENTS, CLAUDE_WAIT_EVENTS, hookEndpoint, isOurs, ourCommands, parseAntigravityHookCommand, parseHookCommand } from "./hook-command.js";
 import { MCP_PACKAGE, VERSIONED_NODE_DIR, probeNode } from "./node-runtime.js";
 import { configFile, readConfig, readJsonObject } from "./hook-config.js";
 import { mcpConfigFile, readMcpCommand } from "./mcp-config.js";
@@ -62,24 +62,30 @@ export async function checkHost(endpoint: string): Promise<Check> {
     return ok(`n2n-nexus-host ${version}, contract version ${CONTRACT_VERSION}`);
 }
 
-/**
- * Claude's background wait hook (the Stop hook running `hook claude --wait`)
- * must be an asyncRewake hook with this client's timeout: the wait ends just
- * before WAIT_HOOK_TIMEOUT_SEC, and a shorter timeout written by an older
- * install kills it earlier, possibly while it hands over a wake.
- */
-function checkClaudeWait(config: { hooks?: Record<string, unknown> }): Check {
-    const groups = config.hooks?.Stop;
-    for (const group of Array.isArray(groups) ? groups as Array<{ hooks?: unknown } | null> : []) {
-        for (const entry of Array.isArray(group?.hooks) ? group.hooks : []) {
-            if (!isOurs(entry, "claude") || !(entry as { command: string }).command.endsWith(" --wait")) continue;
-            const { asyncRewake, timeout } = entry as { asyncRewake?: unknown; timeout?: unknown };
-            if (asyncRewake !== true) return bad("not an asyncRewake hook");
-            if (timeout !== WAIT_HOOK_TIMEOUT_SEC) return bad(`timeout ${String(timeout)} s, this client needs ${WAIT_HOOK_TIMEOUT_SEC} s`);
-            return ok(`timeout ${WAIT_HOOK_TIMEOUT_SEC} s`);
+type ClaudeEntry = { command: string; asyncRewake?: boolean; timeout?: number };
+
+/** Only an unrestricted Nexus command covers every occurrence of the event. */
+function claudeEntries(config: { hooks?: Record<string, unknown> }, event: string): ClaudeEntry[] {
+    const groups = config.hooks?.[event];
+    if (!Array.isArray(groups)) return [];
+    const entries: ClaudeEntry[] = [];
+    for (const group of groups) {
+        if (!Array.isArray(group?.hooks) || ![undefined, "", "*", ".*"].includes(group.matcher)) continue;
+        for (const entry of group.hooks) {
+            if (entry?.type === "command" && isOurs(entry, "claude")) entries.push(entry);
         }
     }
-    return bad("missing");
+    return entries;
+}
+
+const isWait = (entry: ClaudeEntry) => /(?:^|\s)--wait(?:\s|$)/.test(entry.command);
+
+function checkClaudeWait(entries: ClaudeEntry[]): Check {
+    const wait = entries.find(isWait);
+    if (!wait) return bad("missing");
+    if (wait.asyncRewake !== true) return bad("not an asyncRewake hook");
+    if (wait.timeout !== WAIT_HOOK_TIMEOUT_SEC) return bad(`timeout ${String(wait.timeout)} s, this client needs ${WAIT_HOOK_TIMEOUT_SEC} s`);
+    return ok(`timeout ${WAIT_HOOK_TIMEOUT_SEC} s`);
 }
 
 /** Check the host at each endpoint; prints the report and returns whether all passed. */
@@ -255,7 +261,13 @@ function doctorClient(client: HookClient, endpoints: Set<string>, defaultEndpoin
         report(`hook Node ${parsed.node}`, checkNode(parsed.node));
         report(`hook entry ${parsed.entry}`, checkEntry(parsed.entry));
     }
-    if (client === "claude" && commands.size > 0) report(`background wait hook in ${hooksFile}`, checkClaudeWait(config));
+    if (client === "claude" && commands.size > 0) {
+        const missing = CLAUDE_EVENTS.filter(event => !claudeEntries(config, event).some(entry => !isWait(entry)));
+        report(`Claude hooks in ${hooksFile}`, missing.length ? bad(`missing or restricted: ${missing.join(", ")}`) : ok("all events"));
+        for (const event of CLAUDE_WAIT_EVENTS) {
+            report(`${event} background wait hook in ${hooksFile}`, checkClaudeWait(claudeEntries(config, event)));
+        }
+    }
     doctorMcp(client, endpoints, defaultEndpoint, report, mcp);
     if (failed) {
         lines.push(`  fix: run "n2n-nexus install ${client}" again (add --node <path> to use a stable Node path such as /usr/local/bin/node).`);

@@ -237,43 +237,33 @@ func TestRestartResetsListening(t *testing.T) {
 	h := start(t)
 	h.hook("codex", "SessionStart", "r")
 	h.codex("r", "listen", map[string]any{"on": true})
-	h.stop()
-	// Leave the row listening, as a host that crashed during a wait would.
-	st, err := store.Open(h.dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.DB.Exec("UPDATE agent_sessions SET status = 'listening' WHERE id = 'codex:r'"); err != nil {
-		t.Fatal(err)
-	}
-	st.Close()
-	h.open()
+	h.restart()
+	eq(t, h.status("codex:r"), "offline")
+	eq(t, h.session("codex:r").Listening, true)
+	eq(t, h.session("codex:r").HasRuntime, false)
+	h.hook("codex", "SessionStart", "r")
 	eq(t, h.status("codex:r"), "idle")
 	eq(t, h.session("codex:r").Listening, true)
-	// Idle again, it can go stale.
-	h.at(ms(timing.StaleSessionMs) + time.Second)
-	h.hook("codex", "SessionStart", "other")
-	eq(t, h.status("codex:r"), "offline")
 }
 
-func TestRestartPreservesActivityAndOriginalExpiry(t *testing.T) {
+func TestRestartDropsPresenceUntilLiveActivity(t *testing.T) {
 	h := start(t)
 	h.hook("codex", "SessionStart", "idle-gone")
 	h.hook("claude", "UserPromptSubmit", "working-gone")
-	h.at(ms(timing.StaleSessionMs) - time.Minute)
+	h.at(time.Minute)
+	h.hook("claude", "PostToolUse", "working-gone")
+	eq(t, h.session("claude:working-gone").LastActiveAt, store.ISO(h.t0.Add(time.Minute)))
 	h.restart()
+	eq(t, h.count("SELECT COUNT(*) FROM session_runtime"), 0)
 	for _, id := range []string{"codex:idle-gone", "claude:working-gone"} {
-		eq(t, h.session(id).LastActiveAt, store.ISO(h.t0))
+		eq(t, h.status(id), "offline")
+		eq(t, h.session(id).HasRuntime, false)
 	}
-	h.hook("pi", "SessionStart", "live")
-	eq(t, h.status("codex:idle-gone"), "idle") // not expired early
-	eq(t, h.status("claude:working-gone"), "working")
-	h.at(ms(timing.StaleSessionMs) + time.Second)
-	h.restart() // restarting again must not postpone the original deadline
-	h.hook("pi", "PostToolUse", "live")
-	eq(t, h.status("codex:idle-gone"), "offline")
+	h.hook("claude", texts0BackgroundWait(), "working-gone", map[string]any{"turn_wait": true})
 	eq(t, h.status("claude:working-gone"), "offline")
-	eq(t, h.status("pi:live"), "working")
+	h.hook("claude", "PreToolUse", "working-gone", map[string]any{"tool_name": "Bash"})
+	eq(t, h.status("claude:working-gone"), "working")
+	eq(t, h.status("codex:idle-gone"), "offline")
 }
 
 // A host that was stopped for longer than the stale limit: every session whose
@@ -296,13 +286,14 @@ func TestRestartAfterALongStopKeepsTheWaitingSessions(t *testing.T) {
 	h.untilStatus("codex:a", "listening")
 	eq(t, h.status("codex:b"), "offline") // no evidence yet that this client survived
 	eq(t, h.status("codex:gone"), "offline")
-	eq(t, h.session("codex:gone").LastActiveAt, store.ISO(h.t0))
-	h.restart() // retain the distinction between timed-out and explicitly ended
+	eq(t, h.session("codex:gone").HasRuntime, false)
+	h.restart()
 	waiting := h.openHook("codex", texts0BackgroundWait(), "b")
 	h.untilStatus("codex:b", "listening")
 	h.send("s", "codex:b", "after the restart", false)
 	contains(t, h.wokenText("b", waiting.wait(t)), "after the restart")
-	// An ended session does not resume: the host tells its wait so, and the wait ends.
+	// Explicit endings are authoritative within this host lifetime.
+	h.hook("codex", "SessionEnd", "ended")
 	if out := h.hook("codex", texts0BackgroundWait(), "ended"); out["offline"] != true || len(out) != 1 {
 		t.Fatalf("ended session resumed waiting: %v", out)
 	}

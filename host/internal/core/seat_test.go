@@ -10,7 +10,7 @@ import (
 func seatMeeting(t *testing.T) (*harness, string) {
 	h := newHarnessWith(t, fakeIdentities{})
 	for _, s := range []string{"a", "b", "c"} {
-		h.exec(`INSERT INTO agent_sessions (id, client, name, cwd, status, created_at, last_active_at, hostname, platform, utc_offset) VALUES (?, 'codex', ?, '/w', 'idle', 'x', 'x', 'box', 'linux', 0)`,
+		h.exec(`INSERT INTO agent_sessions (id, client, name, cwd, created_at, retained_at, hostname, platform, utc_offset) VALUES (?, 'codex', ?, '/w', 'x', 'x', 'box', 'linux', 0)`,
 			"codex:"+s, "name-"+s)
 	}
 	id := h.as("a", "start_meeting", map[string]any{"topic": "Seated", "seat": "user"})["meetingId"].(string)

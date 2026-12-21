@@ -17,6 +17,23 @@ describe("agent sessions over time", () => {
     let base = Date.now();
     const nextBase = () => (base += 10 * DAY);
 
+    it.each(["codex", "antigravity"] as const)("expires a dropped %s waiter after a reconnect window", async (client) => {
+        const session = ids()("disconnected");
+        const id = `${client}:${session}`;
+        const t0 = nextBase();
+        await host.setClock(t0);
+        await hook(client, "SessionStart", session);
+        const waiting = openHook(client, BACKGROUND_WAIT_EVENT, session);
+        waiting.response.catch(() => undefined);
+        await until(async () => (await status(id)) === "listening");
+        waiting.cancel();
+        await until(async () => (await status(id)) === "idle");
+        await host.setClock(t0 + 59_000);
+        expect(await status(id)).toBe("idle");
+        await host.setClock(t0 + 60_000);
+        expect(await status(id)).toBe("offline");
+    });
+
     it("refreshes last activity on every hook event and direct-message tool call", async () => {
         const s = ids();
         const a = `claude:${s("a")}`;
@@ -25,7 +42,7 @@ describe("agent sessions over time", () => {
         await hook("claude", "SessionStart", s("a"));
         expect((await profile(a))?.lastActiveAt).toBe(localTime(t0));
         await host.setClock(t0 + 5000);
-        await hook("claude", "PreToolUse", s("a"), { tool_use_id: `toolu_x_${s("a")}` });
+        await hook("claude", "PreToolUse", s("a"), { tool_name: "mcp__n2n-nexus__peers", tool_use_id: `toolu_x_${s("a")}` });
         expect((await profile(a))?.lastActiveAt).toBe(localTime(t0 + 5000));
         expect(await status(a)).toBe("idle");
 
@@ -63,7 +80,7 @@ describe("agent sessions over time", () => {
         await host.setClock(t0 + 2 * STALE_SESSION_MS + 2000);
         await hook("codex", "UserPromptSubmit", s("idle"));                     // expires claude:quiet
         expect(await status(`claude:${s("quiet")}`)).toBe("offline");
-        await hook("claude", "PreToolUse", s("quiet"), { tool_use_id: `toolu_quiet_${s("quiet")}` });
+        await hook("claude", "PreToolUse", s("quiet"), { tool_name: "mcp__n2n-nexus__peers", tool_use_id: `toolu_quiet_${s("quiet")}` });
         expect(await status(`claude:${s("quiet")}`)).toBe("working");
         expect((await waiting.response).payload.output).toBeNull();             // the listening wait ran out
     });
@@ -137,7 +154,7 @@ describe("agent sessions over time", () => {
         await host.setClock(t0);
         await hook("claude", "SessionStart", s("a"));
         const toolUseId = `toolu_1_${s("a")}`;
-        expect(await hook("claude", "PreToolUse", s("a"), { tool_use_id: toolUseId })).toBeNull();
+        expect(await hook("claude", "PreToolUse", s("a"), { tool_name: "mcp__n2n-nexus__peers", tool_use_id: toolUseId })).toBeNull();
         const caller: Caller = { client: "claude", toolUseId };
         expect((await host.callTool<{ self: { id: string } }>("peers", {}, null, caller)).payload.result?.self.id).toBe(`claude:${s("a")}`);
 
@@ -168,14 +185,14 @@ describe("agent sessions over time", () => {
         const { payload } = await claudeTool<{ self: Profile; peers: Profile[] }>(s("me"), "peers");
         expect(payload.result?.self).toEqual({
             id: `claude:${s("me")}`, name: nameOf("claude", "mine", s("me")), title: "", client: "claude", cwd: "/work/mine", hostname: "box", platform: "linux", environment: "", utcOffset: 0, label: "",
-            note: "", status: "idle", lastActiveAt: localTime(t0), tasks: []
+            note: "", status: "idle", pendingApprovals: 0, lastActiveAt: localTime(t0), tasks: []
         });
         expect(payload.result?.peers.map((p) => [p.id, p.status])).toEqual(others);
 
         // includeOffline is gone (undeclared arguments are dropped): a recently ended session is not listed either.
         const all = await claudeTool<{ self: Profile; peers: Profile[] }>(s("me"), "peers", { includeOffline: true });
         expect(all.payload.result?.peers.map((p) => [p.id, p.status])).toEqual(others);
-        expect(Object.keys(payload.result!.peers[0]).sort()).toEqual(["client", "cwd", "environment", "hostname", "id", "label", "lastActiveAt", "name", "note", "platform", "status", "tasks", "title", "utcOffset"]);
+        expect(Object.keys(payload.result!.peers[0]).sort()).toEqual(["client", "cwd", "environment", "hostname", "id", "label", "lastActiveAt", "name", "note", "pendingApprovals", "platform", "status", "tasks", "title", "utcOffset"]);
         expect((await sessions()).map((p) => p.id)).not.toContain(`codex:${s("stale")}`);
     });
 });

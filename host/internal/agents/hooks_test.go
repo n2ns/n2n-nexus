@@ -68,7 +68,7 @@ func TestHookInputAndActivity(t *testing.T) {
 	h.hook("claude", "SessionStart", "a")
 	eq(t, h.session("claude:a").LastActiveAt, store.ISO(h.t0))
 	h.at(5 * time.Second)
-	h.hook("claude", "PreToolUse", "a", map[string]any{"tool_use_id": "toolu_x"})
+	h.hook("claude", "PreToolUse", "a", map[string]any{"tool_use_id": "toolu_x", "tool_name": "mcp__n2n-nexus__peers"})
 	eq(t, h.session("claude:a").LastActiveAt, store.ISO(h.t0.Add(5*time.Second)))
 	eq(t, h.status("claude:a"), "idle") // PreToolUse does not change the status
 	if out := h.hook("claude", "UnknownEvent", "a"); out != nil {
@@ -149,7 +149,7 @@ func TestStaleSessionsGoOfflineAndComeBack(t *testing.T) {
 	h.at(2*stale + 2*time.Second)
 	h.hook("codex", "UserPromptSubmit", "idle") // expires claude:quiet
 	eq(t, h.status("claude:quiet"), "offline")
-	h.hook("claude", "PreToolUse", "quiet", map[string]any{"tool_use_id": "toolu_quiet"})
+	h.hook("claude", "PreToolUse", "quiet", map[string]any{"tool_use_id": "toolu_quiet", "tool_name": "mcp__n2n-nexus__peers"})
 	eq(t, h.status("claude:quiet"), "working")
 
 	h.codex("waiting", "listen", map[string]any{"on": false})
@@ -355,4 +355,143 @@ func TestNotificationTextBudget(t *testing.T) {
 	eq(t, len(read), 2)
 	eq(t, read[0].(map[string]any)["text"], any(big))
 	eq(t, read[1].(map[string]any)["text"], any("small"))
+}
+
+func TestClaudeApprovalsMatchCallIDs(t *testing.T) {
+	h := start(t)
+	h.hook("codex", "SessionStart", "s")
+	h.hook("claude", "UserPromptSubmit", "r")
+	check := func(want int) {
+		t.Helper()
+		p := h.codex("s", "peers", nil).result["peers"].([]any)[0].(map[string]any)
+		eq(t, p["status"], any("working"))
+		eq(t, p["pendingApprovals"], any(float64(want)))
+		value, exists := p["waitingForApproval"]
+		eq(t, exists, want > 0)
+		if want > 0 {
+			eq(t, value, any(true))
+		}
+	}
+	tool := func(event, call, digest string) {
+		t.Helper()
+		input := map[string]any{"tool_name": "Bash", "tool_input_digest": strings.Repeat(digest, 64)}
+		if call != "" {
+			input["tool_use_id"] = call
+		}
+		h.hook("claude", event, "r", input)
+	}
+	tool("PreToolUse", "a", "a")
+	tool("PreToolUse", "b", "b")
+	tool("PreToolUse", "c", "c")
+	check(0)
+	tool("PermissionRequest", "", "a")
+	tool("PermissionRequest", "", "c")
+	check(2)
+	tool("PostToolUse", "b", "a")
+	tool("PostToolUseFailure", "unknown", "a")
+	tool("PostToolUse", "", "a")
+	check(2)
+	// Approval may change the arguments before execution. Only the call ID matters now.
+	tool("PostToolUse", "a", "c")
+	tool("PostToolUse", "a", "c")
+	check(1)
+	tool("PostToolUseFailure", "c", "")
+	check(0)
+	eq(t, h.count("SELECT COUNT(*) FROM tool_use_bindings"), 0)
+
+	// Two calls share a fingerprint. Neither result alone identifies the request.
+	tool("PreToolUse", "d", "d")
+	tool("PermissionRequest", "", "d")
+	tool("PreToolUse", "e", "d")
+	tool("PostToolUse", "e", "d")
+	tool("PostToolUseFailure", "d", "d")
+	check(1)
+	h.hook("claude", "PostToolBatch", "r")
+	check(0)
+
+	// Missing or malformed correlation data cannot justify clearing a pending dialog.
+	for _, digest := range []string{"", "z"} {
+		tool("PreToolUse", "x", digest)
+		tool("PermissionRequest", "", digest)
+		tool("PostToolUse", "x", digest)
+		check(1)
+		h.hook("claude", "PostToolBatch", "r")
+	}
+	tool("PermissionRequest", "", "a")
+	tool("PreToolUse", "late", "a")
+	tool("PostToolUse", "late", "a")
+	check(1)
+	h.hook("claude", "PostToolBatch", "r")
+	check(0)
+}
+
+func TestClaudeApprovalOnlyObservesTheMainTurn(t *testing.T) {
+	h := start(t)
+	h.hook("codex", "SessionStart", "s")
+	h.hook("claude", "UserPromptSubmit", "r")
+	waiting := func(want bool) {
+		t.Helper()
+		p := h.codex("s", "peers", nil).result["peers"].([]any)[0].(map[string]any)
+		eq(t, p["status"], any("working"))
+		value, exists := p["waitingForApproval"]
+		eq(t, exists, want)
+		if want {
+			eq(t, value, any(true))
+		}
+	}
+	bash := map[string]any{"tool_name": "Bash"}
+	sub := map[string]any{"tool_name": "Bash", "agent_id": "sub"}
+	h.hook("claude", "PermissionRequest", "r", sub)
+	waiting(false)
+	h.send("s", "claude:r", "pending", false)
+	for range 2 {
+		if out := h.hook("claude", "PermissionRequest", "r", bash); out != nil {
+			t.Fatal(out)
+		}
+	}
+	h.hook("claude", "PostToolUseFailure", "r", sub)
+	h.hook("claude", "PostToolBatch", "r", sub)
+	h.hook("claude", "PostToolUseFailure", "r", map[string]any{"tool_name": "Read"})
+	if out := h.hook("claude", "PostToolUseFailure", "r", bash); out != nil {
+		t.Fatal(out)
+	}
+	waiting(true)
+	contains(t, h.hook("claude", "PostToolUse", "r", bash).context(), "pending")
+	waiting(true)
+	h.hook("claude", "PostToolBatch", "r")
+	waiting(false)
+	for _, event := range []string{"PostToolBatch", "UserPromptSubmit"} {
+		h.hook("claude", "PermissionRequest", "r", bash)
+		waiting(true)
+		h.hook("claude", event, "r")
+		waiting(false)
+	}
+}
+
+func TestClaudeApprovalTurnBoundaries(t *testing.T) {
+	h := start(t)
+	h.hook("codex", "SessionStart", "s")
+	h.hook("claude", "PermissionRequest", "r")
+	if h.session("claude:r") != nil {
+		t.Fatal("created session from a late request")
+	}
+	for _, event := range []string{"Stop", "Interrupt", "StopFailure", "SessionEnd", "SessionStart", "expiry"} {
+		h.hook("claude", "UserPromptSubmit", "r")
+		h.hook("claude", "PermissionRequest", "r")
+		if event == "expiry" {
+			h.at(ms(timing.StaleSessionMs) + time.Second)
+			h.codex("s", "peers", nil)
+		} else {
+			h.hook("claude", event, "r")
+		}
+		before := h.status("claude:r")
+		h.hook("claude", "PermissionRequest", "r")
+		eq(t, h.status("claude:r"), before)
+		h.ag.mu.Lock()
+		pending := len(h.ag.approvals["claude:r"])
+		h.ag.mu.Unlock()
+		if pending != 0 {
+			t.Fatalf("approval left after %s", event)
+		}
+	}
 }

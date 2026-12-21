@@ -423,7 +423,8 @@ func TestRejoinAfterLeaveStartsFromLatest(t *testing.T) {
 
 func TestListMeetingsMembers(t *testing.T) {
 	h := newHarnessWith(t, fakeIdentities{})
-	h.exec(`INSERT INTO agent_sessions (id, client, name, title, cwd, status, created_at, last_active_at, hostname, platform, utc_offset) VALUES ('codex:a', 'codex', 'alice', 'Fix login', '/w', 'listening', 'x', 'x', 'box', 'linux', 0)`)
+	h.exec(`INSERT INTO agent_sessions (id, client, name, title, cwd, created_at, retained_at, hostname, platform, utc_offset) VALUES ('codex:a', 'codex', 'alice', 'Fix login', '/w', 'x', 'x', 'box', 'linux', 0)`)
+	h.exec(`INSERT INTO session_runtime (id, status, last_active_at) VALUES ('codex:a', 'listening', 'x')`)
 	id := h.as("a", "start_meeting", map[string]any{"topic": "t"})["meetingId"].(string)
 	h.ok("join_meeting", map[string]any{"meetingId": id, "mode": "async"}, "mcp-plain")
 	h.exec(`UPDATE meeting_members SET wakes = 3, last_woken_at = 'w' WHERE member_id = 'codex:a'`)
@@ -445,6 +446,10 @@ func TestListMeetingsMembers(t *testing.T) {
 			t.Fatalf("meeting wakes %v", m["wakes"])
 		}
 	}
+	h.exec(`DELETE FROM session_runtime WHERE id = 'codex:a'`)
+	if m := h.members(id)[0]; m["status"] != "offline" || m["name"] != "alice" || m["title"] != "Fix login" {
+		t.Fatalf("member without runtime state %v", m)
+	}
 }
 
 // A member's session that is idle or working without activity past the stale
@@ -454,8 +459,9 @@ func TestListMeetingsMemberStatusGoesStale(t *testing.T) {
 	limit := time.Duration(h.core.d.Contract.Hook.Timing.StaleSessionMs) * time.Millisecond
 	stale, fresh := store.ISO(start.Add(-limit-time.Second)), store.ISO(start.Add(-limit+time.Second))
 	for _, s := range [][3]string{{"a", "idle", stale}, {"b", "working", stale}, {"c", "listening", stale}, {"d", "idle", fresh}, {"e", "working", fresh}} {
-		h.exec(`INSERT INTO agent_sessions (id, client, name, cwd, status, created_at, last_active_at, hostname, platform, utc_offset) VALUES (?, 'codex', ?, '/w', ?, 'x', ?, 'box', 'linux', 0)`,
-			"codex:"+s[0], s[0], s[1], s[2])
+		h.exec(`INSERT INTO agent_sessions (id, client, name, cwd, created_at, retained_at, hostname, platform, utc_offset) VALUES (?, 'codex', ?, '/w', 'x', ?, 'box', 'linux', 0)`,
+			"codex:"+s[0], s[0], fresh)
+		h.exec(`INSERT INTO session_runtime (id, status, last_active_at) VALUES (?, ?, ?)`, "codex:"+s[0], s[1], s[2])
 	}
 	id := h.as("a", "start_meeting", map[string]any{"topic": "t"})["meetingId"].(string)
 	for _, s := range []string{"b", "c", "d", "e"} {

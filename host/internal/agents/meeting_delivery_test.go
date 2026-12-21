@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/n2ns/n2n-nexus/host/internal/api"
@@ -29,6 +30,29 @@ func (h *harness) meetingTool(session, tool string, args map[string]any) map[str
 		h.t.Fatalf("%s refused: %v", tool, r.result["message"])
 	}
 	return r.result
+}
+
+func TestClaudeInterruptedMeetingDeliversOnlyNewRows(t *testing.T) {
+	h := startMeetingDelivery(t)
+	id := h.meetingTool("a", "start_meeting", map[string]any{"topic": "Interrupted meeting"})["meetingId"].(string)
+	h.hook("claude", "UserPromptSubmit", "r")
+	if r := h.claude("r", "join_meeting", map[string]any{"meetingId": id, "mode": "active"}); r.status != 200 {
+		t.Fatal(r.error)
+	}
+	h.meetingTool("a", "send_message", map[string]any{"meetingId": id, "message": "before-interrupt"})
+	h.hook("claude", "Interrupt", "r")
+	h.meetingTool("a", "send_message", map[string]any{"meetingId": id, "message": "after-interrupt"})
+	wake := h.openHook("claude", texts0BackgroundWait(), "r", map[string]any{"turn_wait": true}).wait(t).str("wake")
+	contains(t, wake, "after-interrupt")
+	notContains(t, wake, "before-interrupt")
+	h.hook("claude", "UserPromptSubmit", "r")
+	if out := h.hook("claude", "Stop", "r"); out != nil {
+		t.Fatal(out)
+	}
+	manual := h.hook("claude", "UserPromptSubmit", "r").context()
+	contains(t, manual, "Interrupted meeting")
+	read := h.claude("r", "read_messages", map[string]any{"meetingId": id})
+	contains(t, fmt.Sprint(read.result), "before-interrupt")
 }
 
 func TestFailedWakeRestoresAsyncMeetingNews(t *testing.T) {

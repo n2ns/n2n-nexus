@@ -114,9 +114,8 @@ export const WAKE_RETRY_MAX_DELAY_MS: number = contract.timing.wakeRetryMaxDelay
  */
 export const MAX_TITLE_CHARS: number = contract.limits.maxTitleChars;
 
-/** Name the MCP server is installed under; Claude's PreToolUse matcher depends on it. */
+/** Name the MCP server is installed under. */
 export const MCP_SERVER_NAME: string = contract.mcpServerName;
-export const CLAUDE_PRE_TOOL_MATCHER = `mcp__${MCP_SERVER_NAME}__.*`;
 
 /**
  * Payload of a LAN discovery query datagram, the host answers only this:

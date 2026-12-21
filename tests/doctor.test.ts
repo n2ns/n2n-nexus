@@ -7,6 +7,7 @@ import { cleanupExecutables, executablePath, writeExecutable } from "./helpers/e
 import { closedPort, listen } from "./helpers/http.js";
 import { HOOK, Host } from "./conformance/harness.js";
 
+import { CLAUDE_EVENTS } from "../src/cli/hook-command.js";
 import { DIRECT_MESSAGE_RULE } from "../src/cli/install.js";
 import { npxFor } from "../src/cli/node-runtime.js";
 import { antigravityHook, renderRule, waiterGrant } from "../src/cli/antigravity.js";
@@ -59,12 +60,13 @@ const hookCommand = (client: string, node = NODE, entry = ENTRY) => `"${node}" "
 function writeClaude(command: string, mcp?: { command: string; args: string[]; env?: Record<string, string> }, waitTimeout: number | null = HOOK.timing.waitHookTimeoutSec): void {
     fs.mkdirSync(claudeDir, { recursive: true });
     const wait = waitTimeout === null ? [] : [{ hooks: [{ type: "command", command: `${command} --wait`, asyncRewake: true, timeout: waitTimeout }] }];
-    fs.writeFileSync(path.join(claudeDir, "settings.json"), JSON.stringify({
-        hooks: {
-            Stop: [{ hooks: [{ type: "command", command: "notify-send done" }] }, { hooks: [{ type: "command", command, timeout: 600 }] }, ...wait],
-            SessionStart: [{ hooks: [{ type: "command", command, timeout: 10 }] }]
-        }
-    }));
+    const hooks: Record<string, unknown[]> = Object.fromEntries(CLAUDE_EVENTS.map(event => [
+        event, [{ hooks: [{ type: "command", command, timeout: event === "Stop" ? 600 : 10 }] }]
+    ]));
+    hooks.Stop.unshift({ hooks: [{ type: "command", command: "notify-send done" }] });
+    hooks.Stop.push(...wait);
+    hooks.UserPromptSubmit.push(...wait);
+    fs.writeFileSync(path.join(claudeDir, "settings.json"), JSON.stringify({ hooks }));
     if (mcp) {
         fs.writeFileSync(path.join(claudeDir, ".claude.json"), JSON.stringify({ mcpServers: { other: { command: "x" }, "n2n-nexus": { type: "stdio", ...mcp } } }));
     }
@@ -184,16 +186,16 @@ describe("doctor", () => {
     it("reports a background wait hook that an older install left with another timeout, or none", async () => {
         writeClaude(hookCommand("claude"), { command: NODE, args: MCP_ARGS });
         let result = await run(["claude"]);
-        expect(result.stdout).toContain(`ok   background wait hook in ${path.join(claudeDir, "settings.json")}: timeout ${HOOK.timing.waitHookTimeoutSec} s`);
+        expect(result.stdout).toContain(`ok   Stop background wait hook in ${path.join(claudeDir, "settings.json")}: timeout ${HOOK.timing.waitHookTimeoutSec} s`);
         writeClaude(hookCommand("claude"), { command: NODE, args: MCP_ARGS }, 3600);
         result = await run(["claude"]);
         expect(result.code).toBe(1);
-        expect(result.stdout).toContain(`FAIL background wait hook in ${path.join(claudeDir, "settings.json")}: timeout 3600 s, this client needs ${HOOK.timing.waitHookTimeoutSec} s`);
+        expect(result.stdout).toContain(`FAIL Stop background wait hook in ${path.join(claudeDir, "settings.json")}: timeout 3600 s, this client needs ${HOOK.timing.waitHookTimeoutSec} s`);
         expect(result.stdout).toContain('fix: run "n2n-nexus install claude" again');
         writeClaude(hookCommand("claude"), { command: NODE, args: MCP_ARGS }, null);
         result = await run(["claude"]);
         expect(result.code).toBe(1);
-        expect(result.stdout).toContain(`FAIL background wait hook in ${path.join(claudeDir, "settings.json")}: missing`);
+        expect(result.stdout).toContain(`FAIL Stop background wait hook in ${path.join(claudeDir, "settings.json")}: missing`);
     });
 
     it("reports a missing Node in the hooks and the MCP command and says how to fix it", async () => {
@@ -251,12 +253,46 @@ describe("doctor", () => {
         expect(result.stdout).toContain('fix: run "n2n-nexus install claude" again');
     });
 
-    it("ignores hook groups whose hooks field is not an array", async () => {
-        fs.mkdirSync(claudeDir, { recursive: true });
-        fs.writeFileSync(path.join(claudeDir, "settings.json"), JSON.stringify({ hooks: { Stop: [{ hooks: "oops" }, { hooks: [{ type: "command", command: hookCommand("claude") }] },
-            { hooks: [{ type: "command", command: `${hookCommand("claude")} --wait`, asyncRewake: true, timeout: HOOK.timing.waitHookTimeoutSec }] }] } }));
-        fs.writeFileSync(path.join(claudeDir, ".claude.json"), JSON.stringify({ mcpServers: { "n2n-nexus": { command: NODE, args: MCP_ARGS } } }));
+    it("ignores malformed and unrelated groups alongside a complete installation", async () => {
+        writeClaude(hookCommand("claude"), { command: NODE, args: MCP_ARGS });
+        const file = path.join(claudeDir, "settings.json");
+        const config = JSON.parse(fs.readFileSync(file, "utf8"));
+        config.hooks.Stop.unshift(null, { hooks: "oops" });
+        config.hooks.PreToolUse.unshift({ matcher: "Bash", hooks: [{ type: "command", command: "notify-send running" }] });
+        fs.writeFileSync(file, JSON.stringify(config));
         expect((await run(["claude"])).code).toBe(0);
+    });
+
+    it("detects incomplete Claude event coverage even when the same commands exist elsewhere", async () => {
+        writeClaude(hookCommand("claude"), { command: NODE, args: MCP_ARGS });
+        const file = path.join(claudeDir, "settings.json");
+        const config = JSON.parse(fs.readFileSync(file, "utf8"));
+        const hooks = config.hooks;
+        hooks.PreToolUse[0].matcher = "mcp__n2n-nexus__.*";
+        hooks.PreToolUse.push({ hooks: [{ type: "command", command: "notify-send running" }] });
+        hooks.UserPromptSubmit.shift(); // Only the standby waiter remains.
+        hooks.Stop.splice(1, 1); // A user hook and the wait command cannot replace the regular hook.
+        for (const event of ["PermissionRequest", "PostToolUseFailure", "PostToolBatch", "Interrupt", "StopFailure"]) delete hooks[event];
+        fs.writeFileSync(file, JSON.stringify(config));
+        const result = await run(["claude"]);
+        expect(result.code).toBe(1);
+        expect(result.stdout).toContain("missing or restricted: UserPromptSubmit, PreToolUse, PermissionRequest, PostToolUseFailure, PostToolBatch, Stop, Interrupt, StopFailure");
+        expect(result.stdout).toContain('fix: run "n2n-nexus install claude" again');
+    });
+
+    it.each(["missing", "not an asyncRewake hook", "timeout 10 s"])("detects a defective UserPromptSubmit waiter: %s", async problem => {
+        writeClaude(hookCommand("claude"), { command: NODE, args: MCP_ARGS });
+        const file = path.join(claudeDir, "settings.json");
+        const config = JSON.parse(fs.readFileSync(file, "utf8"));
+        const submit = config.hooks.UserPromptSubmit;
+        if (problem === "missing") submit.pop();
+        else if (problem === "timeout 10 s") submit[1].hooks[0].timeout = 10;
+        else submit[1].hooks[0].asyncRewake = false;
+        fs.writeFileSync(file, JSON.stringify(config));
+        const result = await run(["claude"]);
+        expect(result.code).toBe(1);
+        expect(result.stdout).toContain(`FAIL UserPromptSubmit background wait hook in ${file}: ${problem}`);
+        expect(result.stdout).toContain("ok   Stop background wait hook");
     });
 
     it("checks the pi extension (its Node path and entry script) and the pi MCP registration", async () => {

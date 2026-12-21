@@ -17,6 +17,123 @@ const { hook, openHook, claudeTool, codexTool, send, sessions, profile, status, 
 afterEach(() => endSessions());
 
 describe("POST /api/hook: sessions and names", () => {
+    it.each(["PostToolUse", "PostToolUseFailure", "PostToolBatch", "Stop", "Interrupt", "StopFailure"])(
+        "shows a pending Claude approval in peers until %s", async event => {
+            const id = ids()("approval");
+            const session = `claude:${id}`;
+            await hook("claude", "UserPromptSubmit", id);
+            expect(await profile(session)).not.toHaveProperty("waitingForApproval");
+            const request = { tool_name: "Bash", tool_input_digest: "a".repeat(64) };
+            const tool = { ...request, tool_use_id: "call" };
+            await hook("claude", "PreToolUse", id, tool);
+            await hook("claude", "PermissionRequest", id, request);
+            expect(await profile(session)).toMatchObject({ status: "working", waitingForApproval: true, pendingApprovals: 1 });
+            await hook("claude", event, id, event.startsWith("PostToolUse") ? { tool_name: "Bash", tool_use_id: "call" } : {});
+            expect((await profile(session))?.pendingApprovals).toBe(0);
+            expect(await profile(session)).not.toHaveProperty("waitingForApproval");
+        }
+    );
+
+    it.each(["Interrupt", "StopFailure"])("ignores late %s from older prompts across compaction", async event => {
+        const id = ids()("turn");
+        const session = `claude:${id}`;
+        const request = { tool_name: "Bash", tool_input_digest: "b".repeat(64) };
+        for (const prompt_id of ["a", "b", "c"]) {
+            await hook("claude", "UserPromptSubmit", id, { prompt_id });
+        }
+        await hook("claude", "PreToolUse", id, { ...request, tool_use_id: "call" });
+        await hook("claude", "PermissionRequest", id, request);
+        await hook("claude", "SessionStart", id, { source: "compact" });
+        for (const prompt_id of ["a", "b"]) {
+            await hook("claude", event, id, { prompt_id });
+            expect(await profile(session)).toMatchObject({ status: "working", pendingApprovals: 1, waitingForApproval: true });
+        }
+        await hook("claude", event, id, { prompt_id: "c" });
+        expect(await profile(session)).toMatchObject({ status: "idle", pendingApprovals: 0 });
+    });
+
+    it("tracks approvals across compaction during a working turn", async () => {
+        const id = ids()("compact");
+        const session = `claude:${id}`;
+        const request = { tool_name: "Bash", tool_input_digest: "a".repeat(64) };
+        await hook("claude", "UserPromptSubmit", id);
+        await hook("claude", "SessionStart", id, { source: "compact" });
+        await hook("claude", "PreToolUse", id, { ...request, tool_use_id: "call" });
+        await hook("claude", "PermissionRequest", id, request);
+        expect(await profile(session)).toMatchObject({ status: "working", pendingApprovals: 1 });
+        await hook("claude", "SessionStart", id, { source: "compact" });
+        expect(await profile(session)).toMatchObject({ status: "working", pendingApprovals: 1 });
+        await hook("claude", "PostToolUse", id, { tool_name: "Bash", tool_use_id: "call" });
+        expect((await profile(session))?.pendingApprovals).toBe(0);
+    });
+
+    it("matches the last in-flight call if its identical sibling already finished", async () => {
+        const id = ids()("remaining");
+        const session = `claude:${id}`;
+        const request = { tool_name: "Bash", tool_input_digest: "b".repeat(64) };
+        await hook("claude", "UserPromptSubmit", id);
+        for (const tool_use_id of ["first", "second"]) await hook("claude", "PreToolUse", id, { ...request, tool_use_id });
+        await hook("claude", "PostToolUse", id, { tool_name: "Bash", tool_use_id: "first" });
+        await hook("claude", "PermissionRequest", id, request);
+        expect((await profile(session))?.pendingApprovals).toBe(1);
+        await hook("claude", "PostToolUse", id, { tool_name: "Bash", tool_use_id: "second" });
+        expect((await profile(session))?.pendingApprovals).toBe(0);
+    });
+
+    it("keeps two approvals when one identical start was missed", async () => {
+        const id = ids()("missing");
+        const session = `claude:${id}`;
+        const request = { tool_name: "Bash", tool_input_digest: "c".repeat(64) };
+        await hook("claude", "UserPromptSubmit", id);
+        await hook("claude", "PreToolUse", id, { ...request, tool_use_id: "one" });
+        await hook("claude", "PermissionRequest", id, request);
+        await hook("claude", "PermissionRequest", id, request);
+        await hook("claude", "PostToolUse", id, { tool_name: "Bash", tool_use_id: "one" });
+        expect((await profile(session))?.pendingApprovals).toBe(2);
+        await hook("claude", "PostToolBatch", id);
+        expect((await profile(session))?.pendingApprovals).toBe(0);
+    });
+
+    it("counts parallel approvals and resolves only their original tool calls", async () => {
+        const id = ids()("parallel");
+        const session = `claude:${id}`;
+        const request = (key: string) => ({ tool_name: "Bash", tool_input_digest: key.repeat(64) });
+        const result = (key: string) => ({ tool_name: "Bash", tool_use_id: key });
+        await hook("claude", "UserPromptSubmit", id);
+        for (const key of ["a", "b", "c"]) {
+            await hook("claude", "PreToolUse", id, { ...request(key), ...result(key) });
+        }
+        for (const key of ["b", "a"]) await hook("claude", "PermissionRequest", id, request(key));
+        await hook("claude", "PostToolUse", id, result("c"));
+        expect(await profile(session)).toMatchObject({ pendingApprovals: 2, waitingForApproval: true });
+        await hook("claude", "PostToolUseFailure", id, result("a"));
+        await hook("claude", "PostToolUse", id, result("a"));
+        expect(await profile(session)).toMatchObject({ pendingApprovals: 1, waitingForApproval: true });
+        await hook("claude", "PostToolUse", id, result("b"));
+        expect((await profile(session))?.pendingApprovals).toBe(0);
+        expect(await profile(session)).not.toHaveProperty("waitingForApproval");
+    });
+
+    it("keeps identical calls pending until the batch ends, without binding non-Nexus tools", async () => {
+        const id = ids()("ambiguous");
+        const session = `claude:${id}`;
+        const request = { tool_name: "Bash", tool_input_digest: "e".repeat(64) };
+        await hook("claude", "UserPromptSubmit", id);
+        for (const tool_use_id of ["left", "right"]) await hook("claude", "PreToolUse", id, { ...request, tool_use_id });
+        expect((await host.callTool("peers", {}, null, { client: "claude", toolUseId: "left" })).status).toBe(400);
+        await hook("claude", "PermissionRequest", id, request);
+        for (const tool_use_id of ["right", "left"]) {
+            await hook("claude", "PostToolUse", id, { tool_name: "Bash", tool_use_id });
+            expect((await profile(session))?.pendingApprovals).toBe(1);
+        }
+        await hook("claude", "PostToolBatch", id);
+        expect((await profile(session))?.pendingApprovals).toBe(0);
+        await hook("claude", "PreToolUse", id, { ...request, tool_use_id: "fresh" });
+        await hook("claude", "PermissionRequest", id, request);
+        await hook("claude", "PostToolUse", id, { tool_name: "Bash", tool_use_id: "fresh" });
+        expect((await profile(session))?.pendingApprovals).toBe(0);
+    });
+
     it("names a session <client>@<cwd basename>#<the end of its id>, longer when another recorded session has that name", async () => {
         const s = ids();
         await hook("claude", "SessionStart", s("a"));
@@ -55,7 +172,7 @@ describe("POST /api/hook: sessions and names", () => {
         expect((await host.request("POST", "/api/hook", { input: { session_id: "a" } })).status).toBe(400);
 
         await hook("claude", "SessionStart", s("a"));
-        expect(await hook("claude", "PreToolUse", s("a"), { tool_use_id: `toolu_x_${s("a")}` })).toBeNull();
+        expect(await hook("claude", "PreToolUse", s("a"), { tool_name: "mcp__n2n-nexus__peers", tool_use_id: `toolu_x_${s("a")}` })).toBeNull();
         expect(await status(`claude:${s("a")}`)).toBe("idle");                   // PreToolUse does not change the status
         expect(await hook("claude", "UnknownEvent", s("a"))).toBeNull();
     });
@@ -73,7 +190,7 @@ describe("POST /api/hook: sessions and names", () => {
 
         // Tool-call hooks and empty titles leave it alone.
         await hook("claude", "PostToolUse", s("a"), { title: "from a tool call" });
-        await hook("claude", "PreToolUse", s("a"), { title: "from a tool call", tool_use_id: `toolu_t_${s("a")}` });
+        await hook("claude", "PreToolUse", s("a"), { title: "from a tool call", tool_name: "mcp__n2n-nexus__peers", tool_use_id: `toolu_t_${s("a")}` });
         await hook("claude", "UserPromptSubmit", s("a"), { title: "" });
         expect((await profile(`claude:${s("a")}`))?.title).toBe("Release 2.1");
 
@@ -428,7 +545,7 @@ describe("POST /api/hook: Claude tool-use bindings", () => {
         const s = ids();
         await hook("claude", "SessionStart", s("a"));
         const toolUseId = `toolu_1_${s("a")}`;
-        expect(await hook("claude", "PreToolUse", s("a"), { tool_use_id: toolUseId })).toBeNull();
+        expect(await hook("claude", "PreToolUse", s("a"), { tool_name: "mcp__n2n-nexus__peers", tool_use_id: toolUseId })).toBeNull();
         const call = (id: string) => host.callTool<{ self: { id: string } }>("peers", {}, null, { client: "claude", toolUseId: id });
         expect((await call(toolUseId)).payload.result?.self.id).toBe(`claude:${s("a")}`);
         const unknown = await call(`toolu_unknown_${s("a")}`);

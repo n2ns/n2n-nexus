@@ -286,7 +286,7 @@ describe("direct-message tools: sub-agents", () => {
             const asSubagent = async (tool: string, args: Record<string, unknown> = {}) => {
                 if (client === "codex") return callAs({ client: "codex", sessionId: r, threadId: "thread-child" } satisfies Caller, tool, args);
                 const toolUseId = `toolu_sub_${tool}_${r}`;
-                expect(await kit.hook("claude", "PreToolUse", r, { tool_use_id: toolUseId, agent_id: "agent-1" })).toBeNull();
+                expect(await kit.hook("claude", "PreToolUse", r, { tool_use_id: toolUseId, tool_name: `mcp__n2n-nexus__${tool}`, agent_id: "agent-1" })).toBeNull();
                 return callAs({ client: "claude", toolUseId } satisfies Caller, tool, args);
             };
             for (const [tool, args] of [["read", {}], ["reply", { messageId: id, text: "from the sub-agent" }]] as [string, Record<string, unknown>][]) {
@@ -339,7 +339,7 @@ describe("direct-message tools: sub-agents", () => {
             const asSubagent = async (tool: string, args: Record<string, unknown> = {}) => {
                 if (client === "codex") return callAs({ client: "codex", sessionId: r, threadId: "thread-child" } satisfies Caller, tool, args);
                 const toolUseId = `toolu_sub_${++n}_${r}`;
-                expect(await kit.hook("claude", "PreToolUse", r, { tool_use_id: toolUseId, agent_id: "agent-1" })).toBeNull();
+                expect(await kit.hook("claude", "PreToolUse", r, { tool_use_id: toolUseId, tool_name: `mcp__n2n-nexus__${tool}`, agent_id: "agent-1" })).toBeNull();
                 return callAs({ client: "claude", toolUseId } satisfies Caller, tool, args);
             };
             const calls: [string, Record<string, unknown>][] = [

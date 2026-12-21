@@ -228,7 +228,7 @@ describe("POST /api/hook: listen mode", () => {
         expect(await status(off)).toBe("idle");
     });
 
-    it("resets sessions a crashed host left listening, so they can go stale, and keeps listen on", async () => {
+    it("drops live connections after a crash but keeps the listen preference", async () => {
         const s = ids();
         const r = `codex:${s("r")}`;
         await hook("codex", "SessionStart", s("r"));
@@ -237,8 +237,8 @@ describe("POST /api/hook: listen mode", () => {
         waiting.response.catch(() => undefined);
         await until(async () => (await status(r)) === "listening");
 
-        await host.restart("SIGKILL");                                          // no shutdown: the row stays "listening"
-        expect(await status(r)).toBe("idle");
+        await host.restart("SIGKILL");
+        expect(await status(r)).toBe("offline");
         const again = openHook("codex", "Stop", s("r"));                        // listen is still on: Stop waits
         again.response.catch(() => undefined);
         await until(async () => (await status(r)) === "listening");

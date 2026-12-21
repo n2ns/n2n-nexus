@@ -8,6 +8,74 @@ import (
 	"time"
 )
 
+func TestRestartPendingSubscription(t *testing.T) {
+	h := start(t)
+	h.hook("codex", "SessionStart", "w")
+	for _, id := range []string{"gone", "back"} {
+		h.hook("claude", "UserPromptSubmit", id)
+		h.send("w", "claude:"+id, "task", true)
+	}
+	h.restart()
+	h.at(time.Minute)
+	h.hook("codex", "SessionStart", "w")
+	h.hook("claude", "UserPromptSubmit", "back")
+	h.hook("codex", "SessionStart", "new")
+	h.send("new", "claude:gone", "new task", true)
+	eq(t, h.count("SELECT count(*) FROM agent_idle_subscriptions"), 3)
+	h.at(ms(timing.StaleSessionMs) + time.Second)
+	text := h.hook("codex", "UserPromptSubmit", "w").context()
+	contains(t, text, "(claude:gone) went offline.")
+	notContains(t, text, "(claude:back) went offline.")
+	eq(t, h.count("SELECT count(*) FROM agent_idle_subscriptions"), 2)
+	notContains(t, h.hook("codex", "UserPromptSubmit", "new").context(), "went offline.")
+	notContains(t, h.hook("codex", "UserPromptSubmit", "w").context(), "went offline.")
+	h.hook("claude", "UserPromptSubmit", "gone")
+	h.claude("gone", "read", nil)
+	h.hook("claude", "Stop", "gone")
+	contains(t, h.hook("codex", "UserPromptSubmit", "new").context(), "(claude:gone) finished its turn.")
+}
+
+func TestRestartProfileRetention(t *testing.T) {
+	h := start(t)
+	h.hook("codex", "SessionStart", "r")
+	initial := h.session("codex:r").RetainedAt
+	h.at(2 * time.Hour)
+	h.hook("codex", "PostToolUse", "r")
+	profile := h.session("codex:r")
+	if profile.RetainedAt <= initial {
+		t.Fatal("profile retention did not advance")
+	}
+	h.restart()
+	eq(t, h.session("codex:r").HasRuntime, false)
+	keep := 7 * 24 * time.Hour
+	for _, delta := range []time.Duration{time.Hour + time.Minute, 3*time.Hour + time.Minute} {
+		h.at(keep + delta)
+		if _, err := h.ag.Cleanup(context.Background(), false); err != nil {
+			t.Fatal(err)
+		}
+		eq(t, h.session("codex:r") != nil, delta < 2*time.Hour)
+	}
+}
+
+func TestRestartStandbyInterrupt(t *testing.T) {
+	h := start(t, listenWait(5*time.Second))
+	h.hook("claude", "UserPromptSubmit", "r")
+	h.restart()
+	wait := h.openHook("claude", texts0BackgroundWait(), "r", map[string]any{"turn_wait": true})
+	h.until("standby registered after restart", func() bool {
+		h.ag.mu.Lock()
+		defer h.ag.mu.Unlock()
+		return len(h.ag.backgroundWaits("claude:r")) == 1
+	})
+	eq(t, h.status("claude:r"), "offline")
+	h.hook("claude", "PreToolUse", "r", map[string]any{"tool_name": "Bash"})
+	h.hook("claude", "Interrupt", "r")
+	eq(t, h.status("claude:r"), "listening")
+	h.hook("codex", "SessionStart", "s")
+	h.send("s", "claude:r", "after interrupt", false)
+	contains(t, wait.wait(t).str("wake"), "after interrupt")
+}
+
 func TestIdleSubscriptions(t *testing.T) {
 	h := start(t)
 	h.hook("codex", "SessionStart", "w")
@@ -100,7 +168,7 @@ func TestMessageExpiry(t *testing.T) {
 func TestToolUseBinding(t *testing.T) {
 	h := start(t)
 	h.hook("claude", "SessionStart", "a")
-	if out := h.hook("claude", "PreToolUse", "a", map[string]any{"tool_use_id": "toolu_1"}); out != nil {
+	if out := h.hook("claude", "PreToolUse", "a", map[string]any{"tool_use_id": "toolu_1", "tool_name": "mcp__n2n-nexus__peers"}); out != nil {
 		t.Fatal(out)
 	}
 	call := func(id string) toolReply {
@@ -111,8 +179,13 @@ func TestToolUseBinding(t *testing.T) {
 	eq(t, r.status, 400)
 	eq(t, r.error, texts.NoAgentSessionError)
 
+	// Only the exact Nexus server prefix can bind a Claude tool call.
+	for _, tool := range []string{"", "Bash", "mcp__n2n-nexus-other__peers"} {
+		h.hook("claude", "PreToolUse", "a", map[string]any{"tool_use_id": "other", "tool_name": tool})
+	}
+	h.hook("codex", "PreToolUse", "a", map[string]any{"tool_use_id": "other", "tool_name": "mcp__n2n-nexus__peers"})
 	// A PreToolUse without tool_use_id binds nothing.
-	h.hook("claude", "PreToolUse", "a")
+	h.hook("claude", "PreToolUse", "a", map[string]any{"tool_name": "mcp__n2n-nexus__peers"})
 	eq(t, h.count("SELECT COUNT(*) FROM tool_use_bindings"), 1)
 
 	h.at(ms(timing.ToolUseBindingTtlMs) + time.Second)

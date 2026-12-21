@@ -316,7 +316,7 @@ func (a *Agents) remindUnaccepted(now time.Time) error {
 	err := a.storage.tx(func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(bg, `SELECT d.id, d.task_id, d.owner_id, d.assignee_id, d.assignee_name, COALESCE(s.status, 'offline')
 			FROM tasks t JOIN task_dispatches d ON `+taskdispatch.Current+`
-			LEFT JOIN agent_sessions s ON s.id = d.assignee_id
+			LEFT JOIN session_runtime s ON s.id = d.assignee_id
 			WHERE d.status = 'assigned' AND d.accept_reminded = 0 AND d.updated_at <= ? AND t.status = 'pending'
 				AND COALESCE(`+taskdispatch.Deadline+` > ?, 1)
 			ORDER BY d.seq`, cutoff, now.UnixMilli())

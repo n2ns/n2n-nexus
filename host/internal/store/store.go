@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"database/sql/driver"
 	"embed"
 	"errors"
 	"fmt"
@@ -19,11 +20,29 @@ import (
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
 )
 
 //go:embed migrations/*.sql
 var migrations embed.FS
+
+//go:embed runtime.sql
+var runtimeSchema string
+
+// Recreate the in-memory schema even when database/sql replaces a connection.
+type runtimeConnector struct{ driver.Connector }
+
+func (c runtimeConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	conn, err := c.Connector.Connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := conn.(driver.ExecerContext).ExecContext(ctx, runtimeSchema, nil); err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("initialize session runtime: %w", err)
+	}
+	return conn, nil
+}
 
 // FileName is the database file in the data directory.
 const FileName = "nexus.db"
@@ -38,16 +57,24 @@ func Open(dataDir string) (*Store, error) {
 	// A URI: escape the path so '#', '%', '?' in a directory name stay part of it.
 	dsn := "file:" + (&url.URL{Path: filepath.ToSlash(filepath.Join(dataDir, FileName))}).EscapedPath() +
 		"?_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)"
-	db, err := sql.Open("sqlite", dsn)
+	base, err := sqlite.NewConnector(dsn)
 	if err != nil {
+		return nil, err
+	}
+	// Migrate before adding temporary tables that share names with legacy tables.
+	db := sql.OpenDB(base)
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	s := &Store{DB: db}
+	if err := s.migrate(); err != nil {
 		return nil, err
 	}
 	// One connection: SQLite has one writer, and a single connection keeps
 	// every transaction strictly ordered without SQLITE_BUSY between our own goroutines.
-	db.SetMaxOpenConns(1)
-	s := &Store{DB: db}
-	if err := s.migrate(); err != nil {
-		db.Close()
+	s.DB = sql.OpenDB(runtimeConnector{base})
+	s.DB.SetMaxOpenConns(1)
+	if err := s.DB.Ping(); err != nil {
+		s.DB.Close()
 		return nil, err
 	}
 	return s, nil

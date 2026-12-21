@@ -25,7 +25,9 @@ type session struct {
 	CreatedAt, LastActiveAt string
 	// StaleFrom is the status before expiry, or "" if not expired. Only an
 	// expired idle session may resume through BackgroundWait; SessionEnd clears it.
-	StaleFrom string
+	StaleFrom  string
+	HasRuntime bool
+	RetainedAt string
 }
 
 // machine is where a conversation runs, as its hooks report it: Platform is
@@ -56,12 +58,12 @@ func knownPlatform(platform string) bool {
 	return ok
 }
 
-const sessionColumns = "id, client, name, note, cwd, status, listening, created_at, last_active_at, title, title_source, hostname, platform, environment, utc_offset, label, stale_from"
+const sessionColumns = "id, client, name, note, cwd, status, listening, created_at, last_active_at, title, title_source, hostname, platform, environment, utc_offset, label, stale_from, has_runtime, retained_at"
 
 func scanSession(row interface{ Scan(...any) error }) (*session, error) {
 	var s session
 	var listening int
-	if err := row.Scan(&s.ID, &s.Client, &s.Name, &s.Note, &s.Cwd, &s.Status, &listening, &s.CreatedAt, &s.LastActiveAt, &s.Title, &s.TitleSource, &s.Hostname, &s.Platform, &s.Environment, &s.UTCOffset, &s.Label, &s.StaleFrom); err != nil {
+	if err := row.Scan(&s.ID, &s.Client, &s.Name, &s.Note, &s.Cwd, &s.Status, &listening, &s.CreatedAt, &s.LastActiveAt, &s.Title, &s.TitleSource, &s.Hostname, &s.Platform, &s.Environment, &s.UTCOffset, &s.Label, &s.StaleFrom, &s.HasRuntime, &s.RetainedAt); err != nil {
 		return nil, err
 	}
 	s.Listening = listening == 1
@@ -75,7 +77,7 @@ func querySessions(q querier, query string, args ...any) ([]*session, error) {
 
 // getSession returns the session, or nil when there is none.
 func getSession(q querier, id string) (*session, error) {
-	s, err := scanSession(q.QueryRowContext(bg, "SELECT "+sessionColumns+" FROM agent_sessions WHERE id = ?", id))
+	s, err := scanSession(q.QueryRowContext(bg, "SELECT "+sessionColumns+" FROM session_states WHERE id = ?", id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -84,7 +86,7 @@ func getSession(q querier, id string) (*session, error) {
 
 // nameTaken: whether a session other than exceptID that is not offline uses name.
 func nameTaken(q querier, name, exceptID string) (bool, error) {
-	return store.Exists(q.QueryRowContext(bg, "SELECT 1 FROM agent_sessions WHERE name = ? AND id != ? AND status != 'offline' LIMIT 1", name, exceptID))
+	return store.Exists(q.QueryRowContext(bg, "SELECT 1 FROM session_states WHERE name = ? AND id != ? AND status != 'offline' LIMIT 1", name, exceptID))
 }
 
 // autoName is a session's own name, <client>@<cwd basename>#<the end of its
@@ -137,28 +139,47 @@ func (a *conversationStore) touch(id, client, cwd string, m *machine, now time.T
 			return err
 		}
 		if existing != nil {
-			if m == nil {
-				_, err = tx.ExecContext(bg, "UPDATE agent_sessions SET last_active_at = ? WHERE id = ?", at, id)
-			} else {
-				_, err = tx.ExecContext(bg, "UPDATE agent_sessions SET last_active_at = ?, hostname = ?, platform = ?, environment = ?, utc_offset = ? WHERE id = ?", at, m.Hostname, m.Platform, m.Environment, m.UTCOffset, id)
+			if m != nil && existing.machine != *m {
+				if _, err = tx.ExecContext(bg, "UPDATE agent_sessions SET hostname = ?, platform = ?, environment = ?, utc_offset = ? WHERE id = ?", m.Hostname, m.Platform, m.Environment, m.UTCOffset, id); err != nil {
+					return err
+				}
 			}
-			return err
+			return refreshActivity(tx, existing, now)
 		}
 		name, err := autoName(tx, id, client, cwd)
 		if err != nil {
 			return err
 		}
 		_, err = tx.ExecContext(bg,
-			"INSERT INTO agent_sessions (id, client, name, note, cwd, status, listening, created_at, last_active_at, hostname, platform, environment, utc_offset) VALUES (?, ?, ?, '', ?, 'idle', 0, ?, ?, ?, ?, ?, ?)",
-			id, client, name, cwd, at, at, m.Hostname, m.Platform, m.Environment, m.UTCOffset)
+			"INSERT INTO agent_sessions (id, client, name, cwd, created_at, retained_at, hostname, platform, environment, utc_offset) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			id, client, name, cwd, at, retentionHour(now), m.Hostname, m.Platform, m.Environment, m.UTCOffset)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(bg, "INSERT INTO session_runtime (id, status, last_active_at) VALUES (?, 'idle', ?)", id, at)
 		return err
 	})
 }
 
-// refresh sets the last activity time of an existing session.
-func (a *conversationStore) refresh(id string, now time.Time) error {
-	_, err := a.db().ExecContext(bg, "UPDATE agent_sessions SET last_active_at = ? WHERE id = ?", store.ISO(now), id)
+// Only cleanup needs a durable retention boundary. Round up so a restart
+// cannot expire a profile early. Live ordering and expiry use the exact clock.
+func retentionHour(now time.Time) string {
+	return store.ISO(now.Truncate(time.Hour).Add(time.Hour))
+}
+
+func refreshActivity(tx *sql.Tx, s *session, now time.Time) error {
+	if until := retentionHour(now); until > s.RetainedAt {
+		if _, err := tx.ExecContext(bg, "UPDATE agent_sessions SET retained_at = ? WHERE id = ?", until, s.ID); err != nil {
+			return err
+		}
+	}
+	_, err := tx.ExecContext(bg, `INSERT INTO session_runtime (id, last_active_at) VALUES (?, ?)
+		ON CONFLICT(id) DO UPDATE SET last_active_at = excluded.last_active_at`, s.ID, store.ISO(now))
 	return err
+}
+
+func (a *conversationStore) refresh(s *session, now time.Time) error {
+	return a.tx(func(tx *sql.Tx) error { return refreshActivity(tx, s, now) })
 }
 
 // setStatus sets the status. A session coming back from offline whose name
@@ -184,14 +205,15 @@ func (a *conversationStore) setStatus(id, status string) error {
 				}
 			}
 		}
-		_, err = tx.ExecContext(bg, "UPDATE agent_sessions SET status = ?, stale_from = '' WHERE id = ?", status, id)
+		_, err = tx.ExecContext(bg, `INSERT INTO session_runtime (id, status, last_active_at) VALUES (?, ?, ?)
+			ON CONFLICT(id) DO UPDATE SET status = excluded.status, stale_from = ''`, id, status, current.LastActiveAt)
 		return err
 	})
 }
 
 // setStatusIf sets the status only while it is still expected.
 func (a *conversationStore) setStatusIf(id, expected, status string) error {
-	_, err := a.db().ExecContext(bg, "UPDATE agent_sessions SET status = ? WHERE id = ? AND status = ?", status, id, expected)
+	_, err := a.db().ExecContext(bg, "UPDATE session_runtime SET status = ? WHERE id = ? AND status = ?", status, id, expected)
 	return err
 }
 
@@ -291,31 +313,76 @@ func (a *conversationStore) findRecipient(to string) (*session, error) {
 	if err != nil || s != nil {
 		return s, err
 	}
-	list, err := querySessions(a.db(), "SELECT "+sessionColumns+" FROM agent_sessions WHERE name = ? AND status != 'offline' ORDER BY last_active_at DESC LIMIT 1", to)
+	list, err := querySessions(a.db(), "SELECT "+sessionColumns+" FROM session_states WHERE name = ? AND status != 'offline' ORDER BY last_active_at DESC LIMIT 1", to)
 	if err != nil || len(list) == 0 {
 		return nil, err
 	}
 	return list[0], nil
 }
 
-// expireStale sets idle and working sessions without activity since before
-// offline; it returns them.
-func (a *conversationStore) expireStale(before time.Time) ([]string, error) {
-	var ids []string
-	err := a.tx(func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(bg, "SELECT id FROM agent_sessions WHERE status IN ('idle', 'working') AND last_active_at < ?", store.ISO(before))
+// Count and expire disconnected idle clients on the same schedule. A late
+// reconnect can revive them just like any other stale idle session.
+func (a *Agents) staleCondition(now time.Time) (string, []any) {
+	where := "status IN ('idle', 'working') AND last_active_at < ?"
+	args := []any{store.ISO(now.Add(-ms(a.o.Contract.Hook.Timing.StaleSessionMs)))}
+	for id, deadline := range a.disconnected {
+		if !now.Before(deadline) {
+			args = append(args, id)
+		}
+	}
+	if len(args) > 1 {
+		where += " OR (status = 'idle' AND id IN (?" + strings.Repeat(",?", len(args)-2) + "))"
+	}
+	return where, args
+}
+
+func (a *Agents) expireStale(now time.Time) ([]string, error) {
+	where, args := a.staleCondition(now)
+	checkSubscriptions := !a.started.IsZero() && now.Sub(a.started) >= ms(a.o.Contract.Hook.Timing.StaleSessionMs)
+	var ids, missing []string
+	err := a.storage.tx(func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(bg, "SELECT id FROM session_runtime WHERE "+where, args...)
 		if ids, err = store.Append(ids, rows, err, store.ScanString); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(bg, "UPDATE agent_sessions SET stale_from = status, status = 'offline' WHERE status IN ('idle', 'working') AND last_active_at < ?", store.ISO(before))
+		// A silent target from before restart has no runtime row to expire.
+		if checkSubscriptions {
+			rows, err = tx.QueryContext(bg, `SELECT DISTINCT target_id FROM agent_idle_subscriptions
+				WHERE created_at <= ? AND NOT EXISTS (SELECT 1 FROM session_runtime WHERE id = target_id)`, store.ISO(a.started))
+			if missing, err = store.Append(missing, rows, err, store.ScanString); err != nil {
+				return err
+			}
+		}
+		_, err = tx.ExecContext(bg, "UPDATE session_runtime SET stale_from = status, status = 'offline' WHERE "+where, args...)
 		return err
 	})
+	if err == nil {
+		// Hook-driven expiry and scheduled cleanup share the same turn boundary.
+		// Keep the prompt ID so a silent turn can still report its own interrupt.
+		for _, id := range ids {
+			delete(a.interrupted, id)
+			delete(a.approvals, id)
+		}
+		if checkSubscriptions {
+			for _, id := range missing {
+				subscribers, err := a.storage.fireIdleThrough(id, "offline", now, a.started)
+				if err != nil {
+					return nil, err
+				}
+				a.wake(subscribers...)
+			}
+			a.started = time.Time{}
+		}
+		for _, id := range args[1:] {
+			delete(a.disconnected, id.(string))
+		}
+	}
 	return ids, err
 }
 
 // listPeers: other sessions that are not offline, most recent first.
 func (a *conversationStore) listPeers(selfID string) ([]*session, error) {
-	return querySessions(a.db(), "SELECT "+sessionColumns+" FROM agent_sessions WHERE id != ? AND status != 'offline' ORDER BY last_active_at DESC", selfID)
+	return querySessions(a.db(), "SELECT "+sessionColumns+" FROM session_states WHERE id != ? AND status != 'offline' ORDER BY last_active_at DESC", selfID)
 }
 
 // openTasks returns, per assignee, the tasks whose current dispatch is assigned,
@@ -358,7 +425,7 @@ func (a *conversationStore) holdsTaskFrom(assigneeID, ownerID string, now time.T
 
 // onlineSessions: the sessions other than selfID that are not offline, most recent first.
 func (a *conversationStore) onlineSessions(selfID string) ([]*session, error) {
-	return querySessions(a.db(), "SELECT "+sessionColumns+" FROM agent_sessions WHERE id != ? AND status != 'offline' ORDER BY last_active_at DESC", selfID)
+	return querySessions(a.db(), "SELECT "+sessionColumns+" FROM session_states WHERE id != ? AND status != 'offline' ORDER BY last_active_at DESC", selfID)
 }
 
 // bindToolUse records which session, and which sub-agent of it (agentID, "" for the

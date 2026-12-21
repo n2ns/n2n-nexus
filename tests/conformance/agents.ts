@@ -23,7 +23,7 @@ export type HookOutput = {
 } | null;
 export type Profile = {
     id: string; name: string; title: string; client: HookClient; cwd: string; hostname: string; platform: string; environment: string; utcOffset: number; label: string;
-    note: string; status: string; lastActiveAt: string;
+    note: string; status: string; lastActiveAt: string; pendingApprovals?: number; waitingForApproval?: boolean;
 };
 
 export const { noticePrefix: NOTICE_PREFIX, notifyClosing: NOTIFY_CLOSING, stopClosing: STOP_CLOSING, statusNote: STATUS_NOTE,

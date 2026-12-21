@@ -32,7 +32,7 @@ func (a *Agents) Cleanup(ctx context.Context, dryRun bool) (api.Cleanup, error) 
 		}
 		out.MessagesExpired = int64(expired)
 		a.wake(senders...)
-		stale, err := a.storage.expireStale(now.Add(-ms(a.o.Contract.Hook.Timing.StaleSessionMs)))
+		stale, err := a.expireStale(now)
 		if err != nil {
 			return out, err
 		}
@@ -107,6 +107,9 @@ func (a *Agents) Cleanup(ctx context.Context, dryRun bool) (api.Cleanup, error) 
 	if !dryRun {
 		for _, s := range out.Sessions {
 			delete(a.autoTurns, s.ID)
+			delete(a.interrupted, s.ID)
+			delete(a.prompts, s.ID)
+			delete(a.approvals, s.ID)
 			delete(a.wokenAt, s.ID)
 			delete(a.dispatches, s.ID)
 			delete(a.toolAnnounced, s.ID)
@@ -121,7 +124,7 @@ func (a *Agents) Cleanup(ctx context.Context, dryRun bool) (api.Cleanup, error) 
 // dispatched task, and that hold no wait (mu held).
 func (a *Agents) oldSessions(ctx context.Context, tx *sql.Tx, cutoff string) ([]api.CleanedSession, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT s.id, s.name FROM agent_sessions s
+		SELECT s.id, s.name FROM session_states s
 		WHERE s.last_active_at < ?
 			AND NOT EXISTS (SELECT 1 FROM agent_messages m WHERE m.from_id = s.id OR m.to_id = s.id)
 			AND NOT EXISTS (SELECT 1 FROM broadcasts b WHERE b.from_id = s.id)

@@ -26,7 +26,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import {
-    CLAUDE_PRE_TOOL_MATCHER, CODEX_SESSION_END_TIMEOUT_SEC, HOOK_STOP_TIMEOUT_SEC, HOOK_TIMEOUT_SEC, MCP_SERVER_NAME, WAIT_HOOK_TIMEOUT_SEC, isHookClient,
+    CODEX_SESSION_END_TIMEOUT_SEC, HOOK_STOP_TIMEOUT_SEC, HOOK_TIMEOUT_SEC, MCP_SERVER_NAME, WAIT_HOOK_TIMEOUT_SEC, isHookClient,
     type HookClient
 } from "../contract.js";
 import {
@@ -35,7 +35,7 @@ import {
 import { spawnClientSync } from "./client-command.js";
 import { claudeConfigDir, codexHome, piAgentDir } from "./client-dirs.js";
 import { entryScript } from "./entry.js";
-import { hookCommand, isOurs, windowsHookCommand } from "./hook-command.js";
+import { CLAUDE_EVENTS, CLAUDE_WAIT_EVENTS, hookCommand, isOurs, windowsHookCommand } from "./hook-command.js";
 import { mcpConfigFile, readMcpCommand } from "./mcp-config.js";
 import { PI_EXTENSION_MARK, type PiExtensionCommand, piExtensionFile, readPiExtensionFile, renderPiExtension, writePiExtension } from "./pi.js";
 import { MCP_PACKAGE, VERSIONED_NODE_DIR, checkNodePath, npxFor, stableNodePath } from "./node-runtime.js";
@@ -46,7 +46,7 @@ type HookEntry = { type: "command"; command: string; commandWindows?: string; as
 type HookGroup = { matcher?: string; hooks?: unknown[] } & Record<string, unknown>;
 
 const EVENTS: Record<HookClient, string[]> = {
-    claude: ["SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"],
+    claude: CLAUDE_EVENTS,
     codex: ["SessionStart", "SessionEnd", "UserPromptSubmit", "PostToolUse", "Stop"],
     pi: [],
     antigravity: []
@@ -100,9 +100,7 @@ function addOurEntries(config: HooksFile, client: HookClient, command: string, c
                 : HOOK_TIMEOUT_SEC;
         const entry: HookEntry = { type: "command", command, timeout };
         if (commandWindows) entry.commandWindows = commandWindows;
-        const group: HookGroup = client === "claude" && event === "PreToolUse"
-            ? { matcher: CLAUDE_PRE_TOOL_MATCHER, hooks: [entry] }
-            : { hooks: [entry] };
+        const group: HookGroup = { hooks: [entry] };
         const groups = hooks[event];
         if (Array.isArray(groups)) groups.push(group);
         else hooks[event] = [group];
@@ -112,7 +110,11 @@ function addOurEntries(config: HooksFile, client: HookClient, command: string, c
     const wait: HookEntry = client === "claude"
         ? { type: "command", command: `${command} --wait`, asyncRewake: true, timeout: WAIT_HOOK_TIMEOUT_SEC }
         : { type: "command", command: `${command} --wait`, ...(commandWindows ? { commandWindows: `${commandWindows} '--wait'` } : {}), timeout: HOOK_TIMEOUT_SEC };
-    (hooks.Stop as unknown[]).push({ hooks: [wait] });
+
+    // Claude ignores asyncRewake on Interrupt. Arm a waiter with the prompt instead.
+    for (const event of client === "claude" ? CLAUDE_WAIT_EVENTS : ["Stop"]) {
+        (hooks[event] as unknown[]).push({ hooks: [wait] });
+    }
 }
 
 /** The clients whose user-level instructions get our block. */

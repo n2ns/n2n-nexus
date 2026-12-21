@@ -43,7 +43,7 @@ func historicalDatabase(t *testing.T, version int, rows ...string) string {
 
 func assertLatestVersion(t *testing.T, s *Store) {
 	t.Helper()
-	const latest = 14
+	const latest = 15
 	var got int
 	if err := s.DB.QueryRow("PRAGMA user_version").Scan(&got); err != nil || got != latest {
 		t.Fatalf("user_version %d, want %d: %v", got, latest, err)
@@ -227,11 +227,11 @@ func TestMigrationPiClientKeepsSessions(t *testing.T) {
 	}
 	defer s.Close()
 	var n int
-	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM agent_sessions WHERE (id = 'claude:1' AND title = 'Work' AND utc_offset = 60 AND label = 'lab' AND environment = 'Ubuntu') OR (id = 'codex:2' AND status = 'offline')`).Scan(&n); err != nil || n != 2 {
+	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM session_states WHERE (id = 'claude:1' AND title = 'Work' AND utc_offset = 60 AND label = 'lab' AND environment = 'Ubuntu') OR (id = 'codex:2' AND status = 'offline')`).Scan(&n); err != nil || n != 2 {
 		t.Fatalf("sessions kept: %d %v", n, err)
 	}
-	if _, err := s.DB.Exec(`INSERT INTO agent_sessions (id, client, name, cwd, status, created_at, last_active_at, hostname, platform, utc_offset)
-		VALUES ('pi:3', 'pi', 'pi@p#3', '/p', 'idle', 't', 't', 'box', 'linux', 0)`); err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO agent_sessions (id, client, name, cwd, created_at, retained_at, hostname, platform, utc_offset)
+		VALUES ('pi:3', 'pi', 'pi@p#3', '/p', 't', 't', 'box', 'linux', 0)`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.DB.Exec(`INSERT INTO pi_client_pids (machine, client_pid, session_id, updated_at) VALUES ('box', 42, 'pi:3', 't')`); err != nil {
@@ -273,9 +273,9 @@ func TestMigrationSessionExpiryKeepsActivityAndReferences(t *testing.T) {
 	for q, want := range map[string]int{
 		`PRAGMA foreign_keys`:                           1,
 		`SELECT COUNT(*) FROM pragma_foreign_key_check`: 0,
-		`SELECT COUNT(*) FROM agent_sessions WHERE stale_from = '' AND ((id = 'codex:a' AND status = 'idle' AND last_active_at = 'active-a') OR (id = 'pi:b' AND status = 'offline' AND last_active_at = 'active-b'))`: 2,
-		`SELECT COUNT(*) FROM agent_messages WHERE id = 'm' AND from_id = 'codex:a' AND to_id = 'pi:b' AND text = 'retained'`:                                                                                          1,
-		`SELECT COUNT(*) FROM pi_client_pids WHERE session_id = 'pi:b' AND client_pid = 42`:                                                                                                                            1,
+		`SELECT COUNT(*) FROM session_states WHERE stale_from = '' AND ((id = 'codex:a' AND status = 'offline' AND last_active_at = 'active-a') OR (id = 'pi:b' AND status = 'offline' AND last_active_at = 'active-b'))`: 2,
+		`SELECT COUNT(*) FROM agent_messages WHERE id = 'm' AND from_id = 'codex:a' AND to_id = 'pi:b' AND text = 'retained'`:                                                                                             1,
+		`SELECT COUNT(*) FROM pi_client_pids WHERE session_id = 'pi:b' AND client_pid = 42`:                                                                                                                               0,
 	} {
 		var got int
 		if err := s.DB.QueryRow(q).Scan(&got); err != nil || got != want {
@@ -307,25 +307,25 @@ func TestMigrationAntigravityClientKeepsSessions(t *testing.T) {
 	for q, want := range map[string]int{
 		`PRAGMA foreign_keys`:                           1,
 		`SELECT COUNT(*) FROM pragma_foreign_key_check`: 0,
-		`SELECT COUNT(*) FROM agent_sessions WHERE id = 'claude:1' AND client = 'claude' AND name = 'claude@p#1' AND note = 'note-1' AND cwd = '/p' AND status = 'listening' AND listening = 1 AND created_at = 'created-1' AND last_active_at = 'active-1' AND title = 'Work' AND title_source = 'self' AND hostname = 'box' AND platform = 'wsl' AND utc_offset = 60 AND label = 'lab' AND environment = 'Ubuntu' AND stale_from = ''`: 1,
-		`SELECT COUNT(*) FROM agent_sessions WHERE id = 'codex:2' AND status = 'offline' AND title_source = 'client' AND stale_from = 'idle'`: 1,
-		`SELECT COUNT(*) FROM agent_sessions WHERE id = 'pi:3' AND platform = 'darwin' AND utc_offset = -300`:                                 1,
-		`SELECT COUNT(*) FROM agent_messages WHERE id = 'm1' AND from_id = 'claude:1' AND to_id = 'codex:2'`:                                  1,
-		`SELECT COUNT(*) FROM broadcast_deliveries WHERE broadcast_id = 'b1' AND to_id = 'claude:1'`:                                          1,
-		`SELECT COUNT(*) FROM pi_client_pids WHERE session_id = 'pi:3' AND client_pid = 42`:                                                   1,
-		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_agent_sessions_name'`:                                        1,
+		`SELECT COUNT(*) FROM session_states WHERE id = 'claude:1' AND client = 'claude' AND name = 'claude@p#1' AND note = 'note-1' AND cwd = '/p' AND status = 'offline' AND listening = 1 AND created_at = 'created-1' AND last_active_at = 'active-1' AND title = 'Work' AND title_source = 'self' AND hostname = 'box' AND platform = 'wsl' AND utc_offset = 60 AND label = 'lab' AND environment = 'Ubuntu' AND stale_from = ''`: 1,
+		`SELECT COUNT(*) FROM session_states WHERE id = 'codex:2' AND status = 'offline' AND title_source = 'client' AND stale_from = ''`: 1,
+		`SELECT COUNT(*) FROM agent_sessions WHERE id = 'pi:3' AND platform = 'darwin' AND utc_offset = -300`:                             1,
+		`SELECT COUNT(*) FROM agent_messages WHERE id = 'm1' AND from_id = 'claude:1' AND to_id = 'codex:2'`:                              1,
+		`SELECT COUNT(*) FROM broadcast_deliveries WHERE broadcast_id = 'b1' AND to_id = 'claude:1'`:                                      1,
+		`SELECT COUNT(*) FROM pi_client_pids WHERE session_id = 'pi:3' AND client_pid = 42`:                                               0,
+		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_agent_sessions_name'`:                                    1,
 	} {
 		var got int
 		if err := s.DB.QueryRow(q).Scan(&got); err != nil || got != want {
 			t.Fatalf("%s: got %d, want %d: %v", q, got, want, err)
 		}
 	}
-	if _, err := s.DB.Exec(`INSERT INTO agent_sessions (id, client, name, cwd, status, created_at, last_active_at, hostname, platform, utc_offset)
-		VALUES ('antigravity:4', 'antigravity', 'antigravity@p#4', '/p', 'idle', 't', 't', 'box', 'linux', 0)`); err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO agent_sessions (id, client, name, cwd, created_at, retained_at, hostname, platform, utc_offset)
+		VALUES ('antigravity:4', 'antigravity', 'antigravity@p#4', '/p', 't', 't', 'box', 'linux', 0)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DB.Exec(`INSERT INTO agent_sessions (id, client, name, cwd, status, created_at, last_active_at, hostname, platform, utc_offset)
-		VALUES ('other:5', 'other', 'other@p#5', '/p', 'idle', 't', 't', 'box', 'linux', 0)`); err == nil {
+	if _, err := s.DB.Exec(`INSERT INTO agent_sessions (id, client, name, cwd, created_at, retained_at, hostname, platform, utc_offset)
+		VALUES ('other:5', 'other', 'other@p#5', '/p', 't', 't', 'box', 'linux', 0)`); err == nil {
 		t.Fatal("a session of an unknown client was stored")
 	}
 	// Foreign keys hold against the rebuilt table.
@@ -354,17 +354,15 @@ func TestMigrationFreshDatabaseAcceptsAntigravity(t *testing.T) {
 	}
 	defer s.Close()
 	for _, client := range []string{"claude", "codex", "pi", "antigravity"} {
-		if _, err := s.DB.Exec(`INSERT INTO agent_sessions (id, client, name, cwd, status, created_at, last_active_at, hostname, platform, utc_offset)
-			VALUES (?, ?, ?, '/p', 'idle', 't', 't', 'box', 'linux', 0)`, client+":1", client, client+"@p#1"); err != nil {
+		if _, err := s.DB.Exec(`INSERT INTO agent_sessions (id, client, name, cwd, created_at, retained_at, hostname, platform, utc_offset)
+			VALUES (?, ?, ?, '/p', 't', 't', 'box', 'linux', 0)`, client+":1", client, client+"@p#1"); err != nil {
 			t.Fatalf("%s: %v", client, err)
 		}
 	}
 	assertLatestVersion(t, s)
 }
 
-// 0012 adds the calling agent to the tool-use bindings: the ones bound before
-// it are the conversation's own.
-func TestMigrationToolUseAgentKeepsBindings(t *testing.T) {
+func TestMigrationToolUseAgentDiscardsLegacyBindings(t *testing.T) {
 	dir := historicalDatabase(t, 11,
 		`INSERT INTO agent_sessions (id, client, name, cwd, status, created_at, last_active_at, hostname, platform, utc_offset)
 			VALUES ('claude:1', 'claude', 'claude@p#1', '/p', 'working', 't', 't', 'box', 'linux', 0)`,
@@ -376,9 +374,9 @@ func TestMigrationToolUseAgentKeepsBindings(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	var session, agent string
-	if err := s.DB.QueryRow(`SELECT session_id, agent_id FROM tool_use_bindings WHERE tool_use_id = 'toolu_1'`).Scan(&session, &agent); err != nil || session != "claude:1" || agent != "" {
-		t.Fatalf("binding after 0012: %q %q %v", session, agent, err)
+	var n int
+	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM tool_use_bindings`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("bindings after migration: %d %v", n, err)
 	}
 	if _, err := s.DB.Exec(`INSERT INTO tool_use_bindings (tool_use_id, session_id, agent_id, created_at) VALUES ('toolu_2', 'claude:1', 'agent-1', 't')`); err != nil {
 		t.Fatal(err)
@@ -414,4 +412,56 @@ func TestMigrationTaskNoticesKeepMessagesWaking(t *testing.T) {
 			t.Fatalf("%s = %d, want %d: %v", q, got, want, err)
 		}
 	}
+}
+
+func TestSessionRuntimeIsConnectionLocal(t *testing.T) {
+	dir := historicalDatabase(t, 14,
+		`INSERT INTO agent_sessions (id, client, name, cwd, status, listening, created_at, last_active_at, hostname, platform, utc_offset)
+			VALUES ('pi:1', 'pi', 'profile', '/p', 'listening', 1, 'start', 'recent', 'box', 'linux', 0)`,
+		`INSERT INTO pi_client_pids VALUES ('box', 42, 'pi:1', 'recent')`,
+		`INSERT INTO tool_use_bindings VALUES ('legacy', 'pi:1', 'recent', '')`,
+	)
+	check := func(s *Store) {
+		t.Helper()
+		for q, want := range map[string]int{
+			`PRAGMA temp_store`: 2,
+			`SELECT count(*) FROM main.sqlite_master WHERE name IN ('session_runtime','session_states','tool_use_bindings','pi_client_pids')`:            0,
+			`SELECT count(*) FROM pragma_table_info('agent_sessions') WHERE name IN ('status','last_active_at','stale_from')`:                            0,
+			`SELECT count(*) FROM session_states WHERE name='profile' AND listening=1 AND retained_at='recent' AND status='offline' AND NOT has_runtime`: 1,
+			`SELECT count(*) FROM session_runtime`:   0,
+			`SELECT count(*) FROM tool_use_bindings`: 0,
+			`SELECT count(*) FROM pi_client_pids`:    0,
+		} {
+			var got int
+			if err := s.DB.QueryRow(q).Scan(&got); err != nil || got != want {
+				t.Fatalf("%s: got %d, want %d: %v", q, got, want, err)
+			}
+		}
+	}
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	check(s)
+	seed := func() {
+		t.Helper()
+		if _, err := s.DB.Exec(`INSERT INTO session_runtime (id, status, last_active_at) VALUES ('pi:1','working','now');
+			INSERT INTO pi_client_pids VALUES ('box',42,'pi:1','now');
+			INSERT INTO tool_use_bindings VALUES ('call','pi:1','now','');`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seed()
+	s.DB.SetMaxIdleConns(0)
+	s.DB.SetMaxIdleConns(1)
+	check(s)
+	seed()
+	s.Close()
+	reopened, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	check(reopened)
 }

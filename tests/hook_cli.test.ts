@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import dgram from "node:dgram";
 import fs from "node:fs";
 import http from "node:http";
@@ -113,10 +114,51 @@ describe("n2n-nexus hook, forwarding", () => {
 
     it("forwards the sub-agent a tool event fires in (agent_id), not its type", async () => {
         const stdin = { hook_event_name: "PreToolUse", session_id: "s1", cwd: "/work", tool_use_id: "t1", tool_name: "Bash", agent_id: "agent-1", agent_type: "general-purpose" };
-        await runHook(["claude", "--endpoint", fake.endpoint], JSON.stringify(stdin), { WSL_DISTRO_NAME: "Test_Distro" });
+        await runHook(["claude", "--endpoint", fake.endpoint], JSON.stringify({ ...stdin, tool_input_digest: "b".repeat(64) }), { WSL_DISTRO_NAME: "Test_Distro" });
         expect(fake.requests).toEqual([{
             url: "/api/hook",
             body: { client: "claude", input: { hook_event_name: "PreToolUse", session_id: "s1", cwd: "/work", tool_use_id: "t1", tool_name: "Bash", agent_id: "agent-1", machine: expectedMachine("Test_Distro") } }
+        }]);
+    });
+
+    it("matches reordered Claude inputs locally and never forwards the original arguments or a supplied digest", async () => {
+        const base = { session_id: "s1", cwd: "/work", tool_name: "Bash" };
+        const pre = { ...base, hook_event_name: "PreToolUse", tool_use_id: "tool-1" };
+        const request = { ...base, hook_event_name: "PermissionRequest" };
+        const first = { z: [{ b: 1, a: "private" }, 2], a: true };
+        const reordered = { a: true, z: [{ a: "private", b: 1 }, 2] };
+        const changed = { a: true, z: [2, { a: "private", b: 1 }] };
+        const expected = [];
+        for (const [event, tool_input, normalized] of [
+            [pre, first, reordered], [request, reordered, reordered], [request, changed, changed], [request, {}, {}]
+        ] as const) {
+            const payload = { ...event, tool_input, tool_input_digest: "a".repeat(64) };
+            await runHook(["claude", "--endpoint", fake.endpoint], JSON.stringify(payload), { WSL_DISTRO_NAME: "Test_Distro" });
+            const tool_input_digest = createHash("sha256").update(JSON.stringify(normalized)).digest("hex");
+            expected.push({
+                url: "/api/hook",
+                body: { client: "claude", input: { ...event, tool_input_digest, machine: expectedMachine("Test_Distro") } }
+            });
+        }
+        expect(fake.requests).toEqual(expected);
+    });
+
+    it.each(["PostToolUse", "PostToolUseFailure", "PostToolBatch"])("keeps %s tool payloads out of the host request", async event => {
+        const input = { hook_event_name: event, session_id: "s1", cwd: "/work" };
+        const payload = { tool_input: { command: "private" }, tool_input_digest: "a".repeat(64), error: "private", tool_calls: [{ tool_response: "private" }] };
+        await runHook(["claude", "--endpoint", fake.endpoint], JSON.stringify({ ...input, ...payload }), { WSL_DISTRO_NAME: "Test_Distro" });
+        expect(fake.requests).toEqual([{
+            url: "/api/hook",
+            body: { client: "claude", input: { ...input, machine: expectedMachine("Test_Distro") } }
+        }]);
+    });
+
+    it("names the prompt an interrupt belongs to", async () => {
+        const input = { hook_event_name: "Interrupt", session_id: "s1", cwd: "/work", prompt_id: "p1", source: "user", reason: "stop" };
+        await runHook(["claude", "--endpoint", fake.endpoint], JSON.stringify({ ...input, via: "terminal" }), { WSL_DISTRO_NAME: "Test_Distro" });
+        expect(fake.requests).toEqual([{
+            url: "/api/hook",
+            body: { client: "claude", input: { ...input, machine: expectedMachine("Test_Distro") } }
         }]);
     });
 
@@ -639,6 +681,15 @@ describe("n2n-nexus hook --wait", () => {
     beforeEach(async () => { fake = await startFakeDaemon(); });
     afterEach(async () => { await fake.close(); });
     const waitRequest = (sessionId: string) => ({ url: "/api/hook", body: { client: expect.any(String), input: { hook_event_name: "BackgroundWait", session_id: sessionId } } });
+
+    it("claude: distinguishes a prompt waiter from the normal Stop waiter across retries", async () => {
+        let n = 0;
+        fake.respond = () => ({ raw: JSON.stringify({ output: ++n === 1 ? { timeout: true } : null }) });
+        const result = await runHook(["claude", "--wait", "--endpoint", fake.endpoint], JSON.stringify({ hook_event_name: "UserPromptSubmit", session_id: "s1" }));
+        expect(result).toMatchObject({ code: 0, stdout: "", stderr: "" });
+        const input = { hook_event_name: "BackgroundWait", session_id: "s1", turn_wait: true };
+        expect(fake.requests.map(r => r.body.input)).toEqual([input, input]);
+    });
 
     it("claude: asks again after a timeout, then exits 2 with the notification on stderr", async () => {
         let n = 0;

@@ -1002,6 +1002,15 @@
                   "offline"
                 ]
               },
+              "pendingApprovals": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "peers only: number of outstanding Claude Code permission requests. Ambiguous matches remain pending until the tool batch ends."
+              },
+              "waitingForApproval": {
+                "type": "boolean",
+                "description": "Present and true when Claude Code has a pending permission request. The session status remains working."
+              },
               "lastActiveAt": {
                 "type": "string"
               },
@@ -1109,6 +1118,15 @@
                     "listening",
                     "offline"
                   ]
+                },
+                "pendingApprovals": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "peers only: number of outstanding Claude Code permission requests. Ambiguous matches remain pending until the tool batch ends."
+                },
+                "waitingForApproval": {
+                  "type": "boolean",
+                  "description": "Present and true when Claude Code has a pending permission request. The session status remains working."
                 },
                 "lastActiveAt": {
                   "type": "string"
@@ -1631,6 +1649,15 @@
                   "listening",
                   "offline"
                 ]
+              },
+              "pendingApprovals": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "peers only: number of outstanding Claude Code permission requests. Ambiguous matches remain pending until the tool batch ends."
+              },
+              "waitingForApproval": {
+                "type": "boolean",
+                "description": "Present and true when Claude Code has a pending permission request. The session status remains working."
               },
               "lastActiveAt": {
                 "type": "string"

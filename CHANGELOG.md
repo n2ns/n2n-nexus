@@ -4,6 +4,23 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- The host keeps Claude tool bindings, pi process bindings and session presence in memory. Sessions return online on fresh activity or a reconnecting background wait. Migration 0015 keeps profiles, listening preferences, messages and tasks. Older hosts cannot open the upgraded database.
+
+### Added
+
+- `peers` reports `pendingApprovals` and keeps `waitingForApproval: true` while Claude Code has outstanding requests. A parallel tool result clears only its own uniquely matched request. Run `n2n-nexus install claude` again after updating to register the new hooks.
+
+### Fixed
+
+- Claude Code ignores late interrupt and failure hooks from older prompts when both prompt IDs are available. Compaction preserves pending approvals. Scheduled expiry clears stale approvals and interrupt flags.
+- `doctor` checks all required Claude Code hooks and both background waits.
+- Claude Code can receive new messages after an interrupt or API failure. Pending messages from the stopped turn wait for a manual prompt. Update the host and client and run `n2n-nexus install claude` again to register the hooks.
+- Codex and Antigravity sessions go offline after their last background connection drops unexpectedly and they remain idle for 60 seconds. A returning client can reconnect.
+
 ## [0.19.1] - 2026-12-20
 
 ### Changed

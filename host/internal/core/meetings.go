@@ -338,7 +338,7 @@ func loadMembers(tx *sql.Tx, meetingID, staleBefore string) ([]meetingMember, er
 	rows, err := tx.Query(`
 		SELECT mm.member_id, mm.name, mm.title, mm.machine, mm.snapshot_backfilled, mm.mode, mm.approver,
 			CASE WHEN s.status IN ('idle', 'working') AND s.last_active_at < ? THEN 'offline' ELSE s.status END, mm.joined_at, mm.wakes, mm.last_woken_at
-		FROM meeting_members mm LEFT JOIN agent_sessions s ON s.id = mm.member_id
+		FROM meeting_members mm LEFT JOIN session_states s ON s.id = mm.member_id
 		WHERE mm.meeting_id = ? AND mm.left_at IS NULL
 		ORDER BY mm.joined_at, mm.rowid`, staleBefore, meetingID)
 	return store.Append([]meetingMember{}, rows, err, func(rows *sql.Rows) (meetingMember, error) {

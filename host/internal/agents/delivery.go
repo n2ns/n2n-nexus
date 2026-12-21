@@ -25,6 +25,48 @@ type batch struct {
 	earlierNews []earlierMeeting
 }
 
+// A cancelled turn's pending items stay unread until a manual prompt,
+// including during any intervening automatic turns. Keep IDs, not bodies.
+type interruption struct {
+	armed    bool
+	messages map[string]bool
+	notices  map[int64]bool
+	meetings map[string]int64
+}
+
+func (b batch) interrupt() *interruption {
+	p := &interruption{true, map[string]bool{}, map[int64]bool{}, map[string]int64{}}
+	for _, m := range append(b.messages, b.earlier...) {
+		p.messages[m.ID] = true
+	}
+	for _, n := range b.notices {
+		p.notices[n.ID] = true
+	}
+	for _, n := range b.earlierNews {
+		p.meetings[n.meetingID] = 0
+	}
+	for _, n := range b.news {
+		p.meetings[n.meetingID] = n.upTo()
+	}
+	return p
+}
+
+func (b *batch) excludePrior(p *interruption) {
+	old := func(m *message) bool { return p.messages[m.ID] }
+	b.messages = slices.DeleteFunc(b.messages, old)
+	b.earlier = slices.DeleteFunc(b.earlier, old)
+	b.notices = slices.DeleteFunc(b.notices, func(n notice) bool { return p.notices[n.ID] })
+	for i := range b.news {
+		n := &b.news[i]
+		// Rows are ordered. Keep any later messages in this same meeting.
+		for len(n.messages) > 0 && n.messages[0].row <= p.meetings[n.meetingID] {
+			n.messages = n.messages[1:]
+		}
+	}
+	b.news = slices.DeleteFunc(b.news, func(n meetingNews) bool { return len(n.messages) == 0 })
+	b.earlierNews = slices.DeleteFunc(b.earlierNews, func(n earlierMeeting) bool { _, seen := p.meetings[n.meetingID]; return seen })
+}
+
 func (b batch) empty() bool {
 	return len(b.messages) == 0 && len(b.earlier) == 0 && len(b.notices) == 0 && len(b.news) == 0 && len(b.earlierNews) == 0
 }
@@ -98,7 +140,7 @@ func (a *Agents) gather(sessionID string, all, capped bool) (batch, error) {
 		}
 	}
 	if capped {
-		return b, nil
+		unreadMessages = nil
 	}
 	for _, m := range unreadMessages {
 		switch {
@@ -107,6 +149,9 @@ func (a *Agents) gather(sessionID string, all, capped bool) (batch, error) {
 		case all:
 			b.earlier = append(b.earlier, m)
 		}
+	}
+	if prior := a.interrupted[sessionID]; prior != nil {
+		b.excludePrior(prior)
 	}
 	return b, nil
 }

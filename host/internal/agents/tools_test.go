@@ -77,7 +77,7 @@ func TestPeers(t *testing.T) {
 	h.at(0)
 
 	r := h.claude("me", "peers", nil)
-	want := map[string]any{"id": "claude:me", "name": "claude@mine#me", "title": "", "client": "claude", "cwd": "/work/mine", "hostname": "box", "platform": "linux", "environment": "", "utcOffset": float64(0), "label": "", "note": "", "status": "idle", "lastActiveAt": store.Local(store.ISO(h.t0)), "tasks": []any{}}
+	want := map[string]any{"id": "claude:me", "name": "claude@mine#me", "title": "", "client": "claude", "cwd": "/work/mine", "hostname": "box", "platform": "linux", "environment": "", "utcOffset": float64(0), "label": "", "note": "", "status": "idle", "lastActiveAt": store.Local(store.ISO(h.t0)), "pendingApprovals": float64(0), "tasks": []any{}}
 	if !reflect.DeepEqual(r.result["self"], want) {
 		t.Fatalf("self = %v", r.result["self"])
 	}
@@ -95,7 +95,7 @@ func TestPeers(t *testing.T) {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	eq(t, strings.Join(keys, ","), "client,cwd,environment,hostname,id,label,lastActiveAt,name,note,platform,status,tasks,title,utcOffset")
+	eq(t, strings.Join(keys, ","), "client,cwd,environment,hostname,id,label,lastActiveAt,name,note,pendingApprovals,platform,status,tasks,title,utcOffset")
 }
 
 func TestListenTool(t *testing.T) {
@@ -251,7 +251,9 @@ func TestCleanup(t *testing.T) {
 	read := h.send("s", "codex:r", "read me", false)
 	h.codex("r", "read", nil)
 	stale := h.send("s", "codex:r", "never read", false)
-	h.hook("codex", "PreToolUse", "s", map[string]any{"tool_use_id": "toolu_old"})
+	if err := h.ag.storage.bindToolUse("toolu_old", "codex:s", "", h.t0); err != nil {
+		t.Fatal(err)
+	}
 
 	// Past the message TTL: the unread message expires, its sender gets a
 	// notice (which wakes its listening Stop) and the binding is gone. A dry

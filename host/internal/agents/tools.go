@@ -21,6 +21,9 @@ type profile struct {
 	Note         string `json:"note"`
 	Status       string `json:"status"`
 	LastActiveAt string `json:"lastActiveAt"`
+	// Only peers reports whether a working Claude session has pending permissions.
+	WaitingForApproval bool `json:"waitingForApproval,omitempty"`
+	PendingApprovals   *int `json:"pendingApprovals,omitempty"`
 	// Tasks: in peers only, the open tasks assigned to the session.
 	Tasks *[]openTask `json:"tasks,omitempty"`
 }
@@ -77,9 +80,10 @@ func (a *Agents) resolve(c api.Call) (*session, error) {
 	if s == nil {
 		return nil, noSession
 	}
-	if err := a.storage.refresh(id, now); err != nil {
+	if err := a.storage.refresh(s, now); err != nil {
 		return nil, err
 	}
+	delete(a.disconnected, id)
 	if err := a.expireAll(now); err != nil {
 		return nil, err
 	}
@@ -139,6 +143,12 @@ func (a *Agents) toolPeers(c api.Call, args peersArgs) (any, error) {
 	}
 	withTasks := func(s *session) profile {
 		p := profileOf(s)
+		count := 0
+		if s.Status == "working" {
+			count = a.approvals[s.ID].count()
+		}
+		p.PendingApprovals = &count
+		p.WaitingForApproval = count > 0
 		tasks := open[s.ID]
 		if tasks == nil {
 			tasks = []openTask{}

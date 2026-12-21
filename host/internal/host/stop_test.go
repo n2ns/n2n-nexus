@@ -72,7 +72,7 @@ func TestStopAnswersHeldHooks(t *testing.T) {
 			deadline := time.Now().Add(3 * time.Second)
 			for {
 				var status string
-				if err := h.store.DB.QueryRow("SELECT status FROM agent_sessions WHERE id = 'codex:s'").Scan(&status); err != nil {
+				if err := h.store.DB.QueryRow("SELECT status FROM session_states WHERE id = 'codex:s'").Scan(&status); err != nil {
 					t.Fatal(err)
 				}
 				if status == "listening" {

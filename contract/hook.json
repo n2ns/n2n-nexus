@@ -31,7 +31,8 @@
     "tool_name",
     "source",
     "reason",
-    "agent_id"
+    "agent_id",
+    "prompt_id"
   ],
   "backgroundWaitEvent": "BackgroundWait",
   "wakeResultEvent": "WakeResult",
