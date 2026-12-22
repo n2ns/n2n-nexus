@@ -1,6 +1,6 @@
 name: CI
 
-# Client tests, Go host tests and the conformance suite on every OS the host supports.
+# The M1 Pro reports a separate commit status for main pushes only.
 on:
   push:
     branches: [main]
@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
@@ -35,8 +35,7 @@ jobs:
       # tests/session_launch.test.ts runs launch and end with a real tmux.
       - if: runner.os == 'Linux'
         run: sudo apt-get install -y tmux
-      - if: runner.os == 'macOS'
-        run: brew install tmux
+      - run: node --test ci/macos.test.mjs
       - run: npm test
       - run: npm run host:build-test
       - run: npm run test:conformance

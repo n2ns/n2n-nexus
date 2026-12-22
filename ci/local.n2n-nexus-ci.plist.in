@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>local.n2n-nexus-ci</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/caffeinate</string>
+    <string>-is</string>
+    <string>__BASE__/runtime/node_modules/.bin/node</string>
+    <string>__BASE__/macos.mjs</string>
+  </array>
+  <key>WorkingDirectory</key><string>__BASE__</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>__BASE__/runtime/node_modules/.bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>GH_PROMPT_DISABLED</key><string>1</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>StartInterval</key><integer>120</integer>
+  <key>StandardErrorPath</key><string>__BASE__/agent.log</string>
+</dict>
+</plist>

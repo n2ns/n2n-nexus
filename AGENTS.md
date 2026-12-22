@@ -32,7 +32,7 @@ NEXUS_ENDPOINT=http://127.0.0.1:5799 node build/index.js mcp
 
 Hooks (lefthook): pre-commit runs `npm run lint`; pre-push runs `go vet ./... && go test ./host/... && npm run build && npm test && npm run host:build-test && npm run test:conformance`.
 
-CI (`.github/workflows/host.yml`) runs `go vet`, `go test ./host/...`, lint, build, `npm test`, the test-host build and the conformance tests on ubuntu, windows and macos for every push to main and every pull request. Releases: `v*` tags publish the npm client (`publish.yml`, only when the tag is `v` + the `package.json` version); `host-v*` tags test, build and release the host (`host-release.yml`, see `host/README.md`).
+CI (`.github/workflows/host.yml`) runs `go vet`, `go test ./host/...`, lint, build, `npm test`, the test-host build and the conformance tests on Ubuntu and Windows for main pushes and pull requests. The M1 Pro runs the macOS checks only for main pushes (see ci/README.md). Releases: `v*` tags publish the npm client (`publish.yml`, only when the tag is `v` + the `package.json` version); `host-v*` tags test, build and release the host (`host-release.yml`, see `host/README.md`).
 
 ## Architecture
 
