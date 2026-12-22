@@ -29,6 +29,10 @@ if launchctl print "$domain/local.n2n-nexus-ci" >/dev/null 2>&1; then
   launchctl bootout "$domain/local.n2n-nexus-ci"
 fi
 npm install --prefix "$base/runtime" --no-save node@24 npm@11
+# Nexus resolves npm and npx beside the real Node executable.
+for cmd in npm npx; do
+  ln -sfn "../../npm/bin/$cmd-cli.js" "$base/runtime/node_modules/node/bin/$cmd"
+done
 "$base/runtime/node_modules/.bin/node" --test ci/macos.test.mjs
 cp ci/macos.mjs "$base/"
 sed "s|__BASE__|$base|g" ci/local.n2n-nexus-ci.plist.in > "$plist"
