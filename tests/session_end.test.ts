@@ -7,12 +7,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { agentKit } from "./conformance/agents.js";
 import { useHost } from "./conformance/harness.js";
 import { ENTRY, runCli } from "./helpers/cli.js";
 import { closedPort } from "./helpers/http.js";
 import { type Client, type Env, end, git, gitCommit, killServers, launch, makeEnv, nothingLeft, sessions, stubLog } from "./helpers/launch.js";
 
 const host = useHost();
+const { status } = agentKit(host);
 const posix = process.platform !== "win32";
 
 let envs: Env[] = [];
@@ -22,14 +24,14 @@ afterEach(() => {
 });
 
 /** A launched stand-in of `client` for a task titled `title`; returns its environment, name and worktree. */
-async function launched(client: Client, title: string, extra: NodeJS.ProcessEnv = {}): Promise<{ e: Env; name: string; worktree: string }> {
+async function launched(client: Client, title: string, extra: NodeJS.ProcessEnv = {}): Promise<{ e: Env; name: string; worktree: string; sessionId: string }> {
     const e = makeEnv(`http://127.0.0.1:${host.port}`);
     envs.push(e);
     const res = await host.callTool<{ task_id: string }>("create_task", { metadata: { title } });
     const result = await launch(e, client, res.payload.result!.task_id, extra);
     if (result.code !== 0) throw new Error(result.stderr);
-    const { name, worktree } = JSON.parse(result.stdout);
-    return { e, name, worktree };
+    const { name, worktree, sessionId } = JSON.parse(result.stdout);
+    return { e, name, worktree, sessionId };
 }
 
 function commitIn(worktree: string, file: string): string {
@@ -77,20 +79,20 @@ describe.runIf(posix)("n2n-nexus end", () => {
     it.each([
         ["claude", 2], ["codex", 1], ["antigravity", 2], ["pi", 1]
     ] as const)("after a fast-forward merge, ends %s with Ctrl-D (twice when it asks), sends its SessionEnd and removes everything", async (client, presses) => {
-        const { e, name, worktree } = await launched(client, "Merged");
+        const { e, name, worktree, sessionId } = await launched(client, "Merged");
         commitIn(worktree, "a.txt");
         git(e.repo, ["merge", "-q", "--ff-only", "wt/merged"]);
         git(e.repo, ["checkout", "-q", "-b", "elsewhere"]);
         fs.mkdirSync(path.join(worktree, "ignored"));
         fs.writeFileSync(path.join(worktree, "ignored", "build.out"), "x\n");
-        const online = async () => (await host.request<{ sessions: { online: number } }>("GET", "/health")).payload.sessions.online;
-        const before = await online();
+        // Other clients on this shared host can go offline as their monitors notice an exit.
+        expect(await status(sessionId)).not.toBe("offline");
         const result = await end(e, name);
         expect(result.stderr).toBe("");
         expect(JSON.parse(result.stdout)).toEqual({ name, ended: true });
         expect(stubLog(e).filter((entry) => entry.key)).toHaveLength(presses);
         // The stand-ins send no SessionEnd themselves: end sends it, so the session is offline at once.
-        expect(await online()).toBe(before - 1);
+        expect(await status(sessionId)).toBe("offline");
         git(e.repo, ["checkout", "-q", "main"]);
         git(e.repo, ["branch", "-D", "elsewhere"]);
         nothingLeft(e);
