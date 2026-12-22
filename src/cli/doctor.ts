@@ -11,6 +11,8 @@
  * check failed.
  */
 import { lastClientUpdateFailure } from "./startup-update.js";
+import { entryScript } from "./entry.js";
+import { currentUpdatePermissionIssue, installHint, updatePermissionIssue } from "./update-permissions.js";
 import fs from "node:fs";
 
 import { CONTRACT_VERSION, HOOK_CLIENTS, MCP_SERVER_NAME, WAIT_HOOK_TIMEOUT_SEC, isHookClient, noDaemonHint, type HookClient } from "../contract.js";
@@ -42,7 +44,12 @@ function checkNode(node: string): Check {
     return ok(`${probe.version}${VERSIONED_NODE_DIR.test(node) ? `, ${VERSIONED_NOTE}` : ""}`);
 }
 
-const checkEntry = (entry: string): Check => fs.existsSync(entry) ? ok("ok") : bad("missing");
+function checkEntry(entry: string): Check {
+    if (!fs.existsSync(entry)) return bad("missing");
+    // An existing hook may still start a different global installation after migration.
+    const issue = entry !== entryScript() && updatePermissionIssue(entry);
+    return issue ? bad(issue) : ok("ok");
+}
 
 /** Ask the host at `endpoint` for GET /health: it must be n2n-nexus-host speaking this client's contract version. */
 export async function checkHost(endpoint: string): Promise<Check> {
@@ -210,7 +217,7 @@ function doctorAntigravity(endpoints: Set<string>, defaultEndpoint: string): boo
     for (const { label, file, keys } of antigravityGrantFiles()) {
         report(`${label} grant in ${file}`, grantsIn(readJsonObject(file), keys).includes(waiterGrant(endpoint)) ? ok(waiterGrant(endpoint)) : bad(`${waiterGrant(endpoint)} missing`));
     }
-    report("waiter command n2n-nexus on PATH", onPath("n2n-nexus") ? ok("ok") : bad(`not found: install the client with npm i -g ${MCP_PACKAGE}`));
+    report("waiter command n2n-nexus on PATH", onPath("n2n-nexus") ? ok("ok") : bad(`not found: install the client with ${installHint}`));
     doctorMcp("antigravity", endpoints, defaultEndpoint, report, mcp);
     if (failed) {
         lines.push(`  fix: run "n2n-nexus install antigravity" again (add --node <path> to use a stable Node path such as /usr/local/bin/node).`);
@@ -317,8 +324,10 @@ export async function runDoctor(argv: string[]): Promise<number> {
         return 1;
     }
     try {
+        const permission = await currentUpdatePermissionIssue();
         const updateFailure = await lastClientUpdateFailure().catch(() => "Could not read the last client update result.");
-        let failed = Boolean(updateFailure);
+        let failed = Boolean(permission || updateFailure);
+        if (permission) process.stdout.write(`client update\n  FAIL ${permission}\n`);
         if (updateFailure) process.stdout.write(`client update\n  FAIL ${updateFailure}\n`);
         const defaultEndpoint = configuredEndpoint();
         const endpoints = new Set<string>();

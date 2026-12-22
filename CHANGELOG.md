@@ -4,6 +4,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- The client checks npm directory permissions during `install` and `doctor`. Update permission errors include steps for moving to a user installation.
+
 ## [0.20.0] - 2026-12-22
 
 ### Changed

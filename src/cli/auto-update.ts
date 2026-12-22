@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { pkg } from "../config/index.js";
 import { CONTRACT_VERSION, type HookClient } from "../contract.js";
 import { entryScript } from "./entry.js";
+import { migrationHint, updatePermissionIssue } from "./update-permissions.js";
 import { type InstructionClient, defaultAntigravityRuleHash, hasInstructions, hookTemplate, instructionsFor } from "./install.js";
 import { localTimestamp } from "./local-time.js";
 import { npxFor, probeNode, satisfiesEngines, stableNodePath } from "./node-runtime.js";
@@ -19,7 +20,7 @@ export class NotGlobalClientError extends Error {}
 class UpdateFailure extends Error {}
 class ClientAlreadyChanged extends Error {}
 const npmErrorCodes = new Set([
-    "E401", "E403", "E404", "E429", "E500", "E502", "E503", "E504", "EACCES", "EPERM",
+    "EROFS", "E401", "E403", "E404", "E429", "E500", "E502", "E503", "E504", "EACCES", "EPERM",
     "ENOSPC", "ENOENT", "EINTEGRITY", "EBADENGINE", "ETARGET", "ENOTFOUND", "EAI_AGAIN",
     "ENETUNREACH", "ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "EHOSTUNREACH", "EPIPE",
     "CERT_HAS_EXPIRED", "SELF_SIGNED_CERT_IN_CHAIN", "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
@@ -35,7 +36,9 @@ function npmCommand(node: string, npm: string, args: string[]): string {
         const code = (result.error as NodeJS.ErrnoException | undefined)?.code
             ?? /^npm (?:error|ERR!) code (\S+)\s*$/im.exec(result.stderr ?? "")?.[1];
         const reason = code && npmErrorCodes.has(code) ? code : result.signal ?? `exit ${result.status ?? "unknown"}`;
-        throw new UpdateFailure(`npm ${args[0]} failed (${reason}).`);
+        const hint = process.platform !== "win32" && args[0] === "install" && ["EACCES", "EPERM", "EROFS"].includes(reason)
+            ? ` Check npm cache permissions. If the installation is read-only, migrate it. ${migrationHint}` : "";
+        throw new UpdateFailure(`npm ${args[0]} failed (${reason}).${hint}`);
     }
     return result.stdout.trim();
 }
@@ -154,6 +157,9 @@ export async function updateGlobalClient(): Promise<void> {
         }
         if (release.nexusContractVersion !== CONTRACT_VERSION) {
             throw new UpdateFailure(`Client ${release.version} requires a coordinated update: its contract is different or unknown.`);
+        }
+        if (updatePermissionIssue(entry, prefix)) {
+            throw new UpdateFailure(`The npm installation is not writable. ${migrationHint}`);
         }
         stage = "read the registered client hooks";
         const hooks = registeredHooks(entry);

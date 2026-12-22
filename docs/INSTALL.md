@@ -47,8 +47,20 @@ On Linux the tray needs a desktop with StatusNotifierItem (AppIndicator) support
 
 Requires Node.js 22.14+ on the 22.x release line, or Node.js 23.6+.
 
+On **Linux, WSL and macOS**, install as your regular user so automatic updates can replace the package without `sudo`.
+
 ```bash
-npm i -g n2n-nexus@latest
+npm install -g --prefix "$HOME/.local" n2n-nexus@latest
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+Add the `export` line to your shell startup file (e.g. `~/.bashrc` for interactive Bash or `~/.zshrc` for interactive Zsh). In a new terminal, check that `command -v n2n-nexus` points to `$HOME/.local/bin/n2n-nexus`.
+
+On **Windows**, run `npm i -g n2n-nexus@latest`.
+
+Run only the `install` commands for the clients you use, then check the result.
+
+```bash
 n2n-nexus install claude     # ~/.claude/settings.json and CLAUDE.md (or in $CLAUDE_CONFIG_DIR) + claude mcp add --scope user
 n2n-nexus install codex      # ~/.codex/hooks.json and user instructions (or in $CODEX_HOME) + codex mcp add
 n2n-nexus install pi         # ~/.pi/agent/extensions/n2n-nexus.ts and user instructions (or in $PI_CODING_AGENT_DIR) + pi mcp add
@@ -167,13 +179,15 @@ On Windows the boot service can start before anyone signs in. It requests the up
 
 The host detects Scoop, Homebrew and release-archive installations. Archive updates require GitHub CLI on PATH with working `gh attestation verify` to verify the build provenance. When several hosts start from the same executable with different data directories, each waits for the installation to finish and verifies its own running version after restarting. A stopped host stays stopped. The combined command searches PATH and standard install locations. Put a custom installation directory on PATH. It uses the data directory recorded when the host starts or when you run `auto-update on --root <dir>`. Turning off startup checks does not erase this location. You can also set `NEXUS_ROOT`.
 
+If the npm installation directories are not writable, `install` warns you and `doctor` reports the problem. To move a system installation to your account on Linux, WSL or macOS, repeat the user install and `PATH` steps in section 3. Keep the system package in place. Hooks store absolute paths, so run `"$HOME/.local/bin/n2n-nexus" install claude` for Claude Code and repeat with `codex`, `pi` or `antigravity` for each other registered client. Reuse the original `--node` and `--endpoint` options for each client. Reinstalling rewrites the managed instruction blocks. Run `"$HOME/.local/bin/n2n-nexus" doctor` and verify that each hook or extension entry points inside `$HOME/.local`. Start new conversations.
+
 Run `n2n-nexus doctor` to see the most recent client update failure, including a release that requires a coordinated upgrade. A successful check clears the previous failure.
 
 Automatic updates install compatible stable releases. The host also compares database migrations. Follow the release notes to upgrade manually when a release requires coordination. The two components are versioned independently. The global client recognizes an installation made with `npm install -g --prefix <dir>` even in a new shell. It refreshes changed hook templates, preserving their Node and endpoint. Updates replace the instructions block of Claude Code, Codex or pi only if it still matches the previous default; edited or removed instructions are left alone. The same protection applies to the Antigravity rule. Updates without a saved hash for its previous default leave the rule as found. Start a new pi session or use `/reload` to load a changed pi extension.
 
 For the first upgrade from versions without these commands, or for a coordinated update, use the original installation method:
 
-- For the global client run `npm i -g n2n-nexus@latest` and follow the release notes to refresh the applicable registration.
+- For the global client repeat the npm command from step 3 with the same prefix and follow the release notes to refresh the applicable registration.
 - For the host run `scoop update n2n-nexus-host`, `brew upgrade n2n-nexus-host`, or `n2n-nexus-host.exe install` from a new Windows release zip. For other archive installs, replace the program and restart it the way it was launched.
 
 ## 9. Uninstalling

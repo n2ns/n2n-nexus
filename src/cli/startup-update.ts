@@ -23,8 +23,7 @@ export function packagePrefix(entry: string): string | undefined {
     return path.resolve(entry.slice(0, -suffix.length));
 }
 
-function looksInstalled(): boolean {
-    const entry = entryScript();
+export function looksInstalled(entry = entryScript()): boolean {
     return entry.endsWith(path.join("node_modules", "n2n-nexus", "build", "index.js")) && !/[/\\]_npx[/\\]/.test(entry);
 }
 

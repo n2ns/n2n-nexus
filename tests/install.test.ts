@@ -415,10 +415,13 @@ describe("install claude", () => {
     it("refuses to install from an npx cache and writes nothing", () => {
         const saved = process.env.CLAUDE_CONFIG_DIR;
         process.env.CLAUDE_CONFIG_DIR = claudeDir;
+        const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
         try {
             const code = runInstall({ action: "install", client: "claude", entry: "/home/u/.npm/_npx/0123abcd/node_modules/n2n-nexus/build/index.js" });
             expect(code).toBe(1);
+            expect(stderr.mock.calls[0]?.[0]).toContain(process.platform === "win32" ? "npm i -g n2n-nexus@latest" : 'npm install -g --prefix "$HOME/.local"');
         } finally {
+            stderr.mockRestore();
             if (saved === undefined) delete process.env.CLAUDE_CONFIG_DIR;
             else process.env.CLAUDE_CONFIG_DIR = saved;
         }

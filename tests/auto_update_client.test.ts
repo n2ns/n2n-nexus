@@ -69,6 +69,9 @@ beforeAll(async () => {
         if (req.url === "/tarball.tgz") {
             tarballDownloads++;
             res.end(tarball);
+        } else if (req.url === "/health") {
+            res.setHeader("Content-Type", "application/json");
+            res.end(JSON.stringify({ service: "n2n-nexus", version: before, contractVersion: CONTRACT_VERSION }));
         } else if (req.url === "/n2n-nexus") {
             res.setHeader("Content-Type", "application/json");
             res.end(JSON.stringify({ name, "dist-tags": { latest: after }, versions: { [after]: {
@@ -87,6 +90,52 @@ afterAll(async () => {
     if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
     fs.rmSync(tmp, { recursive: true, force: true });
 });
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("warns before a read-only global install fails to update, even without a previous failure", async () => {
+    const home = path.join(tmp, "permissions");
+    const bin = path.join(home, "bin");
+    fs.mkdirSync(bin, { recursive: true });
+    fs.writeFileSync(path.join(bin, "claude"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const options = { entry, env: {
+        ...env, HOME: home, PATH: bin + path.delimiter + process.env.PATH,
+        CLAUDE_CONFIG_DIR: path.join(home, "claude"), PI_CODING_AGENT_DIR: path.join(home, "pi"),
+        NEXUS_ENDPOINT: env.npm_config_registry
+    } };
+    const doctor = () => runCli(["doctor"], options);
+    expect((await doctor()).code).toBe(0);
+    for (const dir of [path.dirname(root), path.join(prefix, "bin")]) {
+        const mode = fs.statSync(dir).mode;
+        try {
+            fs.chmodSync(dir, 0o555);
+            const diagnosis = await doctor();
+            expect(diagnosis.code).toBe(1);
+            expect(diagnosis.stdout).toContain("Automatic updates cannot write to " + fs.realpathSync(dir));
+            expect(diagnosis.stdout).toContain('npm install -g --prefix "$HOME/.local"');
+        } finally {
+            fs.chmodSync(dir, mode);
+        }
+        expect((await doctor()).code).toBe(0);
+    }
+    const modules = path.dirname(root);
+    const mode = fs.statSync(modules).mode;
+    try {
+        fs.chmodSync(modules, 0o555);
+        const install = await runCli(["install", "claude"], options);
+        expect(install.code, install.stderr).toBe(0);
+        expect(install.stderr).toContain("Automatic updates cannot write");
+        expect(install.stderr).toContain("--endpoint");
+        expect(fs.existsSync(path.join(home, "claude", "settings.json"))).toBe(true);
+        compatible = true;
+        const update = await runCli(["auto-update", "startup"], options);
+        expect(update.code).toBe(1);
+        expect(update.stderr).toContain("npm installation is not writable");
+        expect(tarballDownloads).toBe(0);
+        expect((await doctor()).stdout).toContain("npm installation is not writable");
+    } finally {
+        compatible = false;
+        fs.chmodSync(modules, mode);
+    }
+}, 30_000);
 
 it("defers an incompatible version, installs the exact compatible release and retries an interrupted hook refresh", async () => {
     const run = (extra: NodeJS.ProcessEnv = {}) => runCli(["auto-update", "run"], { entry, env: { ...env, ...extra } });

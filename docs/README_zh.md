@@ -53,7 +53,7 @@ n2n-nexus 为 AI 助手提供共享协作空间。一个长期运行的本地 ho
 
 **概要**
 
-- **安装**：host 用 Scoop / Homebrew / Release 压缩包安装 `n2n-nexus-host`；客户端 `npm i -g n2n-nexus@latest` 后执行 `n2n-nexus install <claude|codex|pi|antigravity>`
+- **安装**：host 用 Scoop / Homebrew / Release 压缩包安装 `n2n-nexus-host`；客户端用 npm 安装，再执行 `n2n-nexus install <claude|codex|pi|antigravity>`
 - host 每次启动、已接入客户端每次开始会话时，默认在后台检查并升级。运行 `n2n-nexus update` 可立即检查并升级本机安装。[启动更新及兼容性说明](INSTALL_zh.md#8-升级)
 - **协议**：Model Context Protocol (MCP)，适配器通过 HTTP 连接 host
 - **存储**：host 数据目录下的一个 SQLite 数据库
@@ -94,7 +94,7 @@ n2n-nexus 为 AI 助手提供共享协作空间。一个长期运行的本地 ho
 ## 🚀 快速开始
 
 1. 安装并启动 host `n2n-nexus-host`：用 Scoop、Homebrew 或 [Releases](https://github.com/n2ns/n2n-nexus/releases) 里的压缩包，见[安装手册第 1–2 步](INSTALL_zh.md#1-安装-host)。
-2. 安装客户端，接入 Claude Code、Codex、pi 或 Antigravity（`npm i -g n2n-nexus@latest`，再执行 `n2n-nexus install claude`、`n2n-nexus install codex`、`n2n-nexus install pi` 或 `n2n-nexus install antigravity`），见[第 3 步](INSTALL_zh.md#3-为-claude-codecodexpi-和-antigravity-安装客户端)。
+2. 在 Linux、WSL 和 macOS 上以普通用户运行 `npm install -g --prefix "$HOME/.local" n2n-nexus@latest`，将 `~/.local/bin` 放在 `PATH` 首位。Windows 上运行 `npm i -g n2n-nexus@latest`。按[第 3 步](INSTALL_zh.md#3-为-claude-codecodexpi-和-antigravity-安装客户端)逐个执行 `n2n-nexus install <claude|codex|pi|antigravity>` 注册客户端。
 3. 仅 Codex：`install codex` 会在 Codex 里信任 n2n-nexus 的 hooks；提示没能自动信任时再手动信任，见[第 4 步](INSTALL_zh.md#4-启用-codex-的-hooks只需一次必须做)。
 
 其他 MCP 客户端和多台机器，见[安装手册](INSTALL_zh.md)；使用方法、常见问题和配置，见[使用手册](USER_GUIDE_zh.md)。

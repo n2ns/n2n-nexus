@@ -35,6 +35,7 @@ import {
 import { spawnClientSync } from "./client-command.js";
 import { claudeConfigDir, codexHome, piAgentDir } from "./client-dirs.js";
 import { entryScript } from "./entry.js";
+import { currentUpdatePermissionIssue, installHint, migrationHint } from "./update-permissions.js";
 import { CLAUDE_EVENTS, CLAUDE_WAIT_EVENTS, hookCommand, isOurs, windowsHookCommand } from "./hook-command.js";
 import { mcpConfigFile, readMcpCommand } from "./mcp-config.js";
 import { PI_EXTENSION_MARK, type PiExtensionCommand, piExtensionFile, readPiExtensionFile, renderPiExtension, writePiExtension } from "./pi.js";
@@ -414,7 +415,7 @@ export function runInstall(options: InstallOptions): number {
     const entry = options.entry ?? entryScript();
     try {
         if (action === "install" && /[/\\]_npx[/\\]/.test(entry)) {
-            throw new InstallError(`n2n-nexus is running from an npx cache (${entry}), which can be cleared at any time. Install it first: npm i -g ${MCP_PACKAGE}`);
+            throw new InstallError(`n2n-nexus is running from an npx cache (${entry}), which can be cleared at any time. Install it first: ${installHint}`);
         }
         // Uninstall does not need the client: our hooks are removed from its config file either way.
         if (action === "install") {
@@ -553,6 +554,12 @@ export async function runInstallCommand(action: "install" | "uninstall", argv: s
     if (endpoint === null) return 1;
     const node = option("--node", "a path");
     if (node === null) return 1;
+    if (action === "install") {
+        const issue = process.getuid?.() === 0 && process.env.SUDO_USER
+            ? `Run install as the user who runs your AI clients. ${migrationHint}`
+            : await currentUpdatePermissionIssue();
+        if (issue) process.stderr.write(`[n2n-nexus] warning: ${issue}\n`);
+    }
     const code = runInstall({ action, client, endpoint, node });
     if (code === 0 && action === "install" && client === "codex") await trustCodex();
     return code;

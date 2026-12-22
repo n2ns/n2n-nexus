@@ -12,8 +12,9 @@ it("checks each session start without waiting for npm; off survives restarts but
     const prefix = path.join(tmp, "prefix");
     const root = path.join(prefix, process.platform === "win32" ? "" : "lib", "node_modules/n2n-nexus");
     if (process.platform !== "win32") {
-        const shared = path.join(tmp, "shared-packages");
-        fs.mkdirSync(shared);
+        // The resolved directory also ends in lib, but its parent is not the npm prefix.
+        const shared = path.join(tmp, "shared-packages", "lib");
+        fs.mkdirSync(shared, { recursive: true });
         fs.mkdirSync(prefix);
         fs.symlinkSync(shared, path.join(prefix, "lib"), "dir");
     }
@@ -72,6 +73,22 @@ it("checks each session start without waiting for npm; off survives restarts but
         for (const res of pending) res.end(manifest);
         await waitIdle();
         const diagnosis = () => runCli(["doctor", "pi"], { entry, env: { ...env, NEXUS_ENDPOINT: "http://127.0.0.1:1" } });
+        if (process.platform !== "win32" && process.getuid?.() !== 0) {
+            const bin = path.join(prefix, "bin");
+            fs.mkdirSync(bin, { recursive: true });
+            for (const dir of [path.dirname(root), bin]) {
+                const mode = fs.statSync(dir).mode;
+                try {
+                    fs.chmodSync(dir, 0o555);
+                    const expected = "Automatic updates cannot write to " + (dir === bin ? bin : fs.realpathSync(dir));
+                    expect((await diagnosis()).stdout).toContain(expected);
+                    const install = await runCli(["install", "claude"], { entry, env: { ...env, PATH: bin } });
+                    expect(install.stderr).toContain(expected);
+                } finally {
+                    fs.chmodSync(dir, mode);
+                }
+            }
+        }
         expect((await diagnosis()).stdout).toContain("coordinated update");
         manifest = healthyManifest;
         hold = true;

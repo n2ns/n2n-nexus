@@ -361,6 +361,7 @@ describe("doctor", () => {
         expect(failed.stdout).toContain(`FAIL rule ${ruleFile}: does not name the waiter command n2n-nexus hook antigravity --wait --endpoint ${endpoint}`);
         expect(failed.stdout).toContain(`FAIL CLI grant in ${cli}: ${waiterGrant(endpoint)} missing`);
         expect(failed.stdout).toContain("FAIL waiter command n2n-nexus on PATH: not found");
+        expect(failed.stdout).toContain(process.platform === "win32" ? "npm i -g n2n-nexus@latest" : 'npm install -g --prefix "$HOME/.local"');
         expect(failed.stdout).toContain('fix: run "n2n-nexus install antigravity" again');
 
         fs.writeFileSync(ruleFile, "my own rule\n");
