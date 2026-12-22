@@ -1,8 +1,9 @@
 # macOS CI on the M1 Pro
 
 GitHub Actions runs Linux and Windows for pull requests and pushes to main.
-A user LaunchAgent polls the CI workflow's main push runs every two minutes
-while the M1 Pro is logged in. It reports `CI / macOS (M1 Pro)` on the exact
+A user LaunchAgent polls the CI workflow's main push runs every minute
+while the M1 Pro is awake and logged in. Missed calendar events are coalesced
+on wake. Each poll drains the queue before releasing the sleep assertion. It reports `CI / macOS (M1 Pro)` on the exact
 commit as a separate GitHub status. It never accepts PR jobs. No GitHub
 Actions runner is registered on the Mac. Only merge trusted code to main.
 

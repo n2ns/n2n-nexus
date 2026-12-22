@@ -91,9 +91,14 @@ function poll() {
         }
         fs.writeFileSync(state + ".tmp", String(run.run_number));
         fs.renameSync(state + ".tmp", state);
+        return true;
     } finally {
         fs.rmSync(dir, { recursive: true });
     }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) poll();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+    while (poll()) {
+        // Pick up pushes that arrived during the previous test before the Mac sleeps.
+    }
+}

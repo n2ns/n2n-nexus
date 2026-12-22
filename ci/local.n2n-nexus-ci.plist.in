@@ -17,7 +17,7 @@
     <key>GH_PROMPT_DISABLED</key><string>1</string>
   </dict>
   <key>RunAtLoad</key><true/>
-  <key>StartInterval</key><integer>120</integer>
+  <key>StartCalendarInterval</key><dict/>
   <key>StandardErrorPath</key><string>__BASE__/agent.log</string>
 </dict>
 </plist>
