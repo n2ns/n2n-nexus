@@ -242,8 +242,8 @@ func TestSessionMachine(t *testing.T) {
 	eq(t, h.session("claude:mac").machineName(), "mac-host · macOS")
 
 	// Every event reports the machine again, and the latest report counts.
-	h.hook("claude", "Stop", "mac", map[string]any{"stop_hook_active": true, "machine": map[string]any{"hostname": "mac-host", "platform": "wsl", "environment": "Ubuntu_26", "utcOffset": float64(-300)}})
-	eq(t, h.session("claude:mac").machineName(), "mac-host · WSL Ubuntu_26")
+	h.hook("claude", "Stop", "mac", map[string]any{"stop_hook_active": true, "machine": map[string]any{"hostname": "mac-host", "platform": "wsl", "environment": "Ubuntu_Test", "utcOffset": float64(-300)}})
+	eq(t, h.session("claude:mac").machineName(), "mac-host · WSL Ubuntu_Test")
 	eq(t, h.session("claude:mac").UTCOffset, -300)
 }
 

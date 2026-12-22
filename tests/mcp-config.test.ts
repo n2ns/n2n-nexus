@@ -32,11 +32,11 @@ describe("readMcpCommand Codex TOML", () => {
     it("reads Windows literal strings without interpreting backslashes", () => {
         fs.writeFileSync(file, String.raw`[mcp_servers.n2n-nexus]
 command = 'C:\Program Files\nodejs\node.exe'
-args = ['C:\Users\James\n2n-nexus\build\index.js', 'mcp']
+args = ['C:\Users\Example\n2n-nexus\build\index.js', 'mcp']
 `);
         expect(readMcpCommand("codex", file)).toEqual({
             command: String.raw`C:\Program Files\nodejs\node.exe`,
-            args: [String.raw`C:\Users\James\n2n-nexus\build\index.js`, "mcp"]
+            args: [String.raw`C:\Users\Example\n2n-nexus\build\index.js`, "mcp"]
         });
     });
 
@@ -44,7 +44,7 @@ args = ['C:\Users\James\n2n-nexus\build\index.js', 'mcp']
         fs.writeFileSync(file, String.raw`[mcp_servers.'n2n-nexus'] # installed by Codex
 command = 'C:\Program Files\nodejs\node.exe'
 args = [
-    'C:\Users\James\[nexus]#tools\index.js', # "ignore this"
+    'C:\Users\Example\[nexus]#tools\index.js', # "ignore this"
     "mcp", # a closing ] in a comment
 ]
 [mcp_servers.other]
@@ -53,14 +53,14 @@ args = ["other.js"]
 `);
         expect(readMcpCommand("codex", file)).toEqual({
             command: String.raw`C:\Program Files\nodejs\node.exe`,
-            args: [String.raw`C:\Users\James\[nexus]#tools\index.js`, "mcp"]
+            args: [String.raw`C:\Users\Example\[nexus]#tools\index.js`, "mcp"]
         });
 
         const crlf = fs.readFileSync(file, "utf8").replace(/\r?\n/g, "\r\n");
         fs.writeFileSync(file, crlf);
         expect(readMcpCommand("codex", file)).toEqual({
             command: String.raw`C:\Program Files\nodejs\node.exe`,
-            args: [String.raw`C:\Users\James\[nexus]#tools\index.js`, "mcp"]
+            args: [String.raw`C:\Users\Example\[nexus]#tools\index.js`, "mcp"]
         });
     });
 

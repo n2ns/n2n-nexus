@@ -81,7 +81,7 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: Verify M1 Pro archives against the annotated release tag
+      - name: Verify macOS archives against the annotated release tag
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -128,7 +128,7 @@ jobs:
               dist/n2n-nexus-host_*_linux_* dist/n2n-nexus-host_*_windows_* \
               dist/SHA256SUMS dist/update.json dist/winget-manifests.zip
             gh release edit "$GITHUB_REF_NAME" --draft=false $prerelease --title "n2n-nexus-host ${version}" \
-              --notes "n2n-nexus-host ${version}. macOS built locally on M1 Pro and checked against the release tag. Install: see host/README.md. Verify: gh attestation verify <file> --repo ${GITHUB_REPOSITORY}"
+              --notes "n2n-nexus-host ${version}. macOS archives built locally and verified against the release tag. Install: see host/README.md. Verify: gh attestation verify <file> --repo ${GITHUB_REPOSITORY}"
           else
             # A rerun after a later step failed: the published files stay as they are, and the
             # manifests pushed below must name them, so this run must have built the same archives.

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run from a clean export of the release commit on the M1 Pro.
+# Run from a clean export of the release commit on an Apple silicon Mac.
 set -euo pipefail
 version=${1:?usage: bash host/release/macos.sh X.Y.Z}
 [[ $(uname -s) == Darwin && $(uname -m) == arm64 ]]

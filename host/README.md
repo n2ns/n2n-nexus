@@ -52,7 +52,7 @@ The lefthook pre-push hook and CI (`.github/workflows/host.yml`, on ubuntu, wind
 
 ## Release
 
-1. Push the release commit to main. On the M1 Pro, run `bash host/release/macos.sh X.Y.Z` from a clean export of that commit in the fixed temporary directory. This runs Go vet and Host tests, then builds both Darwin architectures with Cocoa. Copy the two archives and `SHA256SUMS.darwin` from `dist/` back to the release machine. From the repository at the same commit, with those files in `$dist`, run:
+1. Push the release commit to main. On an Apple silicon Mac with Xcode and Go installed, run `bash host/release/macos.sh X.Y.Z` from a clean export of that commit in the fixed temporary directory. This runs Go vet and Host tests, then builds both Darwin architectures with Cocoa. Copy the two archives and `SHA256SUMS.darwin` from `dist/` back to the release machine. From the repository at the same commit, with those files in `$dist`, run:
 
    ```bash
    version=X.Y.Z

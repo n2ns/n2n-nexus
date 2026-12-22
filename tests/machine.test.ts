@@ -30,7 +30,7 @@ describe("machine information the hooks forward", () => {
     });
 
     it("reports the WSL distribution as the environment, and nothing elsewhere", () => {
-        expect(environmentOf("wsl", { WSL_DISTRO_NAME: "Ubuntu_26_Dev" })).toBe("Ubuntu_26_Dev");
+        expect(environmentOf("wsl", { WSL_DISTRO_NAME: "Ubuntu_Test_Dev" })).toBe("Ubuntu_Test_Dev");
         expect(environmentOf("wsl", {})).toBe("");
         expect(environmentOf("linux", { WSL_DISTRO_NAME: "x" })).toBe("");
         expect(environmentOf("win32", { WSL_DISTRO_NAME: "x" })).toBe("");

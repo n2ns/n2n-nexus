@@ -1,6 +1,6 @@
 name: CI
 
-# The M1 Pro reports a separate commit status for main pushes only.
+# macOS checks are run manually for the current main commit.
 on:
   push:
     branches: [main]

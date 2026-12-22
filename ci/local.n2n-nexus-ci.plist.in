@@ -16,8 +16,6 @@
     <key>PATH</key><string>__BASE__/runtime/node_modules/.bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
     <key>GH_PROMPT_DISABLED</key><string>1</string>
   </dict>
-  <key>RunAtLoad</key><true/>
-  <key>StartCalendarInterval</key><dict/>
   <key>StandardErrorPath</key><string>__BASE__/agent.log</string>
 </dict>
 </plist>
