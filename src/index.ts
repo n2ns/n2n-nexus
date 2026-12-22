@@ -87,8 +87,14 @@ async function main() {
             }
             if (action === "run" || action === "startup") {
                 if (action === "startup" && !(await import("./cli/startup-update.js")).shouldCheckClient()) return;
-                const { updateGlobalClient } = await import("./cli/auto-update.js");
-                await updateGlobalClient();
+                const { updateGlobalClient, UpdateFailure } = await import("./cli/auto-update.js");
+                try {
+                    await updateGlobalClient();
+                } catch (error) {
+                    if (!(error instanceof UpdateFailure)) throw error;
+                    console.error("[n2n-nexus] Client update failed:", error.message);
+                    process.exitCode = 1;
+                }
                 return;
             }
         }

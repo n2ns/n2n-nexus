@@ -179,7 +179,13 @@ Windows 后台服务在无人登录时也能启动。升级检查由安装服务
 
 host 会识别原来的 Scoop、Homebrew 或压缩包安装。压缩包升级需要 PATH 上有可用的 GitHub CLI（`gh attestation verify`）以验证发布来源。多个 host 使用同一程序、不同数据目录同时启动时，会等待安装完成，各自重启并验证实际运行版本。已停止的 host 会保持停止。统一命令从 PATH 和标准安装位置查找本机程序，自定义安装目录应在 PATH 上。它会读取主机启动时或执行 `auto-update on --root <目录>` 时记录的数据目录；关闭启动检查不会清除这个位置，也可通过 `NEXUS_ROOT` 指定。
 
-如果 npm 安装目录不可写，`install` 会发出警告，`doctor` 会报告问题。在 Linux、WSL 或 macOS 上从系统安装迁移到用户目录时，保留系统包，按第 3 步完成用户安装并设置 `PATH`。Hooks 保存的是绝对路径，因此 Claude Code 需要重新运行 `"$HOME/.local/bin/n2n-nexus" install claude`，其他已接入的客户端逐个换成 `codex`、`pi` 或 `antigravity`。沿用各自原来的 `--node` 和 `--endpoint` 参数。重新注册会重写受管理的指令块。运行 `"$HOME/.local/bin/n2n-nexus" doctor` 确认所有 hook 或扩展入口都指向 `$HOME/.local` 下的文件，再新开对话。
+如果 npm 全局安装目录不可写，`install` 会发出警告，`doctor` 会报告问题。此项检查会跳过项目依赖。
+
+即使 npm 使用其他安装前缀，升级器仍需写入 `$HOME/.local/state/n2n-nexus/client-update`。如果无法创建状态目录或使用 `lock.db`，运行 `n2n-nexus doctor`，检查报告中的路径及上级目录权限，再以同一用户执行 `n2n-nexus auto-update run`。
+
+如果当前用户无法写入 `$HOME/.local` 下的目标目录，重试前先检查目录及其软链接目标的所有者和权限。也可以选择其他可写的安装前缀，并在安装、设置 `PATH` 和注册 hook 的命令中用该前缀替换 `$HOME/.local`。
+
+在 Linux、WSL 或 macOS 上从系统安装迁移到用户目录时，保留系统包，按第 3 步完成用户安装并设置 `PATH`。Hooks 保存的是绝对路径，因此 Claude Code 需要重新运行 `"$HOME/.local/bin/n2n-nexus" install claude`，其他已接入的客户端逐个换成 `codex`、`pi` 或 `antigravity`。沿用各自原来的 `--node` 和 `--endpoint` 参数。重新注册会重写受管理的指令块。运行 `"$HOME/.local/bin/n2n-nexus" doctor` 确认所有 hook 或扩展入口都指向 `$HOME/.local` 下的文件，再新开对话。
 
 运行 `n2n-nexus doctor` 可以查看最近一次客户端更新失败的原因，包括新版需要协调升级的提示。检查成功后会清除之前的失败记录。
 

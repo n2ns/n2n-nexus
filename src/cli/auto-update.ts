@@ -7,17 +7,17 @@ import { DatabaseSync } from "node:sqlite";
 import { pkg } from "../config/index.js";
 import { CONTRACT_VERSION, type HookClient } from "../contract.js";
 import { entryScript } from "./entry.js";
-import { migrationHint, updatePermissionIssue } from "./update-permissions.js";
+import { migrationHint, prefixFromGlobalBin, updatePermissionIssue, updateStatePermissionIssue } from "./update-permissions.js";
 import { type InstructionClient, defaultAntigravityRuleHash, hasInstructions, hookTemplate, instructionsFor } from "./install.js";
 import { localTimestamp } from "./local-time.js";
 import { npxFor, probeNode, satisfiesEngines, stableNodePath } from "./node-runtime.js";
 import { registeredHooks } from "./registered-hooks.js";
-import { clientUpdateStateDir, packagePrefix } from "./startup-update.js";
+import { clientUpdateStateDir } from "./startup-update.js";
 
 export class NotGlobalClientError extends Error {}
 
 /** Only controlled messages may be retained. npm and config parsers can include URLs or file contents. */
-class UpdateFailure extends Error {}
+export class UpdateFailure extends Error {}
 class ClientAlreadyChanged extends Error {}
 const npmErrorCodes = new Set([
     "EROFS", "E401", "E403", "E404", "E429", "E500", "E502", "E503", "E504", "EACCES", "EPERM",
@@ -37,29 +37,10 @@ function npmCommand(node: string, npm: string, args: string[]): string {
             ?? /^npm (?:error|ERR!) code (\S+)\s*$/im.exec(result.stderr ?? "")?.[1];
         const reason = code && npmErrorCodes.has(code) ? code : result.signal ?? `exit ${result.status ?? "unknown"}`;
         const hint = process.platform !== "win32" && args[0] === "install" && ["EACCES", "EPERM", "EROFS"].includes(reason)
-            ? ` Check npm cache permissions. If the installation is read-only, migrate it. ${migrationHint}` : "";
+            ? ` Check npm cache permissions. ${migrationHint()}` : "";
         throw new UpdateFailure(`npm ${args[0]} failed (${reason}).${hint}`);
     }
     return result.stdout.trim();
-}
-
-/** A one-off npm install -g --prefix is not necessarily in a new session's npm configuration.
- * Its global bin link identifies it separately from a project dependency's node_modules/.bin. */
-function prefixFromGlobalBin(entry: string): string | undefined {
-    const windows = process.platform === "win32";
-    const prefix = packagePrefix(entry);
-    if (!prefix) return undefined;
-    try {
-        if (windows) {
-            const shim = fs.readFileSync(path.join(prefix, "n2n-nexus.cmd"), "utf8");
-            if (shim.includes("%dp0%\\node_modules\\n2n-nexus\\build\\index.js")) return prefix;
-        } else if (fs.realpathSync(path.join(prefix, "bin", "n2n-nexus")) === fs.realpathSync(entry)) {
-            return prefix;
-        }
-    } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    }
-    return undefined;
 }
 
 /** Refuse npx caches, source checkouts, linked packages and a different npm prefix. */
@@ -117,11 +98,14 @@ export function clientUpdateLocation() {
     // verify the package with npm before writing anything to the user's state directory.
     const linkedPrefix = prefixFromGlobalBin(entryScript());
     const verified = linkedPrefix ? undefined : globalNpm();
-    return { stateDir: clientUpdateStateDir(linkedPrefix ?? verified!.prefix), verified };
+    const prefix = linkedPrefix ?? verified!.prefix;
+    return { stateDir: clientUpdateStateDir(prefix), verified, prefix };
 }
 
 export async function updateGlobalClient(): Promise<void> {
     const { stateDir, verified } = clientUpdateLocation();
+    const issue = updateStatePermissionIssue(stateDir);
+    if (issue) throw new UpdateFailure(issue);
     fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
     // Only the lock owner publishes a result, including from an explicit update or retry.
     const db = new DatabaseSync(path.join(stateDir, "lock.db"));
@@ -159,7 +143,7 @@ export async function updateGlobalClient(): Promise<void> {
             throw new UpdateFailure(`Client ${release.version} requires a coordinated update: its contract is different or unknown.`);
         }
         if (updatePermissionIssue(entry, prefix)) {
-            throw new UpdateFailure(`The npm installation is not writable. ${migrationHint}`);
+            throw new UpdateFailure(`The npm installation is not writable. ${migrationHint()}`);
         }
         stage = "read the registered client hooks";
         const hooks = registeredHooks(entry);

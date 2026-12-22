@@ -137,6 +137,102 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("warns befor
     }
 }, 30_000);
 
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0).each(["local", "symlink", "project"])(
+    "handles a read-only %s installation without misleading migration advice", async kind => {
+        const home = path.join(tmp, kind);
+        const local = path.join(home, ".local");
+        const fake = path.join(home, "commands");
+        fs.mkdirSync(fake, { recursive: true });
+        fs.writeFileSync(path.join(fake, "claude"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+        const project = kind === "project";
+        const base = kind === "symlink" ? path.join(home, "linked") : local;
+        const modules = project ? path.join(home, "node_modules") : path.join(base, "lib", "node_modules");
+        const pkg = path.join(modules, "n2n-nexus");
+        const script = path.join(pkg, "build", "index.js");
+        fs.cpSync(root, pkg, { recursive: true });
+        if (!project) {
+            fs.mkdirSync(path.join(base, "bin"));
+            fs.symlinkSync(script, path.join(base, "bin", "n2n-nexus"));
+            if (kind === "symlink") fs.symlinkSync(base, local);
+        }
+        const options = { entry: script, env: {
+            ...env, HOME: home, PATH: fake + path.delimiter + process.env.PATH,
+            CLAUDE_CONFIG_DIR: path.join(home, "claude"), PI_CODING_AGENT_DIR: path.join(home, "pi"),
+            NEXUS_ENDPOINT: env.npm_config_registry
+        } };
+        const mode = fs.statSync(modules).mode;
+        try {
+            fs.chmodSync(modules, 0o555);
+            const doctor = await runCli(["doctor"], options);
+            const install = await runCli(["install", "claude"], options);
+            expect(install.code, install.stderr).toBe(0);
+            if (project) {
+                expect(doctor.code, doctor.stdout).toBe(0);
+                expect(install.stderr).not.toContain("Automatic updates cannot write");
+                const other = await runCli(["doctor", "claude"], { ...options, entry });
+                expect(other.stdout).not.toContain("Automatic updates cannot write");
+            } else {
+                expect(doctor.code).toBe(1);
+                compatible = true;
+                const update = await runCli(["auto-update", "startup"], options);
+                expect(update.code).toBe(1);
+                for (const message of [doctor.stdout, install.stderr, update.stderr, (await runCli(["doctor"], options)).stdout]) {
+                    expect(message).toContain("ownership and permissions");
+                    expect(message).not.toContain('npm install -g --prefix "$HOME/.local"');
+                }
+            }
+        } finally {
+            compatible = false;
+            fs.chmodSync(modules, mode);
+        }
+    }, 30_000
+);
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "diagnoses read-only update state before locking and recovers when permissions return", async () => {
+        const home = path.join(tmp, "state-permissions");
+        const local = path.join(home, ".local");
+        const installed = path.join(home, "prefix");
+        const pkg = path.join(installed, "lib/node_modules/n2n-nexus");
+        fs.cpSync(path.join(tmp, "staging"), pkg, { recursive: true });
+        const script = path.join(pkg, "build/index.js");
+        fs.mkdirSync(path.join(installed, "bin"));
+        fs.symlinkSync(script, path.join(installed, "bin/n2n-nexus"));
+        const id = createHash("sha256").update(fs.realpathSync(installed)).digest("hex").slice(0, 24);
+        const state = path.join(local, "state/n2n-nexus/client-update", id);
+        const lock = path.join(state, "lock.db");
+        const options = { entry: script, env: {
+            ...env, HOME: home, PI_CODING_AGENT_DIR: path.join(home, "pi"), NEXUS_ENDPOINT: env.npm_config_registry
+        } };
+        fs.mkdirSync(local, { recursive: true });
+        for (const target of [local, state, lock]) {
+            if (target === state) fs.mkdirSync(state, { recursive: true });
+            if (target === lock) fs.writeFileSync(lock, "");
+            const mode = fs.statSync(target).mode;
+            try {
+                fs.chmodSync(target, target === lock ? 0o444 : 0o555);
+                for (const args of [["auto-update", "startup"], ["auto-update", "run"], ["doctor"]]) {
+                    const result = await runCli(args, options);
+                    const output = result.stdout + result.stderr;
+                    expect(result.code, output).toBe(1);
+                    expect(output).toContain("Cannot write client update state");
+                    expect(output).toContain("ownership and permissions");
+                    expect(output).not.toContain("npm install -g");
+                    expect(output).not.toContain("Fatal error");
+                }
+                if (target === local) expect(fs.existsSync(state)).toBe(false);
+                expect(fs.existsSync(path.join(state, "pending.json"))).toBe(false);
+            } finally {
+                fs.chmodSync(target, mode);
+            }
+        }
+        const retry = await runCli(["auto-update", "run"], options);
+        expect(retry.code, retry.stderr).toBe(0);
+        expect(retry.stdout).toContain("no newer stable release");
+        expect((await runCli(["doctor"], options)).code).toBe(0);
+    }, 30_000
+);
+
 it("defers an incompatible version, installs the exact compatible release and retries an interrupted hook refresh", async () => {
     const run = (extra: NodeJS.ProcessEnv = {}) => runCli(["auto-update", "run"], { entry, env: { ...env, ...extra } });
     const incompatible = await run();

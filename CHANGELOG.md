@@ -6,9 +6,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- The client reports a read-only update state directory or lock file before opening SQLite. `doctor` can diagnose this even when the updater cannot save a failure record.
+
 ### Changed
 
-- The client checks npm directory permissions during `install` and `doctor`. Update permission errors include steps for moving to a user installation.
+- The client checks global npm directory permissions during `install` and `doctor`, skipping project dependencies. Update errors suggest a user installation or, if `~/.local` is already unwritable, checking permissions or choosing another writable prefix.
 
 ## [0.20.0] - 2026-12-22
 

@@ -556,7 +556,7 @@ export async function runInstallCommand(action: "install" | "uninstall", argv: s
     if (node === null) return 1;
     if (action === "install") {
         const issue = process.getuid?.() === 0 && process.env.SUDO_USER
-            ? `Run install as the user who runs your AI clients. ${migrationHint}`
+            ? `Run install as the user who runs your AI clients. ${migrationHint()}`
             : await currentUpdatePermissionIssue();
         if (issue) process.stderr.write(`[n2n-nexus] warning: ${issue}\n`);
     }
