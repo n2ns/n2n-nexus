@@ -52,12 +52,22 @@ The lefthook pre-push hook and CI (`.github/workflows/host.yml`, on ubuntu, wind
 
 ## Release
 
-1. Tag the commit `host-vX.Y.Z` and push the tag. `.github/workflows/host-release.yml` then:
-   - runs `go vet ./...` and `go test ./host/...` on linux, windows and macOS, and releases nothing when they fail;
-   - builds `n2n-nexus-host_<version>_<os>_<arch>` for linux, windows (`.zip`) and darwin (`.tar.gz`, built on macOS with cgo), each amd64 and arm64, with `-X main.version=<version>`;
+1. Push the release commit to main. On the M1 Pro, run `bash host/release/macos.sh X.Y.Z` from a clean export of that commit in the fixed temporary directory. This runs Go vet and Host tests, then builds both Darwin architectures with Cocoa. Copy the two archives and `SHA256SUMS.darwin` from `dist/` back to the release machine. From the repository at the same commit, with those files in `$dist`, run:
+
+   ```bash
+   version=X.Y.Z
+   tag=host-v$version
+   gh release create "$tag" --draft --target "$(git rev-parse HEAD)" --title "$tag" --notes "Pending verification" "$dist"/n2n-nexus-host_${version}_darwin_*.tar.gz
+   git tag -a "$tag" -F "$dist/SHA256SUMS.darwin"
+   git push origin "refs/tags/$tag"
+   ```
+
+   Remove the temporary export after verification. The tag triggers `.github/workflows/host-release.yml`, which:
+   - runs `go vet ./...` and `go test ./host/...` on Linux and Windows and builds both architectures for each;
+   - checks the two Darwin archives against the exact SHA-256 list in the annotated tag before publication;
    - writes `SHA256SUMS` and attests build provenance for every archive;
    - renders the package manifests with `host/release/render.mjs` (the Homebrew formula builds the tagged source tarball);
-   - creates the GitHub release `host-vX.Y.Z` with the archives, `update.json` (embedded contract version and database migration digest), `SHA256SUMS` and `winget-manifests.zip` (a tag with `-`, such as `host-v0.9.0-rc.1`, becomes a prerelease); when a rerun finds the release published, it leaves its files alone and goes on only if this run built the same archives (`SHA256SUMS` equal), and it replaces a draft that an interrupted run left;
+   - creates the GitHub release `host-vX.Y.Z` with the archives, `update.json` (embedded contract version and database migration digest), `SHA256SUMS` and `winget-manifests.zip` (a tag with `-`, such as `host-v0.9.0-rc.1`, becomes a prerelease); when a rerun finds the release published, it leaves its files alone and goes on only if this run built the same archives (`SHA256SUMS` equal), and it resumes a draft in place without removing the local builds;
    - for tags without `-`, pushes the formula to `n2ns/homebrew-tap` (`Formula/n2n-nexus-host.rb`) and the manifest to `n2ns/scoop-bucket` (`bucket/n2n-nexus-host.json`).
 2. Repository secrets: `HOMEBREW_TAP_DEPLOY_KEY` and `SCOOP_BUCKET_DEPLOY_KEY`, SSH deploy keys with write access to those two repositories.
 3. winget: unpack `winget-manifests.zip` from the release and submit its `winget/` manifests (`N2NS.n2n-nexus-host`) to [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs) by hand.

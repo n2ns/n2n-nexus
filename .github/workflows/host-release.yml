@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
@@ -37,9 +37,6 @@ jobs:
           - { runner: ubuntu-latest, goos: linux, goarch: arm64, cgo: '0' }
           - { runner: ubuntu-latest, goos: windows, goarch: amd64, cgo: '0' }
           - { runner: ubuntu-latest, goos: windows, goarch: arm64, cgo: '0' }
-          # The macOS tray needs cgo (Cocoa), so macOS builds run on macOS.
-          - { runner: macos-latest, goos: darwin, goarch: arm64, cgo: '1' }
-          - { runner: macos-latest, goos: darwin, goarch: amd64, cgo: '1' }
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
@@ -84,6 +81,23 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - name: Verify M1 Pro archives against the annotated release tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#host-v}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+          git fetch --force origin "$GITHUB_REF:$GITHUB_REF"
+          test "$(git rev-parse "$GITHUB_REF^{commit}")" = "$(git rev-parse HEAD)"
+          expected=$(git for-each-ref --format='%(contents)' "$GITHUB_REF")
+          for arch in amd64 arm64; do
+            gh release download "$GITHUB_REF_NAME" --dir dist --pattern "n2n-nexus-host_${version}_darwin_${arch}.tar.gz"
+          done
+          actual=$(cd dist && sha256sum "n2n-nexus-host_${version}_darwin_"{amd64,arm64}.tar.gz)
+          if [[ "$actual" != "$expected" ]]; then
+            echo "::error::macOS archives do not match the release tag"
+            exit 1
+          fi
       - name: Compatibility of this build
         run: |
           version="${GITHUB_REF_NAME#host-v}"
@@ -108,16 +122,13 @@ jobs:
           version="${GITHUB_REF_NAME#host-v}"
           prerelease=""
           case "$version" in *-*) prerelease="--prerelease";; esac
-          state=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null || echo none)
+          state=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)
           if [ "$state" = true ]; then
-            # A run that was interrupted while uploading left a draft nobody could download: start over.
-            gh release delete "$GITHUB_REF_NAME" --yes
-            state=none
-          fi
-          if [ "$state" = none ]; then
-            gh release create "$GITHUB_REF_NAME" $prerelease --title "n2n-nexus-host ${version}" \
-              --notes "n2n-nexus-host ${version}. Install: see host/README.md. Verify: gh attestation verify <file> --repo ${GITHUB_REPOSITORY}" \
-              dist/n2n-nexus-host_* dist/SHA256SUMS dist/update.json dist/winget-manifests.zip
+            gh release upload "$GITHUB_REF_NAME" --clobber \
+              dist/n2n-nexus-host_*_linux_* dist/n2n-nexus-host_*_windows_* \
+              dist/SHA256SUMS dist/update.json dist/winget-manifests.zip
+            gh release edit "$GITHUB_REF_NAME" --draft=false $prerelease --title "n2n-nexus-host ${version}" \
+              --notes "n2n-nexus-host ${version}. macOS built locally on M1 Pro and checked against the release tag. Install: see host/README.md. Verify: gh attestation verify <file> --repo ${GITHUB_REPOSITORY}"
           else
             # A rerun after a later step failed: the published files stay as they are, and the
             # manifests pushed below must name them, so this run must have built the same archives.
