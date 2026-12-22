@@ -4,6 +4,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- Monitor Claude Code, Codex, pi and Antigravity processes so sessions can go offline when a client exits without sending SessionEnd. A reconnecting idle waiter can resume after a network interruption.
+- Share a local monitor across sessions on the same host, check process start times when available, and resume monitoring after host restarts or long outages once the conversation reconnects.
+- Report interrupted pi turns as idle without continuing the turn or consuming queued messages.
+
 ## [0.20.1] - 2026-12-22
 
 ### Fixed

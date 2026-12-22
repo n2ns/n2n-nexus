@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess, type ChildProcessByStdio, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import type { Readable } from "node:stream";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
@@ -74,6 +75,7 @@ export default function (pi: ExtensionAPI) {
      */
     let continued = false;
     let epoch = 0;
+    let promptId = "";
 
     const event = (name: string, extra: Record<string, unknown> = {}) => ({ hook_event_name: name, session_id: sessionId, cwd, ...extra });
 
@@ -92,7 +94,7 @@ export default function (pi: ExtensionAPI) {
         restartWait = false;
         let child: ChildProcessByStdio<null, null, Readable>;
         try {
-            child = spawn(NODE, [ENTRY, ...hookArgs("--wait", "--session", sessionId)], { stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
+            child = spawn(NODE, [ENTRY, ...hookArgs("--wait", "--session", sessionId, "--prompt-id", promptId)], { stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
         } catch {
             return;
         }
@@ -147,6 +149,7 @@ export default function (pi: ExtensionAPI) {
         epoch++;
         stopWait();
         stopPendingStop();
+        promptId = "";
         sessionId = ctx.sessionManager.getSessionId() ?? "";
         cwd = ctx.cwd;
         alive = true;
@@ -165,7 +168,8 @@ export default function (pi: ExtensionAPI) {
         if (continued) return;
         epoch++;
         stopPendingStop();
-        const result = await run(hookArgs(), event("UserPromptSubmit"), HOOK_TIMEOUT_MS);
+        promptId = randomUUID();
+        const result = await run(hookArgs(), event("UserPromptSubmit", { prompt_id: promptId }), HOOK_TIMEOUT_MS);
         const text = contextOf(result);
         if (text) return { message: { customType: CUSTOM_TYPE, content: text, display: false } };
     });
@@ -181,10 +185,14 @@ export default function (pi: ExtensionAPI) {
     });
 
     pi.on("agent_settled", (settled) => {
-        // A run the user aborted is not continued (Claude Code runs no Stop hook on an interrupt either),
-        // and the next run is the user's own.
-        if (settled.aborted) continued = false;
-        if (!sessionId || settled.aborted) return;
+        if (!sessionId) return;
+        if (settled.aborted) {
+            // Report the interrupted turn without a Stop that could continue it or start a wait.
+            continued = false;
+            if (promptId) void run(hookArgs(), event("Interrupt", { prompt_id: promptId }), HOOK_TIMEOUT_MS);
+            promptId = "";
+            return;
+        }
         void settle();
     });
 

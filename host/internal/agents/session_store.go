@@ -333,10 +333,24 @@ func (a *Agents) staleCondition(now time.Time) (string, []any) {
 	if len(args) > 1 {
 		where += " OR (status = 'idle' AND id IN (?" + strings.Repeat(",?", len(args)-2) + "))"
 	}
+	// Protect a long silent turn without changing its last activity or
+	// keeping an idle conversation alive just because its process is shared.
+	first := len(args)
+	for id, m := range a.monitors {
+		if m.timer != nil && !m.postTurnWait && !m.shared {
+			args = append(args, id)
+		}
+	}
+	if n := len(args) - first; n > 0 {
+		where = "(" + where + ") AND (status != 'working' OR id NOT IN (?" + strings.Repeat(",?", n-1) + "))"
+	}
 	return where, args
 }
 
 func (a *Agents) expireStale(now time.Time) ([]string, error) {
+	if err := a.expireMonitors(now); err != nil {
+		return nil, err
+	}
 	where, args := a.staleCondition(now)
 	checkSubscriptions := !a.started.IsZero() && now.Sub(a.started) >= ms(a.o.Contract.Hook.Timing.StaleSessionMs)
 	var ids, missing []string
@@ -360,6 +374,7 @@ func (a *Agents) expireStale(now time.Time) ([]string, error) {
 		// Hook-driven expiry and scheduled cleanup share the same turn boundary.
 		// Keep the prompt ID so a silent turn can still report its own interrupt.
 		for _, id := range ids {
+			a.forgetMonitor(id)
 			delete(a.interrupted, id)
 			delete(a.approvals, id)
 		}
@@ -373,8 +388,10 @@ func (a *Agents) expireStale(now time.Time) ([]string, error) {
 			}
 			a.started = time.Time{}
 		}
-		for _, id := range args[1:] {
-			delete(a.disconnected, id.(string))
+		for id, deadline := range a.disconnected {
+			if !now.Before(deadline) {
+				delete(a.disconnected, id)
+			}
 		}
 	}
 	return ids, err

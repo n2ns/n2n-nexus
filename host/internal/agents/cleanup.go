@@ -106,6 +106,8 @@ func (a *Agents) Cleanup(ctx context.Context, dryRun bool) (api.Cleanup, error) 
 	}
 	if !dryRun {
 		for _, s := range out.Sessions {
+			a.forgetMonitor(s.ID)
+			delete(a.monitorOwners, s.ID)
 			delete(a.autoTurns, s.ID)
 			delete(a.interrupted, s.ID)
 			delete(a.prompts, s.ID)

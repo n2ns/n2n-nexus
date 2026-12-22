@@ -109,6 +109,7 @@ type Hook struct {
 		ToolUseBindingTtlMs   int64 `json:"toolUseBindingTtlMs"`
 		MessageTtlMs          int64 `json:"messageTtlMs"`
 		IdleSubscriptionTtlMs int64 `json:"idleSubscriptionTtlMs"`
+		SessionExpiryMs       int64 `json:"sessionExpiryMs"`
 		StaleSessionMs        int64 `json:"staleSessionMs"`
 		AssignmentAcceptMs    int64 `json:"assignmentAcceptMs"`
 	} `json:"timing"`

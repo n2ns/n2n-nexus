@@ -57,6 +57,8 @@
     "toolUseBindingTtlMs": 300000,
     "messageTtlMs": 86400000,
     "idleSubscriptionTtlMs": 86400000,
+    "sessionPulseMs": 10000,
+    "sessionExpiryMs": 45000,
     "staleSessionMs": 1800000,
     "assignmentAcceptMs": 120000
   },

@@ -264,7 +264,7 @@ describe("n2n-nexus hook antigravity, forwarding", () => {
     it("maps SessionStart, its title from lastUserInput, and prints {} for a null output", async () => {
         const { result, input } = await hook(["SessionStart"], { ...base, hookEventName: "SessionStart", lastUserInput: `  ${"x".repeat(MAX_TITLE_CHARS + 5)}\nsecond line` });
         expect(result).toMatchObject({ code: 0, stdout: "{}\n", stderr: "" });
-        expect(input).toEqual({ hook_event_name: "SessionStart", session_id: "conv-1", cwd: "/work/a", title: "x".repeat(MAX_TITLE_CHARS), machine: machineInfo() });
+        expect(input).toEqual({ hook_event_name: "SessionStart", session_id: "conv-1", cwd: "/work/a", title: "x".repeat(MAX_TITLE_CHARS), monitor_id: expect.any(String), machine: machineInfo() });
     });
 
     it("maps PreInvocation by invocationNum and Stop by executionNum, with the registered event argument", async () => {
@@ -539,7 +539,7 @@ describe("n2n-nexus hook, conversation title", () => {
             { type: "ai-title", aiTitle: "Later auto title", sessionId: "s" }
         ], 300 * 1024);
         const input = await forwarded("claude", { hook_event_name: "UserPromptSubmit", session_id: "s", transcript_path: file, prompt: "hi" });
-        expect(input).toEqual({ hook_event_name: "UserPromptSubmit", session_id: "s", title: "Renamed", machine: machineInfo() });
+        expect(input).toEqual({ hook_event_name: "UserPromptSubmit", session_id: "s", title: "Renamed", machine: machineInfo(), monitor_id: expect.any(String) });
     });
 
     it("forwards the automatic title when the transcript has no custom one", async () => {
@@ -561,7 +561,7 @@ describe("n2n-nexus hook, conversation title", () => {
 
     it("forwards no title when the transcript is missing", async () => {
         const input = await forwarded("claude", { hook_event_name: "SessionStart", session_id: "s", transcript_path: path.join(TMP, "no-such.jsonl") });
-        expect(input).toEqual({ hook_event_name: "SessionStart", session_id: "s", machine: machineInfo() });
+        expect(input).toEqual({ hook_event_name: "SessionStart", session_id: "s", machine: machineInfo(), monitor_id: expect.any(String) });
     });
 
     it("reads no title on PostToolUse", async () => {
@@ -609,7 +609,7 @@ describe("n2n-nexus hook, conversation title", () => {
     it("forwards no Codex title without a state database", async () => {
         const home = path.join(TMP, "codex-empty-home");
         fs.mkdirSync(home, { recursive: true });
-        expect(await forwarded("codex", { hook_event_name: "SessionStart", session_id: "c1" }, { CODEX_HOME: home })).toEqual({ hook_event_name: "SessionStart", session_id: "c1", machine: machineInfo() });
+        expect(await forwarded("codex", { hook_event_name: "SessionStart", session_id: "c1" }, { CODEX_HOME: home })).toEqual({ hook_event_name: "SessionStart", session_id: "c1", monitor_id: expect.any(String), machine: machineInfo() });
         expect(await forwarded("codex", { hook_event_name: "Stop", session_id: "c1" }, { CODEX_HOME: path.join(TMP, "no-such-home") })).not.toHaveProperty("title");
     });
 });
@@ -681,6 +681,11 @@ describe("n2n-nexus hook --wait", () => {
     beforeEach(async () => { fake = await startFakeDaemon(); });
     afterEach(async () => { await fake.close(); });
     const waitRequest = (sessionId: string) => ({ url: "/api/hook", body: { client: expect.any(String), input: { hook_event_name: "BackgroundWait", session_id: sessionId } } });
+
+    it("carries the Stop prompt ID into a detached wait", async () => {
+        await runHook(["codex", "--wait", "--session", "c1", "--endpoint", fake.endpoint, "--prompt-id", "turn"], "");
+        expect(fake.requests[0].body).toEqual({ client: "codex", input: { hook_event_name: "BackgroundWait", session_id: "c1", prompt_id: "turn" } });
+    });
 
     it("claude: distinguishes a prompt waiter from the normal Stop waiter across retries", async () => {
         let n = 0;
@@ -836,6 +841,94 @@ describe("n2n-nexus hook --wait, client gone", () => {
     };
     const stop = (sessionId: string) => JSON.stringify({ hook_event_name: "Stop", session_id: sessionId });
     const inputs = () => fake.requests.map((r) => (r.body as { input: unknown }).input);
+
+    it.each(["claude", "codex", "pi", "antigravity"])("%s reports a process exit with the same monitor token", async kind => {
+        const processUnderTest = client();
+        fake.respond = () => {
+            processUnderTest.kill();
+            return { raw: JSON.stringify({ output: { active: true } }) };
+        };
+        try {
+            const result = await runHook([kind, "--monitor", "token", "--session", "s1", "--client-pid", processUnderTest.pid, "--endpoint", fake.endpoint], "");
+            expect(result).toMatchObject({ code: 0, stdout: "", stderr: "" });
+            const pulse = { hook_event_name: "SessionPulse", session_id: "s1", monitor_id: "token" };
+            expect(inputs()).toEqual([{ ...pulse, exited: false }, { ...pulse, exited: true, resume: true }]);
+        } finally {
+            processUnderTest.kill();
+        }
+    }, 12000);
+
+    it("shares a worker across sessions and retires only the ended session", async () => {
+        const owner = client();
+        const args = (id: string) => ["codex", "--monitor", id, "--session", id, "--client-pid", owner.pid, "--endpoint", fake.endpoint];
+        fake.respond = body => ({ raw: JSON.stringify({ output: { active: (body.input as WatchPulse).session_id === "a" } }) });
+        type WatchPulse = { session_id: string; shared?: boolean; exited?: boolean };
+        const seen = (id: string) => (inputs() as WatchPulse[]).filter(p => p.session_id === id);
+        const leader = runHook(args("a"), "");
+        try {
+            await vi.waitFor(() => expect(seen("a")).toHaveLength(1), { timeout: 5000 });
+            expect((await runHook(args("b"), "")).code).toBe(0);
+            await vi.waitFor(() => {
+                expect(seen("b")[0]?.shared).toBe(true);
+                expect(seen("a").some(p => p.shared)).toBe(true);
+            }, { timeout: 6000 });
+        } finally {
+            owner.kill();
+            expect((await leader).code).toBe(0);
+        }
+        expect(seen("a").at(-1)?.exited).toBe(true);
+        expect(seen("b")).toHaveLength(1);
+    }, 22000);
+
+    it("keeps the new registration when the previous acknowledgement arrives late", async () => {
+        const owner = client();
+        const args = (token: string) => ["codex", "--monitor", token, "--session", "same", "--client-pid", owner.pid, "--endpoint", fake.endpoint];
+        fake.respond = body => ({
+            raw: JSON.stringify({ output: { active: true } }),
+            delayMs: (body.input as { monitor_id: string }).monitor_id === "old" ? 3000 : 0
+        });
+        const leader = runHook(args("old"), "");
+        try {
+            await vi.waitFor(() => expect(inputs().length).toBe(1), { timeout: 5000 });
+            await runHook(args("new"), "");
+            await vi.waitFor(() => expect(inputs().length).toBe(2), { timeout: 5000 });
+            await new Promise(resolve => setTimeout(resolve, 3200));
+        } finally {
+            owner.kill();
+            await leader;
+        }
+        expect(inputs().at(-1)).toMatchObject({ monitor_id: "new", exited: true });
+    }, 22000);
+
+    it("reports a reused PID as exited even when the new process is running", async () => {
+        const result = await runHook(["pi", "--monitor", "t", "--session", "r", "--client-pid", String(process.pid),
+            "--stamp", "different-start", "--endpoint", fake.endpoint], "");
+        expect(result.code).toBe(0);
+        expect(inputs()).toEqual([expect.objectContaining({ exited: true })]);
+    }, 10000);
+
+    it("starts only the requested monitor and never prints its private acknowledgement", async () => {
+        fake.respond = body => {
+            const input = body.input as Record<string, unknown>;
+            return { raw: JSON.stringify({ output: input.hook_event_name === "SessionPulse" ? { active: false } : { nexusMonitor: true } }) };
+        };
+        const result = await runHook(["claude", "--endpoint", fake.endpoint], JSON.stringify({
+            hook_event_name: "UserPromptSubmit", session_id: "s1", monitor_id: "not-from-stdin"
+        }), { CLAUDE_PID: String(process.pid) });
+        expect(result).toMatchObject({ code: 0, stdout: "", stderr: "" });
+        await vi.waitFor(() => expect(fake.requests).toHaveLength(2), { timeout: 5000 });
+        const first = inputs()[0] as Record<string, unknown>;
+        expect(first.monitor_id).toEqual(expect.any(String));
+        expect(first.monitor_id).not.toBe("not-from-stdin");
+        expect(inputs()[1]).toEqual({ hook_event_name: "SessionPulse", session_id: "s1", monitor_id: first.monitor_id, exited: false });
+    }, 15000);
+
+    it("does not register a subagent or run a monitor without a PID", async () => {
+        await runHook(["codex", "--endpoint", fake.endpoint], JSON.stringify({ hook_event_name: "SessionStart", session_id: "s", agent_id: "child" }));
+        await runHook(["codex", "--endpoint", fake.endpoint, "--monitor", "id", "--session", "s"], "");
+        expect(inputs()).toHaveLength(1);
+        expect(inputs()[0]).not.toHaveProperty("monitor_id");
+    });
 
     it("claude: does not wait once Claude Code (CLAUDE_PID) is gone", async () => {
         const result = await runHook(["claude", "--wait", "--endpoint", fake.endpoint], stop("s1"), { CLAUDE_PID: gonePid() });

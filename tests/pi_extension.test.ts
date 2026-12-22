@@ -123,8 +123,10 @@ describe("pi extension", () => {
         await kit.send(sender, (await kit.profile(`pi:${s}`))!.name, "while you were busy");
         const before = hooks.started();
         await pi.emit("agent_settled", { aborted: true }, ctxOf(s));
-        // Neither the Stop hook nor the background wait was started: the extension starts each as it handles the event.
-        expect(hooks.started()).toBe(before);
+        // Only Interrupt runs. A Stop or background wait would deliver the pending message.
+        await hooks.done();
+        expect(hooks.started()).toBe(before + 1);
+        expect(await kit.status(`pi:${s}`)).toBe("idle");
         expect(pi.userMessages).toEqual([]);
         // The message is still to be announced: the user's next prompt gets it.
         const prompt = await pi.emit("before_agent_start", { messageType: "user", prompt: "next" }, ctxOf(s)) as { message: { content: string } };

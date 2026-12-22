@@ -90,6 +90,7 @@ export const WAKE_RESULT_EVENT: string = contract.wakeResultEvent;
 
 /** HTTP timeout of the hook command: a listening Stop may wait long, every other event is quick. */
 export const HOOK_STOP_REQUEST_TIMEOUT_MS: number = contract.timing.hookStopRequestTimeoutMs;
+export const SESSION_PULSE_MS: number = contract.timing.sessionPulseMs;
 export const HOOK_REQUEST_TIMEOUT_MS: number = contract.timing.hookRequestTimeoutMs;
 /** `timeout` (seconds) written into the client hook configuration. */
 export const HOOK_STOP_TIMEOUT_SEC: number = contract.timing.hookStopTimeoutSec;

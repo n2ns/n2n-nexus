@@ -8,7 +8,7 @@
  * is silent: exit 0 with nothing on stdout, so the client carries on unaffected.
  */
 import { spawn, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { entryScript } from "./entry.js";
@@ -141,6 +141,8 @@ async function forward(argv: string[]): Promise<string> {
     }
     // SessionEnd must finish within Codex's 3 s hook limit (discovery included): a short budget and a single attempt.
     const sessionEnd = event === "SessionEnd";
+    const offer = (event === "SessionStart" || event === "UserPromptSubmit") && !input.agent_id && input.session_id;
+    if (offer) input.monitor_id = randomUUID();
     const timeoutMs = event === "Stop" ? HOOK_STOP_REQUEST_TIMEOUT_MS : sessionEnd ? SESSION_END_REQUEST_TIMEOUT_MS : HOOK_REQUEST_TIMEOUT_MS;
 
     /** Send to `endpoint`; nothing listening there is reported with what to do about it. */
@@ -153,10 +155,10 @@ async function forward(argv: string[]): Promise<string> {
         }
     };
 
-    const endpoint = await resolveEndpoint(configured);
+    let target = await resolveEndpoint(configured);
     let response: HookResponse;
     try {
-        response = await send(endpoint);
+        response = await send(target);
     } catch (error) {
         // The cached daemon is gone: look again, and fall back to the local endpoint if none answers.
         // A timed-out Stop may have been waiting for messages on purpose, so only other events count a timeout.
@@ -164,8 +166,9 @@ async function forward(argv: string[]): Promise<string> {
         const unreachable = UNREACHABLE_CODES.has(code) || (code === REQUEST_TIMEOUT_CODE && event !== "Stop");
         if (configured !== DISCOVER_ENDPOINT || !unreachable || sessionEnd) throw error;
         const found = await resolveEndpoint(configured, { fresh: true });
-        if (found === endpoint) throw error;
-        response = await send(found);
+        if (found === target) throw error;
+        target = found;
+        response = await send(target);
     }
 
     if (!isPlainObject(response) || !("output" in response)) throw new Error("invalid response from n2n-nexus-host");
@@ -177,6 +180,27 @@ async function forward(argv: string[]): Promise<string> {
         } catch { /* ignored like any hook failure: the event has been forwarded */ }
     }
     const { output } = response;
+    if (output?.nexusMonitor === true && typeof input.monitor_id === "string" && typeof input.session_id === "string") {
+        delete output.nexusMonitor;
+        try {
+            const { hookOwner, processStamps } = await import("./process-stamp.js");
+            const { registerWatch } = await import("./session-monitor.js");
+            const pid = client === "pi" ? parsePid(argValue(argv, "--client-pid"))
+                : client === "claude" ? parsePid(process.env.CLAUDE_PID) : undefined;
+            const owner = pid ? { pid, stamp: (await processStamps([pid])).get(pid) }
+                : client === "pi" ? undefined : await hookOwner();
+            if (owner) {
+                const watch = { client, session: input.session_id, token: input.monitor_id, ...owner };
+                if (!await registerWatch(target, watch)) {
+                    const args = [entryScript(), "hook", client, "--monitor", watch.token, "--session", watch.session,
+                        "--endpoint", target, "--client-pid", String(owner.pid)];
+                    if (owner.stamp) args.push("--stamp", owner.stamp);
+                    await startDetached(process.execPath, args);
+                }
+            }
+        } catch { /* Without a first pulse the host retains its ordinary expiry policy. */ }
+        if (!Object.keys(output).length) return nothing;
+    }
     if (output === null) return nothing;
     if (!isPlainObject(output)) throw new Error("invalid output from n2n-nexus-host");
     return JSON.stringify(output) + "\n";
@@ -201,7 +225,7 @@ export const OFFLINE_RECHECK_MS = 60_000;
  * request, `stop` says the client is gone (null), or the host says the
  * session has ended (OFFLINE).
  */
-export async function waitForWake(client: HookClient, sessionId: string, configured: string, deadlineMs = WAIT_DEADLINE_MS, stop: () => boolean = () => false, turnWait = false): Promise<Wake | typeof OFFLINE | null> {
+export async function waitForWake(client: HookClient, sessionId: string, configured: string, deadlineMs = WAIT_DEADLINE_MS, stop: () => boolean = () => false, turnWait = false, promptId?: string): Promise<Wake | typeof OFFLINE | null> {
     const deadline = Date.now() + deadlineMs;
     let endpoint = await resolveEndpoint(configured);
     let delay = WAKE_RETRY_FIRST_DELAY_MS;
@@ -212,7 +236,7 @@ export async function waitForWake(client: HookClient, sessionId: string, configu
         if (remaining <= 0 || stop()) return null;
         let response: HookResponse;
         try {
-            response = await new NexusClient({ endpoint }).hook({ client, input: { hook_event_name: BACKGROUND_WAIT_EVENT, session_id: sessionId, ...(turnWait ? { turn_wait: true } : {}) } }, Math.min(HOOK_STOP_REQUEST_TIMEOUT_MS, remaining));
+            response = await new NexusClient({ endpoint }).hook({ client, input: { hook_event_name: BACKGROUND_WAIT_EVENT, session_id: sessionId, ...(promptId ? { prompt_id: promptId } : {}), ...(turnWait ? { turn_wait: true } : {}) } }, Math.min(HOOK_STOP_REQUEST_TIMEOUT_MS, remaining));
         } catch (error) {
             if (!(error instanceof NexusTransportError) || !WAIT_RETRY_CODES.has(error.code ?? "")) throw error;
             if (Date.now() + delay >= deadline) return null;
@@ -270,15 +294,17 @@ async function runWait(argv: string[]): Promise<number> {
     // claude -p (unattended) waits for this hook before it exits, and nobody would see a woken turn.
     if (client === "claude" && process.env.CLAUDE_CODE_SESSION_ATTENDED === "0") return 0;
     let turnWait = false;
+    let promptId = argValue(argv, "--prompt-id");
     let sessionId = argValue(argv, "--session");
     if (!sessionId) {
         const stdin: unknown = JSON.parse(await readStdin());
         if (!isPlainObject(stdin) || typeof stdin.session_id !== "string" || !stdin.session_id) return 0;
         sessionId = stdin.session_id;
+        if (typeof stdin.prompt_id === "string") promptId = stdin.prompt_id;
         turnWait = client === "claude" && stdin.hook_event_name === "UserPromptSubmit";
         if (client === "codex") {
             const { entryScript } = await import("./entry.js");
-            const args = [entryScript(), "hook", "codex", "--wait", "--session", sessionId, ...(argValue(argv, "--endpoint") ? ["--endpoint", configured] : [])];
+            const args = [entryScript(), "hook", "codex", "--wait", "--session", sessionId, ...(promptId ? ["--prompt-id", promptId] : []), ...(argValue(argv, "--endpoint") ? ["--endpoint", configured] : [])];
             await startDetached(process.execPath, args, hookClientPid);
             return 0;
         }
@@ -293,7 +319,7 @@ async function runWait(argv: string[]): Promise<number> {
         .then(() => true, () => false);
     const deadline = Date.now() + WAIT_DEADLINE_MS;
     for (let delay: number | null = WAKE_RETRY_FIRST_DELAY_MS; ; delay = nextQueueRetry(delay)) {
-        const wake = await waitForWake(client, sessionId, configured, deadline - Date.now(), clientGone, turnWait);
+        const wake = await waitForWake(client, sessionId, configured, deadline - Date.now(), clientGone, turnWait, promptId);
         if (wake === null || wake === OFFLINE) return 0;
         if (clientGone()) {
             await report(wake, false);
@@ -440,6 +466,16 @@ async function startDetached(file: string, args: string[], clientPid?: () => num
 export async function runHook(argv: string[]): Promise<number> {
     process.stdout.on("error", () => { /* the client stopped reading: nothing left to do */ });
     process.stderr.on("error", () => { /* the client closed stderr: never crash on EPIPE */ });
+    const monitor = argValue(argv, "--monitor");
+    if (monitor) {
+        const pid = parsePid(argValue(argv, "--client-pid"));
+        const session = argValue(argv, "--session");
+        if (!pid || !session) return 0;
+        const { client, configured } = clientAndEndpoint(argv);
+        const { monitorSession } = await import("./session-monitor.js");
+        await monitorSession(configured, { client, session, token: monitor, pid, stamp: argValue(argv, "--stamp") });
+        return 0;
+    }
     if (argv.includes("--wait")) {
         try {
             return await runWait(argv);

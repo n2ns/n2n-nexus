@@ -84,7 +84,20 @@ func (a *Agents) piMachineKey(hostname, platform, environment string) string {
 // Hook handles one client hook event (POST /api/hook); it returns what the hook prints, or nil.
 func (a *Agents) Hook(ctx context.Context, client string, input map[string]any) (map[string]any, error) {
 	a.mu.Lock()
+	if input["hook_event_name"] == "SessionPulse" {
+		session, _ := input["session_id"].(string)
+		out, err := a.pulse(sessionKey(client, session), input, a.o.Clock.Now())
+		a.mu.Unlock()
+		return out, err
+	}
+	if err := a.expireMonitors(a.o.Clock.Now()); err != nil {
+		a.mu.Unlock()
+		return nil, err
+	}
 	out, w, err := a.hook(ctx, client, input)
+	if err == nil && w == nil {
+		out = a.offerMonitor(client, input, out)
+	}
 	a.mu.Unlock()
 	if err != nil || w == nil {
 		return out, err
@@ -176,6 +189,15 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		}
 		turnWait, _ := input["turn_wait"].(bool)
 		turnWait = turnWait && client == "claude"
+		// Only these waits are launched at the end of a turn. If Stop itself
+		// was lost, process heartbeats must not preserve a false working state.
+		waitPrompt, _ := input["prompt_id"].(string)
+		if !turnWait && waitPrompt != "" && a.prompts[id] != "" && waitPrompt != a.prompts[id] {
+			return nil, nil, nil
+		}
+		if m := a.monitors[id]; m != nil && !m.continued && s.Status == "working" && !turnWait && client != "antigravity" {
+			m.postTurnWait = true
+		}
 		if !s.HasRuntime {
 			// A reconnecting client can establish presence after a restart.
 			// A standby wait for a Claude turn cannot establish reachability.
@@ -249,9 +271,14 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		return nil, nil, nil
 	}
 	promptID, _ := input["prompt_id"].(string)
-	interrupted := client == "claude" && (event == "Interrupt" || event == "StopFailure")
+	piInterrupt := client == "pi" && event == "Interrupt"
+	interrupted := piInterrupt || (client == "claude" && (event == "Interrupt" || event == "StopFailure"))
 	if interrupted {
 		if agentID != "" {
+			return nil, nil, nil
+		}
+		// Pi always supplies a turn ID. A late interrupt cannot end another turn or a reloaded session.
+		if piInterrupt && (promptID == "" || a.prompts[id] != promptID) {
 			return nil, nil, nil
 		}
 		// Interrupt runs without blocking Claude. It may arrive after SessionEnd
@@ -301,12 +328,14 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 	if event == "SessionEnd" || (event == "SessionStart" && !compacted) {
 		delete(a.interrupted, id)
 	}
-	if client == "claude" && agentID == "" {
+	if agentID == "" && client != "antigravity" {
 		if event == "UserPromptSubmit" {
 			a.prompts[id] = promptID
 		} else if event == "SessionStart" && !compacted {
 			delete(a.prompts, id)
 		}
+	}
+	if client == "claude" && agentID == "" {
 		switch event {
 		case "UserPromptSubmit", "Stop", "SessionStart":
 			if !compacted {
@@ -316,8 +345,11 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 			a.observeTool(id, event, input)
 		}
 	}
-	if event != "Stop" && !interrupted && event != "SessionEnd" && client != "antigravity" && !compacted {
+	if event != "Stop" && (!interrupted || piInterrupt) && event != "SessionEnd" && client != "antigravity" && !compacted {
 		a.cancelBackgroundWaits(id, event != "SessionStart")
+		if m := a.monitors[id]; m != nil && (event == "PreToolUse" || event == "PostToolUse") {
+			m.postTurnWait = false
+		}
 	}
 	// The waits left open do not deliver until the event is handled: what it finds is its own.
 	if event != "Stop" {
@@ -335,6 +367,10 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		delete(a.wokenAt, id)
 		delete(a.interrupted, id)
 		delete(a.approvals, id)
+		if piInterrupt {
+			delete(a.prompts, id)
+			return nil, nil, a.idle(id, now)
+		}
 		before, err := a.gather(id, true, false)
 		if err != nil {
 			return nil, nil, err
@@ -381,6 +417,7 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		text, err := a.introduce(id)
 		return contextOutput(client, "SessionStart", text), nil, err
 	case "UserPromptSubmit":
+		a.monitorTurn(id, false)
 		delete(a.goingOffline, id)
 		delete(a.toolAnnounced, id)
 		delete(a.toolMeetings, id)
@@ -441,6 +478,7 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		if a.goingOffline[id] {
 			return nil, nil, a.endSession(client, id, now)
 		}
+		a.monitorTurn(id, false)
 		return a.stop(ctx, client, id, input)
 	case "SessionEnd":
 		return nil, nil, a.endSession(client, id, now)
@@ -451,6 +489,8 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 // endSession sets a session offline as its SessionEnd does: its waits end and
 // those subscribed to it are told it went offline (mu held).
 func (a *Agents) endSession(client, id string, now time.Time) error {
+	a.forgetMonitor(id)
+	delete(a.disconnected, id)
 	delete(a.toolAnnounced, id)
 	delete(a.toolMeetings, id)
 	delete(a.goingOffline, id)
@@ -493,6 +533,7 @@ func (a *Agents) stop(ctx context.Context, client, id string, input map[string]a
 			if err := a.storage.setStatus(id, "working"); err != nil {
 				return nil, nil, err
 			}
+			a.monitorTurn(id, true)
 			return blockOutput(client, text), nil, nil
 		}
 	} else if len(toolAnnounced) > 0 || len(toolMeetings) > 0 {

@@ -64,6 +64,10 @@ type Agents struct {
 	// A dropped background connection may be a killed client or just a
 	// network break. Any new activity cancels its shorter idle deadline.
 	disconnected map[string]time.Time
+	monitors     map[string]*sessionMonitor
+	// A disconnected owner may resume only its own monitor. A nil entry
+	// fences an ended session until a new offer; absent after host restart.
+	monitorOwners map[string]*sessionMonitor
 	// autoTurns: automatic turns per session since its user last prompted.
 	autoTurns map[string]int
 	// wokenAt: when a background wait last woke each session, to tell the woken turn's prompt from the user's.
@@ -138,6 +142,8 @@ func New(o Options) (*Agents, error) {
 		prompts:       map[string]string{},
 		approvals:     map[string]approvalBatch{},
 		disconnected:  map[string]time.Time{},
+		monitors:      map[string]*sessionMonitor{},
+		monitorOwners: map[string]*sessionMonitor{},
 		autoTurns:     map[string]int{},
 		wokenAt:       map[string]wakeMark{},
 		dispatches:    map[string]*dispatch{},
@@ -176,7 +182,11 @@ func (a *Agents) locked(fn api.ToolFunc) api.ToolFunc {
 func (a *Agents) OnlineSessions() (int, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	where, args := a.staleCondition(a.o.Clock.Now())
+	now := a.o.Clock.Now()
+	if err := a.expireMonitors(now); err != nil {
+		return 0, err
+	}
+	where, args := a.staleCondition(now)
 	var n int
 	err := a.storage.db().QueryRowContext(bg, "SELECT COUNT(*) FROM session_runtime WHERE status != 'offline' AND NOT ("+where+")", args...).Scan(&n)
 	return n, err
@@ -198,6 +208,9 @@ func (a *Agents) Close() {
 	defer a.mu.Unlock()
 	if !a.closed {
 		a.closed = true
+		for id := range a.monitors {
+			a.forgetMonitor(id)
+		}
 		close(a.closing)
 	}
 }
@@ -369,6 +382,7 @@ func (a *Agents) waitForMessages(ctx context.Context, client, sessionID string) 
 			return
 		}
 		a.logErr("listening stop", a.storage.setStatus(sessionID, "working"))
+		a.monitorTurn(sessionID, true)
 		finish(blockOutput(client, text))
 	}
 	a.startWait(ctx, w)

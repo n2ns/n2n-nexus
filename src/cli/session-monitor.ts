@@ -1,0 +1,155 @@
+import { createHash } from "node:crypto";
+import { createConnection, createServer, type Server } from "node:net";
+import { lstatSync, unlinkSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { NexusClient } from "../client/nexus-client.js";
+import { HOOK_REQUEST_TIMEOUT_MS, SESSION_PULSE_MS, isHookClient, type HookClient } from "../contract.js";
+import { processAlive } from "./client-process.js";
+import { processStamps } from "./process-stamp.js";
+
+export type Watch = { client: HookClient; session: string; token: string; pid: number; stamp?: string };
+type Entry = Watch & { active: boolean; shared: boolean; next: number; pending: boolean };
+
+// Each worker has one fixed destination. A local registration cannot redirect its requests.
+function address(endpoint: string): string {
+    const key = createHash("sha256").update(JSON.stringify([os.homedir(), import.meta.url, endpoint])).digest("hex").slice(0, 24);
+    if (process.platform === "win32") return "\\\\.\\pipe\\n2n-nexus-" + key;
+    if (process.platform === "linux") return "\0n2n-nexus-" + key;
+    return path.join(os.tmpdir(), "nx-" + key);
+}
+
+async function connectWorker(endpoint: string, watch: Watch): Promise<"ok" | "refused" | "unavailable"> {
+    return new Promise(resolve => {
+        const socket = createConnection(address(endpoint));
+        socket.setTimeout(1200, () => socket.destroy());
+        socket.on("error", (err: NodeJS.ErrnoException) => {
+            if (err.code === "ECONNREFUSED") resolve("refused");
+            socket.destroy();
+        });
+        socket.once("connect", () => socket.write(JSON.stringify(watch) + "\n"));
+        socket.once("data", data => { resolve(data.toString() === "ok" ? "ok" : "unavailable"); socket.destroy(); });
+        socket.once("close", () => resolve("unavailable"));
+    });
+}
+
+export async function registerWatch(endpoint: string, watch: Watch): Promise<boolean> {
+    return await connectWorker(endpoint, watch) === "ok";
+}
+
+function listen(server: Server, name: string): Promise<void> {
+    return new Promise((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(name, () => { server.off("error", reject); resolve(); });
+    });
+}
+
+/** A single detached worker per installation and host. Registrations and timers are memory-only. */
+export async function monitorSession(endpoint: string, first: Watch): Promise<void> {
+    const host = new NexusClient({ endpoint });
+    const entries = new Map<string, Entry>();
+    let connections = 0;
+    function add(w: Watch): void {
+        if (entries.has(w.token)) return;
+        let shared = false;
+        for (const other of entries.values()) {
+            if (other.pid !== w.pid || (other.stamp && w.stamp && other.stamp !== w.stamp)) continue;
+            if (other.client === w.client && other.session === w.session) continue;
+            shared = other.shared = true;
+            other.next = 0;
+        }
+        entries.set(w.token, { ...w, next: 0, active: false, shared, pending: false });
+    }
+    const server = createServer(socket => {
+        connections++;
+        socket.setTimeout(1500, () => socket.destroy());
+        socket.on("error", () => socket.destroy());
+        socket.on("close", () => { connections--; });
+        let data = "";
+        socket.setEncoding("utf8");
+        socket.on("data", chunk => {
+            data += chunk;
+            if (data.length > 16384) return socket.destroy();
+            if (!data.includes("\n")) return;
+            socket.pause();
+            try {
+                const w = JSON.parse(data);
+                if (!isHookClient(w.client) || typeof w.session !== "string" || typeof w.token !== "string"
+                    || !Number.isSafeInteger(w.pid) || w.pid <= 0 || w.pid > 0x7fffffff
+                    || (w.stamp !== undefined && typeof w.stamp !== "string")) return socket.destroy();
+                add(w);
+                socket.end("ok");
+                void tick();
+            } catch { socket.destroy(); }
+        });
+    });
+    const name = address(endpoint);
+    for (let attempt = 0; ; attempt++) {
+        try {
+            await listen(server, name);
+            break;
+        } catch (err) {
+            if ((err as NodeJS.ErrnoException).code !== "EADDRINUSE" || attempt >= 3) throw err;
+            const old = process.platform === "darwin" ? lstatSync(name, { throwIfNoEntry: false }) : undefined;
+            const result = await connectWorker(endpoint, first);
+            if (result === "ok") return;
+            // A killed macOS worker can leave an inode. Never unlink a slow worker or its replacement.
+            if (result === "refused" && old?.isSocket() && old.uid === process.getuid?.()) {
+                const file = lstatSync(name, { throwIfNoEntry: false });
+                if (file?.ino === old.ino && file.dev === old.dev) unlinkSync(name);
+            }
+        }
+    }
+
+    async function report(w: Entry, exited: boolean): Promise<void> {
+        w.pending = true;
+        try {
+            const input = { hook_event_name: "SessionPulse", session_id: w.session, monitor_id: w.token, exited,
+                ...(w.active ? { resume: true } : {}), ...(w.shared ? { shared: true } : {}) };
+            const { output } = await host.hook({ client: w.client, input }, HOOK_REQUEST_TIMEOUT_MS);
+            if (!entries.has(w.token)) return;
+            if (output?.active === true) {
+                w.active = true;
+                // Only retire a previous registration. A delayed response cannot revoke a newer one.
+                for (const other of entries.values()) {
+                    if (other === w) break;
+                    if (other.client === w.client && other.session === w.session) entries.delete(other.token);
+                }
+            } else if (!output?.retry) entries.delete(w.token);
+        } catch { /* The owner may outlive a network outage. Retry while it is alive. */ }
+        finally {
+            if (exited) entries.delete(w.token);
+            w.pending = false;
+            w.next = performance.now() + SESSION_PULSE_MS;
+        }
+    }
+
+    let checking = false;
+    async function tick(): Promise<void> {
+        if (checking) return;
+        checking = true;
+        try {
+            const now = performance.now();
+            const ready = [...entries.values()].filter(w => !w.pending);
+            const stamps = await processStamps(ready.filter(w => w.next <= now).map(w => w.pid));
+            for (const w of ready) {
+                if (!entries.has(w.token)) continue;
+                const stamp = stamps.get(w.pid);
+                const exited = stamp === "exited" || !processAlive(w.pid) || !!(stamp && w.stamp && w.stamp !== stamp);
+                w.stamp ??= stamp;
+                if (exited || w.next <= now) void report(w, exited);
+            }
+        } finally {
+            checking = false;
+            if (!entries.size && !connections) {
+                clearInterval(timer);
+                server.close();
+            }
+        }
+    }
+    add(first);
+    const timer = setInterval(() => void tick(), 2000);
+    const closed = new Promise<void>(resolve => server.once("close", resolve));
+    await tick();
+    await closed;
+}
