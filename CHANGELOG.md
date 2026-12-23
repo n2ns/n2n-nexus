@@ -4,6 +4,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- The direct-message instructions that `install` writes for Claude Code, Codex, pi and Antigravity let a conversation also do what the user's own rules have it do without asking, such as fixing small bugs noticed in passing. They no longer forbid touching nearby code and other files for that.
+
 ## [0.21.1] - 2026-12-23
 
 ### Security
