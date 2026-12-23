@@ -8,7 +8,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
-- The direct-message instructions that `install` writes for Claude Code, Codex, pi and Antigravity let a conversation also do what the user's own rules have it do without asking, such as fixing small bugs noticed in passing. They no longer forbid touching nearby code and other files for that.
+- The direct-message instructions that `install` writes for Claude Code, Codex, pi and Antigravity leave the scope of the work to the user's own rules: a conversation does what the message asks and nothing beyond it unless those rules say otherwise. They no longer forbid nearby code and other files themselves.
 
 ## [0.21.1] - 2026-12-23
 
