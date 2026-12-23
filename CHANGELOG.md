@@ -4,6 +4,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.21.1] - 2026-12-23
+
+### Security
+
+- The host is built with Go 1.27.5 and golang.org/x/text 0.45.0, which fix known vulnerabilities in the Go standard library and that package. Host behavior and the npm client are unchanged.
+
 ## [0.21.0] - 2026-12-22
 
 ### Fixed
