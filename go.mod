@@ -1,6 +1,6 @@
 module github.com/n2ns/n2n-nexus
 
-go 1.27
+go 1.27.5
 
 require (
 	fyne.io/systray v1.12.2
