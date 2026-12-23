@@ -6,8 +6,13 @@
 
 ## [未发布]
 
+### 新增
+
+- `install` 为每个客户端复制两个 skill：`nexus-meeting`（主持或参加会议）和 `nexus-launch-worker`（在独立的 git 工作树里启动工作会话、验收并结束它）。Claude Code 放在它的 `skills` 目录，Codex、pi 和 Antigravity 放在 `~/.agents/skills`。自动更新会为已接入的客户端补上它们，并保留你修改或删除的副本；`uninstall` 会删除它们。
+
 ### 变更
 
+- MCP 服务器连接时发送的说明变短：改为指向这两个 skill，不再重复会话开始时的通知。助手指南也改为链接到 skill，不再重复这些步骤。
 - `install` 为 Claude Code、Codex、pi 和 Antigravity 写入的直接消息说明，现在由用户自己的规则决定工作范围：会话只做消息要求的事，除非用户的规则另有规定。说明本身不再禁止改动附近的代码和其他文件。
 
 ## [0.21.1] - 2026-12-23

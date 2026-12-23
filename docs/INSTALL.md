@@ -74,6 +74,8 @@ Claude Code uses `CLAUDE.md`. For Codex, install writes to `AGENTS.md` (creating
 
 For pi, install writes to both `AGENTS.override.md` and `AGENTS.md` when both are readable, or just the readable one. If neither is readable, pi uses a readable `CLAUDE.md` or creates `AGENTS.md` if that path is free. Uninstall skips unreadable instruction files and removes the MCP registration. Pi also recognizes the `.MD` spellings and keeps the same instructions when switching models. Reinstalling pi repairs an older default-only `AGENTS.md` that shadows existing instructions.
 
+`install` also copies two skills, which a conversation reads only when it needs them: `nexus-meeting` (running or taking part in a meeting) and `nexus-launch-worker` (starting a worker session in its own git worktree). Claude Code reads them from `~/.claude/skills` (or `$CLAUDE_CONFIG_DIR/skills`); Codex, pi and Antigravity share one copy in `~/.agents/skills`. A skill of the same name that n2n-nexus did not write is left alone. You can edit a copy or delete it: automatic updates keep your change, a new `install` writes it again.
+
 The MCP server updates itself: it runs `n2n-nexus@latest` through npm's npx, so every new conversation asks npm for the latest version and starts it (a new release is downloaded once, then started from npm's cache). The hooks run the globally installed package. It checks for updates at each hooked session start and can also be updated on demand (step 8).
 
 - Pass `--endpoint <url>` to each install command when the host is not at `http://127.0.0.1:5688`, or `--endpoint discover` to find a host on the LAN (step 6).
@@ -189,7 +191,7 @@ To move a system installation to your account on Linux, WSL or macOS, repeat the
 
 Run `n2n-nexus doctor` to see the most recent client update failure, including a release that requires a coordinated upgrade. A successful check clears the previous failure.
 
-Automatic updates install compatible stable releases. The host also compares database migrations. Follow the release notes to upgrade manually when a release requires coordination. The two components are versioned independently. The global client recognizes an installation made with `npm install -g --prefix <dir>` even in a new shell. It refreshes changed hook templates, preserving their Node and endpoint. Updates replace the instructions block of Claude Code, Codex or pi only if it still matches the previous default; edited or removed instructions are left alone. The same protection applies to the Antigravity rule. Updates without a saved hash for its previous default leave the rule as found. Start a new pi session or use `/reload` to load a changed pi extension.
+Automatic updates install compatible stable releases. The host also compares database migrations. Follow the release notes to upgrade manually when a release requires coordination. The two components are versioned independently. The global client recognizes an installation made with `npm install -g --prefix <dir>` even in a new shell. It refreshes changed hook templates, preserving their Node and endpoint. Updates replace the instructions block of Claude Code, Codex or pi only if it still matches the previous default; edited or removed instructions are left alone. The same protection applies to the Antigravity rule and the skills. Updates without a saved hash for its previous default leave the rule as found. Start a new pi session or use `/reload` to load a changed pi extension.
 
 For the first upgrade from versions without these commands, or for a coordinated update, use the original installation method:
 
@@ -198,7 +200,7 @@ For the first upgrade from versions without these commands, or for a coordinated
 
 ## 9. Uninstalling
 
-`n2n-nexus uninstall <claude|codex|pi|antigravity>` removes the hooks (for pi, its extension file), the MCP server and, for Claude Code, Codex and pi, its marked blocks in the user-level instruction files (the file too when nothing else is in it), for Antigravity the rule file, the named hook and the waiter's grants first (with a grant list, a settings file, `hooks.json` or the `rules` folder that nothing else is left in), and leaves the rest of the configuration alone. Open Antigravity conversations keep their message waiter until they are closed.
+`n2n-nexus uninstall <claude|codex|pi|antigravity>` removes the hooks (for pi, its extension file), the MCP server and, for Claude Code, Codex and pi, its marked blocks in the user-level instruction files (the file too when nothing else is in it), for Antigravity the rule file, the named hook and the waiter's grants first (with a grant list, a settings file, `hooks.json` or the `rules` folder that nothing else is left in), and leaves the rest of the configuration alone. It also removes the two skills it copied; the copies in `~/.agents/skills` stay until the last of Codex, pi and Antigravity is uninstalled. Open Antigravity conversations keep their message waiter until they are closed.
 
 ```bash
 n2n-nexus uninstall claude

@@ -1,3 +1,5 @@
 # Embedded into the Go host byte for byte: a checkout must not turn them into CRLF.
 *.sql text eol=lf
 contract/*.json text eol=lf
+# Copied by install and compared by hash on updates.
+skills/** text eol=lf

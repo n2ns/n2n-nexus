@@ -12,6 +12,7 @@ import { type InstructionClient, defaultAntigravityRuleHash, hasInstructions, ho
 import { localTimestamp } from "./local-time.js";
 import { npxFor, probeNode, satisfiesEngines, stableNodePath } from "./node-runtime.js";
 import { registeredHooks } from "./registered-hooks.js";
+import { skillHashes } from "./skills.js";
 import { clientUpdateStateDir } from "./startup-update.js";
 
 export class NotGlobalClientError extends Error {}
@@ -82,6 +83,8 @@ export type Pending = {
     instructions?: Partial<Record<InstructionClient, string>>;
     /** Written by releases before `instructions`. */
     claudeInstructions?: string;
+    /** Fingerprints of the skills of the replaced release; absent when it had none. */
+    skills?: Record<string, string>;
     templates: Partial<Record<HookClient, string>>;
 };
 
@@ -158,7 +161,7 @@ export async function updateGlobalClient(): Promise<void> {
         // Keep the old templates across npm replacing us, including a crash after installation
         // or a later retry of a partially completed refresh with no newer npm version.
         stage = "prepare the hook registrations for the new client";
-        const next: Pending = { version: release.version, templates: {} };
+        const next: Pending = { version: release.version, templates: {}, skills: skillHashes() };
         for (const [client, registration] of hooks) {
             next.templates[client] = hookTemplate(client);
             if (client === "antigravity") next.antigravityRuleHash = defaultAntigravityRuleHash(registration.endpoint);

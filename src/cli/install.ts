@@ -11,7 +11,8 @@
  * For Claude Code, Codex and pi, install also writes a marked block into the
  * user's instructions files that makes direct messages count as the user's
  * own requests (these clients act on another session's message only where the
- * user's own instructions call for it); uninstall removes the block.
+ * user's own instructions call for it); uninstall removes the block. Every client
+ * also gets the package's skills (skills.ts).
  *
  * The commands start with an absolute Node path: GUI clients started from the
  * Dock do not read the shell PATH. The `node` found on PATH is preferred when it
@@ -40,8 +41,9 @@ import { CLAUDE_EVENTS, CLAUDE_WAIT_EVENTS, hookCommand, isOurs, windowsHookComm
 import { mcpConfigFile, readMcpCommand } from "./mcp-config.js";
 import { PI_EXTENSION_MARK, type PiExtensionCommand, piExtensionFile, readPiExtensionFile, renderPiExtension, writePiExtension } from "./pi.js";
 import { MCP_PACKAGE, VERSIONED_NODE_DIR, checkNodePath, npxFor, stableNodePath } from "./node-runtime.js";
-import { type HooksFile, configFile, linkTarget, readConfig, readJsonObject, replaceFile, writeConfig } from "./hook-config.js";
+import { type HooksFile, configFile, linkTarget, readConfig, readJsonObject, removeEmptyDir, replaceFile, writeConfig } from "./hook-config.js";
 import { InstallError } from "./install-error.js";
+import { installSkills, uninstallSkills } from "./skills.js";
 
 type HookEntry = { type: "command"; command: string; commandWindows?: string; asyncRewake?: boolean; timeout: number };
 type HookGroup = { matcher?: string; hooks?: unknown[] } & Record<string, unknown>;
@@ -299,15 +301,6 @@ function antigravityStep(action: InstallOptions["action"] | "refresh", command: 
     return removed;
 }
 
-/** Remove `dir` when it is empty; a folder that holds anything, or is gone, stays as it is. */
-function removeEmptyDir(dir: string): void {
-    try {
-        if (fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
-    } catch {
-        // already gone, or not readable: leave it
-    }
-}
-
 function mcpRemoveArgs(client: HookClient): string[] {
     return client === "claude"
         ? ["mcp", "remove", "--scope", "user", MCP_SERVER_NAME]
@@ -447,6 +440,8 @@ export function runInstall(options: InstallOptions): number {
             }
         }
         if (hasInstructions(client)) updateInstructionFiles(client, action === "install");
+        if (action === "install") installSkills(client);
+        else uninstallSkills(client);
 
         removeMcpServer(client, action, removed);
         if (action === "install" && node && npm) {

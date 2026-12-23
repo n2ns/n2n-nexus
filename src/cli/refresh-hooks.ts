@@ -3,6 +3,7 @@ import fs from "node:fs";
 import { entryScript } from "./entry.js";
 import { hasInstructions, hookTemplate, refreshHooks, refreshInstructions, trustCodex } from "./install.js";
 import { registeredHooks } from "./registered-hooks.js";
+import { refreshSkills } from "./skills.js";
 import { pkg } from "../config/index.js";
 import type { Pending } from "./auto-update.js";
 
@@ -14,6 +15,7 @@ for (const [client, command] of registeredHooks(entryScript())) {
         const previous = state.instructions?.[client] ?? (client === "claude" ? state.claudeInstructions : undefined);
         if (previous) refreshInstructions(client, previous);
     }
+    refreshSkills(client, state.skills);
     if (!state.templates[client] || state.templates[client] === hookTemplate(client)) continue;
     refreshHooks(client, command, state.antigravityRuleHash);
     if (client === "codex") await trustCodex(true);

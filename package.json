@@ -12,6 +12,7 @@
     "build",
     "contract/*.json",
     "assets",
+    "skills",
     "README.md",
     "llms.txt",
     "CHANGELOG.md",

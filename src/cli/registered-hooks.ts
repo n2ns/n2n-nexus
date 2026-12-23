@@ -40,6 +40,15 @@ function commands(client: HookClient): PiExtensionCommand[] {
     });
 }
 
+/** Whether any n2n-nexus installation has hooks in this client; a file that cannot be read counts as one. */
+export function hasRegistration(client: HookClient): boolean {
+    try {
+        return commands(client).length > 0;
+    } catch {
+        return true;
+    }
+}
+
 /** Only registrations pointing at this global package belong to its updater. */
 export function registeredHooks(entry: string): Map<HookClient, PiExtensionCommand> {
     const result = new Map<HookClient, PiExtensionCommand>();

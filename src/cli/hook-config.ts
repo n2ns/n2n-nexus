@@ -96,3 +96,12 @@ export function replaceFile(target: string, text: string): void {
 export function writeConfig(file: string, config: Record<string, unknown>): void {
     replaceFile(linkTarget(file), JSON.stringify(config, null, 2) + "\n");
 }
+
+/** Remove a directory that nothing is left in. */
+export function removeEmptyDir(dir: string): void {
+    try {
+        if (fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
+    } catch {
+        // already gone, or not readable: leave it
+    }
+}

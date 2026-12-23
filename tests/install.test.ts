@@ -9,6 +9,7 @@ import { INSTRUCTIONS, instructionsFor, runInstall } from "../src/cli/install.js
 import { npxFor, satisfiesEngines } from "../src/cli/node-runtime.js";
 import { antigravityHookCommand, isOurCodexHook, parseAntigravityHookCommand } from "../src/cli/hook-command.js";
 import { RULE_MARK } from "../src/cli/antigravity.js";
+import { SKILLS } from "../src/cli/skills.js";
 import { PI_EXTENSION_MARK, readPiExtension, writePiExtension } from "../src/cli/pi.js";
 
 // Runs the built CLI (built by the globalSetup).
@@ -204,7 +205,7 @@ describe("install claude", () => {
         ]);
         expect(result.stdout).toContain(claudeSettings());
         expect(result.stdout).toContain(`Ran: ${mcpAdd("claude").join(" ")}\n`);
-        expect(fs.readdirSync(claudeDir).sort()).toEqual(["CLAUDE.md", "settings.json"]);
+        expect(fs.readdirSync(claudeDir).sort()).toEqual(["CLAUDE.md", "settings.json", "skills"]);
     });
 
     it("writes the instructions into CLAUDE.md after the user's own text, once, and uninstall restores the file", () => {
@@ -391,7 +392,7 @@ describe("install claude", () => {
             const installed = fs.readFileSync(claudeSettings(), "utf8");
             expect(uninstallWithFailingRename()).toBe(1);
             expect(fs.readFileSync(claudeSettings(), "utf8")).toBe(installed);
-            expect(fs.readdirSync(claudeDir).sort()).toEqual(["CLAUDE.md", "settings.json"]);
+            expect(fs.readdirSync(claudeDir).sort()).toEqual(["CLAUDE.md", "settings.json", "skills"]);
         });
 
         it("leaves CLAUDE.md as it was and no temporary file", () => {
@@ -860,6 +861,61 @@ describe("install antigravity", () => {
         expect(Buffer.from(encoded!, "base64").toString("utf16le")).toBe(`& '${node}' '${entry.replace("'", "''")}' 'hook' 'antigravity' 'Stop' '--endpoint' 'http://h:1'`);
         expect(parseAntigravityHookCommand(command)).toEqual({ node, entry, event: "Stop", endpoint: "http://h:1" });
         expect(parseAntigravityHookCommand(antigravityHookCommand(NODE, ENTRY, "PreInvocation"))).toEqual({ node: NODE, entry: ENTRY, event: "PreInvocation" });
+    });
+});
+
+describe("skills", () => {
+    const source = (name: string) => fs.readFileSync(path.join(REPO, "skills", name, "SKILL.md"), "utf8");
+    const claudeSkill = (name: string) => path.join(claudeDir, "skills", name, "SKILL.md");
+    const sharedSkill = (name: string) => path.join(dir, ".agents", "skills", name, "SKILL.md");
+
+    it("have a name matching their folder, a description and the mark uninstall looks for", () => {
+        for (const name of SKILLS) {
+            expect(source(name)).toMatch(new RegExp(`^---\\nname: ${name}\\ndescription: ".{100,1024}"\\n---\\n<!-- Written by "n2n-nexus install"`));
+        }
+    });
+
+    it("are copied for Claude Code, written again over an edited copy and removed by uninstall, beside the user's own", () => {
+        const own = path.join(claudeDir, "skills", "mine", "SKILL.md");
+        fs.mkdirSync(path.dirname(own), { recursive: true });
+        fs.writeFileSync(own, "mine");
+        expect(run(["install", "claude"]).code).toBe(0);
+        for (const name of SKILLS) expect(fs.readFileSync(claudeSkill(name), "utf8")).toBe(source(name));
+        fs.appendFileSync(claudeSkill(SKILLS[0]), "edited");
+        expect(run(["install", "claude"]).code).toBe(0);
+        expect(fs.readFileSync(claudeSkill(SKILLS[0]), "utf8")).toBe(source(SKILLS[0]));
+        expect(run(["uninstall", "claude"]).code).toBe(0);
+        expect(fs.readdirSync(path.join(claudeDir, "skills"))).toEqual(["mine"]);
+    });
+
+    it("are shared by Codex, pi and Antigravity until the last of them is uninstalled", () => {
+        for (const client of ["codex", "pi"]) expect(run(["install", client]).code).toBe(0);
+        for (const name of SKILLS) expect(fs.readFileSync(sharedSkill(name), "utf8")).toBe(source(name));
+        expect(run(["uninstall", "codex"]).code).toBe(0);
+        for (const name of SKILLS) expect(fs.existsSync(sharedSkill(name))).toBe(true);
+        expect(run(["uninstall", "pi"]).code).toBe(0);
+        expect(fs.existsSync(path.join(dir, ".agents", "skills"))).toBe(false);
+    });
+
+    it("leave a skill of the same name that n2n-nexus did not write alone", () => {
+        fs.mkdirSync(path.dirname(claudeSkill(SKILLS[0])), { recursive: true });
+        fs.writeFileSync(claudeSkill(SKILLS[0]), "mine");
+        expect(run(["install", "claude"]).stdout).toContain(`Left the skill ${SKILLS[0]}`);
+        expect(run(["uninstall", "claude"]).code).toBe(0);
+        expect(fs.readFileSync(claudeSkill(SKILLS[0]), "utf8")).toBe("mine");
+    });
+
+    it("are written through a linked skill folder, and uninstall removes only the link", () => {
+        const name = SKILLS[0];
+        const target = path.join(dir, "elsewhere", name);
+        fs.mkdirSync(target, { recursive: true });
+        fs.mkdirSync(path.join(claudeDir, "skills"), { recursive: true });
+        fs.symlinkSync(target, path.join(claudeDir, "skills", name), "junction");
+        expect(run(["install", "claude"]).code).toBe(0);
+        expect(fs.readFileSync(path.join(target, "SKILL.md"), "utf8")).toBe(source(name));
+        expect(run(["uninstall", "claude"]).code).toBe(0);
+        expect(fs.existsSync(path.join(claudeDir, "skills"))).toBe(false);
+        expect(fs.existsSync(path.join(target, "SKILL.md"))).toBe(true);
     });
 });
 

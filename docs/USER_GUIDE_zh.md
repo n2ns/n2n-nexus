@@ -35,7 +35,7 @@ Claude 桌面版里有两种对话：
 
 在 macOS 上，要从「终端」App 运行 `launch`，不要在 SSH 里运行（macOS 26.7.3 上实测）：从 SSH 登录启动的工作会话，在 SSH 断开后就连不上局域网里的 host（受 macOS「本地网络」权限限制）；而且 SSH 登录里登录钥匙串是锁着的，Claude Code 会显示未登录。在 SSH 会话里，可以把命令写进一个 `.command` 文件，用 `open <文件>.command` 让「终端」去运行。
 
-启动记录在 `~/.n2n-nexus/launches/`。负责人的操作步骤见 [AI 助手指南](ASSISTANT_GUIDE_zh.md#负责人会话与工作会话)，限制见[架构说明](ARCHITECTURE_zh.md#工作会话launch-与-end)。
+启动记录在 `~/.n2n-nexus/launches/`。负责人的操作步骤见 [`nexus-launch-worker` skill](../skills/nexus-launch-worker/SKILL.md)（英文），限制见[架构说明](ARCHITECTURE_zh.md#工作会话launch-与-end)。
 
 ## 4. 检查是否正常
 

@@ -6,8 +6,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- `install` copies two skills for each client, `nexus-meeting` (running or taking part in a meeting) and `nexus-launch-worker` (starting a worker session in its own git worktree, accepting its work and ending it): into Claude Code's `skills` folder, and into `~/.agents/skills` for Codex, pi and Antigravity. Automatic updates add them for registered clients and keep edited or deleted copies; `uninstall` removes them.
+
 ### Changed
 
+- The instructions the MCP server sends on connect are shorter: they point at the two skills and no longer repeat what the session-start notice says. The assistant guide links to the skills instead of repeating the procedures.
 - The direct-message instructions that `install` writes for Claude Code, Codex, pi and Antigravity leave the scope of the work to the user's own rules: a conversation does what the message asks and nothing beyond it unless those rules say otherwise. They no longer forbid nearby code and other files themselves.
 
 ## [0.21.1] - 2026-12-23

@@ -65,7 +65,7 @@ The Go host embeds the public tool definitions, hook settings and error formats 
 1. Add the tool to its group in `contract/tool-source/` with its name, title, description, annotations, `inputSchema`, `outputSchema` and `publishOutputSchema`. Run `node contract/build-tools.mjs`.
 2. Write the handler in `host/internal/core` (or `host/internal/agents` for conversation tools) and register it in that package's `Register`; the result must satisfy the output schema, which the host checks on every call.
 3. Cover it in `tests/conformance/` (`structured_output.test.ts` calls every tool and validates its result) and in the Go tests of the package.
-4. Document it in `docs/TOOLS_REFERENCE.md`, and in `docs/ASSISTANT_GUIDE.md` and `docs/ASSISTANT_GUIDE_zh.md` whenever how an assistant uses the tools changes (keep the two guides in sync).
+4. Document it in `docs/TOOLS_REFERENCE.md`, and in `docs/ASSISTANT_GUIDE.md` and `docs/ASSISTANT_GUIDE_zh.md` whenever how an assistant uses the tools changes (keep the two guides in sync), and in the skills in `skills/` when it changes a meeting or the launch of a worker.
 
 Changing a hook or error text the model reads: edit the text in `contract/hook.json`, then check the expectations in the `host/internal/agents` tests and in `tests/conformance/agents.ts`.
 

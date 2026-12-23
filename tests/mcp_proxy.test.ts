@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { PassThrough } from "node:stream";
 
+import { SKILLS } from "../src/cli/skills.js";
 import { NexusServer } from "../src/server/nexus.js";
 import { NexusClient, NexusToolError, NexusTransportError } from "../src/client/nexus-client.js";
 import { Host, until } from "./conformance/harness.js";
@@ -85,8 +86,8 @@ describe.each(Object.entries(ERAS))("MCP proxy, %s client", (_era, versionNegoti
         const { client } = await connectProxy();
         const instructions = client.getInstructions() ?? "";
         for (const tool of ["peers", "send", "read", "reply", "go_offline"]) expect(instructions).toContain(tool);
-        // The lead's procedure for worker conversations.
-        for (const step of ["n2n-nexus launch --task", "assign_task", "merge --ff-only", "n2n-nexus end"]) expect(instructions).toContain(step);
+        // The procedures are in the skills install copies.
+        for (const skill of SKILLS) expect(instructions).toContain(skill);
         // pi shows only the start of the instructions, which must still name how to hand work over and how to ask.
         for (const tool of ["assign_task", "send"]) expect(instructions.slice(0, 240)).toContain(tool);
         await client.close();

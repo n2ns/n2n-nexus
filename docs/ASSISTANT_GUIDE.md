@@ -113,35 +113,7 @@ reopen_meeting(meetingId)         → reactivate a closed or archived meeting
 
 Starting (or reopening) a meeting makes it the default meeting for everyone: `send_message` and `end_meeting` without `meetingId` use it until it ends. Any session can end, archive or reopen a meeting, not only the one that started it.
 
-To take part in a meeting until it ends, `join_meeting(meetingId)`: a `[n2n-nexus]` notification shows you what others post (`Meeting "…" (id): N new message(s) …`, then each message with its text; in Codex a notification that continues your turn only counts them), and as an active member it wakes you or continues your turn. Read what it cuts or leaves out with `read_messages(meetingId)` and post only when you have something to add. The host refuses a post or a stance while messages of others are unread and attaches them: weigh them and post again only if you still have something to add, never the same text unchanged (the next post goes through anyway, marked with what you had not read, but a draft or a DECISION only once you have read everything); a meeting has no automatic turn limit and runs until someone ends it, after which the other members get one notice. Switch to `mode: "async"` to keep up without being woken.
-
-To reach a decision, publish the text everyone should agree on with `draft: true`; every required member then answers with `stance`: `endorse`, or `object` with the reason (then the text is revised and published as a new draft). An objection, and a stance that changes your last one, must point at its grounds: `#n` of a message, a file path, a URL, or a sentence starting with 实测：/文档：/数据： (Measured:/Docs:/Data:); you may change your stance on a draft twice. Ordinary proposals do not reset anyone's stance. When the current draft has at least two required approvers, every one of them endorsed it and nobody objects, the meeting closes by itself with the draft as its decision. An endorsement is the answer: do not also post "agreed" messages.
-
-When the user takes part, one conversation holds the user's seat (`seat: "user"` on `start_meeting` or `join_meeting`, from whichever terminal the user sits at). Then only the seat decides: its `endorse` of the current draft makes the host post the DECISION, its `object` vetoes the draft, and the meeting goes on to the next point; the others' consensus is only reported. Only the seat ends the meeting, with a summary; anyone else's `end_meeting` becomes a proposal to end it (the host's cleanup still closes a meeting left without a message for `meetingRetentionDays`, as `expired`). Holding the seat, relay the user's own words and act only on them.
-
-#### Drafting rules
-
-Meetings among AIs agree on numbers nobody checked. These rules keep what a meeting decides traceable to its grounds, and keep the user's part short.
-
-**Numbers.** Every number in a draft is followed by its source (`source: #n`, a file, `measured`) or by `for the user to decide (affects: …)`; the seat checks its drafts for this before publishing. In an ordinary message, give the source of a number, or write `no grounds, an example only`. A number the user already set is marked `set by the user, see #n`. Numbers already in a file, and message numbers, are not new parameters. In a meeting without a seat the same holds, and the numbers left to the user are listed with the DECISION as `for the user to decide`. The final draft of a meeting without a seat ends with three yes/no answers: is a number left to the user; is the decision irreversible (deleting data, changing the contract, releasing); was there an objection or a changed stance before it converged. If any is yes, the draft starts with `user review advised`.
-
-**Grounds.** An endorsement may say how sure it is (evidence, citation, reasoning, following); the host does not check this. An objection is written as `fact: … / conclusion: …`; a changed position as `now agree with #n, withdraw … of #m, because …`.
-
-**Holding the user's seat.**
-
-- Split the topic into 3–6 decision points (point 0 is the split itself; put the opinions already given under their points) and mark each point `user decides` (it has a number, a trade-off or is irreversible) or `default` (an implementation detail of a settled direction), whatever disagreement you expect; the user confirms the marks with point 0.
-- Start each round with a default answer for each item, only where it extends a rule already set (`extends #n` / `existing rule X`); where none follows, list the candidates and their costs. Write `no new content, no need to post` into the opening message.
-- Each draft starts with `Decision point k/N: title`; a revision with `replaces #n, changed: …`. End each draft with `no objection means agreed; object or add in this round, others need not take a stance`.
-- A `default` point agreed without objection is a `proposed decision`: collect them and put them to the user with the next point the user decides, or at the end, with their DECISION texts. Every decision still needs the user's approval.
-- Asking the user, write four lines: conclusion (one sentence) / disagreements (none, or one per line with #n) / recommendation (yours and why, in one sentence; without grounds write `no recommendation, the costs: …`) / what you need decided (options 1/2/3, the recommended one first and marked, followed by `if you pick 2: …`). Attach the DECISION text you will post, with the place for the user's words left empty, so that the answer approves the wording too. Before asking, read the current stances from `stance` or `list_meetings` and report the disagreements.
-- Relay the user as `user's words: …`; when approving, vetoing or ending, quote them and name the draft number. Your own view goes in an ordinary message marked `my opinion, not the user's`.
-- Summarize as `X did not object, Y objections` (did not object, not none: a silent member may not have read it), with the objections' text. Keep the alternatives, their grounds and costs; do not replace the user's choice by a vote count, and do not call `all agreed` `verified`.
-- Taking the seat again after a break, first restate where the meeting stood.
-- The `summary` of `end_meeting` has three parts: what was decided, what was not (`open: point k`), who does what next.
-
-**Taking part without the seat.** Post only with new content: no `agree with #n` messages. At most two messages per point and round (a reopened point is a new round). Read in unread mode. When a post is refused for unread messages, reconsider in their light; never resend the same text.
-
-**Not done:** a second reviewer role, and timers that approve on their own.
+How to take part, reach a decision, write drafts and hold the user's seat is in the [`nexus-meeting` skill](../skills/nexus-meeting/SKILL.md), which `n2n-nexus install` copies for each client. Read it before you start or join a meeting.
 
 ### 6. Task tracking
 
@@ -160,14 +132,7 @@ Hand independent work to another conversation with `assign_task({ to, brief, tit
 
 #### Lead and worker conversations
 
-A lead conversation dispatches, accepts and winds up; it writes no code and does not merge. Work an online conversation can do goes to it with `assign_task({ to, brief })`, without a launch. Only when the work needs its own git worktree, for each such task:
-
-1. `create_task` with a `metadata.title` (the branch is named after it) and the repository name as `project`.
-2. `n2n-nexus launch --repo <main checkout> --base <branch> --client <client> --task <taskId> --prompt <text>` in your shell; it prints the worker's `sessionId` and its `name`.
-3. `assign_task` to that `sessionId`, with the work, the acceptance criteria, and that the worker commits on its branch and does not push.
-4. Accept the report. Ordinary code: the worker reviews its own change for one round before reporting `completed`. High-risk review, or acceptance that needs a real browser or device: launch another session as reviewer, with the first client in the order Claude Code, Codex, Antigravity, pi that differs from the worker's and is installed (the worker's client when none is, and say so in your report). Bulk read-only checks: your own sub-agents.
-5. Assign a separate merge-back task: in its worktree, rebase onto `<base>` as the project's AGENTS.md says and rerun its checks; check that the main checkout has `<base>` checked out (report `blocked` when not); run `git -C <main checkout> merge --ff-only wt/<name>`; push nothing; report `completed` with the new commit, or `failed` with git's message.
-6. `n2n-nexus end --name <name>`. For a cancelled or failed task, `cancel_task` and then `n2n-nexus end --name <name> --discard`, which lists what it discarded.
+Work an online conversation can do goes to it with `assign_task({ to, brief })`, without a launch. Only when the work needs its own git worktree does a lead start a worker with `n2n-nexus launch` and end it with `n2n-nexus end`. The steps are in the [`nexus-launch-worker` skill](../skills/nexus-launch-worker/SKILL.md), which `n2n-nexus install` copies for each client.
 
 ### 7. Maintenance
 

@@ -34,7 +34,7 @@ NEXUS_ENDPOINT=http://127.0.0.1:5799 node build/index.js mcp
 - Keep changes focused and easy to review.
 - Add or update tests for behavior changes: Go tests next to the host code, conformance tests in `tests/conformance/` for anything a client can observe over HTTP, client tests in `tests/`.
 - Update `docs/ARCHITECTURE.md` before changing the HTTP API, the database schema, or the protocol in `contract/`.
-- Update `docs/ASSISTANT_GUIDE.md` and `docs/ASSISTANT_GUIDE_zh.md` when tool behavior visible to AI assistants changes.
+- Update `docs/ASSISTANT_GUIDE.md` and `docs/ASSISTANT_GUIDE_zh.md` when tool behavior visible to AI assistants changes, and the skills in `skills/` when it changes a meeting or the launch of a worker.
 - Run `npm run build && npm test`, `go test ./host/...` and `npm run test:conformance` before opening a PR.
 
 ## Commit Hygiene

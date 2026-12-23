@@ -49,7 +49,7 @@ beforeAll(async () => {
     for (const dir of [root, staging]) {
         fs.mkdirSync(dir, { recursive: true });
         fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ ...manifest, version: dir === root ? before : after }));
-        for (const folder of ["build", "contract"]) fs.cpSync(path.join(REPO, folder), path.join(dir, folder), { recursive: true });
+        for (const folder of ["build", "contract", "skills"]) fs.cpSync(path.join(REPO, folder), path.join(dir, folder), { recursive: true });
     }
     // The update changes the generated extension, and the first refresh attempt fails after npm installed it.
     fs.appendFileSync(path.join(staging, "build", "pi-extension.js"), "\n// fixture: new extension\n");
@@ -297,6 +297,37 @@ it("refreshes only intact previous Claude defaults, independent of changes to ho
         const result = await runCli([pending], { env: { ...env, CLAUDE_CONFIG_DIR: dir }, entry: path.join(root, "build/cli/refresh-hooks.js") });
         expect(result.code, result.stderr).toBe(0);
         expect(fs.existsSync(file) ? fs.readFileSync(file, "utf8") : undefined).toBe(afterText);
+    }
+});
+
+it("adds skills the previous release did not have, replaces intact copies and keeps edited or deleted ones", async () => {
+    const home = fs.mkdtempSync(path.join(tmp, "skills-refresh-"));
+    const claude = path.join(home, "claude");
+    const pending = path.join(home, "pending.json");
+    const command = hookCommand(process.execPath, entry, "claude", "discover");
+    fs.mkdirSync(claude);
+    fs.writeFileSync(path.join(claude, "settings.json"), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command }] }] } }));
+    const version = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).version;
+    const file = path.join(claude, "skills", "nexus-meeting", "SKILL.md");
+    const current = fs.readFileSync(path.join(REPO, "skills", "nexus-meeting", "SKILL.md"), "utf8");
+    const previous = "Previous default.\n";
+    const digest = createHash("sha256").update(previous).digest("hex");
+    for (const [original, skills, expected] of [
+        [undefined, undefined, current],
+        [previous, { "nexus-meeting": digest }, current],
+        [previous + "Mine.\n", { "nexus-meeting": digest }, previous + "Mine.\n"],
+        [undefined, { "nexus-meeting": digest }, undefined],
+        ["Someone else's skill.\n", undefined, "Someone else's skill.\n"],
+    ] as const) {
+        fs.rmSync(path.join(claude, "skills"), { recursive: true, force: true });
+        if (original !== undefined) {
+            fs.mkdirSync(path.dirname(file), { recursive: true });
+            fs.writeFileSync(file, original);
+        }
+        fs.writeFileSync(pending, JSON.stringify({ version, templates: { claude: hookTemplate("claude") }, skills }));
+        const result = await runCli([pending], { env: { ...env, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: claude }, entry: path.join(root, "build/cli/refresh-hooks.js") });
+        expect(result.code, result.stderr).toBe(0);
+        expect(fs.existsSync(file) ? fs.readFileSync(file, "utf8") : undefined).toBe(expected);
     }
 });
 

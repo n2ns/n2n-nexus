@@ -34,7 +34,7 @@ NEXUS_ENDPOINT=http://127.0.0.1:5799 node build/index.js mcp
 - 改动保持集中，便于评审。
 - 行为改动要新增或更新测试：Go 测试放在 host 代码旁边，客户端能通过 HTTP 观察到的行为在 `tests/conformance/` 里写一致性测试，客户端测试放在 `tests/`。
 - 修改 HTTP API、数据库 schema 或 `contract/` 中的协议之前，先更新 `docs/ARCHITECTURE.md`。
-- AI 助手能看到的工具行为发生变化时，更新 `docs/ASSISTANT_GUIDE.md` 和 `docs/ASSISTANT_GUIDE_zh.md`。
+- AI 助手能看到的工具行为发生变化时，更新 `docs/ASSISTANT_GUIDE.md` 和 `docs/ASSISTANT_GUIDE_zh.md`；影响会议或启动工作会话时，也更新 `skills/` 里的 skill。
 - 提交 PR 前运行 `npm run build && npm test`、`go test ./host/...` 和 `npm run test:conformance`。
 
 ## 提交规范

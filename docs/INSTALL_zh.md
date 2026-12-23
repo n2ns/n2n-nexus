@@ -74,6 +74,8 @@ Claude Code 使用 `CLAUDE.md`。对 Codex，如果 `AGENTS.override.md` 不存�
 
 对 pi，`AGENTS.override.md` 和 `AGENTS.md` 都可读时两份都写，只有一份可读时就写那一份。两份都读不到时，pi 优先使用可读的 `CLAUDE.md`；普通 `AGENTS.md` 路径空缺时可以创建。卸载会跳过不可读的指令文件并移除 MCP 注册。pi 也识别扩展名为 `.MD` 的写法，切换模型共用同一份会话规则。重装 pi 时，旧安装器生成的纯默认 `AGENTS.md` 如果遮住了已有指令，会迁回原文件。
 
+`install` 还会复制两个 skill，对话只在需要时才读取：`nexus-meeting`（主持或参加会议）和 `nexus-launch-worker`（在独立的 git 工作树里启动工作会话）。Claude Code 从 `~/.claude/skills`（或 `$CLAUDE_CONFIG_DIR/skills`）读取；Codex、pi 和 Antigravity 共用 `~/.agents/skills` 里的一份。同名但不是 n2n-nexus 写的 skill 不会被改动。你可以修改或删除这些副本：自动更新会保留你的改动，再次 `install` 会重新写入。
+
 MCP 服务器会自己更新：它通过 npm 的 npx 运行 `n2n-nexus@latest`，所以每次新开对话都会向 npm 查询最新版本并启动它（新版本只下载一次，之后从 npm 缓存启动）。hooks 使用全局安装的包，默认在每次已接入客户端开始会话时检查升级，也可立即升级（第 8 步）。
 
 - host 不在 `http://127.0.0.1:5688` 时，每条 install 命令都加上 `--endpoint <url>`；要在局域网里自动查找 host，就用 `--endpoint discover`（第 6 步）。
@@ -189,7 +191,7 @@ host 会识别原来的 Scoop、Homebrew 或压缩包安装。压缩包升级需
 
 运行 `n2n-nexus doctor` 可以查看最近一次客户端更新失败的原因，包括新版需要协调升级的提示。检查成功后会清除之前的失败记录。
 
-自动更新只安装协议兼容的正式版。host 还会比对数据库迁移；需要协调升级时，命令会提示按该版本的更新日志手动处理。两端各自按版本发布。即使换了终端，升级命令也能识别用 `npm install -g --prefix <目录>` 安装的全局包。升级只刷新模板有变的已注册 hooks，保留原 Node 和连接地址。Claude Code、Codex、pi 的指令块只有在仍与旧版默认内容一致时才会更新；用户修改或删除的内容保持原样。Antigravity 规则同样保留用户改动；旧版升级记录缺少原默认规则的摘要时保留现状。pi 扩展有变时，新开会话或执行 `/reload`。
+自动更新只安装协议兼容的正式版。host 还会比对数据库迁移；需要协调升级时，命令会提示按该版本的更新日志手动处理。两端各自按版本发布。即使换了终端，升级命令也能识别用 `npm install -g --prefix <目录>` 安装的全局包。升级只刷新模板有变的已注册 hooks，保留原 Node 和连接地址。Claude Code、Codex、pi 的指令块只有在仍与旧版默认内容一致时才会更新；用户修改或删除的内容保持原样。Antigravity 规则和 skill 同样保留用户改动；旧版升级记录缺少原默认规则的摘要时保留现状。pi 扩展有变时，新开会话或执行 `/reload`。
 
 首次从没有更新命令的版本升级，以及需要协调升级时，沿用原安装方式：
 
@@ -198,7 +200,7 @@ host 会识别原来的 Scoop、Homebrew 或压缩包安装。压缩包升级需
 
 ## 9. 卸载
 
-`n2n-nexus uninstall <claude|codex|pi|antigravity>` 删除 `install` 写入的 hooks（pi 是它的扩展文件）、MCP 服务，以及 Claude Code、Codex、pi 用户级指令文件里的标记段落（文件里没有别的内容时连文件一起删）；Antigravity 先删除规则文件、命名 hook 和等待器的授权（授权列表、设置文件、`hooks.json` 或 `rules` 目录里没有别的内容时连同它们一起删）；配置里的其他内容不动。已打开的 Antigravity 对话会保留它们的消息等待器，直到对话关闭。
+`n2n-nexus uninstall <claude|codex|pi|antigravity>` 删除 `install` 写入的 hooks（pi 是它的扩展文件）、MCP 服务，以及 Claude Code、Codex、pi 用户级指令文件里的标记段落（文件里没有别的内容时连文件一起删）；Antigravity 先删除规则文件、命名 hook 和等待器的授权（授权列表、设置文件、`hooks.json` 或 `rules` 目录里没有别的内容时连同它们一起删）；配置里的其他内容不动。它复制的两个 skill 也会删除；`~/.agents/skills` 里的副本要到 Codex、pi、Antigravity 中最后一个卸载时才删除。已打开的 Antigravity 对话会保留它们的消息等待器，直到对话关闭。
 
 ```bash
 n2n-nexus uninstall claude

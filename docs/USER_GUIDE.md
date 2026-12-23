@@ -35,7 +35,7 @@ A lead conversation can start a worker conversation for one task and end it agai
 
 On macOS, run `launch` from the Terminal app, not over SSH (seen on macOS 26.7.3): a worker started from an SSH login cannot reach a host on the LAN once the SSH connection closes (macOS's Local Network permission), and in an SSH login the login keychain is locked, so Claude Code shows itself signed out. From an SSH session, write the command into a `.command` file and start it in Terminal with `open <file>.command`.
 
-Records are kept in `~/.n2n-nexus/launches/`. The lead's procedure is in the [assistant guide](ASSISTANT_GUIDE.md#lead-and-worker-conversations); the limits are in [Architecture](ARCHITECTURE.md#worker-conversations-launch-and-end).
+Records are kept in `~/.n2n-nexus/launches/`. The lead's procedure is in the [`nexus-launch-worker` skill](../skills/nexus-launch-worker/SKILL.md); the limits are in [Architecture](ARCHITECTURE.md#worker-conversations-launch-and-end).
 
 ## 4. Check that it works
 
