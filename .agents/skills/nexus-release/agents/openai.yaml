@@ -1,0 +1,4 @@
+interface:
+  display_name: "Nexus Release"
+  short_description: "Release the n2n-nexus Host and npm client independently"
+  default_prompt: "Use $nexus-release to check release scope and compatibility for n2n-nexus."

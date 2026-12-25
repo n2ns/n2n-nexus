@@ -83,6 +83,10 @@ ctx.mcpReq.envelope?.[CLIENT_INFO_META_KEY] ?? server.getClientVersion()
 
 Tests in `tests/mcp_proxy.test.ts` run the request and response cases and the tool list change notifications against both a 2025-era client and a client pinned to 2026-07-28 (`@modelcontextprotocol/client`); the lifecycle, hung-daemon, dropped-tool and reconnect cases each run against one of them.
 
+## Releases
+
+For release planning, version selection, publication and post-release verification, always follow the project [nexus-release skill](.agents/skills/nexus-release/SKILL.md).
+
 ## Changelog
 
 A user-visible change gets its entry in the commit that makes it, in both `CHANGELOG.md` and `docs/CHANGELOG_zh.md`: under `## [Unreleased]` (`## [未发布]` in the Chinese file) at the top, which the commit adds when it is not there. The release commit turns that heading into the version and its date; the version number is the user's to give. See `CONTRIBUTING.md`.
