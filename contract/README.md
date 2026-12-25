@@ -6,6 +6,8 @@ The HTTP contract between `n2n-nexus-host` and the `n2n-nexus` clients (MCP adap
 - `hook.json`: hook clients, request fields (every event also carries `machine`, see `schemas.hookMachine`), `_meta` keys, the LAN discovery query (`discoveryQuery`, padded with spaces to `discoveryQueryBytes`), timings, limits, notification texts and the request schemas of `POST /api/hook` and `POST /api/tools/call`.
 - `errors.json`: endpoints, error body and status codes.
 
+`GET /api/tools` returns `X-Nexus-Tools`, the SHA-256 digest of the embedded `tools.json`. The adapter echoes it on `POST /api/tools/call` and uses `legacy` for a list from an older host. A different value gives HTTP 412 before execution. Clients that omit the header can still call tools.
+
 Edit tools in `tool-source/` and the shared session profile and task dispatch schemas in `tool-source/models.json`. Run `node contract/build-tools.mjs` to regenerate `tools.json` in public tool order. The build checks that the generated file matches the source. Each published tool includes its complete schema.
 
 For a change that breaks an older client or host, bump `nexusContractVersion` in `package.json` and `contractVersion` in `hook.json` and `errors.json`, then regenerate `tools.json`. The global updater checks the package contract version before downloading.

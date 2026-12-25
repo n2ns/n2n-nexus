@@ -332,15 +332,15 @@ type meetingMember struct {
 }
 
 // loadMembers lists the members of a meeting that have not left, in the order they joined.
-// An idle or working session without activity since staleBefore is listed as offline,
-// as the next hook would mark it.
-func loadMembers(tx *sql.Tx, meetingID, staleBefore string) ([]meetingMember, error) {
+// Stale members appear offline, as the next hook would mark them.
+func loadMembers(tx *sql.Tx, meetingID string, expiry store.SessionExpiry) ([]meetingMember, error) {
+	where, args := expiry.Condition()
 	rows, err := tx.Query(`
 		SELECT mm.member_id, mm.name, mm.title, mm.machine, mm.snapshot_backfilled, mm.mode, mm.approver,
-			CASE WHEN s.status IN ('idle', 'working') AND s.last_active_at < ? THEN 'offline' ELSE s.status END, mm.joined_at, mm.wakes, mm.last_woken_at
+			CASE WHEN s.id IN (SELECT id FROM session_runtime WHERE `+where+`) THEN 'offline' ELSE s.status END, mm.joined_at, mm.wakes, mm.last_woken_at
 		FROM meeting_members mm LEFT JOIN session_states s ON s.id = mm.member_id
 		WHERE mm.meeting_id = ? AND mm.left_at IS NULL
-		ORDER BY mm.joined_at, mm.rowid`, staleBefore, meetingID)
+		ORDER BY mm.joined_at, mm.rowid`, append(args, meetingID)...)
 	return store.Append([]meetingMember{}, rows, err, func(rows *sql.Rows) (meetingMember, error) {
 		var m meetingMember
 		var name, title, machine, status, woken sql.NullString
@@ -355,6 +355,12 @@ func loadMembers(tx *sql.Tx, meetingID, staleBefore string) ([]meetingMember, er
 }
 
 func (c *Core) listMeetings(call api.Call, a listMeetingsArgs) (any, error) {
+	var expiry store.SessionExpiry
+	if c.d.SessionExpiry != nil {
+		expiry = c.d.SessionExpiry()
+	} else {
+		expiry.StaleBefore = store.ISO(c.d.Clock.Now().Add(-time.Duration(c.d.Contract.Hook.Timing.StaleSessionMs) * time.Millisecond))
+	}
 	meetings := []meetingSummary{}
 	var active string
 	err := c.tx(call, func(tx *sql.Tx) error {
@@ -381,9 +387,8 @@ func (c *Core) listMeetings(call api.Call, a listMeetingsArgs) (any, error) {
 		if err != nil {
 			return err
 		}
-		staleBefore := store.ISO(c.d.Clock.Now().Add(-time.Duration(c.d.Contract.Hook.Timing.StaleSessionMs) * time.Millisecond))
 		for i := range meetings {
-			if meetings[i].Members, err = loadMembers(tx, meetings[i].ID, staleBefore); err != nil {
+			if meetings[i].Members, err = loadMembers(tx, meetings[i].ID, expiry); err != nil {
 				return err
 			}
 			d, ok, err := currentDraft(tx, meetings[i].ID)
@@ -460,6 +465,12 @@ func (c *Core) joinMeeting(call api.Call, a joinMeetingArgs) (any, error) {
 			since = json.RawMessage(`"latest"`)
 		}
 		if since != nil {
+			// An explicit starting point replaces all previous read positions.
+			for _, table := range []string{"interrupted_reads", "meeting_read_ranges"} {
+				if _, err := tx.Exec("DELETE FROM "+table+" WHERE instance_id = ? AND context_id = ?", who.ID, a.MeetingID); err != nil {
+					return err
+				}
+			}
 			cursor, err := sinceCursor(tx, a.MeetingID, since, newest)
 			if err != nil {
 				return err

@@ -200,6 +200,25 @@ describe("discoverEndpoint", () => {
 });
 
 describe("resolveEndpoint", () => {
+    it("lets doctor recover from a stale cached address", async () => {
+        const daemon = new Host();
+        await daemon.start();
+        try {
+            await responder(daemon.port);
+            fs.mkdirSync(path.dirname(CACHE), { recursive: true });
+            fs.writeFileSync(CACHE, "http://127.0.0.1:1");
+            const result = await runCli(["doctor"], {
+                env: { HOME, USERPROFILE: HOME, PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
+                    NEXUS_ENDPOINT: DISCOVER_ENDPOINT, NEXUS_DISCOVERY_PORT: String(udpPort), NODE_OPTIONS: guarded() }
+            });
+            expect(result.stdout).toContain(`host http://127.0.0.1:${daemon.port} (discover)`);
+            expect(result.code).toBe(0);
+            expect(portOf(fs.readFileSync(CACHE, "utf8").trim())).toBe(daemon.port);
+        } finally {
+            await daemon.dispose();
+        }
+    });
+
     it("rediscovers the endpoint when a background wait loses its cached host", async () => {
         const server = await listen((req, res) => {
             req.resume();
@@ -357,10 +376,14 @@ describe("MCP adapter with NEXUS_ENDPOINT=discover", () => {
             // A hook found another daemon (the cache changed): the next tool call follows it,
             // so the conversation's hooks and tool calls reach the same daemon.
             let calls = 0;
+            let revision: string | string[] | undefined;
             const other = await listen((req, res) => {
                 req.resume();
                 req.on("end", () => {
-                    if (req.url === "/api/tools/call") calls++;
+                    if (req.url === "/api/tools/call") {
+                        calls++;
+                        revision = req.headers["x-nexus-tools"];
+                    }
                     res.setHeader("Content-Type", "application/json");
                     res.end(JSON.stringify(req.url === "/api/tools" ? { tools: [] } : { ok: true, result: { ok: true } }));
                 });
@@ -370,6 +393,7 @@ describe("MCP adapter with NEXUS_ENDPOINT=discover", () => {
 `);
                 await client.callTool({ name: "send_message", arguments: { message: "hi" } });
                 expect(calls).toBe(1);
+                expect(revision).toBeTruthy();
             } finally {
                 await other.close();
             }

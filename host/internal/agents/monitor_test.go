@@ -283,3 +283,21 @@ func TestMonitorExitBeforeFirstReconnectPulse(t *testing.T) {
 	h.hook("codex", "SessionPulse", "busy", exit)
 	eq(t, h.status("codex:busy"), "working")
 }
+
+func TestMeetingMemberWithSilentMonitoredTurn(t *testing.T) {
+	h := startMeetingDelivery(t)
+	offer := map[string]any{"monitor_id": "m"}
+	h.hook("codex", "UserPromptSubmit", "a", offer)
+	h.meetingTool("a", "start_meeting", map[string]any{"topic": "Review"})
+	for d := time.Duration(0); d <= ms(timing.StaleSessionMs); d += ms(timing.SessionExpiryMs) / 2 {
+		h.at(d)
+		eq(t, h.hook("codex", "SessionPulse", "a", offer)["active"], any(true))
+	}
+	h.at(ms(timing.StaleSessionMs) + time.Second)
+	h.hook("codex", "UserPromptSubmit", "b")
+	eq(t, h.status("codex:a"), "working")
+	result := h.meetingTool("b", "list_meetings", map[string]any{})
+	meeting := result["meetings"].([]any)[0].(map[string]any)
+	member := meeting["members"].([]any)[0].(map[string]any)
+	eq(t, member["status"], any("working"))
+}

@@ -507,3 +507,38 @@ func TestBackgroundWaitUnknownSession(t *testing.T) {
 	}
 	eq(t, h.count("SELECT COUNT(*) FROM agent_sessions"), 0)
 }
+
+func TestInterruptedDirectMessageWaitsThroughExplicitRead(t *testing.T) {
+	h := start(t)
+	h.hook("codex", "SessionStart", "s")
+	h.hook("claude", "UserPromptSubmit", "r")
+	old := h.send("s", "claude:r", "cancelled", false)
+	h.hook("claude", "Interrupt", "r")
+	fresh := h.send("s", "claude:r", strings.Repeat("z", testContract.Hook.Limits.NotifyTextChars+1), false)
+	wake := h.hook("claude", texts0BackgroundWait(), "r", map[string]any{"turn_wait": true})
+	contains(t, wake.str("wake"), "Cut at")
+	h.hook("claude", "UserPromptSubmit", "r")
+	read := h.claude("r", "read", map[string]any{"count": 1}).result
+	eq(t, read["messages"].([]any)[0].(map[string]any)["messageId"], any(fresh))
+	eq(t, read["remaining"], any(float64(0)))
+	eq(t, h.count("SELECT COUNT(*) FROM agent_messages WHERE id = ? AND status = 'unread'", old), 1)
+	h.hook("claude", "Stop", "r")
+	contains(t, h.hook("claude", "UserPromptSubmit", "r").context(), "cancelled")
+}
+
+func TestInterruptedReplyWaitsForManualPrompt(t *testing.T) {
+	h := start(t)
+	h.hook("codex", "SessionStart", "s")
+	h.hook("claude", "UserPromptSubmit", "r")
+	id := h.send("s", "claude:r", "previous question", false)
+	contains(t, h.hook("claude", "PostToolUse", "r").context(), id)
+	h.hook("claude", "Interrupt", "r")
+	h.send("s", "claude:r", "wake up", false)
+	contains(t, h.hook("claude", texts0BackgroundWait(), "r", map[string]any{"turn_wait": true}).str("wake"), "wake up")
+	h.hook("claude", "UserPromptSubmit", "r")
+	args := map[string]any{"messageId": id, "text": "answer"}
+	eq(t, h.claude("r", "reply", args).status, 400)
+	eq(t, h.count("SELECT COUNT(*) FROM agent_messages WHERE reply_to = ?", id), 0)
+	h.hook("claude", "UserPromptSubmit", "r")
+	eq(t, h.claude("r", "reply", args).status, 200)
+}

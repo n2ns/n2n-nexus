@@ -110,6 +110,7 @@ jobs:
         with:
           subject-path: dist/n2n-nexus-host_*
       - name: Manifests
+        shell: bash
         run: |
           version="${GITHUB_REF_NAME#host-v}"
           source_sha=$(curl -fsSL "https://github.com/${GITHUB_REPOSITORY}/archive/refs/tags/${GITHUB_REF_NAME}.tar.gz" | sha256sum | cut -d' ' -f1)

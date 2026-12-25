@@ -180,3 +180,4 @@ host_delete_project(projectId)    → permanently delete a project (irreversible
 - Write tools (`sync_project_assets`, `update_project`, `rename_project`, `host_delete_project`) complete before they return; there is nothing to poll.
 - When a project ID is referenced by other projects via `relations`, renaming it automatically cascades to all references — no manual cleanup needed.
 - While the host is down the tool list is empty. After a host restart, your MCP reconnects automatically and restores the tool list. You do not need to restart the IDE.
+- If a call reports that its definition changed and the tool was not run, refresh the tool list and retry with the new definition.

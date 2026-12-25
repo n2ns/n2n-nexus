@@ -296,3 +296,25 @@ func TestCleanup(t *testing.T) {
 		t.Fatalf("nothing left to do: %+v", r)
 	}
 }
+
+func TestCleanupPreviewAfterLongInactivity(t *testing.T) {
+	h := start(t)
+	h.hook("codex", "SessionStart", "s")
+	h.hook("codex", "SessionStart", "r")
+	h.send("s", "codex:r", "unread", false)
+	eq(t, h.codex("s", "broadcast", map[string]any{"text": "news"}).status, 200)
+	h.at(10 * 24 * time.Hour)
+	preview, err := h.ag.Cleanup(t.Context(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eq(t, h.count("SELECT COUNT(*) FROM agent_inbox WHERE status = 'unread'"), 2)
+	eq(t, h.count("SELECT COUNT(*) FROM agent_notices"), 0)
+	actual, err := h.ag.Cleanup(t.Context(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if actual.MessagesExpired != 2 || actual.Messages != 2 || len(actual.Sessions) != 2 || !reflect.DeepEqual(preview, actual) {
+		t.Fatalf("preview %+v, actual %+v", preview, actual)
+	}
+}

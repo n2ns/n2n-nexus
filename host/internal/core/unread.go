@@ -6,6 +6,7 @@ import (
 
 	"github.com/n2ns/n2n-nexus/host/internal/cursors"
 	"github.com/n2ns/n2n-nexus/host/internal/protocol"
+	"github.com/n2ns/n2n-nexus/host/internal/store"
 )
 
 // Posting to a meeting, and taking a stance in it, need the messages of
@@ -27,12 +28,12 @@ type unread struct {
 
 func loadUnread(tx *sql.Tx, meetingID, reader string) (unread, error) {
 	u := unread{meetingID: meetingID, reader: reader}
-	err := tx.QueryRow(`SELECT last_read_id, send_refused FROM read_cursors WHERE instance_id = ? AND context_type = 'meeting' AND context_id = ?`,
+	err := tx.QueryRow(`SELECT last_read_id, send_refused FROM current_read_cursors WHERE instance_id = ? AND context_type = 'meeting' AND context_id = ?`,
 		reader, meetingID).Scan(&u.cursor, &u.refused)
 	if err != nil && err != sql.ErrNoRows {
 		return u, err
 	}
-	u.messages, err = sourceOf(meetingID).query(tx, "m.id > ? AND m.sender != ?", "ORDER BY m.id", u.cursor, reader)
+	u.messages, err = sourceOf(meetingID).unread(tx, u.cursor, reader, 0)
 	return u, err
 }
 
@@ -86,7 +87,11 @@ func (c *Core) attach(tx *sql.Tx, u unread) ([]unreadMessage, string, error) {
 
 // setSendRefused records whether the reader's last send_message to the meeting was refused.
 func (c *Core) setSendRefused(tx *sql.Tx, u unread, refused bool) error {
-	_, err := tx.Exec(`
+	n, err := store.Affected(tx.Exec("UPDATE interrupted_reads SET send_refused = ? WHERE instance_id = ? AND context_id = ?", refused, u.reader, u.meetingID))
+	if err != nil || n != 0 {
+		return err
+	}
+	_, err = tx.Exec(`
 		INSERT INTO read_cursors (instance_id, context_type, context_id, last_read_id, updated_at, send_refused) VALUES (?, 'meeting', ?, 0, ?, ?)
 		ON CONFLICT (instance_id, context_type, context_id) DO UPDATE SET send_refused = excluded.send_refused`,
 		u.reader, u.meetingID, c.now(), refused)

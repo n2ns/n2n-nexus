@@ -33,7 +33,8 @@
     "POST /api/tools/call": {
       "200": "{ ok: true, result }",
       "400": "missing tool, invalid args, or the tool failed",
-      "404": "unknown tool"
+      "404": "unknown tool",
+      "412": "optional X-Nexus-Tools header differs from GET /api/tools; tool not run"
     },
     "POST /api/hook": {
       "200": "{ output }",

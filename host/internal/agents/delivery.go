@@ -43,12 +43,43 @@ func (b batch) interrupt() *interruption {
 		p.notices[n.ID] = true
 	}
 	for _, n := range b.earlierNews {
-		p.meetings[n.meetingID] = 0
+		p.meetings[n.meetingID] = n.notified
 	}
 	for _, n := range b.news {
 		p.meetings[n.meetingID] = n.upTo()
 	}
 	return p
+}
+
+// Each affected meeting gets a temporary cursor starting after the
+// interrupted turn's pending rows. The durable cursor stays where it was.
+func (a *Agents) interrupt(sessionID string, b batch) error {
+	p := b.interrupt()
+	if len(p.meetings) > 0 {
+		err := a.storage.tx(func(tx *sql.Tx) error {
+			for meetingID, through := range p.meetings {
+				if _, err := tx.Exec("INSERT INTO interrupted_reads (instance_id, context_id, after_id, last_read_id) VALUES (?, ?, ?3, ?3)", sessionID, meetingID, through); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	a.interrupted[sessionID] = p
+	return nil
+}
+
+func (a *Agents) clearInterruption(sessionID string) error {
+	if prior := a.interrupted[sessionID]; prior != nil && len(prior.meetings) > 0 {
+		if _, err := a.storage.db().Exec("DELETE FROM interrupted_reads WHERE instance_id = ?", sessionID); err != nil {
+			return err
+		}
+	}
+	delete(a.interrupted, sessionID)
+	return nil
 }
 
 func (b *batch) excludePrior(p *interruption) {
@@ -64,7 +95,6 @@ func (b *batch) excludePrior(p *interruption) {
 		}
 	}
 	b.news = slices.DeleteFunc(b.news, func(n meetingNews) bool { return len(n.messages) == 0 })
-	b.earlierNews = slices.DeleteFunc(b.earlierNews, func(n earlierMeeting) bool { _, seen := p.meetings[n.meetingID]; return seen })
 }
 
 func (b batch) empty() bool {
@@ -263,20 +293,24 @@ func (a *Agents) announceBriefly(sessionID string, b batch, mark readMark) (stri
 
 // notifyAll: for a prompt, every unread message (the earlier ones counted), pending notices and meeting news; "" when there are none.
 func (a *Agents) notifyAll(sessionID, closing string) (string, error) {
-	return a.notifyWith(sessionID, true, false, "unread", closing, markNoReply)
-}
-
-// notifyFresh: for a tool call, or the prompt of a woken turn, what was not announced yet, or "" when nothing is new.
-func (a *Agents) notifyFresh(sessionID, closing string, mark readMark) (string, error) {
-	return a.notifyWith(sessionID, false, false, "new", closing, mark)
-}
-
-func (a *Agents) notifyWith(sessionID string, all, capped bool, label, closing string, mark readMark) (string, error) {
-	b, err := a.gather(sessionID, all, capped)
+	b, err := a.gather(sessionID, true, false)
 	if err != nil || b.empty() {
 		return "", err
 	}
-	return a.announce(sessionID, b, label, closing, mark)
+	return a.announce(sessionID, b, "unread", closing, markNoReply)
+}
+
+// notifyFresh: for a tool call, or the prompt of a woken turn, what was not announced yet, or "" when nothing is new.
+func (a *Agents) notifyFresh(sessionID string, wake wakeMark, closing string, mark readMark) (string, error) {
+	b, err := a.gather(sessionID, false, false)
+	if !a.autoTurnAllowed(sessionID) {
+		b.messages = slices.DeleteFunc(b.messages, func(m *message) bool { return !slices.Contains(wake.messageIDs, m.ID) })
+		b.notices = slices.DeleteFunc(b.notices, func(n notice) bool { return n.MeetingID == "" && !slices.Contains(wake.noticeIDs, n.ID) })
+	}
+	if err != nil || b.empty() {
+		return "", err
+	}
+	return a.announce(sessionID, b, "new", closing, mark)
 }
 
 // continueWith announces a batch that wakes the session or holds its Stop: it

@@ -6,6 +6,7 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,10 +18,15 @@ import (
 	"sync"
 	"time"
 
+	"github.com/n2ns/n2n-nexus/contract"
 	"github.com/n2ns/n2n-nexus/host/internal/clock"
 	"github.com/n2ns/n2n-nexus/host/internal/protocol"
 	"github.com/n2ns/n2n-nexus/host/internal/testhooks"
 )
+
+// An adapter can miss a host restart between calls. Tie its list to the
+// embedded contract, even across builds with the same version string.
+var toolsRevision = fmt.Sprintf("%x", sha256.Sum256(contract.ToolsJSON))
 
 // MaxBodyBytes is the request body limit (contract/errors.json).
 const MaxBodyBytes = 16 << 20
@@ -342,8 +348,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		for _, t := range s.opts.Contract.Tools {
 			defs = append(defs, t.Definition())
 		}
-		writeJSON(w, 200, map[string]any{"tools": defs}, nil)
+		writeJSON(w, 200, map[string]any{"tools": defs}, map[string]string{"X-Nexus-Tools": toolsRevision})
 	case r.Method == http.MethodPost && path == "/api/tools/call":
+		if revision := r.Header.Get("X-Nexus-Tools"); revision != "" && revision != toolsRevision {
+			writeCloseError(w, &httpError{status: http.StatusPreconditionFailed, message: "Tool definitions changed. Refresh the tool list and try again. The tool was not run."})
+			return
+		}
 		s.serveToolCall(w, r)
 	case r.Method == http.MethodPost && path == "/api/hook":
 		s.serveHook(w, r)

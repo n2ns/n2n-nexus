@@ -7,6 +7,7 @@
  * Windows, where Antigravity runs a hook through `cmd /c`, it is the PowerShell
  * form passed as `-EncodedCommand`, which cmd.exe does not parse.
  */
+import { entryScript } from "./entry.js";
 import type { HookClient } from "../contract.js";
 
 export const CLAUDE_EVENTS = ["SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "PostToolUseFailure", "PostToolBatch", "Stop", "Interrupt", "StopFailure", "CwdChanged"];
@@ -28,10 +29,14 @@ export function hookCommand(node: string, entry: string, client: HookClient, end
 
 /** The PowerShell form Codex runs on Windows (`commandWindows`): `& '<node>' '<entry>' 'hook' '<client>' ...`. */
 export function windowsHookCommand(node: string, entry: string, client: HookClient, endpoint?: string): string {
-    return `& ${[node, entry, "hook", client, ...(endpoint ? ["--endpoint", endpoint] : [])].map((arg) => `'${arg.replace(/['‘’‚‛]/g, "$&$&")}'`).join(" ")}`;
+    return psArgs([node, entry, "hook", client, ...(endpoint ? ["--endpoint", endpoint] : [])]);
 }
 
-const psArgs = (args: string[]) => `& ${args.map((arg) => `'${arg.replace(/['‘’‚‛]/g, "$&$&")}'`).join(" ")}`;
+const psQuote = (arg: string) => `'${arg.replace(/['‘’‚‛]/g, "$&$&")}'`;
+const psArgs = (args: string[]) => `& ${args.map(psQuote).join(" ")}`;
+// Source checkouts can have any directory name. Keep recognising package paths
+// from older installations even when their entry script has since moved.
+const ourEntry = (entry: string) => entry === entryScript() || entry.includes("n2n-nexus");
 const ENCODED = /^powershell -NoProfile -NonInteractive -EncodedCommand ([A-Za-z0-9+/=]+)$/;
 
 /** Antigravity's hook command for `event`: the Unix form, or on Windows `powershell ... -EncodedCommand <UTF-16LE base64 of the PowerShell form>`. */
@@ -50,7 +55,7 @@ export function parseAntigravityHookCommand(command: string): { node: string; en
         if (!script.startsWith("& ")) return undefined;
         const args = [...script.slice(2).matchAll(/'((?:[^'‘’‚‛]|['‘’‚‛]{2})*)'/g)].map((m) => m[1].replace(/(['‘’‚‛])\1/g, "$1"));
         const [node, entry, hook, client, event, ...rest] = args;
-        if (hook !== "hook" || client !== "antigravity" || !entry?.includes("n2n-nexus") || !event) return undefined;
+        if (hook !== "hook" || client !== "antigravity" || !entry || !ourEntry(entry) || !event) return undefined;
         const endpoint = rest[0] === "--endpoint" ? rest[1] : undefined;
         return { node, entry, event, ...(endpoint ? { endpoint } : {}) };
     }
@@ -58,7 +63,7 @@ export function parseAntigravityHookCommand(command: string): { node: string; en
     if (!m) return undefined;
     const node = unescapeShDouble(m[1]);
     const entry = unescapeShDouble(m[2]);
-    if (!entry.includes("n2n-nexus")) return undefined;
+    if (!ourEntry(entry)) return undefined;
     const endpoint = parseShEndpoint(m[4]);
     return { node, entry, event: m[3], ...(endpoint ? { endpoint } : {}) };
 }
@@ -67,7 +72,8 @@ export function parseAntigravityHookCommand(command: string): { node: string; en
 export function isOurs(entry: unknown, client: HookClient): boolean {
     if (typeof entry !== "object" || entry === null) return false;
     const command = (entry as { command?: unknown }).command;
-    return typeof command === "string" && command.includes("n2n-nexus") && command.includes(` hook ${client}`);
+    return typeof command === "string" && command.includes(` hook ${client}`) &&
+        (command.includes("n2n-nexus") || parseHookCommand(command)?.entry === entryScript());
 }
 
 /**
@@ -75,7 +81,9 @@ export function isOurs(entry: unknown, client: HookClient): boolean {
  * the PowerShell form install writes as `commandWindows` (`... 'hook' 'codex'`).
  */
 export function isOurCodexHook(command: string): boolean {
-    return command.includes("n2n-nexus") && (command.includes(" hook codex") || command.includes("'hook' 'codex'"));
+    if (isOurs({ command }, "codex")) return true;
+    return command.includes("'hook' 'codex'") &&
+        (command.includes("n2n-nexus") || command.includes(`${psQuote(entryScript())} 'hook' 'codex'`));
 }
 
 /** The commands of our entries for `client` in a hooks configuration (`hooks.<event>[].hooks[]`); malformed parts are skipped. */

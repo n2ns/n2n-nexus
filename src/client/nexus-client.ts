@@ -50,10 +50,16 @@ function normalizeEndpoint(endpoint?: string): string {
 export class NexusClient {
     private endpoint: string;
     private timeoutMs: number;
+    private toolsRevision?: string;
 
     constructor(options: NexusClientOptions = {}) {
         this.endpoint = normalizeEndpoint(options.endpoint);
         this.timeoutMs = options.timeoutMs ?? 5000;
+    }
+
+    /** Follow a new discovery address with the revision of the list the adapter still has. */
+    useEndpoint(endpoint: string): void {
+        this.endpoint = normalizeEndpoint(endpoint);
     }
 
     private request<T>(method: string, path: string, body?: unknown, timeoutMs = this.timeoutMs): Promise<T> {
@@ -68,6 +74,7 @@ export class NexusClient {
                     method,
                     headers: {
                         "Content-Type": "application/json",
+                        ...(path === "/api/tools/call" && this.toolsRevision ? { "X-Nexus-Tools": this.toolsRevision } : {}),
                         ...(payload ? { "Content-Length": Buffer.byteLength(payload) } : {})
                     },
                     timeout: timeoutMs
@@ -94,6 +101,10 @@ export class NexusClient {
                             const error = typeof parsed === "object" && parsed !== null ? (parsed as { error?: unknown }).error : undefined;
                             reject(new NexusToolError(typeof error === "string" && error ? error : `HTTP ${status}`, status));
                         } else {
+                            if (path === "/api/tools" && Array.isArray((parsed as { tools?: unknown } | null)?.tools)) {
+                                // Older hosts omit the header. A later upgrade must still invalidate their list.
+                                this.toolsRevision = res.headers["x-nexus-tools"]?.toString() || "legacy";
+                            }
                             resolve(parsed as T);
                         }
                     });

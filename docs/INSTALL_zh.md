@@ -156,7 +156,7 @@ IPv6 发现会保持 HTTP 的地址族：本机监听 `::` 时使用 `[::1]`，�
 
 ## 7. 检查安装
 
-`n2n-nexus doctor [claude|codex|pi|antigravity]` 检查已安装的 hook 命令里的 Node 路径与入口脚本、MCP 命令里的 Node 路径与 npx 是否仍然存在、能否运行，Claude Code 的后台等待和唤醒 hook 是否与当前客户端写入的一致（旧版 install 写入的不同），Codex 是否信任 Codex 的 hooks（直接问 Codex），Antigravity 是否有写着等待器命令的 n2n-nexus 规则、两个设置文件里是否有等待器的授权、`PATH` 上能否找到 `n2n-nexus`，以及它们连接的 host 是否应答、协议版本是否与客户端一致，有检查失败时以退出码 1 退出。检查会同时读取 hooks 的地址和 MCP 注册中的 `env.NEXUS_ENDPOINT`，一方连接正常不会掩盖另一方的连接故障。
+`n2n-nexus doctor [claude|codex|pi|antigravity]` 检查已安装的 hook 命令里的 Node 路径与入口脚本、MCP 命令里的 Node 路径与 npx 是否仍然存在、能否运行，Claude Code 的后台等待和唤醒 hook 是否与当前客户端写入的一致（旧版 install 写入的不同），Codex 是否信任 Codex 的 hooks（直接问 Codex），Antigravity 是否有写着等待器命令的 n2n-nexus 规则、两个设置文件里是否有等待器的授权、`PATH` 上能否找到 `n2n-nexus`，以及它们连接的 host 是否应答、协议版本是否与客户端一致，有检查失败时以退出码 1 退出。检查会同时读取 hooks 的地址和 MCP 注册中的 `env.NEXUS_ENDPOINT`，一方连接正常不会掩盖另一方的连接故障。使用 `discover` 时，缓存地址连不上会重新查找一次。
 
 ## 8. 升级
 
@@ -200,7 +200,7 @@ host 会识别原来的 Scoop、Homebrew 或压缩包安装。压缩包升级需
 
 ## 9. 卸载
 
-`n2n-nexus uninstall <claude|codex|pi|antigravity>` 删除 `install` 写入的 hooks（pi 是它的扩展文件）、MCP 服务，以及 Claude Code、Codex、pi 用户级指令文件里的标记段落（文件里没有别的内容时连文件一起删）；Antigravity 先删除规则文件、命名 hook 和等待器的授权（授权列表、设置文件、`hooks.json` 或 `rules` 目录里没有别的内容时连同它们一起删）；配置里的其他内容不动。它复制的两个 skill 也会删除；`~/.agents/skills` 里的副本要到 Codex、pi、Antigravity 中最后一个卸载时才删除。已打开的 Antigravity 对话会保留它们的消息等待器，直到对话关闭。
+`n2n-nexus uninstall <claude|codex|pi|antigravity>` 删除 `install` 写入的 hooks（pi 是它的扩展文件）、MCP 服务，以及 Claude Code、Codex、pi 用户级指令文件里的标记段落（文件里没有别的内容时连文件一起删）；Antigravity 先删除规则文件、命名 hook 和等待器的授权（授权列表、设置文件、`hooks.json` 或 `rules` 目录里没有别的内容时连同它们一起删）；配置里的其他内容不动。它复制的两个 skill 也会删除；`~/.agents/skills` 里的副本要到 Codex、pi、Antigravity 中最后一个卸载时才删除。如果其他已注册客户端（包括 Claude Code）通过链接共用同一份技能，卸载时会保留它。已打开的 Antigravity 对话会保留它们的消息等待器，直到对话关闭。
 
 ```bash
 n2n-nexus uninstall claude

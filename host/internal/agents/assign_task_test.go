@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -55,4 +56,20 @@ func TestAssignTaskTakesABriefAsLongAsSend(t *testing.T) {
 		t.Fatal(err)
 	}
 	eq(t, len(title), titleMax)
+}
+
+func TestAssignmentRetryReturnsOriginalReceipt(t *testing.T) {
+	h := startMeetingDelivery(t)
+	id := h.meetingTool("a", "create_task", map[string]any{})["task_id"]
+	args := map[string]any{"taskId": id, "to": h.session("codex:b").Name, "brief": "Review"}
+	first := h.meetingTool("a", "assign_task", args)
+	for _, event := range []string{"UserPromptSubmit", "SessionEnd"} {
+		h.hook("codex", event, "b")
+		retry := h.codex("a", "assign_task", args)
+		if retry.status != 200 || !reflect.DeepEqual(retry.result, first) {
+			t.Errorf("after %s: got %d %v %s, want %v", event, retry.status, retry.result, retry.error, first)
+		}
+	}
+	eq(t, h.count("SELECT count(*) FROM task_dispatches"), 1)
+	eq(t, h.count("SELECT count(*) FROM agent_messages"), 1)
 }

@@ -11,13 +11,17 @@ import (
 // startMeetingDelivery runs both sides of meeting notifications through HTTP.
 func startMeetingDelivery(t *testing.T) *harness {
 	h := start(t)
+	h.registerMeetingTools()
+	return h
+}
+
+func (h *harness) registerMeetingTools() {
 	c := core.New(core.Deps{Store: h.st, Clock: h.clk, Contract: testContract,
-		Logger: h.opts.Logger, Identities: h.ag, Meetings: h.ag})
+		Logger: h.opts.Logger, Identities: h.ag, SessionExpiry: h.ag.SessionExpiry, Meetings: h.ag})
 	c.Register(h.srv.Config.Handler.(*api.Server))
 	for _, id := range []string{"a", "b"} {
 		h.hook("codex", "SessionStart", id)
 	}
-	return h
 }
 
 func (h *harness) meetingTool(session, tool string, args map[string]any) map[string]any {
@@ -121,4 +125,50 @@ func TestRefusedSendIsNotAnnouncedAgain(t *testing.T) {
 	ctx := h.hook("codex", "PostToolUse", "b").context()
 	contains(t, ctx, "\nlater\n")
 	notContains(t, ctx, "\nnews\n")
+}
+
+func TestInterruptedMeetingKeepsOldRowsOutOfTools(t *testing.T) {
+	h := startMeetingDelivery(t)
+	id := h.meetingTool("a", "start_meeting", map[string]any{"topic": "Interrupted"})["meetingId"].(string)
+	offer := map[string]any{"monitor_id": "m"}
+	h.hook("claude", "SessionStart", "r", offer)
+	h.hook("claude", "SessionPulse", "r", offer)
+	h.hook("claude", "UserPromptSubmit", "r")
+	if r := h.claude("r", "join_meeting", map[string]any{"meetingId": id, "mode": "active"}); r.status != 200 {
+		t.Fatal(r.error)
+	}
+	post := func(text string) {
+		h.meetingTool("a", "send_message", map[string]any{"meetingId": id, "message": text})
+	}
+	post("earlier")
+	h.hook("claude", "PostToolUse", "r")
+	h.hook("claude", "Interrupt", "r")
+	post("wake")
+	contains(t, h.hook("claude", texts0BackgroundWait(), "r", map[string]any{"turn_wait": true}).str("wake"), "wake")
+	h.hook("claude", "UserPromptSubmit", "r")
+	h.at(ms(timing.SessionExpiryMs) + 1)
+	h.hook("codex", "UserPromptSubmit", "a")
+	eq(t, h.status("claude:r"), "offline")
+	h.hook("claude", "SessionPulse", "r", offer)
+	h.hook("claude", "PostToolUse", "r")
+	eq(t, h.status("claude:r"), "working")
+	post("new text")
+	read := h.claude("r", "read_messages", map[string]any{"meetingId": id, "count": 1})
+	contains(t, fmt.Sprint(read.result), "new text")
+	post("attach this")
+	refused := h.claude("r", "send_message", map[string]any{"meetingId": id, "message": "reply"})
+	contains(t, fmt.Sprint(refused.result), "attach this")
+	notContains(t, fmt.Sprint(refused.result), "earlier")
+	h.hook("claude", "Stop", "r")
+	contains(t, h.hook("claude", "UserPromptSubmit", "r").context(), "Interrupted")
+	page := func() map[string]any {
+		return h.claude("r", "read_messages", map[string]any{"meetingId": id, "count": 1}).result
+	}
+	contains(t, fmt.Sprint(page()), "earlier")
+	h.restart()
+	h.registerMeetingTools()
+	h.hook("claude", "UserPromptSubmit", "r")
+	post("later")
+	contains(t, fmt.Sprint(page()), "later")
+	eq(t, page()["count"], any(float64(0)))
 }

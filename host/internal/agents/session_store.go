@@ -320,38 +320,41 @@ func (a *conversationStore) findRecipient(to string) (*session, error) {
 	return list[0], nil
 }
 
-// Count and expire disconnected idle clients on the same schedule. A late
-// reconnect can revive them just like any other stale idle session.
-func (a *Agents) staleCondition(now time.Time) (string, []any) {
-	where := "status IN ('idle', 'working') AND last_active_at < ?"
-	args := []any{store.ISO(now.Add(-ms(a.o.Contract.Hook.Timing.StaleSessionMs)))}
+// SessionExpiry lets meeting reads use the same presence rules as health and
+// hook expiry. Take the snapshot before acquiring the store connection.
+func (a *Agents) SessionExpiry() store.SessionExpiry {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.sessionExpiry(a.o.Clock.Now())
+}
+
+func (a *Agents) sessionExpiry(now time.Time) store.SessionExpiry {
+	e := store.SessionExpiry{StaleBefore: store.ISO(now.Add(-ms(a.o.Contract.Hook.Timing.StaleSessionMs)))}
 	for id, deadline := range a.disconnected {
 		if !now.Before(deadline) {
-			args = append(args, id)
+			e.Disconnected = append(e.Disconnected, id)
 		}
 	}
-	if len(args) > 1 {
-		where += " OR (status = 'idle' AND id IN (?" + strings.Repeat(",?", len(args)-2) + "))"
-	}
-	// Protect a long silent turn without changing its last activity or
-	// keeping an idle conversation alive just because its process is shared.
-	first := len(args)
 	for id, m := range a.monitors {
-		if m.timer != nil && !m.postTurnWait && !m.shared {
-			args = append(args, id)
+		if m.timer == nil {
+			continue
+		}
+		// A read may precede the heartbeat timer callback.
+		if !now.Before(m.until) {
+			e.Expired = append(e.Expired, id)
+		} else if !m.postTurnWait && !m.shared {
+			// A live process protects a long silent turn, but not an idle session.
+			e.Protected = append(e.Protected, id)
 		}
 	}
-	if n := len(args) - first; n > 0 {
-		where = "(" + where + ") AND (status != 'working' OR id NOT IN (?" + strings.Repeat(",?", n-1) + "))"
-	}
-	return where, args
+	return e
 }
 
 func (a *Agents) expireStale(now time.Time) ([]string, error) {
 	if err := a.expireMonitors(now); err != nil {
 		return nil, err
 	}
-	where, args := a.staleCondition(now)
+	where, args := a.sessionExpiry(now).Condition()
 	checkSubscriptions := !a.started.IsZero() && now.Sub(a.started) >= ms(a.o.Contract.Hook.Timing.StaleSessionMs)
 	var ids, missing []string
 	err := a.storage.tx(func(tx *sql.Tx) error {
@@ -375,7 +378,9 @@ func (a *Agents) expireStale(now time.Time) ([]string, error) {
 		// Keep the prompt ID so a silent turn can still report its own interrupt.
 		for _, id := range ids {
 			a.forgetMonitor(id)
-			delete(a.interrupted, id)
+			if err := a.clearInterruption(id); err != nil {
+				return nil, err
+			}
 			delete(a.approvals, id)
 		}
 		if checkSubscriptions {

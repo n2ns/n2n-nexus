@@ -15,6 +15,16 @@ const definitions = async () => {
 };
 
 describe("GET /api/tools", () => {
+    it("rejects stale tool definitions before applying a write", async () => {
+        const list = await host.request("GET", "/api/tools");
+        const revision = list.headers["x-nexus-tools"];
+        expect(revision).toBeTruthy();
+        const body = { tool: "create_task", args: { metadata: { title: "revision check" } } };
+        const write = (value: string) => host.request("POST", "/api/tools/call", body, { "X-Nexus-Tools": value });
+        expect((await write("stale")).status).toBe(412);
+        expect((await write(String(revision))).status).toBe(200);
+    });
+
     it("publishes what contract/tools.json defines: name, title, description, annotations, inputSchema, and outputSchema only when publishOutputSchema", async () => {
         const byName = await definitions();
         const expected = TOOLS_CONTRACT.tools;

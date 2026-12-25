@@ -899,6 +899,15 @@ describe("skills", () => {
         expect(fs.existsSync(path.join(dir, ".agents", "skills"))).toBe(false);
     });
 
+    it("keeps Claude skills used through links by a registered Codex installation", () => {
+        expect(run(["install", "claude"]).code).toBe(0);
+        fs.mkdirSync(path.join(dir, ".agents", "skills"), { recursive: true });
+        for (const name of SKILLS) fs.symlinkSync(path.dirname(claudeSkill(name)), path.dirname(sharedSkill(name)), "junction");
+        expect(run(["install", "codex"]).code).toBe(0);
+        expect(run(["uninstall", "claude"]).code).toBe(0);
+        for (const name of SKILLS) expect(fs.readFileSync(sharedSkill(name), "utf8")).toBe(source(name));
+    });
+
     it("leave a skill of the same name that n2n-nexus did not write alone", () => {
         fs.mkdirSync(path.dirname(claudeSkill(SKILLS[0])), { recursive: true });
         fs.writeFileSync(claudeSkill(SKILLS[0]), "mine");

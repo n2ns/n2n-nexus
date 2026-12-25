@@ -26,6 +26,8 @@ type Deps struct {
 	Identities api.IdentityResolver
 	// Meetings is told about meeting changes after they are committed; nil = nobody.
 	Meetings api.MeetingNotifier
+	// SessionExpiry snapshots live monitors and disconnected sessions before a meeting read.
+	SessionExpiry func() store.SessionExpiry
 	// Cleaner cleans up the conversations' rows with the core's; nil = nothing.
 	Cleaner api.Cleaner
 	// MeetingRetentionDays and RetentionDays are the settings of the same names.

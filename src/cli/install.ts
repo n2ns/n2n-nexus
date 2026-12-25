@@ -2,7 +2,7 @@
  * `n2n-nexus install <claude|codex|pi|antigravity> [--endpoint <url>] [--node <path>]` and
  * `n2n-nexus uninstall <claude|codex|pi|antigravity>`: register the hooks and the MCP server
  * with Claude Code, Codex, pi or Google Antigravity (its `agy` command). Our hook entries are recognised by a command that
- * contains both `n2n-nexus` and ` hook <client>`; everything else in the
+ * names this entry script or `n2n-nexus` and runs `hook <client>`; everything else in the
  * configuration file is kept as it is. pi has no hook configuration: its hooks
  * are an extension file (pi.ts), which install writes and uninstall removes.
  * Antigravity gets a named hook, a rule file and the waiter's permission grants

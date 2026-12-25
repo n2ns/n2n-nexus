@@ -78,22 +78,24 @@ type earlierMeeting struct {
 	meetingID, topic string
 	active           bool
 	count            int
+	notified         int64
 }
 
 // earlierNews lists, per active meeting the session takes part in, the
 // messages of others up to its notified_id and after its read cursor.
 func (a *Agents) earlierNews(sessionID string) ([]earlierMeeting, error) {
 	rows, err := a.storage.db().QueryContext(bg, `
-		SELECT mm.meeting_id, m.topic, mm.mode, (SELECT COUNT(*) FROM meeting_messages mg
-			WHERE mg.meeting_id = mm.meeting_id AND mg.sender != mm.member_id AND mg.id <= mm.notified_id
-				AND mg.id > COALESCE((SELECT rc.last_read_id FROM read_cursors rc
+		SELECT mm.meeting_id, m.topic, mm.mode, mm.notified_id, (SELECT COUNT(*) FROM meeting_messages m
+			WHERE m.meeting_id = mm.meeting_id AND m.sender != mm.member_id AND m.id <= mm.notified_id
+				AND `+cursors.OutsideReadRanges+`
+				AND m.id > COALESCE((SELECT rc.last_read_id FROM current_read_cursors rc
 					WHERE rc.instance_id = mm.member_id AND rc.context_type = 'meeting' AND rc.context_id = mm.meeting_id), 0))
 		FROM meeting_members mm JOIN meetings m ON m.id = mm.meeting_id
-		WHERE mm.member_id = ? AND mm.left_at IS NULL AND m.status = 'active' ORDER BY mm.joined_at, mm.rowid`, sessionID)
+		WHERE mm.member_id = ? AND mm.left_at IS NULL AND m.status = 'active' ORDER BY mm.joined_at, mm.rowid`, sessionID, sessionID)
 	list, err := store.Append(nil, rows, err, func(rows *sql.Rows) (earlierMeeting, error) {
 		var e earlierMeeting
 		var mode string
-		err := rows.Scan(&e.meetingID, &e.topic, &mode, &e.count)
+		err := rows.Scan(&e.meetingID, &e.topic, &mode, &e.notified, &e.count)
 		e.active = mode == "active"
 		return e, err
 	})
@@ -126,8 +128,10 @@ func (a *Agents) countMeetingWakes(sessionID string, news []meetingNews) ([]memb
 	now := store.ISO(a.o.Clock.Now())
 	for _, n := range news {
 		s := memberState{meetingID: n.meetingID}
-		if err := a.storage.db().QueryRowContext(bg, `SELECT mm.notified_id, mm.wakes, mm.last_woken_at, rc.last_read_id
-			FROM meeting_members mm LEFT JOIN read_cursors rc ON rc.instance_id = mm.member_id AND rc.context_type = 'meeting' AND rc.context_id = mm.meeting_id
+		if err := a.storage.db().QueryRowContext(bg, `SELECT mm.notified_id, mm.wakes, mm.last_woken_at,
+				(SELECT rc.last_read_id FROM current_read_cursors rc
+					WHERE rc.instance_id = mm.member_id AND rc.context_type = 'meeting' AND rc.context_id = mm.meeting_id)
+			FROM meeting_members mm
 			WHERE mm.meeting_id = ? AND mm.member_id = ?`,
 			n.meetingID, sessionID).Scan(&s.notified, &s.wakes, &s.wokenAt, &s.cursor); err != nil {
 			return nil, err
@@ -194,6 +198,12 @@ func (a *Agents) restoreMembers(sessionID string, states []memberState) error {
 			if _, err := tx.ExecContext(bg, "UPDATE meeting_members SET notified_id = ?, wakes = ?, last_woken_at = ? WHERE meeting_id = ? AND member_id = ?",
 				s.notified, s.wakes, s.wokenAt, s.meetingID, sessionID); err != nil {
 				return err
+			}
+			if n, err := store.Affected(tx.ExecContext(bg, "UPDATE interrupted_reads SET last_read_id = ? WHERE instance_id = ? AND context_id = ?",
+				s.cursor.Int64, sessionID, s.meetingID)); err != nil {
+				return err
+			} else if n != 0 {
+				continue
 			}
 			if _, err := tx.ExecContext(bg, "UPDATE read_cursors SET last_read_id = ? WHERE instance_id = ? AND context_type = 'meeting' AND context_id = ?",
 				s.cursor.Int64, sessionID, s.meetingID); err != nil {

@@ -57,7 +57,7 @@ func (a *Agents) acceptMinutes() int64 {
 }
 
 // notListeningNote is the receipt's note for a recipient that is idle or offline, "" otherwise.
-func (a *Agents) notListeningNote(s *session) string {
+func (a *Agents) notListeningNote(s recipient) string {
 	if s.Status != "idle" && s.Status != "offline" {
 		return ""
 	}
@@ -84,16 +84,11 @@ func (a *Agents) toolAssignTask(c api.Call, args assignTaskArgs) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if assignee == nil || assignee.ID == owner.ID {
-		return nil, api.Errorf("Choose another known conversation (call peers for session IDs and names).")
-	}
-
 	now := a.o.Clock.Now()
 	if newTask {
 		args.TaskID = taskdispatch.NewTaskID(now)
 	}
-	receipt := assignmentReceipt{TaskID: args.TaskID, To: recipient{ID: assignee.ID, Name: assignee.Name, Status: assignee.Status},
-		Note: a.notListeningNote(assignee)}
+	receipt := assignmentReceipt{TaskID: args.TaskID}
 	created := false
 	err = a.storage.tx(func(tx *sql.Tx) error {
 		if newTask {
@@ -117,20 +112,29 @@ func (a *Agents) toolAssignTask(c api.Call, args assignTaskArgs) (any, error) {
 		if err != nil {
 			return err
 		}
-		var currentID, previousID, ownerID, assigneeID, brief, messageID string
-		err = tx.QueryRowContext(bg, `SELECT d.id, d.previous_id, d.owner_id, d.assignee_id, d.brief, d.message_id
-			FROM tasks t JOIN task_dispatches d ON `+taskdispatch.Current+` WHERE t.id = ?`, args.TaskID).
-			Scan(&currentID, &previousID, &ownerID, &assigneeID, &brief, &messageID)
+		var currentID, previousID, ownerID, brief, messageID string
+		var original recipient
+		err = tx.QueryRowContext(bg, `SELECT d.id, d.previous_id, d.owner_id, d.assignee_id, d.assignee_name,
+			COALESCE(d.assignee_status, s.status, 'offline'), d.brief, d.message_id
+			FROM tasks t JOIN task_dispatches d ON `+taskdispatch.Current+`
+			LEFT JOIN session_runtime s ON s.id = d.assignee_id WHERE t.id = ?`, args.TaskID).
+			Scan(&currentID, &previousID, &ownerID, &original.ID, &original.Name, &original.Status, &brief, &messageID)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
 		if currentID != "" && ownerID != owner.ID {
 			return api.Errorf("Only the conversation that assigned this task can reassign it.")
 		}
-		if currentID != "" && previousID == args.ExpectedDispatchID && assigneeID == assignee.ID && brief == args.Brief {
-			receipt.DispatchID, receipt.MessageID = currentID, messageID
+		// A retry can still name the original recipient after a rename, disconnect or cleanup.
+		if currentID != "" && previousID == args.ExpectedDispatchID && brief == args.Brief &&
+			(args.To == original.ID || args.To == original.Name || (assignee != nil && assignee.ID == original.ID)) {
+			receipt.DispatchID, receipt.MessageID, receipt.To = currentID, messageID, original
 			return nil
 		}
+		if assignee == nil || assignee.ID == owner.ID {
+			return api.Errorf("Choose another known conversation (call peers for session IDs and names).")
+		}
+		receipt.To = recipient{ID: assignee.ID, Name: assignee.Name, Status: assignee.Status}
 		if currentID != args.ExpectedDispatchID {
 			return api.Errorf("The current dispatch changed. Call get_task and use its dispatch.id to reassign.")
 		}
@@ -163,9 +167,9 @@ func (a *Agents) toolAssignTask(c api.Call, args assignTaskArgs) (any, error) {
 			return err
 		}
 		if _, err := tx.ExecContext(bg, `INSERT INTO task_dispatches
-			(id, task_id, previous_id, owner_id, assignee_id, assignee_name, brief, message_id, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, receipt.DispatchID, args.TaskID, currentID,
-			owner.ID, assignee.ID, assignee.Name, args.Brief, receipt.MessageID, store.ISO(now)); err != nil {
+			(id, task_id, previous_id, owner_id, assignee_id, assignee_name, assignee_status, brief, message_id, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, receipt.DispatchID, args.TaskID, currentID,
+			owner.ID, assignee.ID, assignee.Name, assignee.Status, args.Brief, receipt.MessageID, store.ISO(now)); err != nil {
 			return err
 		}
 		if messageID != "" {
@@ -189,6 +193,7 @@ func (a *Agents) toolAssignTask(c api.Call, args assignTaskArgs) (any, error) {
 		}
 		a.wake(assignee.ID)
 	}
+	receipt.Note = a.notListeningNote(receipt.To)
 	return receipt, nil
 }
 

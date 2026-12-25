@@ -156,7 +156,7 @@ IPv6 discovery keeps the HTTP address family: a host bound to `::` on this machi
 
 ## 7. Check the installation
 
-`n2n-nexus doctor [claude|codex|pi|antigravity]` checks that the Node path and the entry script in the installed hook commands, and the Node path and npx in the MCP command, still exist and run, that Claude Code's background wait and wake hooks are as this client writes them (an older install wrote others), that Codex trusts the Codex hooks (asking Codex itself), that Antigravity has the n2n-nexus rule naming the waiter command, the waiter's grant in both settings files and `n2n-nexus` on `PATH`, and that the host they talk to answers with the client's contract version; it exits with code 1 when a check fails. It checks both the hooks' endpoints and the MCP registration's `env.NEXUS_ENDPOINT`; one healthy endpoint cannot hide a failure at the other.
+`n2n-nexus doctor [claude|codex|pi|antigravity]` checks that the Node path and the entry script in the installed hook commands, and the Node path and npx in the MCP command, still exist and run, that Claude Code's background wait and wake hooks are as this client writes them (an older install wrote others), that Codex trusts the Codex hooks (asking Codex itself), that Antigravity has the n2n-nexus rule naming the waiter command, the waiter's grant in both settings files and `n2n-nexus` on `PATH`, and that the host they talk to answers with the client's contract version; it exits with code 1 when a check fails. It checks both the hooks' endpoints and the MCP registration's `env.NEXUS_ENDPOINT`; one healthy endpoint cannot hide a failure at the other. With `discover`, an unreachable cached address triggers one fresh lookup.
 
 ## 8. Upgrading
 
@@ -200,7 +200,7 @@ For the first upgrade from versions without these commands, or for a coordinated
 
 ## 9. Uninstalling
 
-`n2n-nexus uninstall <claude|codex|pi|antigravity>` removes the hooks (for pi, its extension file), the MCP server and, for Claude Code, Codex and pi, its marked blocks in the user-level instruction files (the file too when nothing else is in it), for Antigravity the rule file, the named hook and the waiter's grants first (with a grant list, a settings file, `hooks.json` or the `rules` folder that nothing else is left in), and leaves the rest of the configuration alone. It also removes the two skills it copied; the copies in `~/.agents/skills` stay until the last of Codex, pi and Antigravity is uninstalled. Open Antigravity conversations keep their message waiter until they are closed.
+`n2n-nexus uninstall <claude|codex|pi|antigravity>` removes the hooks (for pi, its extension file), the MCP server and, for Claude Code, Codex and pi, its marked blocks in the user-level instruction files (the file too when nothing else is in it), for Antigravity the rule file, the named hook and the waiter's grants first (with a grant list, a settings file, `hooks.json` or the `rules` folder that nothing else is left in), and leaves the rest of the configuration alone. It also removes the two skills it copied; the copies in `~/.agents/skills` stay until the last of Codex, pi and Antigravity is uninstalled. A linked skill used by another registered client, including Claude Code, is kept. Open Antigravity conversations keep their message waiter until they are closed.
 
 ```bash
 n2n-nexus uninstall claude

@@ -5,7 +5,8 @@ import os from "node:os";
 import path from "node:path";
 
 import { runInstall } from "../src/cli/install.js";
-import { antigravityHookCommand, hookCommand, parseAntigravityHookCommand } from "../src/cli/hook-command.js";
+import * as entryModule from "../src/cli/entry.js";
+import { antigravityHookCommand, hookCommand, isOurCodexHook, isOurs, parseAntigravityHookCommand } from "../src/cli/hook-command.js";
 
 // install launches claude / codex through spawnClientSync; these tests never run the real clients.
 vi.mock("../src/cli/client-command.js", () => ({ spawnClientSync: vi.fn(() => ({ status: 0, stdout: "", stderr: "" })) }));
@@ -36,6 +37,28 @@ function install(client: "codex" | "claude"): Entry[] {
     const config = JSON.parse(fs.readFileSync(file, "utf8")) as { hooks: Record<string, Array<{ hooks: Entry[] }>> };
     return Object.values(config.hooks).flatMap((groups) => groups.flatMap((group) => group.hooks));
 }
+
+it("reinstalls and removes hooks from a checkout whose path omits the package name", () => {
+    entry = "/tmp/worker's copy/build/index.js";
+    const mock = vi.spyOn(entryModule, "entryScript").mockReturnValue(entry);
+    try {
+        for (const client of ["claude", "codex"] as const) {
+            const first = install(client);
+            expect(install(client)).toEqual(first);
+            if (client === "codex") expect(first.every((h) => isOurCodexHook(h.command) && isOurCodexHook(h.commandWindows!))).toBe(true);
+            expect(isOurs({ command: hookCommand(process.execPath, "/tmp/other/build/index.js", client) }, client)).toBe(false);
+            expect(runInstall({ action: "uninstall", client })).toBe(0);
+            const file = path.join(dir, client === "codex" ? "hooks.json" : "settings.json");
+            expect(JSON.parse(fs.readFileSync(file, "utf8")).hooks).toEqual({});
+        }
+        for (const platform of ["win32", "linux"] as const) {
+            const command = antigravityHookCommand(process.execPath, entry, "Stop", undefined, platform);
+            expect(parseAntigravityHookCommand(command)?.entry).toBe(entry);
+        }
+    } finally {
+        mock.mockRestore();
+    }
+});
 
 describe("Codex Windows hooks", () => {
     it("writes a PowerShell command for every Codex lifecycle event", () => {

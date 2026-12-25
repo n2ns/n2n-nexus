@@ -21,11 +21,7 @@ func (a *Agents) Cleanup(ctx context.Context, dryRun bool) (api.Cleanup, error) 
 	defer a.mu.Unlock()
 	var out api.Cleanup
 	now := a.o.Clock.Now()
-	if dryRun {
-		if err := a.storage.db().QueryRowContext(ctx, "SELECT COUNT(*) FROM agent_inbox WHERE status = 'unread' AND expires_at <= ?", store.ISO(now)).Scan(&out.MessagesExpired); err != nil {
-			return out, err
-		}
-	} else {
+	if !dryRun {
 		senders, expired, err := a.storage.expireMessages(now)
 		if err != nil {
 			return out, err
@@ -47,6 +43,20 @@ func (a *Agents) Cleanup(ctx context.Context, dryRun bool) (api.Cleanup, error) 
 	cutoff := store.ISO(now.AddDate(0, 0, -a.o.RetentionDays))
 	bindingCutoff := store.ISO(now.Add(-ms(a.o.Contract.Hook.Timing.ToolUseBindingTtlMs)))
 	err := a.o.Store.Tx(ctx, func(tx *sql.Tx) error {
+		if dryRun {
+			// Simulate expiry inside the rollback, without sending notices or waking anyone.
+			// Overdue messages may already be past retention and release their sessions.
+			for _, query := range []string{
+				"UPDATE agent_messages SET status = 'expired' WHERE status = 'unread' AND expires_at <= ?",
+				"UPDATE broadcast_deliveries SET status = 'expired' WHERE status = 'unread' AND broadcast_id IN (SELECT id FROM broadcasts WHERE expires_at <= ?)",
+			} {
+				n, err := store.Affected(tx.ExecContext(ctx, query, store.ISO(now)))
+				if err != nil {
+					return err
+				}
+				out.MessagesExpired += n
+			}
+		}
 		old := "(status = 'read' AND read_at < ?) OR (status = 'expired' AND expires_at < ?)"
 		// Replies keep their text when the message they answer goes.
 		if _, err := tx.ExecContext(ctx, "UPDATE agent_messages SET reply_to = NULL WHERE reply_to IN (SELECT id FROM agent_messages WHERE "+old+")", cutoff, cutoff); err != nil {

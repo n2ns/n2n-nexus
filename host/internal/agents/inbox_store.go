@@ -3,6 +3,7 @@ package agents
 import (
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -186,7 +187,7 @@ func (a *conversationStore) unmarkUnread(sessionID string, messageIDs []string, 
 		}
 		for meetingID, before := range meetings {
 			if _, err := tx.ExecContext(bg, `UPDATE meeting_members SET notified_id = MIN(notified_id, MAX(?,
-				COALESCE((SELECT last_read_id FROM read_cursors WHERE instance_id = ? AND context_type = 'meeting' AND context_id = ?), 0)))
+				COALESCE((SELECT last_read_id FROM current_read_cursors WHERE instance_id = ? AND context_type = 'meeting' AND context_id = ?), 0)))
 				WHERE meeting_id = ? AND member_id = ? AND mode = 'active' AND left_at IS NULL`,
 				before, sessionID, meetingID, meetingID, sessionID); err != nil {
 				return err
@@ -197,7 +198,7 @@ func (a *conversationStore) unmarkUnread(sessionID string, messageIDs []string, 
 }
 
 // readUnread returns the oldest count unread messages, marked read, and the unread count left.
-func (a *conversationStore) readUnread(toID string, count int, now time.Time) ([]*message, int, error) {
+func (a *conversationStore) readUnread(toID string, count int, now time.Time, deferred func(*message) bool) ([]*message, int, error) {
 	var messages []*message
 	var remaining int
 	err := a.tx(func(tx *sql.Tx) error {
@@ -205,7 +206,9 @@ func (a *conversationStore) readUnread(toID string, count int, now time.Time) ([
 		if err != nil {
 			return err
 		}
+		all = slices.DeleteFunc(all, deferred)
 		if len(all) > count {
+			remaining = len(all) - count
 			all = all[:count]
 		}
 		messages = all
@@ -215,7 +218,7 @@ func (a *conversationStore) readUnread(toID string, count int, now time.Time) ([
 				return err
 			}
 		}
-		return tx.QueryRowContext(bg, "SELECT COUNT(*) FROM agent_inbox WHERE to_id = ? AND status = 'unread'", toID).Scan(&remaining)
+		return nil
 	})
 	return messages, remaining, err
 }

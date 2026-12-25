@@ -6,8 +6,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+**Upgrade the host manually.** Migrations 0016 and 0017 preserve existing data and record dispatch status and meeting reads. Earlier hosts cannot open the upgraded database. Assignments made before migration lack the original status and use the current status on retry.
+
 ### Fixed
 
+- Messages pending when Claude Code is interrupted stay unread until the next manual prompt. Automatic turns can read newer meeting messages without consuming the backlog or repeating their reads later. Meeting wakes and tool calls now respect the direct-message limit set by `maxAutoTurns`.
+- Retrying a task assignment with its task ID preserves the recipient's original status and note, even after a disconnect. Meeting lists recognize working sessions kept alive by heartbeats. Cleanup previews include overdue messages and the sessions their removal makes eligible.
+- After a host upgrade, the MCP adapter refreshes changed tool definitions before execution. If the requested definition changed, refresh the IDE's tool list and retry. Both components need this update. `doctor` repeats discovery when the cached host is unreachable.
+- Reinstalling and removing hooks works from checkouts with any directory name. Uninstall keeps skills linked across Claude Code and other registered clients. A failed source download stops release manifest generation.
 - Claude Code conversations that used a voice call no longer hang on "Running UserPromptSubmit hooks..." after they are resumed. The wait that wakes a conversation after an interrupt or an API error now runs detached, and a `FileChanged` hook delivers its messages. Run `n2n-nexus install claude` if the hooks are not updated automatically, and start or resume conversations afterwards: one that is already open is not woken after an interrupt until then.
 
 ## [0.22.0] - 2026-12-24

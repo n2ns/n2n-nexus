@@ -17,7 +17,7 @@ import fs from "node:fs";
 
 import { CONTRACT_VERSION, HOOK_CLIENTS, HOOK_TIMEOUT_SEC, MCP_SERVER_NAME, WAIT_HOOK_TIMEOUT_SEC, isHookClient, noDaemonHint, type HookClient } from "../contract.js";
 import { NexusClient, NexusToolError } from "../client/nexus-client.js";
-import { LOCAL_ENDPOINT, configuredEndpoint, resolveEndpoint } from "../client/discovery.js";
+import { DISCOVER_ENDPOINT, LOCAL_ENDPOINT, cachedEndpoint, configuredEndpoint, resolveEndpoint } from "../client/discovery.js";
 import { pkg } from "../config/index.js";
 import {
     ANTIGRAVITY_EVENTS, ANTIGRAVITY_HOOK_NAME, RULE_MARK, antigravityGrantFiles, antigravityHookCommands, antigravityHooksFile, antigravityRuleFile, grantsIn, waiterCommand, waiterGrant
@@ -29,7 +29,7 @@ import { configFile, readConfig, readJsonObject } from "./hook-config.js";
 import { mcpConfigFile, readMcpCommand } from "./mcp-config.js";
 import { PI_EXTENSION_MARK, piExtensionFile, readPiExtension, readPiExtensionFile } from "./pi.js";
 
-type Check = { ok: boolean; text: string };
+type Check = { ok: boolean; text: string; unreachable?: boolean };
 
 const ok = (text: string): Check => ({ ok: true, text });
 const bad = (text: string): Check => ({ ok: false, text });
@@ -59,7 +59,7 @@ export async function checkHost(endpoint: string): Promise<Check> {
     } catch (error) {
         // It answered but refused (e.g. 403 for a Host name not in its allowedHosts): running, not missing.
         if (error instanceof NexusToolError) return bad(`answers with HTTP ${error.status}: ${error.message}`);
-        return bad(`not reachable (${(error as Error).message}). ${noDaemonHint(endpoint)}`);
+        return { ...bad(`not reachable (${(error as Error).message}). ${noDaemonHint(endpoint)}`), unreachable: true };
     }
     if (health.service !== "n2n-nexus") return bad("answers, but is not an n2n-nexus host");
     const version = typeof health.version === "string" ? health.version : "unknown version";
@@ -107,8 +107,16 @@ function checkClaudeWake(entries: ClaudeEntry[], { flag, rewake, timeout }: type
 async function doctorHosts(endpoints: Set<string>): Promise<boolean> {
     let passed = true;
     for (const configured of endpoints) {
-        const endpoint = await resolveEndpoint(configured);
-        const check = await checkHost(endpoint);
+        const cached = configured === DISCOVER_ENDPOINT && cachedEndpoint();
+        let endpoint = await resolveEndpoint(configured);
+        let check = await checkHost(endpoint);
+        if (check.unreachable && cached && cached.endpoint === endpoint) {
+            const fresh = await resolveEndpoint(configured, { fresh: true });
+            if (fresh !== endpoint) {
+                endpoint = fresh;
+                check = await checkHost(endpoint);
+            }
+        }
         if (!check.ok) passed = false;
         const label = endpoint === configured ? endpoint : `${endpoint} (${configured})`;
         process.stdout.write(`host ${label}\n  ${check.ok ? "ok  " : "FAIL"} ${check.text}\n`);

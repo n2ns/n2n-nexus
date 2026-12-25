@@ -43,7 +43,7 @@ func historicalDatabase(t *testing.T, version int, rows ...string) string {
 
 func assertLatestVersion(t *testing.T, s *Store) {
 	t.Helper()
-	const latest = 15
+	const latest = 17
 	var got int
 	if err := s.DB.QueryRow("PRAGMA user_version").Scan(&got); err != nil || got != latest {
 		t.Fatalf("user_version %d, want %d: %v", got, latest, err)
@@ -402,10 +402,10 @@ func TestMigrationTaskNoticesKeepMessagesWaking(t *testing.T) {
 	defer s.Close()
 	assertLatestVersion(t, s)
 	for q, want := range map[string]int{
-		`SELECT COUNT(*) FROM agent_messages WHERE id = 'm' AND wake = 1 AND text = 'kept'`: 1,
-		`SELECT COUNT(*) FROM agent_inbox WHERE id = 'm' AND kind = 'direct' AND wake = 1`:  1,
-		`SELECT COUNT(*) FROM task_dispatches WHERE id = 'd' AND accept_reminded = 0`:       1,
-		`SELECT COUNT(*) FROM pragma_foreign_key_check`:                                     0,
+		`SELECT COUNT(*) FROM agent_messages WHERE id = 'm' AND wake = 1 AND text = 'kept'`:                       1,
+		`SELECT COUNT(*) FROM agent_inbox WHERE id = 'm' AND kind = 'direct' AND wake = 1`:                        1,
+		`SELECT COUNT(*) FROM task_dispatches WHERE id = 'd' AND accept_reminded = 0 AND assignee_status IS NULL`: 1,
+		`SELECT COUNT(*) FROM pragma_foreign_key_check`:                                                           0,
 	} {
 		var got int
 		if err := s.DB.QueryRow(q).Scan(&got); err != nil || got != want {

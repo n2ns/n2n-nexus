@@ -220,3 +220,21 @@ func TestOtherClientsWakeAndStopKeepTheText(t *testing.T) {
 		contains(t, h.openHook(client, texts0BackgroundWait(), "r").wait(t).str("wake"), "woken text")
 	}
 }
+
+func TestCodexFinalBriefKeepsOnlyItsOwnMessages(t *testing.T) {
+	for _, prompt := range []bool{true, false} {
+		h := start(t, maxTurns(1))
+		codexWake(t, h, "named in wake")
+		h.send("s", "codex:r", "after cutoff", false)
+		var got string
+		if prompt {
+			got = h.hook("codex", "UserPromptSubmit", "r").context()
+		} else {
+			got = fmt.Sprint(h.codex("r", "read", nil).result)
+		}
+		contains(t, got, "named in wake")
+		notContains(t, got, "after cutoff")
+		h.at(ms(timing.WakePromptWindowMs) + time.Second)
+		contains(t, h.hook("codex", "UserPromptSubmit", "r").context(), "after cutoff")
+	}
+}

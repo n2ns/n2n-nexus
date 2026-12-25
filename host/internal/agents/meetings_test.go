@@ -357,3 +357,32 @@ func TestMeetingNewsShownAfterAToolCallHoldsTheStop(t *testing.T) {
 		t.Fatalf("held after read: %v", out)
 	}
 }
+
+func TestMeetingWakeAndToolsKeepCappedMessagesForManualPrompt(t *testing.T) {
+	for _, client := range []string{"claude", "codex", "pi", "antigravity"} {
+		t.Run(client, func(t *testing.T) {
+			h := start(t, maxTurns(1))
+			recipient := client + ":r"
+			h.hook("codex", "SessionStart", "s")
+			h.hook(client, "UserPromptSubmit", "r")
+			h.meeting("m1", map[string]string{recipient: "active"})
+			h.send("s", recipient, "first", false)
+			contains(t, h.hook(client, "Stop", "r", stopInactive).str("reason"), "Automatic turn 1 of 1")
+			if client == "codex" {
+				contains(t, fmt.Sprint(h.codex("r", "read", nil).result), "first")
+			}
+			h.hook(client, "Stop", "r", stopActive)
+			h.send("s", recipient, "deferred", false)
+			h.postInMeeting("m1", "codex:s", "meeting news")
+			wake := h.hook(client, texts0BackgroundWait(), "r").str("wake")
+			contains(t, wake, "m1")
+			notContains(t, wake, "deferred")
+			notContains(t, fmt.Sprint(h.hook(client, "UserPromptSubmit", "r")), "deferred")
+			notContains(t, fmt.Sprint(h.hook(client, "PostToolUse", "r")), "deferred")
+			if client == "codex" {
+				notContains(t, fmt.Sprint(h.codex("r", "read", nil).result), "deferred")
+			}
+			contains(t, fmt.Sprint(h.hook(client, "UserPromptSubmit", "r")), "deferred")
+		})
+	}
+}

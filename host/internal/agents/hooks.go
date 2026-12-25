@@ -325,8 +325,10 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 	// with no Stop after it to start a new wait: that is not activity of the conversation.
 	source, _ := input["source"].(string)
 	compacted := event == "SessionStart" && source == "compact"
-	if event == "SessionEnd" || (event == "SessionStart" && !compacted) {
-		delete(a.interrupted, id)
+	if event == "SessionStart" && !compacted {
+		if err := a.clearInterruption(id); err != nil {
+			return nil, nil, err
+		}
 	}
 	if agentID == "" && client != "antigravity" {
 		if event == "UserPromptSubmit" {
@@ -365,7 +367,9 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		delete(a.toolAnnounced, id)
 		delete(a.toolMeetings, id)
 		delete(a.wokenAt, id)
-		delete(a.interrupted, id)
+		if err := a.clearInterruption(id); err != nil {
+			return nil, nil, err
+		}
 		delete(a.approvals, id)
 		if piInterrupt {
 			delete(a.prompts, id)
@@ -375,7 +379,9 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		if err != nil {
 			return nil, nil, err
 		}
-		a.interrupted[id] = before.interrupt()
+		if err := a.interrupt(id, before); err != nil {
+			return nil, nil, err
+		}
 		a.inEvent = ""
 		return nil, nil, a.idle(id, now)
 	}
@@ -421,9 +427,11 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		delete(a.goingOffline, id)
 		delete(a.toolAnnounced, id)
 		delete(a.toolMeetings, id)
-		woken, capped := a.userPrompted(id, now)
+		woken, wake := a.userPrompted(id, now)
 		if !woken {
-			delete(a.interrupted, id)
+			if err := a.clearInterruption(id); err != nil {
+				return nil, nil, err
+			}
 		} else if prior := a.interrupted[id]; prior != nil {
 			prior.armed = false
 		}
@@ -435,9 +443,9 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		var text string
 		var err error
 		if woken && briefClient(client) {
-			text, err = a.notifyWith(id, false, capped, "new", a.o.Contract.Hook.Texts.NotifyClosing, markShown)
+			text, err = a.notifyFresh(id, wake, a.o.Contract.Hook.Texts.NotifyClosing, markShown)
 		} else if woken {
-			text, err = a.notifyFresh(id, a.o.Contract.Hook.Texts.NotifyClosing, markNoReply)
+			text, err = a.notifyFresh(id, wake, a.o.Contract.Hook.Texts.NotifyClosing, markNoReply)
 		} else {
 			text, err = a.notifyAll(id, a.o.Contract.Hook.Texts.NotifyClosing)
 		}
@@ -471,7 +479,7 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		if client == "pi" {
 			mark = markToolNoReply
 		}
-		text, err := a.notifyFresh(id, a.o.Contract.Hook.Texts.NotifyClosing, mark)
+		text, err := a.notifyFresh(id, wakeMark{}, a.o.Contract.Hook.Texts.NotifyClosing, mark)
 		return contextOutput(client, "PostToolUse", text), nil, err
 	case "Stop":
 		// go_offline: the turn ends here and so does the session, as with SessionEnd.
@@ -494,7 +502,9 @@ func (a *Agents) endSession(client, id string, now time.Time) error {
 	delete(a.toolAnnounced, id)
 	delete(a.toolMeetings, id)
 	delete(a.goingOffline, id)
-	delete(a.interrupted, id)
+	if err := a.clearInterruption(id); err != nil {
+		return err
+	}
 	delete(a.prompts, id)
 	delete(a.approvals, id)
 	if client == "pi" {

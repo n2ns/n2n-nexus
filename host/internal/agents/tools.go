@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/n2ns/n2n-nexus/host/internal/api"
@@ -237,6 +238,16 @@ type replyArgs struct {
 	ExpectsReply bool   `json:"expectsReply"`
 }
 
+// The last allowed turn can still read messages named in a brief wake
+// even if its prompt hook has not delivered the texts. Messages shown
+// before an interruption stay suspended even when the caller knows the ID.
+func (a *Agents) deferred(sessionID string, m *message) bool {
+	if prior := a.interrupted[sessionID]; prior != nil && prior.messages[m.ID] {
+		return true
+	}
+	return !a.autoTurnAllowed(sessionID) && m.NotifiedAt == nil && !slices.Contains(a.wokenAt[sessionID].messageIDs, m.ID)
+}
+
 func (a *Agents) toolReply(c api.Call, args replyArgs) (any, error) {
 	self, err := a.resolveConversation(c)
 	if err != nil {
@@ -248,6 +259,9 @@ func (a *Agents) toolReply(c api.Call, args replyArgs) (any, error) {
 	}
 	if original == nil {
 		return nil, api.Errorf("Message '%s' not found or not sent to you; use a messageId from a notification or read.", args.MessageID)
+	}
+	if original.Status == "unread" && a.deferred(self.ID, original) {
+		return nil, api.Errorf("This message is waiting for your user's next prompt.")
 	}
 	sender, err := getSession(a.storage.db(), original.FromID)
 	if err != nil {
@@ -274,7 +288,9 @@ func (a *Agents) toolRead(c api.Call, args readArgs) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	messages, remaining, err := a.storage.readUnread(self.ID, args.Count, a.o.Clock.Now())
+	messages, remaining, err := a.storage.readUnread(self.ID, args.Count, a.o.Clock.Now(), func(m *message) bool {
+		return a.deferred(self.ID, m)
+	})
 	if err != nil {
 		return nil, err
 	}

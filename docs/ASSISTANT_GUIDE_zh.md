@@ -176,3 +176,4 @@ host_delete_project(projectId)    → 永久删除项目（不可逆）
 - 写入工具（`sync_project_assets`、`update_project`、`rename_project`、`host_delete_project`）在返回前已执行完成，无需轮询。
 - 项目 ID 一旦被其他项目引用（`relations`），重命名会自动级联更新所有引用，不需要手动处理。
 - host 停止期间工具列表为空。host 重启后，你的 MCP 会自动重连并恢复工具列表，无需重启 IDE。
+- 如果调用提示工具定义已变且没有执行，请刷新工具列表，再按新定义重试。

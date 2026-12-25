@@ -304,6 +304,21 @@ func (s messageSource) query(tx *sql.Tx, cond, tail string, args ...any) ([]chat
 	})
 }
 
+// unread skips messages already read above a suspended meeting backlog.
+func (s messageSource) unread(tx *sql.Tx, last int64, reader string, limit int) ([]chatMessage, error) {
+	cond, args := "m.id > ? AND m.sender != ?", []any{last, reader}
+	if s.contextType == "meeting" {
+		cond += " AND " + cursors.OutsideReadRanges
+		args = append(args, reader)
+	}
+	tail := "ORDER BY m.id"
+	if limit > 0 {
+		tail += " LIMIT ?"
+		args = append(args, limit)
+	}
+	return s.query(tx, cond, tail, args...)
+}
+
 // maxID is the table id of the context's newest message, or 0.
 func (s messageSource) maxID(tx *sql.Tx) (int64, error) {
 	var id int64
@@ -346,7 +361,7 @@ func (c *Core) readMessages(call api.Call, a readMessagesArgs) (any, error) {
 			return err
 		}
 		var last int64
-		err = tx.QueryRow(`SELECT last_read_id FROM read_cursors WHERE instance_id = ? AND context_type = ? AND context_id = ?`,
+		err = tx.QueryRow(`SELECT last_read_id FROM current_read_cursors WHERE instance_id = ? AND context_type = ? AND context_id = ?`,
 			id.ID, src.contextType, src.contextID).Scan(&last)
 		first := err == sql.ErrNoRows
 		if err != nil && !first {
@@ -362,7 +377,7 @@ func (c *Core) readMessages(call api.Call, a readMessagesArgs) (any, error) {
 			note = firstGlobalReadNote
 		default:
 			// The caller's own messages are left out; the cursor moves past them.
-			if messages, err = src.query(tx, "m.id > ? AND m.sender != ?", "ORDER BY m.id LIMIT ?", last, id.ID, a.Count); err != nil {
+			if messages, err = src.unread(tx, last, id.ID, a.Count); err != nil {
 				return err
 			}
 			if len(messages) == a.Count {

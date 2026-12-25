@@ -70,10 +70,14 @@ export function refreshSkills(client: HookClient, previous: Record<string, strin
 export function uninstallSkills(client: HookClient): void {
     if (client !== "claude" && SHARED_CLIENTS.some((other) => other !== client && hasRegistration(other))) return;
     const root = skillsDir(client);
+    const otherRoot = client === "claude" ? skillsDir("codex") : skillsDir("claude");
+    const otherInstalled = client === "claude" ? SHARED_CLIENTS.some(hasRegistration) : hasRegistration("claude");
     for (const name of SKILLS) {
         const dir = path.join(root, name);
         const file = path.join(dir, "SKILL.md");
         if (!readSkill(file)?.includes(SKILL_MARK)) continue;
+        const otherFile = path.join(otherRoot, name, "SKILL.md");
+        if (otherInstalled && fs.existsSync(otherFile) && fs.realpathSync(file) === fs.realpathSync(otherFile)) continue;
         if (fs.lstatSync(dir).isSymbolicLink()) fs.unlinkSync(dir);   // the copy it points at belongs to another directory
         else {
             fs.rmSync(file);

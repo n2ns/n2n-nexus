@@ -102,11 +102,12 @@ type dispatch struct {
 	prevWokenAt wakeMark
 }
 
-// wakeMark is a background wake: when, and whether the automatic-turn limit
-// kept direct messages out of it.
+// A brief wake consuming the last automatic turn still owes its prompt
+// the messages and notices it named. Later arrivals wait for the user.
 type wakeMark struct {
-	at     time.Time
-	capped bool
+	at         time.Time
+	messageIDs []string
+	noticeIDs  []int64
 }
 
 // waiter is one held hook request. Its functions run with Agents.mu held.
@@ -186,7 +187,7 @@ func (a *Agents) OnlineSessions() (int, error) {
 	if err := a.expireMonitors(now); err != nil {
 		return 0, err
 	}
-	where, args := a.staleCondition(now)
+	where, args := a.sessionExpiry(now).Condition()
 	var n int
 	err := a.storage.db().QueryRowContext(bg, "SELECT COUNT(*) FROM session_runtime WHERE status != 'offline' AND NOT ("+where+")", args...).Scan(&n)
 	return n, err
@@ -483,7 +484,11 @@ func (a *Agents) backgroundWait(ctx context.Context, sessionID string, turnWait 
 		}
 		a.dispatches[sessionID] = d
 		a.logErr("background wait", a.storage.setStatus(sessionID, "working"))
-		a.wokenAt[sessionID] = wakeMark{at: a.o.Clock.Now(), capped: capped}
+		wake := wakeMark{at: a.o.Clock.Now()}
+		if briefClient(s.Client) && d.counted && !a.autoTurnAllowed(sessionID) {
+			wake.messageIDs, wake.noticeIDs = d.messageIDs, d.noticeIDs
+		}
+		a.wokenAt[sessionID] = wake
 		finish(map[string]any{"wake": text, "dispatchId": d.id})
 	}
 	a.startWait(ctx, w)
@@ -587,15 +592,15 @@ func (a *Agents) autoTurn(sessionID, text string) string {
 }
 
 // userPrompted: a prompt resets the count, unless it starts the turn a wake
-// just began; it reports whether it does, and whether that wake was capped.
-func (a *Agents) userPrompted(sessionID string, now time.Time) (woken, capped bool) {
+// just began; in that case return the wake.
+func (a *Agents) userPrompted(sessionID string, now time.Time) (bool, wakeMark) {
 	wake, ok := a.wokenAt[sessionID]
 	delete(a.wokenAt, sessionID)
 	if !ok || now.Sub(wake.at) > ms(a.o.Contract.Hook.Timing.WakePromptWindowMs) {
 		delete(a.autoTurns, sessionID)
-		return false, false
+		return false, wakeMark{}
 	}
-	return true, wake.capped
+	return true, wake
 }
 
 // introduce: the SessionStart introduction, who this session is and which other sessions are online now.

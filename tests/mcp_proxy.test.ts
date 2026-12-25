@@ -285,7 +285,73 @@ describe("MCP proxy with a daemon that answers the startup fetch after the clien
     });
 });
 
-describe("MCP proxy when the daemon drops a tool", () => {
+describe("MCP proxy when the daemon changes tools", () => {
+    it("finds new tools when the IDE requests the list again between calls", async () => {
+        let names = ["first"];
+        const fake = await listen((req, res) => {
+            req.resume();
+            res.end(JSON.stringify({ tools: names.map(name => ({ name, inputSchema: { type: "object" } })) }));
+        });
+        process.env.NEXUS_ENDPOINT = fake.endpoint;
+        const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+        const proxy = new NexusServer();
+        const client = new Client({ name: "ide", version: "1" });
+        try {
+            await proxy.run({ transport: serverSide });
+            await client.connect(clientSide);
+            expect((await client.listTools()).tools.map(t => t.name)).toEqual(names);
+            names = ["first", "new_tool"];
+            expect((await client.listTools()).tools.map(t => t.name)).toEqual(names);
+        } finally {
+            await client.close();
+            await proxy.shutdown();
+            await fake.close();
+        }
+    });
+
+
+    it("refreshes changed schemas before executing a call after an upgrade", async () => {
+        let revision = "first", writes = 0, changed = 0;
+        const fake = await listen((req, res) => {
+            req.resume();
+            if (req.url === "/api/tools") {
+                res.setHeader("X-Nexus-Tools", revision);
+                res.end(JSON.stringify({ tools: [{ name: "save", inputSchema: { type: "object" },
+                    outputSchema: { type: "object", additionalProperties: false, properties: { [revision]: { type: "boolean" } } } }] }));
+            } else if (req.headers["x-nexus-tools"] !== revision) {
+                res.writeHead(412);
+                res.end(JSON.stringify({ ok: false, error: "Tool definitions changed" }));
+            } else {
+                writes++;
+                res.end(JSON.stringify({ ok: true, result: { [revision]: true } }));
+            }
+        });
+        process.env.NEXUS_ENDPOINT = fake.endpoint;
+        const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+        const proxy = new NexusServer();
+        const client = new Client({ name: "ide", version: "1" });
+        client.setNotificationHandler("notifications/tools/list_changed", () => { changed++; });
+        try {
+            await proxy.run({ transport: serverSide });
+            await client.connect(clientSide);
+            await client.listTools();
+            revision = "second";
+            expect((await client.callTool({ name: "save", arguments: {} })).isError).toBe(true);
+            expect(writes).toBe(0);
+            await until(() => changed === 1);
+            // A client may not have processed the notification yet.
+            expect((await client.callTool({ name: "save", arguments: {} })).isError).toBe(true);
+            expect(writes).toBe(0);
+            expect((await client.listTools()).tools[0].outputSchema?.properties).toHaveProperty("second");
+            expect((await client.callTool({ name: "save", arguments: {} })).structuredContent).toEqual({ second: true });
+            expect(writes).toBe(1);
+        } finally {
+            await client.close();
+            await proxy.shutdown();
+            await fake.close();
+        }
+    });
+
     it("re-syncs its tool list and notifies the client", async () => {
         const tool = (name: string) => ({ name, description: name, inputSchema: { type: "object", properties: {} } });
         let tools = [tool("old_tool"), tool("kept_tool")];

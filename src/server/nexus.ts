@@ -66,7 +66,7 @@ type NexusServerOptions = {
 export class NexusServer {
     private server: Server | null = null;
     private handle: StdioServerHandle | null = null;
-    private client: NexusClient;
+    private readonly client: NexusClient;
     private readonly requestTimeoutMs: number;
     private cachedTools: Tool[] = [];
     private retryTimer: NodeJS.Timeout | null = null;
@@ -110,13 +110,21 @@ export class NexusServer {
             { capabilities: { tools: { listChanged: true } }, instructions: INSTRUCTIONS }
         );
 
+        // The IDE can still be validating against its previous list while
+        // notifications/tools/list_changed is in flight.
+        let listedTools: Tool[] | undefined;
         server.setRequestHandler("tools/list", async (_request, ctx) => {
             this.identifyClient(ctx.mcpReq.envelope, server);
             // Give a local daemon a moment so the first list is complete; never block on a hung one.
             if (!this.connected && this.initialFetch) {
                 await Promise.race([this.initialFetch, new Promise((r) => setTimeout(r, INITIAL_LIST_WAIT_MS))]);
+            } else if (this.connected && listedTools === this.cachedTools) {
+                // An explicit re-list can discover additions before the next call.
+                // Startup, reconnect and list_changed already have a fresh list.
+                await this.refreshTools();
             }
-            return { tools: this.cachedTools };
+            listedTools = this.cachedTools;
+            return { tools: listedTools };
         });
 
         server.setRequestHandler("tools/call", async (request, ctx) => {
@@ -130,7 +138,9 @@ export class NexusServer {
 
             // Unknown tool is a protocol error (JSON-RPC -32602), not a tool execution error.
             const unknownTool = () => new ProtocolError(ProtocolErrorCode.InvalidParams, `Unknown tool: ${request.params.name}`);
-            if (!this.cachedTools.some((t) => t.name === request.params.name)) throw unknownTool();
+            const definition = () => this.cachedTools.find((t) => t.name === request.params.name);
+            const original = (listedTools ?? this.cachedTools).find((t) => t.name === request.params.name);
+            if (!original) throw unknownTool();
 
             let callingTool = false;
             try {
@@ -141,14 +151,24 @@ export class NexusServer {
                 const cached = this.discover ? cachedEndpoint() : null;
                 if (cached && cached.endpoint !== this.endpoint) this.useEndpoint(cached.endpoint);
                 const caller = this.callerOf(request.params._meta);
-                const call = () => this.client.callTool(request.params.name, request.params.arguments, this.instanceId, caller);
+                const call = () => {
+                    const current = definition();
+                    if (!current) throw unknownTool();
+                    if (original !== current && JSON.stringify(original) !== JSON.stringify(current)) {
+                        throw new Error("Tool definition changed. Refresh the tool list and try again. The tool was not run.");
+                    }
+                    return this.client.callTool(request.params.name, request.params.arguments, this.instanceId, caller);
+                };
                 let result: unknown;
                 try {
                     result = await call();
                 } catch (e) {
-                    // The daemon is gone; with discover, another one a lookup finds takes the call once.
-                    if (!(e instanceof NexusTransportError && e.code === "ECONNREFUSED")) throw e;
-                    if (!await this.connect(true)) throw e;
+                    // Both failures precede execution. Never replay a call under a changed definition.
+                    if (e instanceof NexusToolError && e.status === 412) {
+                        if (!await this.refreshTools()) throw e;
+                    } else if (e instanceof NexusTransportError && e.code === "ECONNREFUSED") {
+                        if (!await this.connect(true)) throw e;
+                    } else throw e;
                     result = await call();
                 }
                 // Every daemon result is a JSON object, so it goes out as structuredContent
@@ -160,6 +180,7 @@ export class NexusServer {
                     structuredContent: result as Record<string, unknown>
                 };
             } catch (e) {
+                if (e instanceof ProtocolError) throw e;
                 const message = e instanceof Error ? e.message : String(e);
                 // The daemon dropped the tool since the list was fetched: resync so tools/list stops offering it.
                 if (callingTool && e instanceof NexusToolError && e.status === 404) {
@@ -245,14 +266,16 @@ export class NexusServer {
     }
 
     /** Re-fetch the daemon's tool list; notify the client if it changed. */
-    private async refreshTools(): Promise<void> {
+    private async refreshTools(): Promise<boolean> {
         try {
             const tools = await this.client.fetchTools() as unknown as Tool[];
             const before = JSON.stringify(this.cachedTools);
             this.cachedTools = tools;
             if (JSON.stringify(tools) !== before) await this.notifyToolsChanged();
+            return true;
         } catch {
             // Transport trouble is handled by the next call; keep the current list.
+            return false;
         }
     }
 
@@ -278,7 +301,7 @@ export class NexusServer {
     private useEndpoint(endpoint: string): void {
         console.error(`[n2n-nexus] Using daemon at ${endpoint}`);
         this.endpoint = endpoint;
-        this.client = new NexusClient({ endpoint, timeoutMs: this.requestTimeoutMs });
+        this.client.useEndpoint(endpoint);
     }
 
     private async tryConnect(): Promise<boolean> {

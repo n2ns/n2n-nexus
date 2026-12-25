@@ -224,11 +224,11 @@ describe("doctor", () => {
             fs.symlinkSync(NODE, versioned);
         }
 
-        writeCodex(hookCommand("codex", broken, "/nowhere/build/index.js"), { command: old, args: ["/nowhere/npx-cli.js", "-y", "n2n-nexus@latest", "mcp"] });
+        writeCodex(hookCommand("codex", broken, "/nowhere/n2n-nexus/build/index.js"), { command: old, args: ["/nowhere/npx-cli.js", "-y", "n2n-nexus@latest", "mcp"] });
         let result = await run(["codex"]);
         expect(result.code).toBe(1);
         expect(result.stdout).toContain(`FAIL hook Node ${broken}: does not run`);
-        expect(result.stdout).toContain("FAIL hook entry /nowhere/build/index.js: missing");
+        expect(result.stdout).toContain("FAIL hook entry /nowhere/n2n-nexus/build/index.js: missing");
         expect(result.stdout).toContain(`FAIL MCP Node ${old}: v20.1.0 does not satisfy ^22.14.0 || >=23.6.0`);
         expect(result.stdout).toContain("FAIL MCP npx /nowhere/npx-cli.js: missing");
         expect(result.stdout).toContain('fix: run "n2n-nexus install codex" again');

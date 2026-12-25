@@ -113,7 +113,7 @@ func start(o Options, lock *Lock) (*Host, error) {
 		AllowedHosts: allowed, RateLimit: o.Settings.RateLimit, RateBurst: o.Settings.RateBurst,
 		Logger: o.Logger, Health: ag.Health, SessionOf: ag.SessionOf,
 	})
-	c := core.New(core.Deps{Store: st, Clock: clk, Contract: contract, Logger: o.Logger, Identities: ag, Meetings: ag,
+	c := core.New(core.Deps{Store: st, Clock: clk, Contract: contract, Logger: o.Logger, Identities: ag, SessionExpiry: ag.SessionExpiry, Meetings: ag,
 		Cleaner: ag, MeetingRetentionDays: o.Settings.MeetingRetentionDays, RetentionDays: o.Settings.RetentionDays})
 	c.Register(srv)
 	ag.Register(srv)
