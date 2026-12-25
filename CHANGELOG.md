@@ -4,6 +4,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- Claude Code conversations that used a voice call no longer hang on "Running UserPromptSubmit hooks..." after they are resumed. The wait that wakes a conversation after an interrupt or an API error now runs detached, and a `FileChanged` hook delivers its messages. Run `n2n-nexus install claude` if the hooks are not updated automatically, and start or resume conversations afterwards: one that is already open is not woken after an interrupt until then.
+
 ## [0.22.0] - 2026-12-24
 
 ### Added

@@ -37,7 +37,7 @@ import { spawnClientSync } from "./client-command.js";
 import { claudeConfigDir, codexHome, piAgentDir } from "./client-dirs.js";
 import { entryScript } from "./entry.js";
 import { currentUpdatePermissionIssue, installHint, migrationHint } from "./update-permissions.js";
-import { CLAUDE_EVENTS, CLAUDE_WAIT_EVENTS, hookCommand, isOurs, windowsHookCommand } from "./hook-command.js";
+import { CLAUDE_EVENTS, hookCommand, isOurs, windowsHookCommand } from "./hook-command.js";
 import { mcpConfigFile, readMcpCommand } from "./mcp-config.js";
 import { PI_EXTENSION_MARK, type PiExtensionCommand, piExtensionFile, readPiExtensionFile, renderPiExtension, writePiExtension } from "./pi.js";
 import { MCP_PACKAGE, VERSIONED_NODE_DIR, checkNodePath, npxFor, stableNodePath } from "./node-runtime.js";
@@ -45,7 +45,7 @@ import { type HooksFile, configFile, linkTarget, readConfig, readJsonObject, rem
 import { InstallError } from "./install-error.js";
 import { installSkills, uninstallSkills } from "./skills.js";
 
-type HookEntry = { type: "command"; command: string; commandWindows?: string; asyncRewake?: boolean; timeout: number };
+type HookEntry = { type: "command"; command: string; commandWindows?: string; async?: boolean; asyncRewake?: boolean; timeout: number };
 type HookGroup = { matcher?: string; hooks?: unknown[] } & Record<string, unknown>;
 
 const EVENTS: Record<HookClient, string[]> = {
@@ -113,11 +113,15 @@ function addOurEntries(config: HooksFile, client: HookClient, command: string, c
     const wait: HookEntry = client === "claude"
         ? { type: "command", command: `${command} --wait`, asyncRewake: true, timeout: WAIT_HOOK_TIMEOUT_SEC }
         : { type: "command", command: `${command} --wait`, ...(commandWindows ? { commandWindows: `${commandWindows} '--wait'` } : {}), timeout: HOOK_TIMEOUT_SEC };
-
-    // Claude ignores asyncRewake on Interrupt. Arm a waiter with the prompt instead.
-    for (const event of client === "claude" ? CLAUDE_WAIT_EVENTS : ["Stop"]) {
-        (hooks[event] as unknown[]).push({ hooks: [wait] });
-    }
+    (hooks.Stop as unknown[]).push({ hooks: [wait] });
+    if (client !== "claude") return;
+    // Claude ignores asyncRewake on Interrupt, so the prompt starts a standby wait. It is detached: on
+    // UserPromptSubmit Claude can wait for an asyncRewake hook before it answers (see claude-wake.ts).
+    (hooks.UserPromptSubmit as unknown[]).push({ hooks: [{ type: "command", command: `${command} --wait`, async: true, timeout: HOOK_TIMEOUT_SEC } satisfies HookEntry] });
+    // No matcher: it would name files to watch in the working directory.
+    const wake: HookGroup = { hooks: [{ type: "command", command: `${command} --wake`, asyncRewake: true, timeout: HOOK_TIMEOUT_SEC } satisfies HookEntry] };
+    if (Array.isArray(hooks.FileChanged)) hooks.FileChanged.push(wake);
+    else hooks.FileChanged = [wake];
 }
 
 /** The clients whose user-level instructions get our block. */

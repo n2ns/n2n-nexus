@@ -37,6 +37,7 @@ USAGE:
                      End a launched worker and remove its worktree and branch; refused while the
                      branch is unmerged or the worktree has changes, unless --discard (which lists them)
   n2n-nexus hook <claude|codex|pi> [--endpoint <url>] [--wait]
+  n2n-nexus hook claude --wake
   n2n-nexus hook antigravity <Event>|--wait [--endpoint <url>]
                      Forward a client hook event to the host (run by the hooks)
 

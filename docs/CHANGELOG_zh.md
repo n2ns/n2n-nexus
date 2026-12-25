@@ -4,6 +4,12 @@
 
 本项目的所有重大变更都将记录在此文件中。
 
+## [未发布]
+
+### 修复
+
+- 用过语音通话的 Claude Code 对话恢复后，不再卡在 "Running UserPromptSubmit hooks..."。在中断或 API 报错后负责叫醒对话的等待改为独立进程，由 `FileChanged` hook 送达消息。hooks 没有自动更新时，请运行 `n2n-nexus install claude`，然后新开或恢复对话；此前已打开的对话在这之前不会在中断后被叫醒。
+
 ## [0.22.0] - 2026-12-24
 
 ### 新增

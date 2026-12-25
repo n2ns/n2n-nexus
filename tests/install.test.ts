@@ -100,9 +100,9 @@ const readJson = (file: string) => JSON.parse(fs.readFileSync(file, "utf8")) as 
 /** Commands of our hook entries in a config file. */
 function ourCommands(file: string, client: string): string[] {
     const hooks = readJson(file).hooks as Record<string, Array<{ hooks: Array<{ command: string }> }>>;
-    // The background wait entry is the same command with --wait appended.
+    // The background wait and wake entries are the same command with --wait or --wake appended.
     return Object.values(hooks).flat().flatMap((group) => group.hooks).map((h) => h.command).filter((c) => c.includes(` hook ${client}`))
-        .map((c) => c.replace(/ --wait$/, ""));
+        .map((c) => c.replace(/ --(?:wait|wake)$/, ""));
 }
 /** An alias to the running Node; Windows directory junctions do not need symlink privileges. */
 function linkNode(relative: string): string {
@@ -188,7 +188,9 @@ describe("install claude", () => {
                 Notification: userSettings.hooks.Notification,
                 SessionStart: [{ hooks: [entry(10)] }],
                 SessionEnd: [{ hooks: [entry(10)] }],
-                UserPromptSubmit: [{ hooks: [entry(10)] }, { hooks: [{ type: "command", command: `${command("claude")} --wait`, asyncRewake: true, timeout: 86400 }] }],
+                UserPromptSubmit: [{ hooks: [entry(10)] }, { hooks: [{ type: "command", command: `${command("claude")} --wait`, async: true, timeout: 10 }] }],
+                CwdChanged: [{ hooks: [entry(10)] }],
+                FileChanged: [{ hooks: [{ type: "command", command: `${command("claude")} --wake`, asyncRewake: true, timeout: 10 }] }],
                 PermissionRequest: [{ hooks: [entry(10)] }],
                 PostToolUseFailure: [{ hooks: [entry(10)] }],
                 PostToolBatch: [{ hooks: [entry(10)] }],
@@ -246,7 +248,7 @@ describe("install claude", () => {
 
         expect(run(["install", "claude", "--endpoint", "http://127.0.0.1:5799"]).code).toBe(0);
         const ours = ourCommands(claudeSettings(), "claude");
-        expect(ours).toHaveLength(13);
+        expect(ours).toHaveLength(15);
         for (const hook of ours) expect(hook).toBe(command("claude", "http://127.0.0.1:5799"));
         expect(calls().at(-1)).toEqual(mcpAdd("claude", NODE, "http://127.0.0.1:5799"));
     });
@@ -255,7 +257,7 @@ describe("install claude", () => {
         const result = run(["install", "claude"], { FAIL_REMOVE: "1" });
         expect(result.code).toBe(0);
         expect(Object.keys(readJson(claudeSettings()).hooks as object).sort()).toEqual(
-            ["Interrupt", "PermissionRequest", "PostToolBatch", "PostToolUse", "PostToolUseFailure", "PreToolUse", "SessionEnd", "SessionStart", "Stop", "StopFailure", "UserPromptSubmit"]
+            ["CwdChanged", "FileChanged", "Interrupt", "PermissionRequest", "PostToolBatch", "PostToolUse", "PostToolUseFailure", "PreToolUse", "SessionEnd", "SessionStart", "Stop", "StopFailure", "UserPromptSubmit"]
         );
         expect(calls().slice(1, 2)).toEqual([["claude", "mcp", "remove", "--scope", "user", "n2n-nexus"]]);
         expect(calls().at(-1)?.slice(0, 3)).toEqual(["claude", "mcp", "add"]);
@@ -925,7 +927,7 @@ describe("node path", () => {
         const result = run(["install", "claude"]);
         expect(result.code).toBe(0);
         expect(link).not.toBe(NODE);
-        expect(ourCommands(claudeSettings(), "claude")).toEqual(Array(13).fill(command("claude", undefined, link)));
+        expect(ourCommands(claudeSettings(), "claude")).toEqual(Array(15).fill(command("claude", undefined, link)));
         expect(calls().at(-1)).toEqual(mcpAdd("claude", link));
         // The same call spelled out, not worked out with npxFor: the link's folder first on PATH, and npm's npx next to the Node the link leads to.
         if (process.platform !== "win32") {
@@ -954,19 +956,19 @@ describe("node path", () => {
             env: { SystemRoot: process.env.SystemRoot, PATH: [path.relative(path.join(dir, "cwd"), path.dirname(relative)) || ".", path.join("..", "cwd", process.platform === "win32" ? "node" : ""), bin, path.dirname(multishell)].join(path.delimiter), HOME: dir, CLAUDE_CONFIG_DIR: claudeDir, CALLS_LOG: callsLog }
         });
         expect(result.code).toBe(0);
-        expect(ourCommands(claudeSettings(), "claude")).toEqual(Array(13).fill(command("claude")));
+        expect(ourCommands(claudeSettings(), "claude")).toEqual(Array(15).fill(command("claude")));
         expect(calls().at(-1)).toEqual(mcpAdd("claude", NODE));
         expect(run(["install", "codex", "--node", multishell]).stdout).toContain("--node <path>");
     });
 
     it("falls back to process.execPath when PATH has no node or a different one", () => {
         expect(run(["install", "claude"]).code).toBe(0);
-        expect(ourCommands(claudeSettings(), "claude")).toEqual(Array(13).fill(command("claude")));
+        expect(ourCommands(claudeSettings(), "claude")).toEqual(Array(15).fill(command("claude")));
 
         writeExecutable(path.join(bin, "node"), "process.exit(0);");
         const result = run(["install", "claude"]);
         expect(result.code).toBe(0);
-        expect(ourCommands(claudeSettings(), "claude")).toEqual(Array(13).fill(command("claude")));
+        expect(ourCommands(claudeSettings(), "claude")).toEqual(Array(15).fill(command("claude")));
         expect(calls().at(-1)).toEqual(mcpAdd("claude", NODE));
         expect(result.stdout).toContain(`Node: ${NODE}\n`);
     });
@@ -975,7 +977,7 @@ describe("node path", () => {
         linkNode("bin/node");
         const link = linkNode("stable/node");
         expect(run(["install", "claude", "--node", link, "--endpoint", "http://127.0.0.1:5799"]).code).toBe(0);
-        expect(ourCommands(claudeSettings(), "claude")).toEqual(Array(13).fill(command("claude", "http://127.0.0.1:5799", link)));
+        expect(ourCommands(claudeSettings(), "claude")).toEqual(Array(15).fill(command("claude", "http://127.0.0.1:5799", link)));
         expect(calls().at(-1)).toEqual(mcpAdd("claude", link, "http://127.0.0.1:5799"));
 
         expect(run(["install", "codex", "--node", link]).code).toBe(0);
@@ -1026,11 +1028,11 @@ describe("node path", () => {
         const first = linkNode("node-v1.0.0/bin/node");
         const second = linkNode("stable/node");
         expect(run(["install", "claude", "--node", first]).code).toBe(0);
-        expect(ourCommands(claudeSettings(), "claude")).toEqual(Array(13).fill(command("claude", undefined, first)));
+        expect(ourCommands(claudeSettings(), "claude")).toEqual(Array(15).fill(command("claude", undefined, first)));
 
         expect(run(["install", "claude", "--node", second]).code).toBe(0);
         const once = fs.readFileSync(claudeSettings(), "utf8");
-        expect(ourCommands(claudeSettings(), "claude")).toEqual(Array(13).fill(command("claude", undefined, second)));
+        expect(ourCommands(claudeSettings(), "claude")).toEqual(Array(15).fill(command("claude", undefined, second)));
         expect(once).not.toContain(first);
         expect(run(["install", "claude", "--node", second]).code).toBe(0);
         expect(fs.readFileSync(claudeSettings(), "utf8")).toBe(once);

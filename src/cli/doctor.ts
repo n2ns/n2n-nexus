@@ -15,7 +15,7 @@ import { entryScript } from "./entry.js";
 import { currentUpdatePermissionIssue, installHint, updatePermissionIssue } from "./update-permissions.js";
 import fs from "node:fs";
 
-import { CONTRACT_VERSION, HOOK_CLIENTS, MCP_SERVER_NAME, WAIT_HOOK_TIMEOUT_SEC, isHookClient, noDaemonHint, type HookClient } from "../contract.js";
+import { CONTRACT_VERSION, HOOK_CLIENTS, HOOK_TIMEOUT_SEC, MCP_SERVER_NAME, WAIT_HOOK_TIMEOUT_SEC, isHookClient, noDaemonHint, type HookClient } from "../contract.js";
 import { NexusClient, NexusToolError } from "../client/nexus-client.js";
 import { LOCAL_ENDPOINT, configuredEndpoint, resolveEndpoint } from "../client/discovery.js";
 import { pkg } from "../config/index.js";
@@ -23,7 +23,7 @@ import {
     ANTIGRAVITY_EVENTS, ANTIGRAVITY_HOOK_NAME, RULE_MARK, antigravityGrantFiles, antigravityHookCommands, antigravityHooksFile, antigravityRuleFile, grantsIn, waiterCommand, waiterGrant
 } from "./antigravity.js";
 import { onPath } from "./client-command.js";
-import { CLAUDE_EVENTS, CLAUDE_WAIT_EVENTS, hookEndpoint, isOurs, ourCommands, parseAntigravityHookCommand, parseHookCommand } from "./hook-command.js";
+import { CLAUDE_EVENTS, hookEndpoint, isOurs, ourCommands, parseAntigravityHookCommand, parseHookCommand } from "./hook-command.js";
 import { MCP_PACKAGE, VERSIONED_NODE_DIR, probeNode } from "./node-runtime.js";
 import { configFile, readConfig, readJsonObject } from "./hook-config.js";
 import { mcpConfigFile, readMcpCommand } from "./mcp-config.js";
@@ -85,14 +85,22 @@ function claudeEntries(config: { hooks?: Record<string, unknown> }, event: strin
     return entries;
 }
 
-const isWait = (entry: ClaudeEntry) => /(?:^|\s)--wait(?:\s|$)/.test(entry.command);
+const hasFlag = (entry: ClaudeEntry, flag: string) => entry.command.split(/\s+/).includes(flag);
+const isWait = (entry: ClaudeEntry) => hasFlag(entry, "--wait");
 
-function checkClaudeWait(entries: ClaudeEntry[]): Check {
-    const wait = entries.find(isWait);
-    if (!wait) return bad("missing");
-    if (wait.asyncRewake !== true) return bad("not an asyncRewake hook");
-    if (wait.timeout !== WAIT_HOOK_TIMEOUT_SEC) return bad(`timeout ${String(wait.timeout)} s, this client needs ${WAIT_HOOK_TIMEOUT_SEC} s`);
-    return ok(`timeout ${WAIT_HOOK_TIMEOUT_SEC} s`);
+/** The hooks that wake a Claude conversation: the wait after a turn, the start of a turn's detached standby wait, and what takes its wake. */
+const CLAUDE_WAKE_HOOKS = [
+    { event: "Stop", flag: "--wait", label: "Stop background wait hook", rewake: true, timeout: WAIT_HOOK_TIMEOUT_SEC },
+    { event: "UserPromptSubmit", flag: "--wait", label: "UserPromptSubmit background wait hook", rewake: false, timeout: HOOK_TIMEOUT_SEC },
+    { event: "FileChanged", flag: "--wake", label: "FileChanged wake hook", rewake: true, timeout: HOOK_TIMEOUT_SEC }
+];
+
+function checkClaudeWake(entries: ClaudeEntry[], { flag, rewake, timeout }: typeof CLAUDE_WAKE_HOOKS[number]): Check {
+    const entry = entries.find(found => hasFlag(found, flag));
+    if (!entry) return bad("missing");
+    if ((entry.asyncRewake === true) !== rewake) return bad(rewake ? "not an asyncRewake hook" : "an asyncRewake hook, which can hold up the prompt");
+    if (entry.timeout !== timeout) return bad(`timeout ${String(entry.timeout)} s, this client needs ${timeout} s`);
+    return ok(`timeout ${timeout} s`);
 }
 
 /** Check the host at each endpoint; prints the report and returns whether all passed. */
@@ -271,8 +279,8 @@ function doctorClient(client: HookClient, endpoints: Set<string>, defaultEndpoin
     if (client === "claude" && commands.size > 0) {
         const missing = CLAUDE_EVENTS.filter(event => !claudeEntries(config, event).some(entry => !isWait(entry)));
         report(`Claude hooks in ${hooksFile}`, missing.length ? bad(`missing or restricted: ${missing.join(", ")}`) : ok("all events"));
-        for (const event of CLAUDE_WAIT_EVENTS) {
-            report(`${event} background wait hook in ${hooksFile}`, checkClaudeWait(claudeEntries(config, event)));
+        for (const hook of CLAUDE_WAKE_HOOKS) {
+            report(`${hook.label} in ${hooksFile}`, checkClaudeWake(claudeEntries(config, hook.event), hook));
         }
     }
     doctorMcp(client, endpoints, defaultEndpoint, report, mcp);

@@ -20,10 +20,13 @@ import { cleanupExecutables, writeExecutable } from "./helpers/executable.js";
 
 // Tests the built CLI (built by the globalSetup).
 const TMP = path.join(REPO, "tests", "tmp", "hook-cli");
+const HOME = path.join(TMP, "home");
+const wakePath = (session: string) => path.join(HOME, ".local/state/n2n-nexus/claude-wake", session);
 
 function runHook(args: string[], stdin: string, env: NodeJS.ProcessEnv = {}, cwd?: string, entry = ENTRY): Promise<CliResult> {
     // CODEX_HOME points at an empty folder unless a test sets it: never read the user's own Codex state.
-    return runCli(["hook", ...args], { env: cliEnv({ NEXUS_ENDPOINT: "", CODEX_HOME: path.join(TMP, "no-codex-home"), ...env }), stdin, cwd, entry });
+    // The home directory holds the wake files of Claude conversations.
+    return runCli(["hook", ...args], { env: cliEnv({ NEXUS_ENDPOINT: "", CODEX_HOME: path.join(TMP, "no-codex-home"), HOME, USERPROFILE: HOME, ...env }), stdin, cwd, entry });
 }
 
 /**
@@ -189,7 +192,7 @@ describe("n2n-nexus hook, forwarding", () => {
     });
 
     it("prints nothing when the output is null", async () => {
-        const result = await runHook(["claude", "--endpoint", fake.endpoint], JSON.stringify({ hook_event_name: "SessionStart", session_id: "s" }));
+        const result = await runHook(["claude", "--endpoint", fake.endpoint], JSON.stringify({ hook_event_name: "PostToolUse", session_id: "s" }));
         expect(result).toMatchObject({ code: 0, stdout: "" });
         expect(fake.requests).toHaveLength(1);
     });
@@ -526,7 +529,9 @@ describe("n2n-nexus hook, conversation title", () => {
     async function forwarded(client: string, stdin: Record<string, unknown>, env: NodeJS.ProcessEnv = {}): Promise<Record<string, unknown>> {
         fake.requests.length = 0;
         const result = await runHook([client, "--endpoint", fake.endpoint], JSON.stringify(stdin), env);
-        expect(result).toMatchObject({ code: 0, stdout: "", stderr: "" });
+        expect(result).toMatchObject({ code: 0, stderr: "" });
+        // A Claude SessionStart names the file to watch, whatever the host answers.
+        if (client !== "claude" || stdin.hook_event_name !== "SessionStart") expect(result.stdout).toBe("");
         expect(fake.requests).toHaveLength(1);
         return (fake.requests[0].body as { input: Record<string, unknown> }).input;
     }
@@ -687,14 +692,56 @@ describe("n2n-nexus hook --wait", () => {
         expect(fake.requests[0].body).toEqual({ client: "codex", input: { hook_event_name: "BackgroundWait", session_id: "c1", prompt_id: "turn" } });
     });
 
-    it("claude: distinguishes a prompt waiter from the normal Stop waiter across retries", async () => {
+    it("claude: the prompt hook returns at once and leaves a detached standby wait, marked as one across retries", async () => {
         let n = 0;
-        fake.respond = () => ({ raw: JSON.stringify({ output: ++n === 1 ? { timeout: true } : null }) });
-        const result = await runHook(["claude", "--wait", "--endpoint", fake.endpoint], JSON.stringify({ hook_event_name: "UserPromptSubmit", session_id: "s1" }));
+        fake.respond = () => ({ delayMs: 1500, raw: JSON.stringify({ output: ++n === 1 ? { timeout: true } : null }) });
+        const result = await runHook(["claude", "--wait", "--endpoint", fake.endpoint], JSON.stringify({ hook_event_name: "UserPromptSubmit", session_id: "s1", prompt_id: "p1" }));
         expect(result).toMatchObject({ code: 0, stdout: "", stderr: "" });
-        const input = { hook_event_name: "BackgroundWait", session_id: "s1", turn_wait: true };
-        expect(fake.requests.map(r => r.body.input)).toEqual([input, input]);
-    });
+        expect(n).toBeLessThan(2);
+        expect(await waitFor(() => fake.requests.length === 2 && fake.activeConnections() === 0, 10000)).toBe(true);
+        const input = { hook_event_name: "BackgroundWait", session_id: "s1", prompt_id: "p1", turn_wait: true };
+        expect(fake.requests.map(r => (r.body as { input: unknown }).input)).toEqual([input, input]);
+    }, 15000);
+
+    it("claude: hands a standby wake to the FileChanged hook once and reports it delivered", async () => {
+        fake.respond = (body) => ({ raw: JSON.stringify({ output: (body.input as Record<string, unknown>).hook_event_name === "BackgroundWait" ? { wake: "[n2n-nexus] line one\nline two", dispatchId: "d1" } : null }) });
+        const wait = runHook(["claude", "--wait", "--session", "w1", "--turn-wait", "--endpoint", fake.endpoint], "");
+        expect(await waitFor(() => fs.existsSync(wakePath("w1")), 10000)).toBe(true);
+        const changed = JSON.stringify({ hook_event_name: "FileChanged", session_id: "w1", file_path: wakePath("w1") });
+        expect(await runHook(["claude", "--wake"], changed)).toMatchObject({ code: 2, stdout: "", stderr: "[n2n-nexus] line one\nline two\n" });
+        expect(await runHook(["claude", "--wake"], changed)).toMatchObject({ code: 0, stdout: "", stderr: "" });
+        expect(await wait).toMatchObject({ code: 0, stderr: "" });
+        expect(fake.requests.at(-1)!.body).toEqual({ client: "claude", input: { hook_event_name: "WakeResult", session_id: "w1", dispatch_id: "d1", ok: true } });
+    }, 20000);
+
+    it("claude: takes back a standby wake no hook came for, reports it failed and waits again", async () => {
+        let n = 0;
+        fake.respond = (body) => ({ raw: JSON.stringify({ output: (body.input as Record<string, unknown>).hook_event_name === "BackgroundWait" && ++n === 1 ? { wake: "lost", dispatchId: "d1" } : null }) });
+        expect(await runHook(["claude", "--wait", "--session", "w2", "--turn-wait", "--endpoint", fake.endpoint], "")).toMatchObject({ code: 0, stderr: "" });
+        expect(fake.requests.map(r => (r.body as { input: Record<string, unknown> }).input)).toEqual([
+            { hook_event_name: "BackgroundWait", session_id: "w2", turn_wait: true },
+            { hook_event_name: "WakeResult", session_id: "w2", dispatch_id: "d1", ok: false },
+            { hook_event_name: "BackgroundWait", session_id: "w2", turn_wait: true }
+        ]);
+        expect(await runHook(["claude", "--wake"], JSON.stringify({ session_id: "w2" }))).toMatchObject({ code: 0, stderr: "" });
+    }, 30000);
+
+    it("claude: SessionStart and CwdChanged name the file to watch, also without a host, and SessionEnd removes it", async () => {
+        const start = JSON.stringify({ hook_event_name: "SessionStart", session_id: "w3" });
+        fake.respond = () => ({ raw: JSON.stringify({ output: { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: "hello" } } }) });
+        expect(JSON.parse((await runHook(["claude", "--endpoint", fake.endpoint], start)).stdout)).toEqual({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: "hello", watchPaths: [wakePath("w3")] } });
+        expect(fs.existsSync(wakePath("w3"))).toBe(true);
+        const sent = fake.requests.length;
+        expect(JSON.parse((await runHook(["claude", "--endpoint", fake.endpoint], JSON.stringify({ hook_event_name: "CwdChanged", session_id: "w3" }))).stdout)).toEqual({ hookSpecificOutput: { hookEventName: "CwdChanged", watchPaths: [wakePath("w3")] } });
+        expect(fake.requests).toHaveLength(sent);
+        const offline = await runHook(["claude", "--endpoint", `http://127.0.0.1:${await closedPort()}`], start);
+        expect(JSON.parse(offline.stdout)).toEqual({ hookSpecificOutput: { hookEventName: "SessionStart", watchPaths: [wakePath("w3")] } });
+        expect(offline.stderr).toContain("No n2n-nexus-host");
+        fake.respond = () => ({ raw: JSON.stringify({ output: null }) });
+        expect((await runHook(["claude", "--endpoint", fake.endpoint], start, { CLAUDE_CODE_SESSION_ATTENDED: "0" })).stdout).toBe("");
+        await runHook(["claude", "--endpoint", fake.endpoint], JSON.stringify({ hook_event_name: "SessionEnd", session_id: "w3" }));
+        expect(fs.existsSync(wakePath("w3"))).toBe(false);
+    }, 30000);
 
     it("claude: asks again after a timeout, then exits 2 with the notification on stderr", async () => {
         let n = 0;
@@ -1084,7 +1131,7 @@ describe("n2n-nexus hook, no daemon", () => {
 
     it("never starts a local daemon: it says on stderr how to start one", async () => {
         const port = await closedPort();
-        const result = await runHook(["claude", "--endpoint", `http://127.0.0.1:${port}`], JSON.stringify({ hook_event_name: "SessionStart", session_id: "x" }));
+        const result = await runHook(["codex", "--endpoint", `http://127.0.0.1:${port}`], JSON.stringify({ hook_event_name: "SessionStart", session_id: "x" }));
         expect(result).toMatchObject({ code: 0, stdout: "" });
         expect(result.stderr).toContain(`No n2n-nexus-host at http://127.0.0.1:${port}`);
         expect(result.stderr).toContain("Install n2n-nexus-host (https://github.com/n2ns/n2n-nexus/releases)");
@@ -1098,7 +1145,7 @@ describe("n2n-nexus hook, no daemon", () => {
     it.runIf(lanAddress)("says to start the daemon on that machine when a non-loopback endpoint refuses", async () => {
         const port = await closedPort();
         const endpoint = `http://${lanAddress}:${port}`;
-        const result = await runHook(["claude", "--endpoint", endpoint], JSON.stringify({ hook_event_name: "SessionStart", session_id: "x" }));
+        const result = await runHook(["codex", "--endpoint", endpoint], JSON.stringify({ hook_event_name: "SessionStart", session_id: "x" }));
         expect(result).toMatchObject({ code: 0, stdout: "" });
         expect(result.stderr).toContain(`No n2n-nexus-host at ${endpoint}`);
         expect(result.stderr).toContain("on that machine");

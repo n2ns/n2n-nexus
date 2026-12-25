@@ -1,11 +1,13 @@
 /**
- * `n2n-nexus hook <claude|codex|pi> [--endpoint <url>] [--wait]` and
+ * `n2n-nexus hook <claude|codex|pi> [--endpoint <url>] [--wait]`,
+ * `n2n-nexus hook claude --wake` (Claude Code's FileChanged hook, claude-wake.ts) and
  * `n2n-nexus hook antigravity <Event>|--wait [--endpoint <url>]`: forward one client
  * hook event to the daemon and print its output, or with `--wait` run the
  * background wait that wakes an idle conversation. Runs on every tool call, so
  * it loads only node built-ins (no MCP SDK or zod; node:sqlite only to read a
  * Codex conversation's title, see title.ts), and every failure
- * is silent: exit 0 with nothing on stdout, so the client carries on unaffected.
+ * is silent: exit 0 with nothing on stdout (a Claude SessionStart or CwdChanged
+ * still names the file to watch), so the client carries on unaffected.
  */
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -19,6 +21,7 @@ import {
 } from "../contract.js";
 import { NexusClient, NexusTransportError, REQUEST_TIMEOUT_CODE } from "../client/nexus-client.js";
 import { DISCOVER_ENDPOINT, configuredEndpoint, resolveEndpoint } from "../client/discovery.js";
+import { deliverWake, removeWakeFile, takeWake, watchPaths } from "./claude-wake.js";
 import { SHELL_NAMES, hookClientPid, parsePid, processAlive } from "./client-process.js";
 import { machineInfo } from "./machine.js";
 import { cleanTitle, readTitle } from "./title.js";
@@ -41,6 +44,12 @@ async function readStdin(): Promise<string> {
 function argValue(argv: string[], name: string): string | undefined {
     const i = argv.indexOf(name);
     return i !== -1 ? argv[i + 1] : undefined;
+}
+
+/** One line on stderr about a failure, which never fails the client's own work. */
+function note(source: string, error: unknown): void {
+    const message = error instanceof Error ? error.message : String(error);
+    process.stderr.write(`[n2n-nexus] ${source}: ${message.replace(/\s+/g, " ").slice(0, 300)}\n`);
 }
 
 /** The client named by `<client> [--endpoint <url>]` and the configured endpoint; throws on an unknown client. */
@@ -96,12 +105,34 @@ function canonicalInput(value: unknown): string {
     return JSON.stringify(value);
 }
 
-/** Returns the text to print on stdout ("" for nothing); throws on any failure. */
+/** Forward the event and add what this client answers itself: the file a Claude conversation watches, also when no host answers. */
 async function forward(argv: string[]): Promise<string> {
     const { client, configured } = clientAndEndpoint(argv);
-
     const stdin: unknown = JSON.parse(await readStdin());
     if (!isPlainObject(stdin)) throw new Error("hook input is not a JSON object");
+    const event = stdin.hook_event_name;
+    if (client !== "claude" || (event !== "SessionStart" && event !== "CwdChanged")) {
+        if (client === "claude" && event === "SessionEnd") removeWakeFile(stdin.session_id);
+        return forwardEvent(argv, client, configured, stdin);
+    }
+    let text = "";
+    // The host has nothing to do with a directory change; the next event carries the new directory.
+    if (event === "SessionStart") {
+        try {
+            text = await forwardEvent(argv, client, configured, stdin);
+        } catch (error) {
+            note("hook", error);
+        }
+    }
+    const paths = watchPaths(stdin.session_id);
+    if (!paths) return text;
+    const output = text ? JSON.parse(text) as Record<string, unknown> : {};
+    const specific = isPlainObject(output.hookSpecificOutput) ? output.hookSpecificOutput : {};
+    return JSON.stringify({ ...output, hookSpecificOutput: { hookEventName: event, ...specific, watchPaths: paths } }) + "\n";
+}
+
+/** Returns the text to print on stdout ("" for nothing); throws on any failure. */
+async function forwardEvent(argv: string[], client: HookClient, configured: string, stdin: Record<string, unknown>): Promise<string> {
     // Antigravity reads `{}` as "nothing to add".
     const nothing = client === "antigravity" ? "{}\n" : "";
     let input: Record<string, unknown> = {};
@@ -281,6 +312,11 @@ export function nextQueueRetry(delay: number): number | null {
  * try without retrying a broken `codex` in a loop; once the delay reaches its
  * maximum the copy ends, and the messages wait for the user's next prompt.
  *
+ * Claude's UserPromptSubmit hook starts a detached copy too (`--turn-wait`), the
+ * standby wait for a turn that an interrupt or an API error ends without a Stop.
+ * It hands its wake over through the session's wake file (claude-wake.ts) and
+ * reports and retries like the Codex copy.
+ *
  * The wait ends when the client it would wake is gone (Claude Code's
  * CLAUDE_PID, or the Codex process the Stop hook passes as `--client-pid`),
  * checked before each request, so a client that was killed is not kept
@@ -293,7 +329,7 @@ async function runWait(argv: string[]): Promise<number> {
     if (client === "antigravity") return runAntigravityWait(configured);
     // claude -p (unattended) waits for this hook before it exits, and nobody would see a woken turn.
     if (client === "claude" && process.env.CLAUDE_CODE_SESSION_ATTENDED === "0") return 0;
-    let turnWait = false;
+    let turnWait = argv.includes("--turn-wait");
     let promptId = argValue(argv, "--prompt-id");
     let sessionId = argValue(argv, "--session");
     if (!sessionId) {
@@ -302,10 +338,11 @@ async function runWait(argv: string[]): Promise<number> {
         sessionId = stdin.session_id;
         if (typeof stdin.prompt_id === "string") promptId = stdin.prompt_id;
         turnWait = client === "claude" && stdin.hook_event_name === "UserPromptSubmit";
-        if (client === "codex") {
+        if (client === "codex" || turnWait) {
             const { entryScript } = await import("./entry.js");
-            const args = [entryScript(), "hook", "codex", "--wait", "--session", sessionId, ...(promptId ? ["--prompt-id", promptId] : []), ...(argValue(argv, "--endpoint") ? ["--endpoint", configured] : [])];
-            await startDetached(process.execPath, args, hookClientPid);
+            const args = [entryScript(), "hook", client, "--wait", "--session", sessionId, ...(turnWait ? ["--turn-wait"] : []), ...(promptId ? ["--prompt-id", promptId] : []), ...(argValue(argv, "--endpoint") ? ["--endpoint", configured] : [])];
+            // A Claude copy reads CLAUDE_PID from the environment it inherits.
+            await startDetached(process.execPath, args, client === "codex" ? hookClientPid : undefined);
             return 0;
         }
     }
@@ -325,13 +362,18 @@ async function runWait(argv: string[]): Promise<number> {
             await report(wake, false);
             return 0;
         }
-        if (!spawnClientSync) {
+        if (!spawnClientSync && !turnWait) {
             await new Promise<void>((resolve) => process.stderr.write(wake.text + "\n", () => resolve()));
             return 2;
         }
-        // Never through cmd.exe: the text comes from another session and spans several lines.
-        const queued = spawnClientSync(process.env.NEXUS_CODEX_COMMAND || "codex", ["queue", "--thread", sessionId, "--message", wake.text], { stdio: "ignore", windowsHide: true });
-        const ok = !queued.error && queued.status === 0;
+        let ok: boolean;
+        if (spawnClientSync) {
+            // Never through cmd.exe: the text comes from another session and spans several lines.
+            const queued = spawnClientSync(process.env.NEXUS_CODEX_COMMAND || "codex", ["queue", "--thread", sessionId, "--message", wake.text], { stdio: "ignore", windowsHide: true });
+            ok = !queued.error && queued.status === 0;
+        } else {
+            ok = await deliverWake(sessionId, wake.text);
+        }
         const reported = await report(wake, ok);
         // Unknown result (no report): the host keeps the wake, and waiting again would deliver nothing.
         if (ok || !reported || delay === null || Date.now() + delay >= deadline) return 0;
@@ -462,7 +504,16 @@ async function startDetached(file: string, args: string[], clientPid?: () => num
     });
 }
 
-/** Run the hook command; resolves to exit code 0, or 2 when a background wait wakes a Claude conversation. */
+/** `hook claude --wake`, the FileChanged hook: exit code 2 with the text of the wake that waits for the session, if any. */
+async function runWake(): Promise<number> {
+    const stdin: unknown = JSON.parse(await readStdin());
+    const text = isPlainObject(stdin) ? takeWake(stdin.session_id) : undefined;
+    if (text === undefined) return 0;
+    await new Promise<void>((resolve) => process.stderr.write(text + "\n", () => resolve()));
+    return 2;
+}
+
+/** Run the hook command; resolves to exit code 0, or 2 when a background wait or its wake file wakes a Claude conversation. */
 export async function runHook(argv: string[]): Promise<number> {
     process.stdout.on("error", () => { /* the client stopped reading: nothing left to do */ });
     process.stderr.on("error", () => { /* the client closed stderr: never crash on EPIPE */ });
@@ -480,8 +531,15 @@ export async function runHook(argv: string[]): Promise<number> {
         try {
             return await runWait(argv);
         } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
-            process.stderr.write(`[n2n-nexus] hook --wait: ${message.replace(/\s+/g, " ").slice(0, 300)}\n`);
+            note("hook --wait", error);
+            return 0;
+        }
+    }
+    if (argv.includes("--wake")) {
+        try {
+            return await runWake();
+        } catch (error) {
+            note("hook --wake", error);
             return 0;
         }
     }
@@ -489,8 +547,7 @@ export async function runHook(argv: string[]): Promise<number> {
     try {
         text = await forward(argv);
     } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        process.stderr.write(`[n2n-nexus] hook: ${message.replace(/\s+/g, " ").slice(0, 300)}\n`);
+        note("hook", error);
     }
     if (text) {
         await new Promise<void>((resolve) => process.stdout.write(text, () => resolve()));

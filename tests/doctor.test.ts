@@ -65,7 +65,8 @@ function writeClaude(command: string, mcp?: { command: string; args: string[]; e
     ]));
     hooks.Stop.unshift({ hooks: [{ type: "command", command: "notify-send done" }] });
     hooks.Stop.push(...wait);
-    hooks.UserPromptSubmit.push(...wait);
+    hooks.UserPromptSubmit.push({ hooks: [{ type: "command", command: `${command} --wait`, async: true, timeout: 10 }] });
+    hooks.FileChanged = [{ hooks: [{ type: "command", command: `${command} --wake`, asyncRewake: true, timeout: 10 }] }];
     fs.writeFileSync(path.join(claudeDir, "settings.json"), JSON.stringify({ hooks }));
     if (mcp) {
         fs.writeFileSync(path.join(claudeDir, ".claude.json"), JSON.stringify({ mcpServers: { other: { command: "x" }, "n2n-nexus": { type: "stdio", ...mcp } } }));
@@ -178,8 +179,8 @@ describe("doctor", () => {
         expect(result.stdout).toContain(`ok   MCP npx ${NPX}: ok`);
         expect(result.stdout).not.toContain("FAIL");
         expect(result.stdout).not.toContain("fix:");
-        // Claude: the hook command and the background wait command; Codex: the hook command.
-        expect(result.stdout.match(/hook Node/g)).toHaveLength(3);
+        // Claude: the hook command, the background wait command and the wake command; Codex: the hook command.
+        expect(result.stdout.match(/hook Node/g)).toHaveLength(4);
         expect(result.stdout.endsWith(hostOk())).toBe(true);
     });
 
@@ -280,18 +281,25 @@ describe("doctor", () => {
         expect(result.stdout).toContain('fix: run "n2n-nexus install claude" again');
     });
 
-    it.each(["missing", "not an asyncRewake hook", "timeout 10 s"])("detects a defective UserPromptSubmit waiter: %s", async problem => {
+    it.each([
+        ["UserPromptSubmit background wait hook", "missing"],
+        ["UserPromptSubmit background wait hook", "an asyncRewake hook, which can hold up the prompt"],
+        ["FileChanged wake hook", "missing"],
+        ["FileChanged wake hook", "not an asyncRewake hook"],
+        ["FileChanged wake hook", "timeout 5 s"]
+    ])("detects a defective %s: %s", async (label, problem) => {
         writeClaude(hookCommand("claude"), { command: NODE, args: MCP_ARGS });
         const file = path.join(claudeDir, "settings.json");
         const config = JSON.parse(fs.readFileSync(file, "utf8"));
-        const submit = config.hooks.UserPromptSubmit;
-        if (problem === "missing") submit.pop();
-        else if (problem === "timeout 10 s") submit[1].hooks[0].timeout = 10;
-        else submit[1].hooks[0].asyncRewake = false;
+        const groups = config.hooks[label.split(" ")[0]];
+        const entry = groups.at(-1).hooks[0];
+        if (problem === "missing") groups.pop();
+        else if (problem === "timeout 5 s") entry.timeout = 5;
+        else entry.asyncRewake = !entry.asyncRewake;
         fs.writeFileSync(file, JSON.stringify(config));
         const result = await run(["claude"]);
         expect(result.code).toBe(1);
-        expect(result.stdout).toContain(`FAIL UserPromptSubmit background wait hook in ${file}: ${problem}`);
+        expect(result.stdout).toContain(`FAIL ${label} in ${file}: ${problem}`);
         expect(result.stdout).toContain("ok   Stop background wait hook");
     });
 

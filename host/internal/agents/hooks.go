@@ -360,7 +360,7 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		return nil, nil, err
 	}
 	if interrupted {
-		// No Stop will follow. Keep the prompt's asyncRewake but do not
+		// No Stop will follow. Keep the prompt's standby wait but do not
 		// restart work the user stopped or repeat a failed API request.
 		delete(a.toolAnnounced, id)
 		delete(a.toolMeetings, id)
