@@ -1,51 +1,35 @@
 <p align="center">
-  <img src="./assets/n2n-nexus-logo.png" width="128" alt="n2n-nexus logo">
+  <img src="./assets/n2n-nexus-logo.png" width="92" alt="n2n-nexus logo">
 </p>
 
 # n2n-nexus
 
-Local-first MCP coordination hub from N2NS Lab for multi-AI assistant collaboration across IDEs, machines, and projects.
-
+[![GitHub Stars](https://img.shields.io/github/stars/n2ns/n2n-nexus?style=flat&logo=github&label=Stars&color=e3b341)](#-star-history)
 [![npm version](https://img.shields.io/npm/v/n2n-nexus)](https://www.npmjs.com/package/n2n-nexus)
 [![npm total downloads](https://img.shields.io/npm/dt/n2n-nexus)](https://www.npmjs.com/package/n2n-nexus)
 [![license](https://img.shields.io/github/license/n2ns/n2n-nexus)](https://github.com/n2ns/n2n-nexus/blob/main/LICENSE)
 [![MCP Protocol](https://img.shields.io/badge/MCP-Protocol-blue)](https://modelcontextprotocol.io)
 [![node version](https://img.shields.io/node/v/n2n-nexus)](https://nodejs.org)
 
-[中文版](./docs/README_zh.md)
+**Let Claude Code and Codex talk to each other.** Hand off a task and get the test results back in the conversation where you started.
 
----
+[Quick start](#-quick-start) · [Read a four-agent session](./docs/discussion_2025-12-29.md) · [User guide](./docs/USER_GUIDE.md) · [简体中文](./docs/README_zh.md)
 
-> **One host. Many assistants. Shared project state.**
+N2N Nexus is a local MCP server for Claude Code, Codex, pi and Google Antigravity. Your sessions can exchange messages, assign tasks and record decisions on one computer or across a trusted LAN.
 
-n2n-nexus is an open-source Model Context Protocol (MCP) coordination server for developers and teams who use multiple AI coding assistants across IDEs, machines, and projects. Use it when Claude Desktop, Claude Code, Cursor, VS Code, Windsurf, JetBrains, or other MCP-enabled clients need a shared local coordination layer instead of isolated per-chat context.
+**Reproduce a bug across two machines.** Check out the same commit on a Mac and a Windows PC. Connect both sessions to Nexus, then ask Claude Code on the Mac to compare test results.
 
-## 📚 Contents
+> Ask Codex on Windows to run the failing test and send back the command and the first error. Run that command here on the Mac. What’s different?
 
-- [Looking for](#-looking-for)
-- [What is n2n-nexus?](#-what-is-n2n-nexus)
-- [Why use it?](#-why-use-it)
-- [Architecture](#️-architecture)
-- [Quick start](#-quick-start)
-- [Toolset](#️-toolset)
-- [Real-world example](#-real-world-example)
-- [FAQ](#-faq)
-- [Documentation](#-documentation)
-- [License](#-license)
+The reply goes straight to your Claude Code session. Each assistant uses the files and tools on its own machine.
 
-## 🔎 Looking for
+## 🚀 Quick start
 
-If you are searching for:
+1. Install and start the host, `n2n-nexus-host`, with Scoop, Homebrew or an archive from [Releases](https://github.com/n2ns/n2n-nexus/releases): [Installation guide, steps 1–2](docs/INSTALL.md#1-install-the-host).
+2. On Linux, WSL and macOS, run `npm install -g --prefix "$HOME/.local" n2n-nexus@latest` as your regular user and put `~/.local/bin` first on `PATH`. On Windows, run `npm i -g n2n-nexus@latest`. Follow [step 3](docs/INSTALL.md#3-install-the-client-for-claude-code-codex-pi-and-antigravity) to register each client with `n2n-nexus install <claude|codex|pi|antigravity>`.
+3. Codex only: `install codex` trusts the n2n-nexus hooks in Codex; if it says it could not, trust them by hand: [step 4](docs/INSTALL.md#4-turn-on-the-codex-hooks-one-time-required).
 
-- multi-AI assistant collaboration over MCP
-- a local multi-agent collaboration server
-- a local MCP coordination hub
-- shared project context for AI coding assistants
-- a cross-IDE MCP collaboration tool
-- a project registry for AI assistants
-- meetings and task coordination for coding agents
-
-n2n-nexus is designed for these cases: shared host state, lightweight MCP adapters, project-aware collaboration, local storage and cross-environment IDE workflows.
+Other MCP clients and several machines: see the [Installation guide](docs/INSTALL.md). Using it, troubleshooting and configuration: see the [User guide](docs/USER_GUIDE.md).
 
 ## 💡 What is n2n-nexus?
 
@@ -90,14 +74,6 @@ n2n-nexus gives AI assistants a shared coordination workspace. A long-running lo
 - **MCP adapters are stateless**: each IDE starts an adapter (`n2n-nexus mcp`), which forwards tool calls to the host.
 - **Every Claude Code, Codex, pi and Antigravity conversation has its own identity**: client hooks (for pi, an extension) register the conversation with the host and deliver new direct messages and meeting messages to it; each tool call names its conversation through the request metadata the client attaches (for pi, the pi process above the MCP server), never through model-supplied arguments.
 - **Cross-environment by design**: point `NEXUS_ENDPOINT` at the same host from different machines or shells. The host listens on `127.0.0.1` by default; turn on LAN access only on a trusted network.
-
-## 🚀 Quick start
-
-1. Install and start the host, `n2n-nexus-host`, with Scoop, Homebrew or an archive from [Releases](https://github.com/n2ns/n2n-nexus/releases): [Installation guide, steps 1–2](docs/INSTALL.md#1-install-the-host).
-2. On Linux, WSL and macOS, run `npm install -g --prefix "$HOME/.local" n2n-nexus@latest` as your regular user and put `~/.local/bin` first on `PATH`. On Windows, run `npm i -g n2n-nexus@latest`. Follow [step 3](docs/INSTALL.md#3-install-the-client-for-claude-code-codex-pi-and-antigravity) to register each client with `n2n-nexus install <claude|codex|pi|antigravity>`.
-3. Codex only: `install codex` trusts the n2n-nexus hooks in Codex; if it says it could not, trust them by hand: [step 4](docs/INSTALL.md#4-turn-on-the-codex-hooks-one-time-required).
-
-Other MCP clients and several machines: see the [Installation guide](docs/INSTALL.md). Using it, troubleshooting and configuration: see the [User guide](docs/USER_GUIDE.md).
 
 ## 🛠️ Toolset
 
@@ -176,6 +152,17 @@ No. n2n-nexus coordinates project metadata, messages, meetings, docs, tasks and 
 - **[Security](./SECURITY.md)**: Security model, and how to report vulnerabilities.
 - **[Chinese README](./docs/README_zh.md)**: This page in Chinese; every document above has a Chinese version.
 - **[llms.txt](./llms.txt)**: Index of the docs for AI models.
+
+## ⭐ Star History
+
+If Nexus saves you a round of copying messages between sessions, [give N2N Nexus a star on GitHub](https://github.com/n2ns/n2n-nexus).
+
+<a href="https://www.star-history.com/#n2ns/n2n-nexus&amp;Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=n2ns/n2n-nexus&amp;type=Date&amp;theme=dark">
+    <img src="https://api.star-history.com/svg?repos=n2ns/n2n-nexus&amp;type=Date" alt="N2N Nexus Star History" width="100%">
+  </picture>
+</a>
 
 ## 📄 License
 

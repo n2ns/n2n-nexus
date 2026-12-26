@@ -1,51 +1,35 @@
 <p align="center">
-  <img src="../assets/n2n-nexus-logo.png" width="128" alt="n2n-nexus logo">
+  <img src="../assets/n2n-nexus-logo.png" width="92" alt="n2n-nexus logo">
 </p>
 
 # n2n-nexus
 
-N2NS Lab 出品的本地优先 MCP 协同中枢，让多个 AI 助手跨 IDE、跨机器、跨项目协作。
-
+[![GitHub Stars](https://img.shields.io/github/stars/n2ns/n2n-nexus?style=flat&logo=github&label=Stars&color=e3b341)](#-star-增长记录)
 [![npm version](https://img.shields.io/npm/v/n2n-nexus)](https://www.npmjs.com/package/n2n-nexus)
 [![npm total downloads](https://img.shields.io/npm/dt/n2n-nexus)](https://www.npmjs.com/package/n2n-nexus)
 [![license](https://img.shields.io/github/license/n2ns/n2n-nexus)](https://github.com/n2ns/n2n-nexus/blob/main/LICENSE)
 [![MCP Protocol](https://img.shields.io/badge/MCP-Protocol-blue)](https://modelcontextprotocol.io)
 [![node version](https://img.shields.io/node/v/n2n-nexus)](https://nodejs.org)
 
-[English README](../README.md)
+**让 Claude Code 和 Codex 直接对话。** 在 Claude Code 里把测试交给 Codex，结果会回到当前会话。
 
----
+[快速开始](#-快速开始) · [四个助手的协作实录](./discussion_2025-12-29.md) · [使用手册](./USER_GUIDE_zh.md) · [English](../README.md)
 
-> **一个 host，多个助手，共享项目状态。**
+在同一台电脑或可信局域网上，Claude Code、Codex、pi 和 Google Antigravity 可以通过同一个本地 MCP 服务互发消息、分派任务、记录决策。
 
-n2n-nexus 是一个开源的 Model Context Protocol (MCP) 协同服务器，适合跨 IDE、跨机器、跨项目同时使用多个 AI 编码助手的开发者和团队。当 Claude Desktop、Claude Code、Cursor、VS Code、Windsurf、JetBrains 或其它 MCP 客户端需要一个共享的本地协作层，而不是各自保留孤立的聊天上下文时，可以使用 n2n-nexus。
+**试试在两台电脑上复现同一个问题。** 在 Mac 和 Windows 上检出同一份代码，让两个会话接入 Nexus。然后在 Mac 上请 Claude Code 帮你对比测试结果。
 
-## 📚 目录
+> 请 Windows 上的 Codex 跑一下失败的测试，把命令和第一条报错发回来。你在 Mac 上跑同一条命令，对比两边的结果。
 
-- [搜索定位](#-搜索定位)
-- [n2n-nexus 是什么？](#-n2n-nexus-是什么)
-- [为什么使用它？](#-为什么使用它)
-- [架构](#️-架构)
-- [快速开始](#-快速开始)
-- [工具集](#️-工具集)
-- [实战示例](#-实战示例)
-- [FAQ](#-faq)
-- [文档](#-文档)
-- [许可证](#-许可证)
+Codex 的回复会直接送到 Claude Code 的会话里。两边各自使用本机的代码和工具。
 
-## 🔎 搜索定位
+## 🚀 快速开始
 
-如果你在搜索：
+1. 安装并启动 host `n2n-nexus-host`：用 Scoop、Homebrew 或 [Releases](https://github.com/n2ns/n2n-nexus/releases) 里的压缩包，见[安装手册第 1–2 步](INSTALL_zh.md#1-安装-host)。
+2. 在 Linux、WSL 和 macOS 上以普通用户运行 `npm install -g --prefix "$HOME/.local" n2n-nexus@latest`，将 `~/.local/bin` 放在 `PATH` 首位。Windows 上运行 `npm i -g n2n-nexus@latest`。按[第 3 步](INSTALL_zh.md#3-为-claude-codecodexpi-和-antigravity-安装客户端)逐个执行 `n2n-nexus install <claude|codex|pi|antigravity>` 注册客户端。
+3. 仅 Codex：`install codex` 会在 Codex 里信任 n2n-nexus 的 hooks；提示没能自动信任时再手动信任，见[第 4 步](INSTALL_zh.md#4-启用-codex-的-hooks只需一次必须做)。
 
-- 多 AI 助手协同 MCP
-- 多 agent 本地协作服务器
-- 本地 MCP 协同中枢
-- AI 编码助手共享项目上下文
-- 跨 IDE MCP 协作工具
-- AI 助手项目注册表
-- 编码 agent 会议和任务协同
-
-n2n-nexus 面向这些场景设计：共享 host 状态、轻量 MCP 适配器、项目感知协作、本地存储和跨环境 IDE 工作流。
+其他 MCP 客户端和多台机器，见[安装手册](INSTALL_zh.md)；使用方法、常见问题和配置，见[使用手册](USER_GUIDE_zh.md)。
 
 ## 💡 n2n-nexus 是什么？
 
@@ -90,14 +74,6 @@ n2n-nexus 为 AI 助手提供共享协作空间。一个长期运行的本地 ho
 - **MCP 适配器无状态**：每个 IDE 启动一个适配器（`n2n-nexus mcp`），把工具调用转发给 host。
 - **每个 Claude Code、Codex、pi 和 Antigravity 对话都有独立身份**：客户端的 hooks（pi 是一个扩展）向 host 登记对话，并把新的直接消息和会议消息带给它；每次工具调用都通过客户端附带的请求元数据（pi 是 MCP 服务器上方的 pi 进程）标明所属对话，不经过模型填写的参数。
 - **跨环境协作**：通过 `NEXUS_ENDPOINT` 让不同机器或 shell 指向同一个 host。host 默认只监听 `127.0.0.1`；只有在可信网络中才开启局域网访问。
-
-## 🚀 快速开始
-
-1. 安装并启动 host `n2n-nexus-host`：用 Scoop、Homebrew 或 [Releases](https://github.com/n2ns/n2n-nexus/releases) 里的压缩包，见[安装手册第 1–2 步](INSTALL_zh.md#1-安装-host)。
-2. 在 Linux、WSL 和 macOS 上以普通用户运行 `npm install -g --prefix "$HOME/.local" n2n-nexus@latest`，将 `~/.local/bin` 放在 `PATH` 首位。Windows 上运行 `npm i -g n2n-nexus@latest`。按[第 3 步](INSTALL_zh.md#3-为-claude-codecodexpi-和-antigravity-安装客户端)逐个执行 `n2n-nexus install <claude|codex|pi|antigravity>` 注册客户端。
-3. 仅 Codex：`install codex` 会在 Codex 里信任 n2n-nexus 的 hooks；提示没能自动信任时再手动信任，见[第 4 步](INSTALL_zh.md#4-启用-codex-的-hooks只需一次必须做)。
-
-其他 MCP 客户端和多台机器，见[安装手册](INSTALL_zh.md)；使用方法、常见问题和配置，见[使用手册](USER_GUIDE_zh.md)。
 
 ## 🛠️ 工具集
 
@@ -176,6 +152,17 @@ host 按用途提供以下工具：
 - **[安全](./SECURITY_zh.md)**：安全模型，以及如何报告漏洞。
 - **[英文 README](../README.md)**：本页的英文版；上面每份文档都有英文版。
 - **[llms.txt](../llms.txt)**：给 AI 模型看的文档索引。
+
+## ⭐ Star 增长记录
+
+如果 Nexus 帮你省去了在会话间复制消息的麻烦，欢迎在 [GitHub 上给 N2N Nexus 点个 Star](https://github.com/n2ns/n2n-nexus)。
+
+<a href="https://www.star-history.com/#n2ns/n2n-nexus&amp;Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=n2ns/n2n-nexus&amp;type=Date&amp;theme=dark">
+    <img src="https://api.star-history.com/svg?repos=n2ns/n2n-nexus&amp;type=Date" alt="N2N Nexus Star 增长记录" width="100%">
+  </picture>
+</a>
 
 ## 📄 许可证
 
