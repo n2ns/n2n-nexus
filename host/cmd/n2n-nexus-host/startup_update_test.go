@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -155,4 +156,44 @@ func TestHostChecksEachStartWithoutWaitingForNetwork(t *testing.T) {
 	}
 	cli(true, "auto-update", "on")
 	start(4, true)
+}
+
+func TestMigrateSavedUpdateRoot(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("LOCALAPPDATA", dir)
+	file, err := updateRootFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(dir, "old.exe")
+	if err = os.WriteFile(old, []byte("old host"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(dir, "custom data")
+	data, err := json.Marshal(rootSetting{Executable: old, Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(file, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if keep, err := keepUpdateRoot(file, ""); err != nil || !keep {
+		t.Fatal("old installation should retain its binding before migration")
+	}
+	if err = migrateUpdateRoot(filepath.Join(dir, "other.exe"), executable()); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := savedUpdateRoot(); err != nil || got != "" {
+		t.Fatal("unrelated installation changed")
+	}
+	if err = migrateUpdateRoot(old, executable()); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := savedUpdateRoot(); err != nil || got != root {
+		t.Fatalf("custom root not migrated: %q %v", got, err)
+	}
 }

@@ -18,8 +18,9 @@ type SelfInstallOptions struct {
 	// Exe is the running console build; the programs next to it are installed.
 	Exe string
 	// Dir is where to install, "" for DefaultInstallDir.
-	Dir string
-	Out io.Writer
+	Dir               string
+	Out               io.Writer
+	MigrateUpdateRoot func(old, next string) error
 }
 
 // Programs `install` copies on Windows: the console build and the tray build.

@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/gofrs/flock"
@@ -73,15 +74,9 @@ func prepareHostUpdate(ctx context.Context, action, root, method string) (bool, 
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return false, err
 	}
-	lock := flock.New(filepath.Join(dir, "host-preferences.lock"))
-	wait, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	ok, err := lock.TryLockContext(wait, 50*time.Millisecond)
+	lock, err := lockPreferences(ctx, dir)
 	if err != nil {
 		return false, err
-	}
-	if !ok {
-		return false, fmt.Errorf("host update preferences are busy")
 	}
 	defer lock.Unlock()
 	disabled := filepath.Join(dir, "host-updates-disabled")
@@ -211,13 +206,17 @@ func saveUpdateRoot(root, action string) error {
 	if err != nil {
 		return err
 	}
+	exe, _ := program.Stable(program.Console(executable()))
+	return writeUpdateSetting(file, rootSetting{Root: root, Executable: exe, Default: action == "default"})
+}
+
+func writeUpdateSetting(file string, setting rootSetting) error {
 	tmp, err := os.CreateTemp(filepath.Dir(file), ".host-root-*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	exe, _ := program.Stable(program.Console(executable()))
-	err = json.NewEncoder(tmp).Encode(rootSetting{Root: root, Executable: exe, Default: action == "default"})
+	err = json.NewEncoder(tmp).Encode(setting)
 	closeErr := tmp.Close()
 	if err != nil {
 		return err
@@ -226,4 +225,46 @@ func saveUpdateRoot(root, action string) error {
 		return closeErr
 	}
 	return os.Rename(tmp.Name(), file)
+}
+
+func lockPreferences(ctx context.Context, dir string) (*flock.Flock, error) {
+	lock := flock.New(filepath.Join(dir, "host-preferences.lock"))
+	wait, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	ok, err := lock.TryLockContext(wait, 50*time.Millisecond)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, fmt.Errorf("host update preferences are busy")
+	}
+	return lock, nil
+}
+
+// Move only the binding for the old default. Startup checks may be disabled
+// and a manually chosen root may differ from the background service's root.
+func migrateUpdateRoot(old, next string) error {
+	file, err := updateRootFile()
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(file); os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	lock, err := lockPreferences(context.Background(), filepath.Dir(file))
+	if err != nil {
+		return err
+	}
+	defer lock.Unlock()
+	setting, err := readUpdateSetting(file)
+	if err != nil || setting == nil {
+		return err
+	}
+	if !strings.EqualFold(filepath.Clean(setting.Executable), old) {
+		return nil
+	}
+	setting.Executable = next
+	return writeUpdateSetting(file, *setting)
 }

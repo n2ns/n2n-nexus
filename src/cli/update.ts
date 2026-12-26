@@ -20,7 +20,22 @@ export function localHostCommand(): Command | undefined {
     const dirs = (process.env.PATH ?? "").split(path.delimiter).filter(dir => path.isAbsolute(dir));
     const name = windows ? "n2n-nexus-host.exe" : "n2n-nexus-host";
     if (windows) {
-        if (process.env.LOCALAPPDATA) dirs.push(path.join(process.env.LOCALAPPDATA, "Programs/n2n-nexus-host"));
+        if (process.env.LOCALAPPDATA) {
+            const programs = path.join(process.env.LOCALAPPDATA, "Programs");
+            const current = path.join(programs, "N2N Nexus");
+            const legacy = path.join(programs, "n2n-nexus-host");
+            // A PATH entry left by an older install must not select the retired copy.
+            const pending = isFile(path.join(current, ".n2n-nexus-host-migration-pending"));
+            const index = dirs.findIndex(dir => path.win32.relative(legacy, dir) === "");
+            if (pending) {
+                // A cancelled administrator prompt leaves the old task in charge.
+                for (let i = dirs.length - 1; i >= 0; i--) {
+                    if (path.win32.relative(current, dirs[i]) === "") dirs.splice(i, 1);
+                }
+                if (index < 0) dirs.push(legacy);
+            } else if (index >= 0) dirs.splice(index, 0, current);
+            else dirs.push(current, legacy);
+        }
         dirs.push(path.join(process.env.SCOOP || path.join(os.homedir(), "scoop"), "apps/n2n-nexus-host/current"));
     } else if (process.platform === "darwin") {
         dirs.push("/opt/homebrew/bin", "/usr/local/bin");

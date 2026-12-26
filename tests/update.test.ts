@@ -44,3 +44,52 @@ it("never executes a scheduler script from the user profile through the manual c
     expect(await runUpdate([])).toBe(0);
     expect(spawnSync).not.toHaveBeenCalled();
 });
+
+it("prefers the branded Windows installation even with the old default on PATH", () => {
+    const local = path.resolve("Local");
+    const old = path.join(local, "Programs", "n2n-nexus-host");
+    const next = path.join(local, "Programs", "N2N Nexus", "n2n-nexus-host.exe");
+    vi.stubEnv("LOCALAPPDATA", local);
+    vi.stubEnv("PATH", old);
+    const legacy = path.join(old, "n2n-nexus-host.exe");
+    const files = new Set([next, legacy]);
+    vi.spyOn(fs, "statSync").mockImplementation(file => ({ isFile: () => files.has(String(file)) }) as fs.Stats);
+    const original = process.platform;
+    try {
+        Object.defineProperty(process, "platform", { value: "win32" });
+        expect(localHostCommand()?.exe).toBe(next);
+        vi.stubEnv("PATH", "");
+        expect(localHostCommand()?.exe).toBe(next);
+        const pending = path.join(path.dirname(next), ".n2n-nexus-host-migration-pending");
+        files.add(pending);
+        expect(localHostCommand()?.exe).toBe(legacy);
+        files.delete(pending);
+        files.delete(next);
+        expect(localHostCommand()?.exe).toBe(legacy);
+        const custom = path.resolve("custom");
+        files.add(path.join(custom, "n2n-nexus-host.exe"));
+        vi.stubEnv("PATH", custom);
+        expect(localHostCommand()?.exe).toBe(path.join(custom, "n2n-nexus-host.exe"));
+    } finally {
+        Object.defineProperty(process, "platform", { value: original });
+    }
+});
+
+it("uses Homebrew paths on macOS without probing Windows program directories", () => {
+    vi.stubEnv("PATH", "");
+    vi.stubEnv("LOCALAPPDATA", path.resolve("Local"));
+    const stat = vi.spyOn(fs, "statSync").mockImplementation(file => ({
+        isFile: () => file === path.join("/usr/local/bin", "n2n-nexus-host"),
+    }) as fs.Stats);
+    const original = process.platform;
+    try {
+        Object.defineProperty(process, "platform", { value: "darwin" });
+        expect(localHostCommand()?.exe).toBe(path.join("/usr/local/bin", "n2n-nexus-host"));
+        expect(stat.mock.calls.map(([file]) => file)).toEqual([
+            path.join("/opt/homebrew/bin", "n2n-nexus-host"),
+            path.join("/usr/local/bin", "n2n-nexus-host"),
+        ]);
+    } finally {
+        Object.defineProperty(process, "platform", { value: original });
+    }
+});

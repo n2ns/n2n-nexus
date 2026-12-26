@@ -4,6 +4,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+Windows archive installs now use `%LOCALAPPDATA%\Programs\N2N Nexus`. Running `install` migrates the old default service and tray registrations. The CLI updater finds both locations.
+
 ## [Host 0.22.0 / Client 0.22.1] - 2026-12-26
 
 **Upgrade the host manually.** Back up the database before upgrading. Migrations 0016 and 0017 preserve existing data and record dispatch status and meeting reads. Earlier hosts cannot open the upgraded database. Assignments made before migration lack the original status and use the current status on retry.

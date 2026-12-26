@@ -6,6 +6,12 @@ This file provides guidance to AI coding agents (Claude Code, Codex, pi and othe
 
 n2n-nexus has a single user: one person developing with AI, possibly on several devices, with several AI conversations open in several windows; one of them may be the lead conversation that dispatches work to the others. Every conversation belongs to that person and trusts the others. Design, implement and review for this use only: no defenses against other users, against conversations of that person racing or tampering with each other's work, or against other unlikely interleavings of that person's own actions. A review finding that only matters under such a scenario is not an issue.
 
+## Installation paths
+
+- Windows release archives use `%LOCALAPPDATA%\Programs\N2N Nexus` by default. Keep the executable names, honor explicit `--dir` and leave Scoop in control of its own directory. Windows development copies belong in `%LOCALAPPDATA%\Programs\N2N Nexus Dev`.
+- Keep user state separate from the programs. Preserve existing `%APPDATA%\n2n-nexus` preferences, `%LOCALAPPDATA%\n2n-nexus` data and its `logs` folder, and explicit data roots. Change the default installer, CLI lookup and task and tray migration together. Test upgrades with the previous default and a custom location.
+- On macOS preserve the Homebrew stable link, archive paths and launchd registrations. Keep platform-specific installation changes isolated.
+
 ## Commands
 
 ```bash

@@ -245,11 +245,11 @@ func serviceCmd(args []string) int {
 // install installs or upgrades the programs next to this one (Windows).
 func install(args []string) int {
 	fs := flag.NewFlagSet("install", flag.ContinueOnError)
-	dir := fs.String("dir", "", `where to install (default: %LOCALAPPDATA%\Programs\n2n-nexus-host)`)
+	dir := fs.String("dir", "", `where to install (default: %LOCALAPPDATA%\Programs\N2N Nexus)`)
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if err := service.SelfInstall(service.SelfInstallOptions{Exe: executable(), Dir: *dir, Out: os.Stdout}); err != nil {
+	if err := service.SelfInstall(service.SelfInstallOptions{Exe: executable(), Dir: *dir, Out: os.Stdout, MigrateUpdateRoot: migrateUpdateRoot}); err != nil {
 		fmt.Fprintf(os.Stderr, "install: %v\n", err)
 		return 1
 	}
