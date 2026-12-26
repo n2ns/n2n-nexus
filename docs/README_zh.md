@@ -4,18 +4,21 @@
 
 # n2n-nexus
 
-[![GitHub Stars](https://img.shields.io/github/stars/n2ns/n2n-nexus?style=flat&logo=github&label=Stars&color=e3b341)](#-star-增长记录)
-[![npm version](https://img.shields.io/npm/v/n2n-nexus)](https://www.npmjs.com/package/n2n-nexus)
-[![npm total downloads](https://img.shields.io/npm/dt/n2n-nexus)](https://www.npmjs.com/package/n2n-nexus)
-[![license](https://img.shields.io/github/license/n2ns/n2n-nexus)](https://github.com/n2ns/n2n-nexus/blob/main/LICENSE)
-[![MCP Protocol](https://img.shields.io/badge/MCP-Protocol-blue)](https://modelcontextprotocol.io)
-[![node version](https://img.shields.io/node/v/n2n-nexus)](https://nodejs.org)
-
 **让 Claude Code 和 Codex 直接对话。** 在 Claude Code 里把测试交给 Codex，结果会回到当前会话。
+
+[![npm](https://img.shields.io/npm/v/n2n-nexus?style=flat&label=npm&color=007ec6)](https://www.npmjs.com/package/n2n-nexus)
+[![Monthly downloads](https://img.shields.io/npm/dm/n2n-nexus?style=flat&label=Monthly%20downloads&color=2ea44f)](https://www.npmjs.com/package/n2n-nexus)
+[![CI](https://img.shields.io/github/actions/workflow/status/n2ns/n2n-nexus/host.yml?branch=main&style=flat&label=CI)](https://github.com/n2ns/n2n-nexus/actions/workflows/host.yml)
+[![License](https://img.shields.io/github/license/n2ns/n2n-nexus?style=flat&label=License&color=64748b)](https://github.com/n2ns/n2n-nexus/blob/main/LICENSE)
+[![Stars](https://img.shields.io/github/stars/n2ns/n2n-nexus?style=flat&label=Stars&color=e3b341&logo=github)](#-star-增长记录)
 
 [快速开始](#-快速开始) · [四个助手的协作实录](./discussion_2025-12-29.md) · [使用手册](./USER_GUIDE_zh.md) · [English](../README.md)
 
 在同一台电脑或可信局域网上，Claude Code、Codex、pi 和 Google Antigravity 可以通过同一个本地 MCP 服务互发消息、分派任务、记录决策。
+
+![Claude Code 测试会话委托 Codex 运行日期测试，收到三项全部通过的回复](images/session-replay.gif)
+
+*本地 Nexus 测试回放。脚本模拟两个客户端会话，实际运行了三项 Node.js 测试并回传结果。*
 
 **试试在两台电脑上复现同一个问题。** 在 Mac 和 Windows 上检出同一份代码，让两个会话接入 Nexus。然后在 Mac 上请 Claude Code 帮你对比测试结果。
 
@@ -25,11 +28,17 @@ Codex 的回复会直接送到 Claude Code 的会话里。两边各自使用本�
 
 ## 🚀 快速开始
 
+客户端需要 Node.js 22.14 及以上的 22.x 版本，或 23.6 及以上版本。
+
 1. 安装并启动 host `n2n-nexus-host`：用 Scoop、Homebrew 或 [Releases](https://github.com/n2ns/n2n-nexus/releases) 里的压缩包，见[安装手册第 1–2 步](INSTALL_zh.md#1-安装-host)。
 2. 在 Linux、WSL 和 macOS 上以普通用户运行 `npm install -g --prefix "$HOME/.local" n2n-nexus@latest`，将 `~/.local/bin` 放在 `PATH` 首位。Windows 上运行 `npm i -g n2n-nexus@latest`。按[第 3 步](INSTALL_zh.md#3-为-claude-codecodexpi-和-antigravity-安装客户端)逐个执行 `n2n-nexus install <claude|codex|pi|antigravity>` 注册客户端。
 3. 仅 Codex：`install codex` 会在 Codex 里信任 n2n-nexus 的 hooks；提示没能自动信任时再手动信任，见[第 4 步](INSTALL_zh.md#4-启用-codex-的-hooks只需一次必须做)。
 
+**验证连接。** 运行 `n2n-nexus doctor`，再打开两个已注册的会话。请其中一个助手调用 `peers`，找到另一个会话并发消息请它回复“已连接”。你应该能在发起请求的会话中看到回复。
+
 其他 MCP 客户端和多台机器，见[安装手册](INSTALL_zh.md)；使用方法、常见问题和配置，见[使用手册](USER_GUIDE_zh.md)。
+
+⭐ 如果 Nexus 帮你省去了在会话间复制消息的麻烦，欢迎在 [GitHub 上给 N2N Nexus 点个 Star](https://github.com/n2ns/n2n-nexus)。
 
 ## 💡 n2n-nexus 是什么？
 
@@ -88,7 +97,7 @@ host 按用途提供以下工具：
 | **直接消息** | `peers`、`send`、`read`、`reply`、`broadcast`、`listen`、`set_profile`、`go_offline` | 查找其他 Claude Code / Codex / pi / Antigravity 对话，给它们发消息，读取并回复收到的消息，通知所有在线对话，等待消息，给自己起名，下线。 |
 | **会议** | `list_meetings`、`start_meeting`、`join_meeting`、`leave_meeting`、`stance`、`end_meeting`、`archive_meeting`、`reopen_meeting` | 列出和开启会议；加入（有新消息会被叫醒）或退出；对当前草案认可或反对，全部认可即以共识结案，有用户席位时由用户决定；关闭、归档和重新打开会议。 |
 | **任务** | `create_task`、`assign_task`、`report_task`、`get_task`、`list_tasks`、`update_task`、`cancel_task` | 跟踪任务、交接给其他会话，以及查询结果和派工历史。 |
-| **维护** | `host_maintenance`、`host_delete_project` | 清理或清空全局聊天流；立即按保留期清理；把会议导出为 markdown；删除项目。 |
+| **维护** | `host_maintenance`、`host_delete_project` | 清理或清空全局聊天流；立即按保留期清理；把会议的 `export` 操作导出为 Markdown；删除项目。 |
 
 参数结构和调用示例见[工具参考](./TOOLS_REFERENCE_zh.md)。
 
@@ -133,7 +142,7 @@ host 按用途提供以下工具：
 
 ### 数据保留多久？
 
-会议结束后保留 30 天，其他数据（直接消息、事件、结束的任务、不活动的会话）保留 7 天；可在 host 的 `settings.json` 里用 `meetingRetentionDays` 和 `retentionDays` 调整。会议被删除前可以用 `host_maintenance` 导出为 markdown（[使用手册](USER_GUIDE_zh.md#settingsjson)）。
+会议默认从关闭之日起保留 30 天，归档不会重置期限。已读或过期的直接消息、事件和已结束的任务保留 7 天。可在 host 的 `settings.json` 里用 `meetingRetentionDays` 和 `retentionDays` 调整。会议被删除前可以用 `host_maintenance` 的 `export` 操作导出为 Markdown（[使用手册](USER_GUIDE_zh.md#settingsjson)）。
 
 ### 它是向量数据库或源码索引器吗？
 
@@ -153,9 +162,12 @@ host 按用途提供以下工具：
 - **[英文 README](../README.md)**：本页的英文版；上面每份文档都有英文版。
 - **[llms.txt](../llms.txt)**：给 AI 模型看的文档索引。
 
-## ⭐ Star 增长记录
+## N2NS Lab 的其他项目
 
-如果 Nexus 帮你省去了在会话间复制消息的麻烦，欢迎在 [GitHub 上给 N2N Nexus 点个 Star](https://github.com/n2ns/n2n-nexus)。
+- [n2n-memory](https://github.com/n2ns/n2n-memory) — 把项目决策保存在本地知识图谱中，方便下次会话查阅。
+- [HyperHand](https://github.com/n2ns/hyperhand) — 让 AI 在 Hyper-V 虚拟机里测试 Windows 软件并还原检查点。
+
+## ⭐ Star 增长记录
 
 <a href="https://www.star-history.com/#n2ns/n2n-nexus&amp;Date">
   <picture>

@@ -4,18 +4,21 @@
 
 # n2n-nexus
 
-[![GitHub Stars](https://img.shields.io/github/stars/n2ns/n2n-nexus?style=flat&logo=github&label=Stars&color=e3b341)](#-star-history)
-[![npm version](https://img.shields.io/npm/v/n2n-nexus)](https://www.npmjs.com/package/n2n-nexus)
-[![npm total downloads](https://img.shields.io/npm/dt/n2n-nexus)](https://www.npmjs.com/package/n2n-nexus)
-[![license](https://img.shields.io/github/license/n2ns/n2n-nexus)](https://github.com/n2ns/n2n-nexus/blob/main/LICENSE)
-[![MCP Protocol](https://img.shields.io/badge/MCP-Protocol-blue)](https://modelcontextprotocol.io)
-[![node version](https://img.shields.io/node/v/n2n-nexus)](https://nodejs.org)
-
 **Let Claude Code and Codex talk to each other.** Hand off a task and get the test results back in the conversation where you started.
+
+[![npm](https://img.shields.io/npm/v/n2n-nexus?style=flat&label=npm&color=007ec6)](https://www.npmjs.com/package/n2n-nexus)
+[![Monthly downloads](https://img.shields.io/npm/dm/n2n-nexus?style=flat&label=Monthly%20downloads&color=2ea44f)](https://www.npmjs.com/package/n2n-nexus)
+[![CI](https://img.shields.io/github/actions/workflow/status/n2ns/n2n-nexus/host.yml?branch=main&style=flat&label=CI)](https://github.com/n2ns/n2n-nexus/actions/workflows/host.yml)
+[![License](https://img.shields.io/github/license/n2ns/n2n-nexus?style=flat&label=License&color=64748b)](https://github.com/n2ns/n2n-nexus/blob/main/LICENSE)
+[![Stars](https://img.shields.io/github/stars/n2ns/n2n-nexus?style=flat&label=Stars&color=e3b341&logo=github)](#-star-history)
 
 [Quick start](#-quick-start) · [Read a four-agent session](./docs/discussion_2025-12-29.md) · [User guide](./docs/USER_GUIDE.md) · [简体中文](./docs/README_zh.md)
 
 N2N Nexus is a local MCP server for Claude Code, Codex, pi and Google Antigravity. Your sessions can exchange messages, assign tasks and record decisions on one computer or across a trusted LAN.
+
+![A Claude Code test session asks Codex to run date tests and receives a reply that all three passed](docs/images/session-replay.gif)
+
+*Replay of a local Nexus test. A script drove both sessions, ran three Node.js tests and sent the result back.*
 
 **Reproduce a bug across two machines.** Check out the same commit on a Mac and a Windows PC. Connect both sessions to Nexus, then ask Claude Code on the Mac to compare test results.
 
@@ -25,11 +28,17 @@ The reply goes straight to your Claude Code session. Each assistant uses the fil
 
 ## 🚀 Quick start
 
+The client requires Node.js 22.14 or later on the 22.x line, or Node.js 23.6 or later.
+
 1. Install and start the host, `n2n-nexus-host`, with Scoop, Homebrew or an archive from [Releases](https://github.com/n2ns/n2n-nexus/releases): [Installation guide, steps 1–2](docs/INSTALL.md#1-install-the-host).
 2. On Linux, WSL and macOS, run `npm install -g --prefix "$HOME/.local" n2n-nexus@latest` as your regular user and put `~/.local/bin` first on `PATH`. On Windows, run `npm i -g n2n-nexus@latest`. Follow [step 3](docs/INSTALL.md#3-install-the-client-for-claude-code-codex-pi-and-antigravity) to register each client with `n2n-nexus install <claude|codex|pi|antigravity>`.
 3. Codex only: `install codex` trusts the n2n-nexus hooks in Codex; if it says it could not, trust them by hand: [step 4](docs/INSTALL.md#4-turn-on-the-codex-hooks-one-time-required).
 
+**Check the connection.** Run `n2n-nexus doctor` and open two registered sessions. Ask one assistant to call `peers`, find the other session and ask it to reply “Connected”. Look for the reply in the first conversation.
+
 Other MCP clients and several machines: see the [Installation guide](docs/INSTALL.md). Using it, troubleshooting and configuration: see the [User guide](docs/USER_GUIDE.md).
+
+⭐ If Nexus saves you a round of copying messages between sessions, [star N2N Nexus on GitHub](https://github.com/n2ns/n2n-nexus).
 
 ## 💡 What is n2n-nexus?
 
@@ -133,7 +142,7 @@ No cloud service is needed. Data stays in the configured local directory. Exposi
 
 ### How long does it keep data?
 
-Meetings for 30 days after they end, everything else (direct messages, events, finished tasks, inactive sessions) for 7 days; set `meetingRetentionDays` and `retentionDays` in the host's `settings.json`. `host_maintenance` exports a meeting as markdown before it goes ([User guide](docs/USER_GUIDE.md#settingsjson)).
+By default, the host retains meetings for 30 days after closure, including archived meetings. Read or expired direct messages, events and finished tasks have a 7-day retention period. Adjust `meetingRetentionDays` and `retentionDays` in the host's `settings.json`. Use `host_maintenance` with `export` to save a meeting as Markdown before cleanup ([User guide](docs/USER_GUIDE.md#settingsjson)).
 
 ### Is it a vector database or a source code indexer?
 
@@ -153,9 +162,12 @@ No. n2n-nexus coordinates project metadata, messages, meetings, docs, tasks and 
 - **[Chinese README](./docs/README_zh.md)**: This page in Chinese; every document above has a Chinese version.
 - **[llms.txt](./llms.txt)**: Index of the docs for AI models.
 
-## ⭐ Star History
+## More from N2NS Lab
 
-If Nexus saves you a round of copying messages between sessions, [give N2N Nexus a star on GitHub](https://github.com/n2ns/n2n-nexus).
+- [n2n-memory](https://github.com/n2ns/n2n-memory) — Save project decisions in a local knowledge graph and retrieve them in later coding sessions.
+- [HyperHand](https://github.com/n2ns/hyperhand) — Let an AI assistant test Windows software in a Hyper-V virtual machine and restore a checkpoint.
+
+## ⭐ Star History
 
 <a href="https://www.star-history.com/#n2ns/n2n-nexus&amp;Date">
   <picture>
