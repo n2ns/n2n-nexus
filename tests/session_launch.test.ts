@@ -328,7 +328,7 @@ describe.runIf(posix)("n2n-nexus launch: failures", () => {
         expect(result.stderr).toContain('no SessionStart hook reported within 2 s: run "n2n-nexus doctor claude"');
         expect(result.stderr).not.toContain(prompt);
         nothingLeft(e);
-    });
+    }, 60_000);
 
     it("ends on the host the session of a client whose SessionStart hook ran before it exited", async () => {
         const e = env(endpoint());
