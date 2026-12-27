@@ -4,7 +4,8 @@
  * MCP server command (`"<node>" "<npx>" -y n2n-nexus@latest mcp`), that
  * `install` wrote still exist and run, that the host those commands talk to answers
  * GET /health as n2n-nexus-host with this client's contract version, that
- * Codex trusts the Codex hooks (asked through codex-trust.ts), that Antigravity has
+ * Codex trusts the Codex hooks (asked through codex-trust.ts), that the instructions
+ * files of Claude Code, Codex and pi hold the n2n-nexus block, that Antigravity has
  * the n2n-nexus rule, the waiter's grants and the waiter command on PATH, and say
  * how to fix what does not. Without a client both are checked; a client with
  * nothing installed is only reported when it was named. Exit code 1 when a
@@ -24,6 +25,7 @@ import {
 } from "./antigravity.js";
 import { onPath } from "./client-command.js";
 import { CLAUDE_EVENTS, hookEndpoint, isOurs, ourCommands, parseAntigravityHookCommand, parseHookCommand } from "./hook-command.js";
+import { type InstructionClient, instructionFilesStatus } from "./install.js";
 import { MCP_PACKAGE, VERSIONED_NODE_DIR, probeNode } from "./node-runtime.js";
 import { configFile, readConfig, readJsonObject } from "./hook-config.js";
 import { mcpConfigFile, readMcpCommand } from "./mcp-config.js";
@@ -103,6 +105,13 @@ function checkClaudeWake(entries: ClaudeEntry[], { flag, rewake, timeout }: type
     return ok(`timeout ${timeout} s`);
 }
 
+/** The block `install` writes into the client's instructions files: without it a session treats a direct message as not its user's. */
+function doctorInstructions(client: InstructionClient, report: (label: string, check: Check) => void): void {
+    for (const { file, present } of instructionFilesStatus(client)) {
+        report(`n2n-nexus instructions in ${file}`, present ? ok("ok") : bad("missing: sessions may not carry out the tasks that other sessions send them"));
+    }
+}
+
 /** Check the host at each endpoint; prints the report and returns whether all passed. */
 async function doctorHosts(endpoints: Set<string>): Promise<boolean> {
     let passed = true;
@@ -172,6 +181,7 @@ function doctorPi(endpoints: Set<string>, defaultEndpoint: string): boolean | un
             report(`extension Node ${command.node}`, checkNode(command.node));
             report(`extension entry ${command.entry}`, checkEntry(command.entry));
         }
+        doctorInstructions("pi", report);
     }
     doctorMcp("pi", endpoints, defaultEndpoint, report, mcp);
     if (failed) {
@@ -291,6 +301,7 @@ function doctorClient(client: HookClient, endpoints: Set<string>, defaultEndpoin
             report(`${hook.label} in ${hooksFile}`, checkClaudeWake(claudeEntries(config, hook.event), hook));
         }
     }
+    if (commands.size > 0) doctorInstructions(client, report);
     doctorMcp(client, endpoints, defaultEndpoint, report, mcp);
     if (failed) {
         lines.push(`  fix: run "n2n-nexus install ${client}" again (add --node <path> to use a stable Node path such as /usr/local/bin/node).`);

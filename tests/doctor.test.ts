@@ -8,7 +8,7 @@ import { closedPort, listen } from "./helpers/http.js";
 import { HOOK, Host } from "./conformance/harness.js";
 
 import { CLAUDE_EVENTS } from "../src/cli/hook-command.js";
-import { DIRECT_MESSAGE_RULE } from "../src/cli/install.js";
+import { DIRECT_MESSAGE_RULE, instructionsFor } from "../src/cli/install.js";
 import { npxFor } from "../src/cli/node-runtime.js";
 import { antigravityHook, renderRule, waiterGrant } from "../src/cli/antigravity.js";
 import { readMcpCommand } from "../src/cli/mcp-config.js";
@@ -68,6 +68,7 @@ function writeClaude(command: string, mcp?: { command: string; args: string[]; e
     hooks.UserPromptSubmit.push({ hooks: [{ type: "command", command: `${command} --wait`, async: true, timeout: 10 }] });
     hooks.FileChanged = [{ hooks: [{ type: "command", command: `${command} --wake`, asyncRewake: true, timeout: 10 }] }];
     fs.writeFileSync(path.join(claudeDir, "settings.json"), JSON.stringify({ hooks }));
+    fs.writeFileSync(path.join(claudeDir, "CLAUDE.md"), `${instructionsFor("claude")}\n`);
     if (mcp) {
         fs.writeFileSync(path.join(claudeDir, ".claude.json"), JSON.stringify({ mcpServers: { other: { command: "x" }, "n2n-nexus": { type: "stdio", ...mcp } } }));
     }
@@ -76,6 +77,7 @@ function writeClaude(command: string, mcp?: { command: string; args: string[]; e
 function writeCodex(command: string, mcp?: { command: string; args: string[]; env?: Record<string, string> }): void {
     fs.mkdirSync(codexHome, { recursive: true });
     fs.writeFileSync(path.join(codexHome, "hooks.json"), JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: "command", command, timeout: 10 }] }] } }));
+    fs.writeFileSync(path.join(codexHome, "AGENTS.md"), `${instructionsFor("codex")}\n`);
     if (mcp) {
         fs.writeFileSync(path.join(codexHome, "config.toml"), [
             'model = "gpt-5"',
@@ -303,6 +305,50 @@ describe("doctor", () => {
         expect(result.stdout).toContain("ok   Stop background wait hook");
     });
 
+    it("reports an instructions file without the n2n-nexus block, in the file install writes to", async () => {
+        const missing = "missing: sessions may not carry out the tasks that other sessions send them";
+        writeClaude(hookCommand("claude"), { command: NODE, args: MCP_ARGS });
+        const claudeMd = path.join(claudeDir, "CLAUDE.md");
+        fs.writeFileSync(claudeMd, `# Mine\n\n${instructionsFor("claude")}\n\nMore of mine.\n`);
+        let result = await run(["claude"]);
+        expect(result.code).toBe(0);
+        expect(result.stdout).toContain(`ok   n2n-nexus instructions in ${claudeMd}: ok`);
+        // A file with the user's own text only, and no file at all.
+        for (const text of ["# Mine\n", undefined]) {
+            if (text === undefined) fs.rmSync(claudeMd);
+            else fs.writeFileSync(claudeMd, text);
+            result = await run(["claude"]);
+            expect(result.code).toBe(1);
+            expect(result.stdout).toContain(`FAIL n2n-nexus instructions in ${claudeMd}: ${missing}`);
+            expect(result.stdout).toContain('fix: run "n2n-nexus install claude" again');
+        }
+
+        // Codex reads a non-empty AGENTS.override.md first: install writes to both, so both are checked.
+        writeCodex(hookCommand("codex"), { command: NODE, args: MCP_ARGS });
+        const override = path.join(codexHome, "AGENTS.override.md");
+        fs.writeFileSync(override, "# Override\n");
+        result = await run(["codex"]);
+        expect(result.code).toBe(1);
+        expect(result.stdout).toContain(`FAIL n2n-nexus instructions in ${override}: ${missing}`);
+        expect(result.stdout).toContain(`ok   n2n-nexus instructions in ${path.join(codexHome, "AGENTS.md")}: ok`);
+        expect(result.stdout).toContain('fix: run "n2n-nexus install codex" again');
+        // An empty override is not used by Codex, and not written to by install.
+        fs.writeFileSync(override, "\n");
+        result = await run(["codex"]);
+        expect(result.code).toBe(0);
+        expect(result.stdout).not.toContain(override);
+
+        // pi: checked when its extension is installed.
+        const extension = path.join(piAgentDir, "extensions", "n2n-nexus.ts");
+        fs.mkdirSync(path.dirname(extension), { recursive: true });
+        fs.writeFileSync(extension, renderPiExtension({ node: NODE, entry: ENTRY }));
+        fs.writeFileSync(path.join(piAgentDir, "mcp.json"), JSON.stringify({ mcpServers: { "n2n-nexus": { command: NODE, args: MCP_ARGS, env: { NEXUS_ENDPOINT: hostEndpoint } } } }));
+        result = await run(["pi"]);
+        expect(result.code).toBe(1);
+        expect(result.stdout).toContain(`FAIL n2n-nexus instructions in ${path.join(piAgentDir, "AGENTS.md")}: ${missing}`);
+        expect(result.stdout).toContain('fix: run "n2n-nexus install pi" again');
+    });
+
     it("checks the pi extension (its Node path and entry script) and the pi MCP registration", async () => {
         const extension = path.join(piAgentDir, "extensions", "n2n-nexus.ts");
         const mcpFile = path.join(piAgentDir, "mcp.json");
@@ -311,6 +357,7 @@ describe("doctor", () => {
             fs.writeFileSync(extension, renderPiExtension({ node, entry: ENTRY }));
             fs.mkdirSync(piAgentDir, { recursive: true });
             fs.writeFileSync(mcpFile, JSON.stringify({ mcpServers: { "n2n-nexus": { command: NODE, args: MCP_ARGS, env: { NEXUS_ENDPOINT: hostEndpoint } } } }));
+            fs.writeFileSync(path.join(piAgentDir, "AGENTS.md"), `${instructionsFor("pi")}\n`);
         };
         written(NODE);
         const good = await run(["pi"]);

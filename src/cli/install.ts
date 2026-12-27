@@ -193,14 +193,33 @@ function installInstructionFiles(client: InstructionClient, existing: string[], 
     return agents.length ? agents : [existing[0] ?? fallback];
 }
 
-function writeInstructions(client: InstructionClient, file: string, install: boolean): boolean {
-    const target = linkTarget(file);
-    let text = "";
+/** The text of an instructions file, empty when there is none. */
+function readInstructions(target: string): string {
     try {
-        text = fs.readFileSync(target, "utf8");
+        return fs.readFileSync(target, "utf8");
     } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        return "";
     }
+}
+
+/** Where our block begins and where its end mark begins in `text`; `end` is -1 without a whole block. */
+function instructionsBlock(client: InstructionClient, text: string): { begin: number; end: number } {
+    const begin = text.indexOf(instructionsBegin(client));
+    return { begin, end: begin === -1 ? -1 : text.indexOf(INSTRUCTIONS_END, begin) };
+}
+
+/** The instructions files `install` writes our block to, each with whether the block is there (for doctor). */
+export function instructionFilesStatus(client: InstructionClient): { file: string; present: boolean }[] {
+    const { existing, fallback } = instructionPaths(client);
+    return installInstructionFiles(client, existing, fallback).map((file) => (
+        { file, present: instructionsBlock(client, readInstructions(linkTarget(file))).end !== -1 }
+    ));
+}
+
+function writeInstructions(client: InstructionClient, file: string, install: boolean): boolean {
+    const target = linkTarget(file);
+    let text = readInstructions(target);
     // A leading BOM makes even an otherwise empty Codex override active. Keep
     // the prefix through install and uninstall so Codex keeps selecting it.
     const prefix = client === "codex" && path.basename(file) === "AGENTS.override.md"
@@ -208,8 +227,7 @@ function writeInstructions(client: InstructionClient, file: string, install: boo
     text = text.slice(prefix.length);
     // The user's text around the block stays as it is; only the blank lines that joined it to the block go.
     let rest = text;
-    const begin = text.indexOf(instructionsBegin(client));
-    const end = begin === -1 ? -1 : text.indexOf(INSTRUCTIONS_END, begin);
+    const { begin, end } = instructionsBlock(client, text);
     if (!install && end === -1) return false;
     if (end !== -1) {
         const before = text.slice(0, begin).replace(/\n+$/, "");

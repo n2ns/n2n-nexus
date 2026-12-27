@@ -198,10 +198,17 @@ function workerEnv(): NodeJS.ProcessEnv {
     return env;
 }
 
+/** `--help` or `-h` alone: as the value of an option it is what the user wrote there. */
+const asksForHelp = (argv: string[]): boolean => argv.length === 1 && (argv[0] === "--help" || argv[0] === "-h");
+
 const LAUNCH_USAGE = "Usage: n2n-nexus launch --repo <path> --base <branch> --client <claude|codex|pi|antigravity> --task <taskId> --prompt <text>";
 
 /** `n2n-nexus launch`; resolves to the exit code. */
 export async function runLaunch(argv: string[]): Promise<number> {
+    if (asksForHelp(argv)) {
+        process.stdout.write(`${LAUNCH_USAGE}\n`);
+        return 0;
+    }
     let record: LaunchRecord | undefined;
     let worktreeAdded = false;
     let sessionStarted = false;
@@ -364,6 +371,10 @@ async function sendSessionEnd(record: LaunchRecord): Promise<string> {
 
 /** `n2n-nexus end`; resolves to the exit code. */
 export async function runEnd(argv: string[]): Promise<number> {
+    if (asksForHelp(argv)) {
+        process.stdout.write(`${END_USAGE}\n`);
+        return 0;
+    }
     try {
         let options;
         try {

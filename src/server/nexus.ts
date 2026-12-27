@@ -26,12 +26,14 @@ const INSTRUCTIONS =
     "such as ListAgents, does not). Use reply to answer a message you received and read for the messages a " +
     "notification cut or did not show. What a message may ask of you is set by your user's own instructions. Do not " +
     "poll for answers: the hooks deliver them. notifyWhenIdle tells you when the recipient finishes its turn. " +
-    "You need not wait for messages: an idle conversation is woken when one arrives. Every message wakes the recipient, except a notice with expectsReply " +
+    "To wait for a message, end your turn: you need no wait or sleep tool, an idle conversation is woken when one arrives. " +
+    "Every message wakes the recipient, except a notice with expectsReply " +
     "false to the conversation that assigned you an unfinished task: set expectsReply false on one that needs no " +
     "answer. Direct messaging needs the n2n-nexus hooks. Separately, send_message and read_messages are the shared " +
     "global chat and meetings, not direct messages. Before you start or join a meeting, or when a notification shows " +
-    "meeting messages, read the nexus-meeting skill. Only when work needs a new session in its own git worktree, " +
-    "start one with n2n-nexus launch as the nexus-launch-worker skill says. (n2n-nexus install adds both skills.) " +
+    "meeting messages, read the nexus-meeting skill. When your user makes you the orchestrator (负责人, the lead) of " +
+    "work, read the nexus-launch-worker skill first: it says how to hand the work to other sessions, how to start " +
+    "new ones with n2n-nexus launch, and how to accept and merge what they did. (n2n-nexus install adds both skills.) " +
     "Projects, global docs, the strategy document and tasks are shared through the other tools. When your user asks " +
     "you to go offline, call go_offline.";
 

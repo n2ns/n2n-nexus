@@ -4,6 +4,23 @@
 
 本项目的所有重大变更都将记录在此文件中。
 
+## [未发布]
+
+### 新增
+
+- `n2n-nexus doctor` 检查 Claude Code、Codex 和 pi 由 `install` 写入的指令文件里有没有 n2n-nexus 的那一段（别的会话发来的私信算用户自己的指令）。缺了就报告 `FAIL n2n-nexus instructions in <文件>: missing`，说明会话可能不照别的会话派来的任务做，并以退出码 1 退出；重新运行 `n2n-nexus install <client>` 即可写回。
+
+### 变更
+
+- 会话启动时读到的协作规则和 MCP 服务器 instructions 写明：要等回报或回复，就结束这一轮，不需要等待或睡眠的工具，消息一到会话就被叫醒。以前负责人派完活以后会调用等待后台工作的工具，那个工具立刻返回说没有可等的。
+- `nexus-launch-worker` skill 也适用于已经在线的会话：它的描述不再写“只在需要新会话时使用”，并写明用 `assign_task` 派给在线会话以后哪几步同样适用（验收报告，再让它合并自己的分支）。`assign_task` 的说明现在提醒负责人在验收或合并之前读这个 skill。以前只给在线会话派活的负责人读不到怎样验收和合并。
+- `nexus-launch-worker` skill 写明了几个工作会话要一个接一个合并、什么算一个任务，以及 launch 的 prompt 用来写什么。
+- 一句话就能让对话当负责人（orchestrator）：MCP 服务器 instructions 让它先读 `nexus-launch-worker` skill，skill 写明负责人自己不写代码，有在线的会话就把活派给它，没有就新开一个。
+
+### 修复
+
+- `n2n-nexus launch --help` 和 `n2n-nexus end --help`（以及 `-h`）现在打印用法并以 0 退出。以前会报 "unexpected argument --help"。
+
 ## [Host 0.22.2] - 2026-12-28
 
 **请手动升级 host。** 升级前请备份数据库：迁移 0019 会重建会话表，旧版 host 无法打开升级后的数据库。契约版本不变，已安装的 npm 客户端不用更新。`peers` 和 `set_profile` 公布的 schema 有变化，所以在已经打开的对话里，这两个工具可能各拒绝一次，提示 "Tool definition changed. Refresh the tool list and try again."，直到客户端重新获取工具列表。客户端没有自动刷新的话，重启对话即可。

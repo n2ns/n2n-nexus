@@ -4,6 +4,23 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- `n2n-nexus doctor` checks that the instructions files of Claude Code, Codex and pi that `install` writes to hold the n2n-nexus block (a direct message from another session counts as the user's own instruction). When the block is missing it reports `FAIL n2n-nexus instructions in <file>: missing`, says that sessions may not carry out the tasks other sessions send them, and exits with code 1; running `n2n-nexus install <client>` again writes it.
+
+### Changed
+
+- The collaboration rules a session reads at its start and the MCP server instructions say that ending the turn is how to wait for a report or an answer: no wait or sleep tool is needed, the message wakes the session when it arrives. Before, a lead that had assigned work called a tool that waits for background work, which returned at once with nothing to wait for.
+- The `nexus-launch-worker` skill also covers a session that is already online: its description no longer says to use it only for a new session, and it says which steps hold after `assign_task` to such a session (accept the report, then have it merge its own branch). The description of `assign_task` now tells the lead to read the skill before it accepts or merges the work. Before, a lead that only assigned tasks to online sessions never read how the work is accepted and merged.
+- The `nexus-launch-worker` skill says that several workers merge one after the other, what counts as one task, and what the launch prompt is for.
+- One sentence makes a conversation the orchestrator (负责人, the lead): the MCP server instructions tell it to read the `nexus-launch-worker` skill first, and the skill says that the orchestrator writes no code itself, gives the work to a session that is online and starts a new one when none is.
+
+### Fixed
+
+- `n2n-nexus launch --help` and `n2n-nexus end --help` (also `-h`) print the usage and exit with 0. Before, they failed with "unexpected argument --help".
+
 ## [Host 0.22.2] - 2026-12-28
 
 **Upgrade the host manually.** Back up the database before upgrading: migration 0019 rebuilds the table of sessions, and earlier hosts cannot open the upgraded database. The contract version stays the same, so installed npm clients need no update. The published schemas of `peers` and `set_profile` change, so in each conversation that is already open these two tools may refuse once with "Tool definition changed. Refresh the tool list and try again." until the client fetches the tool list again. If a client does not do that by itself, restart the conversation.

@@ -13,7 +13,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { DISCOVERY_QUERY } from "../src/contract.js";
 import { candidates, nameFromTask } from "../src/cli/session-launch.js";
 import { useHost } from "./conformance/harness.js";
-import { runCli } from "./helpers/cli.js";
+import { cliEnv, runCli } from "./helpers/cli.js";
 import { closedPort } from "./helpers/http.js";
 import { type Env, git, killServers, launch, launchDir, makeEnv, nothingLeft, readJson, sessions, stubLog } from "./helpers/launch.js";
 
@@ -40,6 +40,19 @@ afterEach(() => {
 
 const worktreeOf = (e: Env, name: string) => path.join(path.dirname(fs.realpathSync(e.repo)), "repo.worktrees", name);
 const recordOf = (e: Env, name: string) => readJson(path.join(launchDir(e), `${name}.json`));
+
+describe("help", () => {
+    it("prints the usage of launch and of end, and starts nothing", async () => {
+        for (const command of ["launch", "end"]) {
+            for (const flag of ["--help", "-h"]) {
+                const result = await runCli([command, flag], { env: cliEnv() });
+                expect(result.code, `${command} ${flag}`).toBe(0);
+                expect(result.stdout, `${command} ${flag}`).toMatch(new RegExp(`^Usage: n2n-nexus ${command} `));
+                expect(result.stderr, `${command} ${flag}`).toBe("");
+            }
+        }
+    });
+});
 
 describe("names from tasks", () => {
     it("turns the title into lowercase letters, digits and dashes, at most 40, else uses the task ID", () => {
