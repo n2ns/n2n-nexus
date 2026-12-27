@@ -16,11 +16,6 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      # npm test builds the Go host the client tests run against.
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
@@ -41,6 +36,7 @@ jobs:
 
       - run: npm ci
 
-      - run: npm run check
+      - run: npm run build
 
-      - run: npm publish
+      # CI on main has run the tests before the tag is pushed; --ignore-scripts leaves out prepublishOnly, which runs them again.
+      - run: npm publish --ignore-scripts

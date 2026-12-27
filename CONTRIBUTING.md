@@ -17,7 +17,7 @@ go test ./host/...
 npm run host:build-test && npm run test:conformance
 ```
 
-Pre-commit runs lint. Pre-push runs `go vet`, `go test ./host/...`, build, `npm test`, the test-host build and the conformance tests via lefthook.
+Pre-commit runs lint. Pre-push runs `go vet`, `go test ./host/...`, build, `npm test`, the test-host build and the conformance tests via lefthook. A push that changes only documents (every Markdown file, `docs/`, `assets/`, `skills/`, `.agents/` and `llms.txt`) skips the pre-push tests and CI.
 
 For a full local run:
 

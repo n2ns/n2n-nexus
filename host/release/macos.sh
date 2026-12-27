@@ -4,8 +4,6 @@ set -euo pipefail
 version=${1:?usage: bash host/release/macos.sh X.Y.Z}
 [[ $(uname -s) == Darwin && $(uname -m) == arm64 ]]
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
-go vet ./...
-go test ./host/...
 
 mkdir -p dist
 export COPYFILE_DISABLE=1

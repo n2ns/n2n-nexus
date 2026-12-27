@@ -1,6 +1,7 @@
 # Manual macOS CI
 
-GitHub Actions runs Linux and Windows for pushes to main and pull requests.
+GitHub Actions runs Linux and Windows for pushes to main and pull requests,
+except when only documents change.
 Run the following commands on the configured Mac, locally or over SSH.
 
 ```sh
@@ -15,7 +16,7 @@ push trigger. Each invocation resolves the current GitHub main commit once,
 including repeat runs on the same commit. It uses the desktop user's GitHub
 CLI authorization to report `CI / macOS` on that commit. The account
 needs repository contents read and commit status write access. Keep credentials
-out of the plist. The separate [Host release process](../host/README.md) is unchanged.
+out of the plist.
 
 The checkout is created only when the fixed temporary directory is free.
 Monitor `latest.log` and `agent.log` in the installation directory. Check

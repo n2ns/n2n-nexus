@@ -19,7 +19,10 @@ Run from the repository root. Keep advice and inspection read-only. Follow the u
 
 - For the client, update `package.json` and `package-lock.json` together using `npm version "$client" --no-git-tag-version --ignore-scripts`. A Host-only release leaves the npm version alone.
 - Follow `CONTRIBUTING.md`. Date the released entries in `CHANGELOG.md` and `docs/CHANGELOG_zh.md`. Label each component and its own version unambiguously, including when numbers overlap. Keep pending changes under Unreleased in both languages. Split mixed entries and identify features waiting for the other side.
-- Run `go vet ./...`, `go test ./host/...`, `npm run check`, `npm run host:build-test` and `npm run test:conformance`. Review the staged scope, including package contents and release notes. Follow the authorized commit and push procedure. Record the exact main SHA. Check Linux and Windows CI and run manual macOS CI per `ci/README.md`, verifying the SHA it actually tested.
+- For the client, run `npm run build && npm run audit && npm run pack:dry-run`. Do not run the test suites by hand: the pre-push hook and CI run them.
+- Review the staged scope, including package contents and release notes. Follow the authorized commit and push procedure. Record the exact main SHA.
+- Before pushing any tag, Linux and Windows CI must have passed: the release workflows run no tests. A commit that changes only documents has no CI run of its own. In that case take the newest successful CI run on main as `$tested` and confirm that `git diff --name-only "$tested" "$sha" -- . ':!docs' ':!assets' ':!skills' ':!.agents' ':!*.md' ':!llms.txt'` prints nothing.
+- Run manual macOS CI per `ci/README.md`, verifying the SHA it actually tested.
 
 ## Publish and verify each selected component
 

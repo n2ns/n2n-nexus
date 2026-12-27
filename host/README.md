@@ -48,11 +48,11 @@ npm run test:conformance      # runs NEXUS_HOST_BIN, default host/bin/test/n2n-n
 
 The `testclock` build tag adds `POST /test/clock {"now": <ms> | null}` (pin or release the host's clock), `POST /test/shutdown` (stop the host gracefully, as SIGTERM does; the harness uses it on Windows) and `serve --test-listen-wait-ms <ms>` (shorter background wait); release builds have none of them. The harness (`tests/conformance/harness.ts`) starts one host per test file with a fresh `--root`, `--port 0` and the file's `settings.json`. `npm test` (client tests) also builds the test host first.
 
-The lefthook pre-push hook and CI (`.github/workflows/host.yml`, on ubuntu, windows and macos) run all of the above.
+The lefthook pre-push hook and CI (`.github/workflows/host.yml`, on ubuntu and windows) run all of the above, except for a push that changes only documents.
 
 ## Release
 
-1. Push the release commit to main. On an Apple silicon Mac with Xcode and Go installed, run `bash host/release/macos.sh X.Y.Z` from a clean export of that commit in the fixed temporary directory. This runs Go vet and Host tests, then builds both Darwin architectures with Cocoa. Copy the two archives and `SHA256SUMS.darwin` from `dist/` back to the release machine. From the repository at the same commit, with those files in `$dist`, run:
+1. Push the release commit to main and wait for CI to pass: nothing below runs the tests again. A release commit that changes only documents has no CI run; check the last tested commit as the [nexus-release skill](../.agents/skills/nexus-release/SKILL.md) says. On an Apple silicon Mac with Xcode and Go installed, run `bash host/release/macos.sh X.Y.Z` from a clean export of the release commit in the fixed temporary directory. This builds both Darwin architectures with Cocoa. Copy the two archives and `SHA256SUMS.darwin` from `dist/` back to the release machine. From the repository at the same commit, with those files in `$dist`, run:
 
    ```bash
    version=X.Y.Z
@@ -63,7 +63,7 @@ The lefthook pre-push hook and CI (`.github/workflows/host.yml`, on ubuntu, wind
    ```
 
    Remove the temporary export after verification. The tag triggers `.github/workflows/host-release.yml`, which:
-   - runs `go vet ./...` and `go test ./host/...` on Linux and Windows and builds both architectures for each;
+   - builds both architectures for Linux and Windows;
    - checks the two Darwin archives against the exact SHA-256 list in the annotated tag before publication;
    - writes `SHA256SUMS` and attests build provenance for every archive;
    - renders the package manifests with `host/release/render.mjs` (the Homebrew formula builds the tagged source tarball);

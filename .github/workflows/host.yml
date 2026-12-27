@@ -1,10 +1,19 @@
 name: CI
 
 # macOS checks are run manually for the current main commit.
+# A change to documents only does not run; keep the list equal to the paths of skip in lefthook.yml.
 on:
   push:
     branches: [main]
+    paths-ignore: &documents
+      - 'docs/**'
+      - 'assets/**'
+      - 'skills/**'
+      - '.agents/**'
+      - '**.md'
+      - 'llms.txt'
   pull_request:
+    paths-ignore: *documents
 
 permissions:
   contents: read

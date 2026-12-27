@@ -36,9 +36,9 @@ go run ./host/cmd/n2n-nexus-host serve --port 5799 --root /tmp/x
 NEXUS_ENDPOINT=http://127.0.0.1:5799 node build/index.js mcp
 ```
 
-Hooks (lefthook): pre-commit runs `npm run lint`; pre-push runs `go vet ./... && go test ./host/... && npm run build && npm test && npm run host:build-test && npm run test:conformance`.
+Hooks (lefthook): pre-commit runs `npm run lint`; pre-push runs `go vet ./... && go test ./host/... && npm run build && npm test && npm run host:build-test && npm run test:conformance`. A push that changes only documents (every Markdown file, `docs/`, `assets/`, `skills/`, `.agents/` and `llms.txt`) skips the pre-push tests and CI; the list is in both `lefthook.yml` and `.github/workflows/host.yml`: keep the two equal.
 
-CI (`.github/workflows/host.yml`) runs `go vet`, `go test ./host/...`, lint, build, `npm test`, the test-host build and the conformance tests on Ubuntu and Windows for main pushes and pull requests. Run the macOS checks manually for the current main commit (see ci/README.md). Releases: `v*` tags publish the npm client (`publish.yml`, only when the tag is `v` + the `package.json` version); `host-v*` tags test, build and release the host (`host-release.yml`, see `host/README.md`).
+CI (`.github/workflows/host.yml`) runs `go vet`, `go test ./host/...`, lint, build, `npm test`, the test-host build and the conformance tests on Ubuntu and Windows for main pushes and pull requests. Run the macOS checks manually for the current main commit (see ci/README.md). Releases: `v*` tags publish the npm client (`publish.yml`, only when the tag is `v` + the `package.json` version); `host-v*` tags build and release the host (`host-release.yml`, see `host/README.md`). Neither runs the tests: CI has to have passed before a tag is pushed.
 
 ## Architecture
 

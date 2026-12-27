@@ -8,7 +8,10 @@ pre-commit:
       glob: "*.{ts,js}"
       run: npm run lint
 
+# A push that changes documents only skips the tests; keep the paths equal to paths-ignore in .github/workflows/host.yml.
 pre-push:
   commands:
     test:
+      skip:
+        - run: git diff --quiet @{push} HEAD -- . ':!docs' ':!assets' ':!skills' ':!.agents' ':!*.md' ':!llms.txt'
       run: go vet ./... && go test ./host/... && npm run build && npm test && npm run host:build-test && npm run test:conformance
