@@ -46,7 +46,8 @@ it("reinstalls and removes hooks from a checkout whose path omits the package na
             const first = install(client);
             expect(install(client)).toEqual(first);
             if (client === "codex") expect(first.every((h) => isOurCodexHook(h.command) && isOurCodexHook(h.commandWindows!))).toBe(true);
-            expect(isOurs({ command: hookCommand(process.execPath, "/tmp/other/build/index.js", client) }, client)).toBe(false);
+            // A fixed Node path: the macOS CI runs Node from a folder named after the package.
+            expect(isOurs({ command: hookCommand("/usr/bin/node", "/tmp/other/build/index.js", client) }, client)).toBe(false);
             expect(runInstall({ action: "uninstall", client })).toBe(0);
             const file = path.join(dir, client === "codex" ? "hooks.json" : "settings.json");
             expect(JSON.parse(fs.readFileSync(file, "utf8")).hooks).toEqual({});
