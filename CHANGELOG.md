@@ -4,7 +4,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [Host 0.22.2] - 2026-12-28
 
 **Upgrade the host manually.** Back up the database before upgrading: migration 0019 rebuilds the table of sessions, and earlier hosts cannot open the upgraded database. The contract version stays the same, so installed npm clients need no update. The published schemas of `peers` and `set_profile` change, so in each conversation that is already open these two tools may refuse once with "Tool definition changed. Refresh the tool list and try again." until the client fetches the tool list again. If a client does not do that by itself, restart the conversation.
 
