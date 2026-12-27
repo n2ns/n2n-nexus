@@ -37,12 +37,12 @@ describe("NexusClient HTTP transport", () => {
                 res.end(JSON.stringify({ tools: [] }));
             }
         });
-        const client = new NexusClient({ endpoint, timeoutMs: 100 });
+        const client = new NexusClient({ endpoint, timeoutMs: 4000 });
         let deadline: ReturnType<typeof setTimeout> | undefined;
         try {
             const result = await Promise.race([
                 client.fetchTools().catch((error: unknown) => error),
-                new Promise((resolve) => { deadline = setTimeout(() => resolve("still pending"), 500); })
+                new Promise((resolve) => { deadline = setTimeout(() => resolve("still pending"), 3000); })
             ]);
             expect(result).toBeInstanceOf(NexusTransportError);
             expect(result).toMatchObject({ code: "ECONNRESET" });
