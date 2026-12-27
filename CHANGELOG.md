@@ -4,11 +4,11 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [Host 0.22.1 / Client 0.22.2] - 2026-12-27
 
 Windows archive installs now use `%LOCALAPPDATA%\Programs\N2N Nexus`. Running `install` migrates the old default service and tray registrations. The CLI updater finds both locations.
 
-Back up the database before upgrading the host: migration 0018 drops a column, and earlier hosts cannot open the upgraded database.
+**Upgrade the host manually.** Back up the database before upgrading: migration 0018 drops a column, and earlier hosts cannot open the upgraded database.
 
 ### Removed
 
