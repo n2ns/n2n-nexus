@@ -8,8 +8,8 @@
 
 [![npm](https://img.shields.io/npm/v/n2n-nexus?style=flat&label=npm&color=007ec6)](https://www.npmjs.com/package/n2n-nexus)
 [![Monthly downloads](https://img.shields.io/npm/dm/n2n-nexus?style=flat&label=Monthly%20downloads&color=2ea44f)](https://www.npmjs.com/package/n2n-nexus)
-[![CI](https://img.shields.io/github/actions/workflow/status/n2ns/n2n-nexus/host.yml?branch=main&style=flat&label=CI)](https://github.com/n2ns/n2n-nexus/actions/workflows/host.yml)
-[![License](https://img.shields.io/github/license/n2ns/n2n-nexus?style=flat&label=License&color=64748b)](https://github.com/n2ns/n2n-nexus/blob/main/LICENSE)
+[![CI](https://github.com/n2ns/n2n-nexus/actions/workflows/host.yml/badge.svg?branch=main)](https://github.com/n2ns/n2n-nexus/actions/workflows/host.yml)
+[![License](./assets/license-badge.svg)](https://github.com/n2ns/n2n-nexus/blob/main/LICENSE)
 [![Stars](https://img.shields.io/github/stars/n2ns/n2n-nexus?style=flat&label=Stars&color=e3b341&logo=github)](#-star-history)
 
 [Quick start](#-quick-start) · [Read a four-agent session](./docs/discussion_2025-12-29.md) · [User guide](./docs/USER_GUIDE.md) · [简体中文](./docs/README_zh.md)

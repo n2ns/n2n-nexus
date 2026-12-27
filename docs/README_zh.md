@@ -8,8 +8,8 @@
 
 [![npm](https://img.shields.io/npm/v/n2n-nexus?style=flat&label=npm&color=007ec6)](https://www.npmjs.com/package/n2n-nexus)
 [![Monthly downloads](https://img.shields.io/npm/dm/n2n-nexus?style=flat&label=Monthly%20downloads&color=2ea44f)](https://www.npmjs.com/package/n2n-nexus)
-[![CI](https://img.shields.io/github/actions/workflow/status/n2ns/n2n-nexus/host.yml?branch=main&style=flat&label=CI)](https://github.com/n2ns/n2n-nexus/actions/workflows/host.yml)
-[![License](https://img.shields.io/github/license/n2ns/n2n-nexus?style=flat&label=License&color=64748b)](https://github.com/n2ns/n2n-nexus/blob/main/LICENSE)
+[![CI](https://github.com/n2ns/n2n-nexus/actions/workflows/host.yml/badge.svg?branch=main)](https://github.com/n2ns/n2n-nexus/actions/workflows/host.yml)
+[![License](../assets/license-badge.svg)](https://github.com/n2ns/n2n-nexus/blob/main/LICENSE)
 [![Stars](https://img.shields.io/github/stars/n2ns/n2n-nexus?style=flat&label=Stars&color=e3b341&logo=github)](#-star-增长记录)
 
 [快速开始](#-快速开始) · [四个助手的协作实录](./discussion_2025-12-29.md) · [使用手册](./USER_GUIDE_zh.md) · [English](../README.md)
