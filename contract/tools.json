@@ -956,7 +956,8 @@
                   "claude",
                   "codex",
                   "pi",
-                  "antigravity"
+                  "antigravity",
+                  "mr-six"
                 ]
               },
               "cwd": {
@@ -1073,7 +1074,8 @@
                     "claude",
                     "codex",
                     "pi",
-                    "antigravity"
+                    "antigravity",
+                    "mr-six"
                   ]
                 },
                 "cwd": {
@@ -1569,7 +1571,8 @@
                   "claude",
                   "codex",
                   "pi",
-                  "antigravity"
+                  "antigravity",
+                  "mr-six"
                 ]
               },
               "cwd": {

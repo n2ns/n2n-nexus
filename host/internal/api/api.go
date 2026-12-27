@@ -38,7 +38,8 @@ const AddressLimitFactor = 5
 // UnknownInstance is the actor recorded for tool calls that name no instance.
 const UnknownInstance = "unknown"
 
-// Caller is who calls a tool, as the MCP adapter read it from the request _meta.
+// Caller is who calls a tool, as the MCP adapter read it from the request _meta;
+// Mr Six, which calls the host itself, names its own session.
 type Caller struct {
 	Client    string `json:"client"`
 	ToolUseID string `json:"toolUseId,omitempty"`
@@ -461,6 +462,8 @@ func parseCaller(raw json.RawMessage) *Caller {
 		return &Caller{Client: "codex", SessionID: c.SessionID, ThreadID: c.ThreadID}
 	case c.Client == "antigravity" && c.SessionID != "":
 		return &Caller{Client: "antigravity", SessionID: c.SessionID, RootSessionID: c.RootSessionID}
+	case c.Client == "mr-six" && c.SessionID != "":
+		return &Caller{Client: "mr-six", SessionID: c.SessionID}
 	case c.Client == "pi" && len(c.ClientPIDs) > 0 && len(c.ClientPIDs) <= maxCallerPIDs && c.Machine != nil && c.Machine.Hostname != "":
 		for _, pid := range c.ClientPIDs {
 			if pid <= 0 {
@@ -488,8 +491,8 @@ func (s *Server) serveHook(w http.ResponseWriter, r *http.Request) {
 		Client string         `json:"client"`
 		Input  map[string]any `json:"input"`
 	}
-	if err := json.Unmarshal(body, &req); err != nil || req.Input == nil || (req.Client != "claude" && req.Client != "codex" && req.Client != "pi" && req.Client != "antigravity") {
-		writeError(w, &httpError{status: 400, message: "Invalid hook request: expected {client: \"claude\" | \"codex\" | \"pi\" | \"antigravity\", input: object}"})
+	if err := json.Unmarshal(body, &req); err != nil || req.Input == nil || (req.Client != "claude" && req.Client != "codex" && req.Client != "pi" && req.Client != "antigravity" && req.Client != "mr-six") {
+		writeError(w, &httpError{status: 400, message: "Invalid hook request: expected {client: \"claude\" | \"codex\" | \"pi\" | \"antigravity\" | \"mr-six\", input: object}"})
 		return
 	}
 	if session, _ := req.Input["session_id"].(string); session != "" {

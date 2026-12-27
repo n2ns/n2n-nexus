@@ -14,6 +14,21 @@ type sessionMonitor struct {
 	shared        bool
 }
 
+// mrSix is the client of Mr Six, a voice companion that calls the host itself,
+// without the npm adapter: it registers with SessionStart, stays online with
+// SessionPulse, leaves with SessionEnd, and has no turns.
+const mrSix = "mr-six"
+
+// listenWhileRunning: Mr Six is its process, so a pulse of it proves what a
+// background wait proves for a conversation, also after a break (mu held).
+func (a *Agents) listenWhileRunning(id string) error {
+	s, err := getSession(a.storage.db(), id)
+	if err != nil || s == nil || s.Status == "listening" {
+		return err
+	}
+	return a.storage.setStatus(id, "listening")
+}
+
 // A separate waiter can arrive on either side of a Stop decision.
 // A blocked Stop continues the turn even if an ordinary wait arrives later.
 func (a *Agents) monitorTurn(id string, continued bool) {
@@ -66,7 +81,8 @@ func (a *Agents) offerMonitor(client string, input, out map[string]any) map[stri
 	return out
 }
 
-// A pulse reports process liveness, never activity or message delivery.
+// A pulse reports process liveness, never activity or message delivery; only
+// for Mr Six it also is its presence (listenWhileRunning).
 // Old processes cannot end a resumed session, including after a host restart.
 func (a *Agents) pulse(id string, input map[string]any, now time.Time) (map[string]any, error) {
 	m := a.monitors[id]
@@ -127,6 +143,11 @@ func (a *Agents) pulse(id string, input map[string]any, now time.Time) (map[stri
 		m.timer = a.monitorTimer(id, m, timeout)
 	} else {
 		m.timer.Reset(timeout)
+	}
+	if m.client == mrSix {
+		if err := a.listenWhileRunning(id); err != nil {
+			return nil, err
+		}
 	}
 	return map[string]any{"active": true}, nil
 }

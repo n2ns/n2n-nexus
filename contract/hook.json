@@ -6,6 +6,9 @@
     "pi",
     "antigravity"
   ],
+  "directClients": [
+    "mr-six"
+  ],
   "clientInfoNames": {
     "claude": "claude-code",
     "codex": "codex-mcp-client",
@@ -140,7 +143,8 @@
             "claude",
             "codex",
             "pi",
-            "antigravity"
+            "antigravity",
+            "mr-six"
           ]
         },
         "input": {
@@ -216,6 +220,23 @@
             },
             "rootSessionId": {
               "description": "The root conversation of a sub-conversation (Antigravity sub-agent): the call acts for it as a sub-agent",
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "client",
+            "sessionId"
+          ]
+        },
+        {
+          "description": "Mr Six calls the host itself, without the MCP adapter, and names the session_id of its hook events",
+          "type": "object",
+          "properties": {
+            "client": {
+              "const": "mr-six"
+            },
+            "sessionId": {
               "type": "string",
               "minLength": 1
             }

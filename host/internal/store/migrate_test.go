@@ -43,7 +43,7 @@ func historicalDatabase(t *testing.T, version int, rows ...string) string {
 
 func assertLatestVersion(t *testing.T, s *Store) {
 	t.Helper()
-	const latest = 18
+	const latest = 19
 	var got int
 	if err := s.DB.QueryRow("PRAGMA user_version").Scan(&got); err != nil || got != latest {
 		t.Fatalf("user_version %d, want %d: %v", got, latest, err)
@@ -488,6 +488,38 @@ func TestMigrationDropsListening(t *testing.T) {
 		`SELECT COUNT(*) FROM agent_sessions`: 2,
 		`SELECT COUNT(*) FROM agent_messages WHERE id = 'm' AND to_id = 'claude:on' AND status = 'unread'`: 1,
 		`SELECT COUNT(*) FROM pragma_foreign_key_check`:                                                    0,
+	} {
+		var got int
+		if err := s.DB.QueryRow(q).Scan(&got); err != nil || got != want {
+			t.Fatalf("%s = %d, want %d: %v", q, got, want, err)
+		}
+	}
+}
+
+// 0019 lets agent_sessions hold Mr Six and keeps the sessions and what refers to them.
+func TestMigrationAddsMrSix(t *testing.T) {
+	dir := historicalDatabase(t, 18,
+		`INSERT INTO agent_sessions (id, client, name, note, cwd, created_at, retained_at, title, title_source, hostname, platform, utc_offset, label, environment)
+			VALUES ('claude:1', 'claude', 'lead', 'n', '/p', 'created', 'recent', 'Work', 'self', 'box', 'wsl', 420, 'lab', 'Ubuntu'),
+			       ('codex:2', 'codex', 'worker', '', '/p', 'created', 'recent', '', '', 'box', 'linux', 0, '', '')`,
+		`INSERT INTO agent_messages (id, from_id, to_id, text, status, created_at, expires_at, expects_reply)
+			VALUES ('m', 'codex:2', 'claude:1', 'kept', 'unread', 't', 't', 1)`,
+	)
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	assertLatestVersion(t, s)
+	if _, err := s.DB.Exec(`INSERT INTO agent_sessions (id, client, name, cwd, created_at, retained_at, hostname, platform, utc_offset)
+		VALUES ('mr-six:1', 'mr-six', 'mr-six@session#1', '', 't', 't', 'box', 'win32', 0)`); err != nil {
+		t.Fatal(err)
+	}
+	for q, want := range map[string]int{
+		`SELECT COUNT(*) FROM agent_sessions WHERE id = 'claude:1' AND name = 'lead' AND note = 'n' AND cwd = '/p' AND created_at = 'created' AND retained_at = 'recent' AND title = 'Work' AND title_source = 'self' AND platform = 'wsl' AND utc_offset = 420 AND label = 'lab' AND environment = 'Ubuntu'`: 1,
+		`SELECT COUNT(*) FROM agent_sessions`:                                       3,
+		`SELECT COUNT(*) FROM agent_messages WHERE id = 'm' AND to_id = 'claude:1'`: 1,
+		`SELECT COUNT(*) FROM pragma_foreign_key_check`:                             0,
 	} {
 		var got int
 		if err := s.DB.QueryRow(q).Scan(&got); err != nil || got != want {

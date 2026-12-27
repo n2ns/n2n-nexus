@@ -4,6 +4,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+**Upgrade the host manually.** Back up the database before upgrading: migration 0019 rebuilds the table of sessions, and earlier hosts cannot open the upgraded database. The contract version stays the same, so installed npm clients go on working and need no update.
+
+### Added
+
+- Mr Six, a voice companion, can hand work to the sessions. Its program calls the host itself, without the npm adapter: the client `mr-six` registers with the existing hook events, names its session in `caller`, and shows in `peers` as listening while the program runs.
+
 ## [Host 0.22.1 / Client 0.22.2] - 2026-12-27
 
 Windows archive installs now use `%LOCALAPPDATA%\Programs\N2N Nexus`. Running `install` migrates the old default service and tray registrations. The CLI updater finds both locations.
