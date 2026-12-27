@@ -1,11 +1,9 @@
 // Package agents implements the conversations: agent sessions created by the
 // client hooks (POST /api/hook), the direct-message tools (peers, send, read,
-// reply, listen, set_profile), the listening / background-wait state machine
-// and their tables (store/migrations/0002_agents.sql).
+// reply, set_profile), the background-wait state machine and their tables (store/migrations/0002_agents.sql).
 //
 // Agents is the coordinator of one host: it holds every piece of in-memory
-// state (held listening Stops, background waits, automatic-turn counts, wake
-// times) behind one mutex. Each hook and tool call runs under it, and so does
+// state (background waits, automatic-turn counts, wake times) behind one mutex. Each hook and tool call runs under it, and so does
 // every wait's check, which wake runs synchronously like the event emitter of
 // the TypeScript daemon: whoever stores a message or notice delivers it to a
 // waiting hook before releasing the lock.
@@ -33,7 +31,7 @@ type Options struct {
 	Clock    clock.Clock
 	Contract *protocol.Contract
 	Logger   *log.Logger
-	// ListenWait is how long a listening Stop hook and one background-wait round are held open.
+	// ListenWait is how long one background-wait round is held open.
 	ListenWait time.Duration
 	// MaxAutoTurns limits automatic turns between user prompts; 0 = no limit.
 	MaxAutoTurns int
@@ -52,8 +50,7 @@ type Agents struct {
 	mu      sync.Mutex
 	closed  bool
 	closing chan struct{}
-	// waiters are the held hooks per session, in the order they started: a
-	// listening Stop hook (it delivers before any background wait) or background waits.
+	// waiters are the background waits per session, in the order they started.
 	waiters map[string][]*waiter
 	// Before a Claude interrupt or failure: old inbox items alone must not restart the turn.
 	interrupted map[string]*interruption
@@ -110,11 +107,9 @@ type wakeMark struct {
 	noticeIDs  []int64
 }
 
-// waiter is one held hook request. Its functions run with Agents.mu held.
+// waiter is one held background-wait request. Its functions run with Agents.mu held.
 type waiter struct {
-	session string
-	// background: a background wait, else a listening Stop hook.
-	background bool
+	session    string
 	turnWait   bool
 	superseded bool
 	check      func()
@@ -161,7 +156,6 @@ func (a *Agents) Register(srv *api.Server) {
 	srv.Register("read", a.locked(api.Tool(readArgs{Count: 10}, a.toolRead)))
 	srv.Register("reply", a.locked(api.Tool(replyArgs{ExpectsReply: true}, a.toolReply)))
 	srv.Register("broadcast", a.locked(api.Tool(broadcastArgs{}, a.toolBroadcast)))
-	srv.Register("listen", a.locked(api.Tool(listenArgs{}, a.toolListen)))
 	srv.Register("set_profile", a.locked(api.Tool(profileArgs{}, a.toolSetProfile)))
 	srv.Register("go_offline", a.locked(api.Tool(goOfflineArgs{}, a.toolGoOffline)))
 	srv.Register("assign_task", a.locked(api.Tool(assignTaskArgs{}, a.toolAssignTask)))
@@ -231,15 +225,10 @@ func (a *Agents) wake(ids ...string) {
 	}
 }
 
-// backgroundWaits are the session's background waits in progress (mu held).
+// backgroundWaits is a copy of the session's background waits in progress (mu held)
+// that stays valid while they end.
 func (a *Agents) backgroundWaits(sessionID string) []*waiter {
-	var out []*waiter
-	for _, w := range a.waiters[sessionID] {
-		if w.background {
-			out = append(out, w)
-		}
-	}
-	return out
+	return append([]*waiter(nil), a.waiters[sessionID]...)
 }
 
 // An unarmed prompt waiter can arrive before UserPromptSubmit or after
@@ -252,11 +241,6 @@ func (a *Agents) hasActiveWait(id string) bool {
 		}
 	}
 	return false
-}
-
-// listeningStop: the session's listening Stop hook waits (mu held).
-func (a *Agents) listeningStop(sessionID string) bool {
-	return len(a.waiters[sessionID]) > len(a.backgroundWaits(sessionID))
 }
 
 // startWait registers w and runs its first check (mu held). ctx is the hook's
@@ -315,7 +299,7 @@ func (a *Agents) await(ctx context.Context, w *waiter) map[string]any {
 			// A clean timeout, a delivered wake and cancellation by a new turn
 			// all finish elsewhere. Antigravity has no SessionEnd, and Codex
 			// can lose it if the entire terminal process tree is closed.
-			if !a.closed && w.background && !w.superseded && len(a.waiters[w.session]) == 0 &&
+			if !a.closed && !w.superseded && len(a.waiters[w.session]) == 0 &&
 				(strings.HasPrefix(w.session, "codex:") || strings.HasPrefix(w.session, "antigravity:")) {
 				a.disconnected[w.session] = a.o.Clock.Now().Add(time.Minute)
 			}
@@ -340,75 +324,24 @@ func (a *Agents) logErr(what string, err error) {
 	}
 }
 
-// waitForMessages holds a listening Stop hook: until something not notified
-// yet arrives (then the stop is blocked with it), the wait runs out, or the
-// hook's client goes away (mu held).
-func (a *Agents) waitForMessages(ctx context.Context, client, sessionID string) *waiter {
-	w := &waiter{session: sessionID}
-	finish := func(out map[string]any) { a.endWait(w, out) }
-	stopWaiting := func() {
-		if w.finished {
-			return
-		}
-		a.logErr("listening stop", a.storage.setStatusIf(sessionID, "listening", "idle"))
-		finish(nil)
-		a.endTurnWait(sessionID)
-		a.wake(sessionID) // a background wait takes over
-	}
-	w.onTimeout, w.onAbort = stopWaiting, stopWaiting
-	w.check = func() {
-		if w.finished {
-			return
-		}
-		s, err := getSession(a.storage.db(), sessionID)
-		if err != nil {
-			a.logErr("listening stop", err)
-			return
-		}
-		// SessionEnd (or listen off) during the wait: nobody will act on a block any more.
-		// stopWaiting sets idle only while still listening, so SessionEnd stays offline.
-		if s == nil || !s.Listening {
-			stopWaiting()
-			return
-		}
-		// Past the automatic-turn limit, direct messages wait for the user; meeting news still continues the session.
-		b, err := a.gather(sessionID, false, !a.autoTurnAllowed(sessionID))
-		if err != nil || !b.wakes() {
-			a.logErr("listening stop", err)
-			return
-		}
-		text, err := a.holdWith(client, sessionID, b, "new", markBrief)
-		if err != nil {
-			a.logErr("listening stop", err)
-			return
-		}
-		a.logErr("listening stop", a.storage.setStatus(sessionID, "working"))
-		a.monitorTurn(sessionID, true)
-		finish(blockOutput(client, text))
-	}
-	a.startWait(ctx, w)
-	return w
-}
-
 // backgroundWait (the BackgroundWait pseudo event): the session counts as
 // listening, and the wait returns {wake, dispatchId} with what was not notified
 // yet as soon as there is any (the client reports the delivery with a
 // WakeResult naming dispatchId, see wakeResult), {timeout: true} when the wait runs out (the client asks
-// again) and null when the session became active or the client went away.
-// While a listening Stop hook waits, that hook delivers instead. It never
-// delivers while the session is working: the wait starts alongside Stop, which
+// again) and null when the session became active or the client went away. It
+// never delivers while the session is working: the wait starts alongside Stop, which
 // announces what is unread at the end of the turn itself, and Stop wakes the
 // wait again once the turn has ended (mu held).
 func (a *Agents) backgroundWait(ctx context.Context, sessionID string, turnWait bool) *waiter {
 	if turnWait {
 		a.endTurnWait(sessionID)
 	}
-	w := &waiter{session: sessionID, background: true, turnWait: turnWait}
+	w := &waiter{session: sessionID, turnWait: turnWait}
 	finish := func(out map[string]any) {
 		if !a.endWait(w, out) {
 			return
 		}
-		// Nothing waits for the session any more: it stops counting as listening (even with listen on).
+		// Nothing waits for the session any more: it stops counting as listening.
 		_, woke := out["wake"]
 		if !woke && !a.hasActiveWait(sessionID) {
 			a.logErr("background wait", a.storage.setStatusIf(sessionID, "listening", "idle"))
@@ -417,7 +350,7 @@ func (a *Agents) backgroundWait(ctx context.Context, sessionID string, turnWait 
 	stopWaiting := func() { finish(nil) }
 	w.onAbort = stopWaiting
 	w.onTimeout = func() {
-		if prior := a.interrupted[sessionID]; turnWait && (prior == nil || !prior.armed) && !a.listeningStop(sessionID) {
+		if prior := a.interrupted[sessionID]; turnWait && (prior == nil || !prior.armed) {
 			s, err := getSession(a.storage.db(), sessionID)
 			if err == nil && (s == nil || (s.HasRuntime && s.Status != "working" && s.StaleFrom != "working")) {
 				stopWaiting()
@@ -456,7 +389,7 @@ func (a *Agents) backgroundWait(ctx context.Context, sessionID string, turnWait 
 		if turnWait && (before == nil || !before.armed) {
 			return
 		}
-		if s.Status == "working" || a.listeningStop(sessionID) || a.inEvent == sessionID {
+		if s.Status == "working" || a.inEvent == sessionID {
 			return
 		}
 		if s.Status == "idle" {

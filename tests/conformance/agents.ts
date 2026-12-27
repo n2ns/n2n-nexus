@@ -76,7 +76,7 @@ export function agentKit(host: Host) {
         return res.payload.output ?? null;
     }
 
-    /** A hook request held open (listening Stop, background wait); `cancel` kills it as the client does. No cwd, like the waiting hooks. */
+    /** A hook request held open (background wait); `cancel` kills it as the client does. No cwd, like the waiting hooks. */
     function openHook(client: HookClient, event: string, sessionId: string, extra: Record<string, unknown> = {}) {
         const input = { hook_event_name: event, session_id: sessionId, ...(fromWait(event) ? extra : withMachine(client, sessionId, extra)) };
         track(client, input);

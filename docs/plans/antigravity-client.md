@@ -2,6 +2,8 @@
 
 Status: implemented (§8 phases 1–4, 2026-11-21); Linux/WSL CLI end-to-end runs (stream-json and interactive) recorded in §7.3 to §7.5; Windows IDE acceptance outstanding　|　Last evidence update: 2026-11-20　|　Current capability probes: agy 1.5.13, Linux/WSL CLI. Historical evidence: IDE 1.107.0 and agy 1.4.10, 2026-10-29. See §2 for the distinction; §3 preserves the user-decided design points.
 
+The `listen` tool and the listening Stop this plan and its test records mention were removed later: a Stop never waits for messages, and its hook timeout is 10 s. See [Architecture](../ARCHITECTURE.md#sessions-presence-and-waking-idle-conversations).
+
 ## 1. Goal
 
 Conversations in Google Antigravity, the IDE and the `agy` CLI, take part in n2n-nexus like Claude Code, Codex and pi conversations do. Antigravity runs any model the user picks (Gemini and others), so n2n-nexus supports the client, not a model. Use one protocol client, `antigravity`, for the CLI and IDE. Current CLI capability evidence and the separate Windows/IDE acceptance requirement are recorded in §2.

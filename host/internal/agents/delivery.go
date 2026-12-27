@@ -198,8 +198,6 @@ const (
 	// sub-agents sharing it): a direct message (not a broadcast) that needs no reply is
 	// done once shown whole; the rest is handled as with markNone.
 	markToolNoReply
-	// markBrief: a brief listening Stop shows no text; every message stays unread for read.
-	markBrief
 	// markNoReply: a prompt's context reaches the conversation; a message that needs no reply is done once shown.
 	markNoReply
 	// markShown: the text drives the turn (it wakes the session or holds its Stop), so what it shows whole is read.
@@ -287,8 +285,8 @@ func briefClient(client string) bool { return client == "codex" }
 // announceBriefly is announce for a Stop of a brief client: one line says what
 // is new, read and read_messages return the texts. Only notices, which no tool
 // returns, are shown.
-func (a *Agents) announceBriefly(sessionID string, b batch, mark readMark) (string, error) {
-	return renderBriefAnnouncement(&a.o.Contract.Hook, b), a.markAnnounced(sessionID, b, nil, nil, mark)
+func (a *Agents) announceBriefly(sessionID string, b batch) (string, error) {
+	return renderBriefAnnouncement(&a.o.Contract.Hook, b), a.markAnnounced(sessionID, b, nil, nil, markNone)
 }
 
 // notifyAll: for a prompt, every unread message (the earlier ones counted), pending notices and meeting news; "" when there are none.
@@ -320,13 +318,12 @@ func (a *Agents) continueWith(sessionID string, b batch, label, closing string) 
 	return a.continueTurn(sessionID, b, func() (string, error) { return a.announce(sessionID, b, label, closing, markShown) })
 }
 
-// holdWith is continueWith for a Stop, brief for a brief client with what it
-// marks then.
-func (a *Agents) holdWith(client, sessionID string, b batch, label string, brief readMark) (string, error) {
+// holdWith is continueWith for a Stop, brief for a brief client.
+func (a *Agents) holdWith(client, sessionID string, b batch, label string) (string, error) {
 	var text string
 	var err error
 	if briefClient(client) {
-		text, _, err = a.continueTurn(sessionID, b, func() (string, error) { return a.announceBriefly(sessionID, b, brief) })
+		text, _, err = a.continueTurn(sessionID, b, func() (string, error) { return a.announceBriefly(sessionID, b) })
 	} else {
 		text, _, err = a.continueWith(sessionID, b, label, a.o.Contract.Hook.Texts.StopClosing)
 	}

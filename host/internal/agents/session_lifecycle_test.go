@@ -90,16 +90,7 @@ func TestIdleSubscriptions(t *testing.T) {
 		t.Fatal(out)
 	}
 
-	// Entering listen mode counts as finishing the turn.
 	h.send("w", "claude:t", "task 2", true)
-	h.claude("t", "read", nil)
-	h.claude("t", "listen", map[string]any{"on": true})
-	if out := h.hook("claude", "Stop", "t"); out != nil { // waits, then idle
-		t.Fatal(out)
-	}
-	contains(t, h.hook("codex", "UserPromptSubmit", "w").context(), "finished its turn.")
-
-	h.send("w", "claude:t", "task 3", true)
 	h.hook("claude", "SessionEnd", "t")
 	contains(t, h.hook("codex", "UserPromptSubmit", "w").context(), "claude@proj#t (claude:t) went offline.")
 }
@@ -202,9 +193,9 @@ func TestSeveralHostsAtOnce(t *testing.T) {
 	for _, h := range []*harness{h1, h2} {
 		h.hook("codex", "SessionStart", "s")
 		h.hook("claude", "SessionStart", "r")
-		h.claude("r", "listen", map[string]any{"on": true})
+		h.hook("claude", "Stop", "r")
 	}
-	waiting := h1.openHook("claude", "Stop", "r")
+	waiting := h1.openHook("claude", texts0BackgroundWait(), "r")
 	h1.untilStatus("claude:r", "listening")
 	h2.send("s", "claude:r", "on host 2", false)
 	select {
@@ -213,7 +204,7 @@ func TestSeveralHostsAtOnce(t *testing.T) {
 	case <-time.After(100 * time.Millisecond):
 	}
 	h1.send("s", "claude:r", "on host 1", false)
-	contains(t, waiting.wait(t).str("reason"), "on host 1")
+	contains(t, waiting.wait(t).str("wake"), "on host 1")
 }
 
 func TestSessionMachine(t *testing.T) {

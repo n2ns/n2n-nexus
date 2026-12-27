@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-func TestContinuedMeetingToolNewsReachesListeningStop(t *testing.T) {
+func TestContinuedMeetingToolNewsReachesBackgroundWait(t *testing.T) {
 	h := start(t)
 	for _, id := range []string{"sender", "receiver"} {
 		h.hook("codex", "SessionStart", id)
@@ -20,8 +20,8 @@ func TestContinuedMeetingToolNewsReachesListeningStop(t *testing.T) {
 	h.exec(`UPDATE read_cursors SET last_read_id = ? WHERE instance_id = 'claude:receiver' AND context_id = 'm1'`, h.row("m1", 2))
 	h.postInMeeting("m1", "codex:sender", "still unread")
 	contains(t, h.hook("claude", "PostToolUse", "receiver").context(), "still unread")
-	h.claude("receiver", "listen", map[string]any{"on": true})
-	result := h.hook("claude", "Stop", "receiver", stopActive).str("reason")
+	h.hook("claude", "Stop", "receiver", stopActive)
+	result := h.openHook("claude", texts0BackgroundWait(), "receiver").wait(t).str("wake")
 	contains(t, result, "still unread")
 	notContains(t, result, "read during the turn")
 	notContains(t, result, "initial")

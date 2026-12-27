@@ -46,7 +46,7 @@ npm run host:build-test       # go build -tags testclock -o host/bin/test/ ./hos
 npm run test:conformance      # runs NEXUS_HOST_BIN, default host/bin/test/n2n-nexus-host[.exe], which it builds first
 ```
 
-The `testclock` build tag adds `POST /test/clock {"now": <ms> | null}` (pin or release the host's clock), `POST /test/shutdown` (stop the host gracefully, as SIGTERM does; the harness uses it on Windows) and `serve --test-listen-wait-ms <ms>` (shorter listening wait); release builds have none of them. The harness (`tests/conformance/harness.ts`) starts one host per test file with a fresh `--root`, `--port 0` and the file's `settings.json`. `npm test` (client tests) also builds the test host first.
+The `testclock` build tag adds `POST /test/clock {"now": <ms> | null}` (pin or release the host's clock), `POST /test/shutdown` (stop the host gracefully, as SIGTERM does; the harness uses it on Windows) and `serve --test-listen-wait-ms <ms>` (shorter background wait); release builds have none of them. The harness (`tests/conformance/harness.ts`) starts one host per test file with a fresh `--root`, `--port 0` and the file's `settings.json`. `npm test` (client tests) also builds the test host first.
 
 The lefthook pre-push hook and CI (`.github/workflows/host.yml`, on ubuntu, windows and macos) run all of the above.
 

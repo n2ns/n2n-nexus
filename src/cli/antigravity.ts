@@ -18,14 +18,14 @@
  */
 import path from "node:path";
 
-import { HOOK_STOP_TIMEOUT_SEC, HOOK_TIMEOUT_SEC, MCP_SERVER_NAME } from "../contract.js";
+import { HOOK_TIMEOUT_SEC, MCP_SERVER_NAME } from "../contract.js";
 import { geminiDir } from "./client-dirs.js";
 import { antigravityHookCommand } from "./hook-command.js";
 
 /** The name of our hook in hooks.json. */
 export const ANTIGRAVITY_HOOK_NAME = MCP_SERVER_NAME;
-/** The events our hook runs on, and their timeouts: Stop may hold the turn while the session listens. */
-export const ANTIGRAVITY_EVENTS: Record<string, number> = { SessionStart: HOOK_TIMEOUT_SEC, PreInvocation: HOOK_TIMEOUT_SEC, Stop: HOOK_STOP_TIMEOUT_SEC };
+/** The events our hook runs on, and their timeouts. */
+export const ANTIGRAVITY_EVENTS: Record<string, number> = { SessionStart: HOOK_TIMEOUT_SEC, PreInvocation: HOOK_TIMEOUT_SEC, Stop: HOOK_TIMEOUT_SEC };
 
 export const antigravityHooksFile = (): string => path.join(geminiDir(), "config", "hooks.json");
 export const antigravityRuleFile = (): string => path.join(geminiDir(), "config", "rules", "n2n-nexus.md");

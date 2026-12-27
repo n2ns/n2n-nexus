@@ -21,7 +21,7 @@ func TestSessionNames(t *testing.T) {
 	h.hook("claude", "SessionStart", "9f3a2b7c-0d1e-4f5a-8b6c-aa11bb22cc33")
 	h.hook("claude", "UserPromptSubmit", "short") // any event creates the session
 	a := h.session("claude:9f3a2b7c-0d1e-4f5a-8b6c-aa11bb22cc33")
-	if a.Client != "claude" || a.Name != "claude@proj#cc33" || a.Cwd != "/work/proj" || a.Status != "idle" || a.Note != "" || a.Listening {
+	if a.Client != "claude" || a.Name != "claude@proj#cc33" || a.Cwd != "/work/proj" || a.Status != "idle" || a.Note != "" {
 		t.Fatalf("claude:9f3a… = %+v", a)
 	}
 	eq(t, h.session("claude:short").Name, "claude@proj#hort")
@@ -79,12 +79,10 @@ func TestHookInputAndActivity(t *testing.T) {
 func TestSessionEnd(t *testing.T) {
 	h := start(t)
 	h.hook("codex", "SessionStart", "a")
-	eq(t, h.codex("a", "listen", map[string]any{"on": true}).result["listening"], any(true))
 	if out := h.hook("codex", "SessionEnd", "a", map[string]any{"reason": "exit"}); out != nil {
 		t.Fatalf("SessionEnd printed %v", out)
 	}
 	eq(t, h.status("codex:a"), "offline")
-	eq(t, h.session("codex:a").Listening, false)
 }
 
 func TestSessionStartIntroduction(t *testing.T) {
@@ -128,8 +126,8 @@ func TestStaleSessionsGoOfflineAndComeBack(t *testing.T) {
 	h.hook("codex", "SessionStart", "idle")
 	h.hook("codex", "UserPromptSubmit", "busy")
 	h.hook("codex", "SessionStart", "waiting")
-	eq(t, h.codex("waiting", "listen", map[string]any{"on": true}).status, 200)
-	waiting := h.openHook("codex", "Stop", "waiting", stopActive) // a Stop hook is waiting for messages
+	h.hook("codex", "Stop", "waiting", stopActive)
+	waiting := h.openHook("codex", texts0BackgroundWait(), "waiting")
 	h.untilStatus("codex:waiting", "listening")
 
 	h.at(stale + time.Second)
@@ -152,10 +150,8 @@ func TestStaleSessionsGoOfflineAndComeBack(t *testing.T) {
 	h.hook("claude", "PreToolUse", "quiet", map[string]any{"tool_use_id": "toolu_quiet", "tool_name": "mcp__n2n-nexus__peers"})
 	eq(t, h.status("claude:quiet"), "working")
 
-	h.codex("waiting", "listen", map[string]any{"on": false})
-	if out := waiting.wait(t); out != nil {
-		t.Fatalf("listening Stop printed %v", out)
-	}
+	waiting.cancel()
+	h.untilStatus("codex:waiting", "idle")
 }
 
 func TestUserPromptSubmitNotification(t *testing.T) {

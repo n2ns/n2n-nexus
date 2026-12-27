@@ -43,7 +43,7 @@ func historicalDatabase(t *testing.T, version int, rows ...string) string {
 
 func assertLatestVersion(t *testing.T, s *Store) {
 	t.Helper()
-	const latest = 17
+	const latest = 18
 	var got int
 	if err := s.DB.QueryRow("PRAGMA user_version").Scan(&got); err != nil || got != latest {
 		t.Fatalf("user_version %d, want %d: %v", got, latest, err)
@@ -307,7 +307,7 @@ func TestMigrationAntigravityClientKeepsSessions(t *testing.T) {
 	for q, want := range map[string]int{
 		`PRAGMA foreign_keys`:                           1,
 		`SELECT COUNT(*) FROM pragma_foreign_key_check`: 0,
-		`SELECT COUNT(*) FROM session_states WHERE id = 'claude:1' AND client = 'claude' AND name = 'claude@p#1' AND note = 'note-1' AND cwd = '/p' AND status = 'offline' AND listening = 1 AND created_at = 'created-1' AND last_active_at = 'active-1' AND title = 'Work' AND title_source = 'self' AND hostname = 'box' AND platform = 'wsl' AND utc_offset = 60 AND label = 'lab' AND environment = 'Ubuntu' AND stale_from = ''`: 1,
+		`SELECT COUNT(*) FROM session_states WHERE id = 'claude:1' AND client = 'claude' AND name = 'claude@p#1' AND note = 'note-1' AND cwd = '/p' AND status = 'offline' AND created_at = 'created-1' AND last_active_at = 'active-1' AND title = 'Work' AND title_source = 'self' AND hostname = 'box' AND platform = 'wsl' AND utc_offset = 60 AND label = 'lab' AND environment = 'Ubuntu' AND stale_from = ''`: 1,
 		`SELECT COUNT(*) FROM session_states WHERE id = 'codex:2' AND status = 'offline' AND title_source = 'client' AND stale_from = ''`: 1,
 		`SELECT COUNT(*) FROM agent_sessions WHERE id = 'pi:3' AND platform = 'darwin' AND utc_offset = -300`:                             1,
 		`SELECT COUNT(*) FROM agent_messages WHERE id = 'm1' AND from_id = 'claude:1' AND to_id = 'codex:2'`:                              1,
@@ -425,9 +425,9 @@ func TestSessionRuntimeIsConnectionLocal(t *testing.T) {
 		t.Helper()
 		for q, want := range map[string]int{
 			`PRAGMA temp_store`: 2,
-			`SELECT count(*) FROM main.sqlite_master WHERE name IN ('session_runtime','session_states','tool_use_bindings','pi_client_pids')`:            0,
-			`SELECT count(*) FROM pragma_table_info('agent_sessions') WHERE name IN ('status','last_active_at','stale_from')`:                            0,
-			`SELECT count(*) FROM session_states WHERE name='profile' AND listening=1 AND retained_at='recent' AND status='offline' AND NOT has_runtime`: 1,
+			`SELECT count(*) FROM main.sqlite_master WHERE name IN ('session_runtime','session_states','tool_use_bindings','pi_client_pids')`: 0,
+			`SELECT count(*) FROM pragma_table_info('agent_sessions') WHERE name IN ('status','listening','last_active_at','stale_from')`:     0,
+			`SELECT count(*) FROM session_states WHERE name='profile' AND retained_at='recent' AND status='offline' AND NOT has_runtime`:      1,
 			`SELECT count(*) FROM session_runtime`:   0,
 			`SELECT count(*) FROM tool_use_bindings`: 0,
 			`SELECT count(*) FROM pi_client_pids`:    0,
@@ -464,4 +464,34 @@ func TestSessionRuntimeIsConnectionLocal(t *testing.T) {
 	}
 	defer reopened.Close()
 	check(reopened)
+}
+
+// 0018 drops the listen preference; a session that had it on keeps its
+// profile, the messages that refer to it and the view over it.
+func TestMigrationDropsListening(t *testing.T) {
+	dir := historicalDatabase(t, 17,
+		`INSERT INTO agent_sessions (id, client, name, note, cwd, listening, created_at, retained_at, hostname, platform, utc_offset)
+			VALUES ('claude:on', 'claude', 'lead', 'n', '/p', 1, 'created', 'recent', 'box', 'wsl', 420),
+			       ('codex:off', 'codex', 'worker', '', '/p', 0, 'created', 'recent', 'box', 'linux', 0)`,
+		`INSERT INTO agent_messages (id, from_id, to_id, text, status, created_at, expires_at, expects_reply)
+			VALUES ('m', 'codex:off', 'claude:on', 'kept', 'unread', 't', 't', 1)`,
+	)
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	assertLatestVersion(t, s)
+	for q, want := range map[string]int{
+		`SELECT COUNT(*) FROM pragma_table_info('agent_sessions') WHERE name = 'listening'`:                                                                                  0,
+		`SELECT COUNT(*) FROM session_states WHERE id = 'claude:on' AND name = 'lead' AND note = 'n' AND retained_at = 'recent' AND utc_offset = 420 AND status = 'offline'`: 1,
+		`SELECT COUNT(*) FROM agent_sessions`: 2,
+		`SELECT COUNT(*) FROM agent_messages WHERE id = 'm' AND to_id = 'claude:on' AND status = 'unread'`: 1,
+		`SELECT COUNT(*) FROM pragma_foreign_key_check`:                                                    0,
+	} {
+		var got int
+		if err := s.DB.QueryRow(q).Scan(&got); err != nil || got != want {
+			t.Fatalf("%s = %d, want %d: %v", q, got, want, err)
+		}
+	}
 }

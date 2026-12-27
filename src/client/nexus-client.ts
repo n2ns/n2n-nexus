@@ -129,7 +129,7 @@ export class NexusClient {
         return res.tools as ToolDefinition[];
     }
 
-    /** Forward a client hook event; `timeoutMs` overrides the client timeout (a listening Stop waits long). */
+    /** Forward a client hook event; `timeoutMs` overrides the client timeout (a background wait takes long). */
     async hook(request: HookRequest, timeoutMs?: number): Promise<HookResponse> {
         return this.request<HookResponse>("POST", "/api/hook", request, timeoutMs);
     }

@@ -48,7 +48,7 @@ describe("agent sessions over time", () => {
 
         await hook("codex", "SessionStart", s("b"));
         await host.setClock(t0 + 65_000);
-        expect((await codexTool(s("b"), "listen", { on: false })).status).toBe(200);
+        expect((await codexTool(s("b"), "read")).status).toBe(200);
         expect((await profile(`codex:${s("b")}`))?.lastActiveAt).toBe(localTime(t0 + 65_000));
     });
 
@@ -59,8 +59,8 @@ describe("agent sessions over time", () => {
         await hook("codex", "SessionStart", s("idle"));
         await hook("codex", "UserPromptSubmit", s("busy"));
         await hook("codex", "SessionStart", s("waiting"));
-        expect((await codexTool(s("waiting"), "listen", { on: true })).status).toBe(200);
-        const waiting = openHook("codex", "Stop", s("waiting"));                // a Stop hook is waiting for messages
+        await hook("codex", "Stop", s("waiting"));
+        const waiting = openHook("codex", BACKGROUND_WAIT_EVENT, s("waiting"));
         await until(async () => (await status(`codex:${s("waiting")}`)) === "listening");
 
         await host.setClock(t0 + STALE_SESSION_MS + 1000);
@@ -82,7 +82,7 @@ describe("agent sessions over time", () => {
         expect(await status(`claude:${s("quiet")}`)).toBe("offline");
         await hook("claude", "PreToolUse", s("quiet"), { tool_name: "mcp__n2n-nexus__peers", tool_use_id: `toolu_quiet_${s("quiet")}` });
         expect(await status(`claude:${s("quiet")}`)).toBe("working");
-        expect((await waiting.response).payload.output).toBeNull();             // the listening wait ran out
+        expect((await waiting.response).payload.output).toEqual({ timeout: true });
     });
 
     it("counts a background wait as activity, so the session does not go stale between two waits", async () => {

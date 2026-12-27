@@ -21,7 +21,6 @@ type session struct {
 	machine
 	// Label is a short machine name the session set itself, shown in place of Hostname.
 	Label                   string
-	Listening               bool
 	CreatedAt, LastActiveAt string
 	// StaleFrom is the status before expiry, or "" if not expired. Only an
 	// expired idle session may resume through BackgroundWait; SessionEnd clears it.
@@ -58,15 +57,13 @@ func knownPlatform(platform string) bool {
 	return ok
 }
 
-const sessionColumns = "id, client, name, note, cwd, status, listening, created_at, last_active_at, title, title_source, hostname, platform, environment, utc_offset, label, stale_from, has_runtime, retained_at"
+const sessionColumns = "id, client, name, note, cwd, status, created_at, last_active_at, title, title_source, hostname, platform, environment, utc_offset, label, stale_from, has_runtime, retained_at"
 
 func scanSession(row interface{ Scan(...any) error }) (*session, error) {
 	var s session
-	var listening int
-	if err := row.Scan(&s.ID, &s.Client, &s.Name, &s.Note, &s.Cwd, &s.Status, &listening, &s.CreatedAt, &s.LastActiveAt, &s.Title, &s.TitleSource, &s.Hostname, &s.Platform, &s.Environment, &s.UTCOffset, &s.Label, &s.StaleFrom, &s.HasRuntime, &s.RetainedAt); err != nil {
+	if err := row.Scan(&s.ID, &s.Client, &s.Name, &s.Note, &s.Cwd, &s.Status, &s.CreatedAt, &s.LastActiveAt, &s.Title, &s.TitleSource, &s.Hostname, &s.Platform, &s.Environment, &s.UTCOffset, &s.Label, &s.StaleFrom, &s.HasRuntime, &s.RetainedAt); err != nil {
 		return nil, err
 	}
-	s.Listening = listening == 1
 	return &s, nil
 }
 
@@ -214,15 +211,6 @@ func (a *conversationStore) setStatus(id, status string) error {
 // setStatusIf sets the status only while it is still expected.
 func (a *conversationStore) setStatusIf(id, expected, status string) error {
 	_, err := a.db().ExecContext(bg, "UPDATE session_runtime SET status = ? WHERE id = ? AND status = ?", status, id, expected)
-	return err
-}
-
-func (a *conversationStore) setListening(id string, on bool) error {
-	v := 0
-	if on {
-		v = 1
-	}
-	_, err := a.db().ExecContext(bg, "UPDATE agent_sessions SET listening = ? WHERE id = ?", v, id)
 	return err
 }
 

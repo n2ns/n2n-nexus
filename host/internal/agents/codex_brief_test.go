@@ -157,40 +157,6 @@ func TestCodexHeldStopNotReadIsOfferedAgain(t *testing.T) {
 	}
 }
 
-// A listening Stop is brief too, and a model that never reads is not held again and again.
-func TestCodexListeningStopIsBrief(t *testing.T) {
-	h := start(t)
-	h.hook("codex", "SessionStart", "s")
-	h.hook("codex", "SessionStart", "r")
-	h.codex("r", "listen", map[string]any{"on": true})
-	waiting := h.openHook("codex", "Stop", "r", stopInactive)
-	h.untilStatus("codex:r", "listening")
-	h.send("s", "codex:r", "secret", false)
-	out := waiting.wait(t)
-	eq(t, out.str("decision"), "block")
-	eq(t, out.str("reason"), briefHold(fmt.Sprintf(texts.BriefMessages, 1, h.session("codex:s").Name)))
-	eq(t, h.messageCount("status = 'unread'"), 1)
-	if out := h.hook("codex", "Stop", "r", stopActive); out != nil {
-		t.Fatalf("held again: %v", out)
-	}
-	// Still unread: the user's next prompt says so.
-	contains(t, h.hook("codex", "UserPromptSubmit", "r").context(), fmt.Sprintf(texts.EarlierUnread, 1))
-}
-
-func TestCodexHeldAndIgnoredWhileListeningEnds(t *testing.T) {
-	h := start(t)
-	h.hook("codex", "SessionStart", "s")
-	h.hook("codex", "SessionStart", "r")
-	h.codex("r", "listen", map[string]any{"on": true})
-	h.hook("codex", "UserPromptSubmit", "r")
-	h.send("s", "codex:r", "ignored", false)
-	eq(t, h.hook("codex", "Stop", "r", stopInactive).str("decision"), "block")
-	eq(t, h.hook("codex", "Stop", "r", stopActive).str("decision"), "block") // offered again once
-	if out := h.hook("codex", "Stop", "r", stopActive); out != nil {
-		t.Fatalf("held a third time: %v", out)
-	}
-}
-
 func TestCodexBriefNamesAtMostTheListLimit(t *testing.T) {
 	h := start(t)
 	h.hook("codex", "UserPromptSubmit", "r")

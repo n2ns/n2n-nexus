@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -82,24 +83,6 @@ func TestAutoTurnLimitStop(t *testing.T) {
 	eq(t, h.status("codex:r"), "idle")
 }
 
-func TestAutoTurnLimitListeningStop(t *testing.T) {
-	h := start(t, maxTurns(1))
-	h.hook("codex", "SessionStart", "s")
-	h.hook("codex", "SessionStart", "r")
-	h.codex("r", "listen", map[string]any{"on": true})
-	first := h.openHook("codex", "Stop", "r", stopInactive)
-	h.untilStatus("codex:r", "listening")
-	h.send("s", "codex:r", "one", false)
-	contains(t, first.wait(t).str("reason"), "Automatic turn 1 of 1")
-	// The limit is reached: the next listening Stop only waits; the message stays unread and not announced.
-	h.send("s", "codex:r", "two", false)
-	if out := h.hook("codex", "Stop", "r", stopActive); out != nil {
-		t.Fatalf("past the limit the listening Stop was held again: %v", out)
-	}
-	eq(t, h.status("codex:r"), "idle")
-	eq(t, h.count("SELECT COUNT(*) FROM agent_messages WHERE to_id = 'codex:r' AND status = 'unread' AND notified_at IS NULL"), 1)
-}
-
 func TestNoAutoTurnLimit(t *testing.T) {
 	h := start(t, maxTurns(0))
 	h.hook("codex", "SessionStart", "s")
@@ -113,137 +96,41 @@ func TestNoAutoTurnLimit(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Listen mode
-// ---------------------------------------------------------------------------
-
-func TestListeningStopWakes(t *testing.T) {
-	h := start(t)
-	h.hook("codex", "SessionStart", "s")
-	h.hook("claude", "SessionStart", "r")
-	h.claude("r", "listen", map[string]any{"on": true})
-	started := time.Now()
-	waiting := h.openHook("claude", "Stop", "r", stopInactive)
-	h.untilStatus("claude:r", "listening")
-	h.send("s", "claude:r", "wake up", false)
-	out := waiting.wait(t)
-	if time.Since(started) >= listenMS*time.Millisecond {
-		t.Fatalf("took %v", time.Since(started))
+// Stop never waits for messages: it ends the turn at once, whether the
+// background wait of that turn came before it or comes after it, and every later
+// message wakes the session, however many come one after another.
+func TestStopReturnsAtOnceAndEveryLaterMessageWakes(t *testing.T) {
+	for _, client := range []string{"claude", "codex", "pi", "antigravity"} {
+		t.Run(client, func(t *testing.T) {
+			h := start(t, listenWait(time.Minute))
+			id := client + ":r"
+			h.hook("codex", "SessionStart", "s")
+			h.hook(client, "SessionStart", "r")
+			for i := range 12 {
+				h.hook(client, "UserPromptSubmit", "r")
+				var waiting *held
+				if i%2 == 0 {
+					waiting = h.openHook(client, texts0BackgroundWait(), "r")
+				}
+				started := time.Now()
+				if out := h.hook(client, "Stop", "r", stopInactive); out != nil {
+					t.Fatalf("round %d: Stop printed %v", i, out)
+				}
+				if took := time.Since(started); took > time.Second {
+					t.Fatalf("round %d: Stop took %v", i, took)
+				}
+				if waiting == nil {
+					waiting = h.openHook(client, texts0BackgroundWait(), "r")
+				}
+				h.untilStatus(id, "listening")
+				h.send("s", id, fmt.Sprintf("message %d", i), false)
+				if out := waiting.wait(t); out.str("wake") == "" {
+					t.Fatalf("round %d: not woken: %v", i, out)
+				}
+				eq(t, h.status(id), "working")
+			}
+		})
 	}
-	eq(t, out.str("decision"), "block")
-	contains(t, out.str("reason"), prefix+" 1 new direct message:")
-	contains(t, out.str("reason"), "wake up")
-	eq(t, h.status("claude:r"), "working")
-}
-
-func TestListeningStopTimesOut(t *testing.T) {
-	h := start(t)
-	h.hook("codex", "SessionStart", "s")
-	h.hook("codex", "SessionStart", "r")
-	h.codex("r", "listen", map[string]any{"on": true})
-	if out := h.hook("codex", "Stop", "r"); out != nil {
-		t.Fatal(out)
-	}
-	eq(t, h.status("codex:r"), "idle")
-
-	h.send("s", "codex:r", "old news", false)
-	h.hook("codex", "UserPromptSubmit", "r")
-	started := time.Now()
-	if out := h.hook("codex", "Stop", "r", stopActive); out != nil {
-		t.Fatal(out)
-	}
-	if time.Since(started) < (listenMS-20)*time.Millisecond {
-		t.Fatalf("returned after %v", time.Since(started))
-	}
-	eq(t, h.status("codex:r"), "idle")
-}
-
-func TestListeningStopReturnsPendingAtOnce(t *testing.T) {
-	h := start(t)
-	h.hook("codex", "SessionStart", "s")
-	h.hook("claude", "SessionStart", "r")
-	h.claude("r", "listen", map[string]any{"on": true})
-	h.send("s", "claude:r", "during continuation", false)
-	out := h.hook("claude", "Stop", "r", stopActive)
-	contains(t, out.str("reason"), "during continuation")
-	eq(t, h.status("claude:r"), "working")
-}
-
-func TestListeningStopWokenByNotice(t *testing.T) {
-	h := start(t)
-	h.hook("codex", "SessionStart", "watcher")
-	h.hook("codex", "SessionStart", "target")
-	h.send("watcher", "codex:target", "do it", true)
-	h.codex("watcher", "listen", map[string]any{"on": true})
-	waiting := h.openHook("codex", "Stop", "watcher")
-	h.untilStatus("codex:watcher", "listening")
-	h.codex("target", "read", nil)
-	if out := h.hook("codex", "Stop", "target"); out != nil {
-		t.Fatal(out)
-	}
-	out := waiting.wait(t)
-	eq(t, out.str("decision"), "block")
-	if out.str("reason") != prefix+" Notices:\n- codex@proj#rget (codex:target) finished its turn." {
-		t.Fatal(out.str("reason"))
-	}
-}
-
-func TestListeningStopClientDisconnects(t *testing.T) {
-	h := start(t, listenWait(time.Minute))
-	h.hook("claude", "SessionStart", "r")
-	h.claude("r", "listen", map[string]any{"on": true})
-	waiting := h.openHook("claude", "Stop", "r")
-	h.untilStatus("claude:r", "listening")
-	waiting.cancel()
-	h.untilStatus("claude:r", "idle")
-}
-
-func TestListeningStopEndsOnSessionEnd(t *testing.T) {
-	h := start(t, listenWait(time.Minute))
-	h.hook("claude", "SessionStart", "se")
-	h.hook("codex", "SessionStart", "sender")
-	h.claude("se", "listen", map[string]any{"on": true})
-	waiting := h.openHook("claude", "Stop", "se")
-	h.untilStatus("claude:se", "listening")
-	if out := h.hook("claude", "SessionEnd", "se"); out != nil {
-		t.Fatal(out)
-	}
-	if out := waiting.wait(t); out != nil {
-		t.Fatal(out)
-	}
-	h.send("sender", "claude:se", "after the end", false)
-	eq(t, h.status("claude:se"), "offline")
-	eq(t, h.count("SELECT COUNT(*) FROM agent_messages WHERE to_id = 'claude:se' AND notified_at IS NULL"), 1)
-}
-
-func TestListenOffEndsWait(t *testing.T) {
-	h := start(t, listenWait(30*time.Second))
-	h.hook("claude", "SessionStart", "off")
-	h.claude("off", "listen", map[string]any{"on": true})
-	waiting := h.openHook("claude", "Stop", "off")
-	h.untilStatus("claude:off", "listening")
-	started := time.Now()
-	eq(t, h.claude("off", "listen", map[string]any{"on": false}).result["listening"], any(false))
-	if out := waiting.wait(t); out != nil {
-		t.Fatal(out)
-	}
-	if time.Since(started) > time.Second {
-		t.Fatalf("took %v", time.Since(started))
-	}
-	eq(t, h.status("claude:off"), "idle")
-}
-
-func TestRestartResetsListening(t *testing.T) {
-	h := start(t)
-	h.hook("codex", "SessionStart", "r")
-	h.codex("r", "listen", map[string]any{"on": true})
-	h.restart()
-	eq(t, h.status("codex:r"), "offline")
-	eq(t, h.session("codex:r").Listening, true)
-	eq(t, h.session("codex:r").HasRuntime, false)
-	h.hook("codex", "SessionStart", "r")
-	eq(t, h.status("codex:r"), "idle")
-	eq(t, h.session("codex:r").Listening, true)
 }
 
 func TestRestartDropsPresenceUntilLiveActivity(t *testing.T) {
@@ -308,19 +195,12 @@ func TestRestartAfterALongStopKeepsTheWaitingSessions(t *testing.T) {
 
 func TestCloseEndsHeldWaits(t *testing.T) {
 	h := start(t, listenWait(time.Minute))
-	h.hook("claude", "SessionStart", "sd")
-	h.claude("sd", "listen", map[string]any{"on": true})
 	h.hook("codex", "SessionStart", "bw")
 	h.hook("codex", "Stop", "bw")
-	listening := h.openHook("claude", "Stop", "sd")
 	background := h.openHook("codex", texts0BackgroundWait(), "bw")
-	h.untilStatus("claude:sd", "listening")
 	h.untilStatus("codex:bw", "listening")
 	started := time.Now()
 	h.ag.Close()
-	if out := listening.wait(t); out != nil {
-		t.Fatal(out)
-	}
 	if out := background.wait(t); out["timeout"] != true {
 		t.Fatal(out)
 	}

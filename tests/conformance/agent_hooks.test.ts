@@ -1,5 +1,5 @@
-// POST /api/hook with a short listening wait (LISTEN_MS): session naming, introductions,
-// notifications, background waits and listen mode where a wait runs out.
+// POST /api/hook with a short background wait (LISTEN_MS): session naming, introductions,
+// notifications, and background waits that run out.
 // Waits that must not run out are in agent_listen.test.ts; time travel in agent_clock.test.ts.
 import { afterEach, describe, expect, it } from "vitest";
 import { HOOK, until, useHost, type ToolReply } from "./harness.js";
@@ -203,7 +203,6 @@ describe("POST /api/hook: sessions and names", () => {
     it("SessionEnd sets offline and prints nothing", async () => {
         const s = ids();
         await hook("codex", "SessionStart", s("a"));
-        expect((await codexTool(s("a"), "listen", { on: true })).payload.result).toEqual({ listening: true });
         expect(await hook("codex", "SessionEnd", s("a"), { reason: "exit" })).toBeNull();
         expect(await status(`codex:${s("a")}`)).toBe("offline");
     });
@@ -437,84 +436,13 @@ describe("POST /api/hook: background wait", () => {
         await until(async () => (await status(r)) === "idle");
     });
 
-    it("leaves delivery to a listening Stop hook while it waits, and takes over when that wait ends", async () => {
-        const s = ids();
-        const r = `claude:${s("r")}`;
-        await hook("codex", "SessionStart", s("s"));
-        await hook("claude", "UserPromptSubmit", s("r"));
-        await claudeTool(s("r"), "listen", { on: true });
-        const background = openHook("claude", BACKGROUND_WAIT_EVENT, s("r"));   // registered first
-        expect(await status(r)).toBe("working");                                // a working session shows no sign of its wait: these requests give it time to arrive
-        const listening = openHook("claude", "Stop", s("r"), { stop_hook_active: false });
-        await until(async () => (await status(r)) === "listening");
-        await send(s("s"), r, "for the listening stop");
-        const stop = (await listening.response).payload.output;
-        expect(stop?.decision).toBe("block");
-        expect(stop?.reason).toContain("for the listening stop");
-
-        expect((await background.response).payload.output).toEqual({ timeout: true });   // it did not take the message
-
-        // The next listening Stop times out (LISTEN_MS); the client's next background wait delivers what arrives then.
-        await hook("claude", "Stop", s("r"), { stop_hook_active: true });
-        const again = openHook("claude", BACKGROUND_WAIT_EVENT, s("r"));
-        await until(async () => (await status(r)) === "listening");
-        await send(s("s"), r, "for the background wait");
-        const { payload } = await again.response;
-        expect(payload.output?.wake).toContain("for the background wait");
-        expect(payload.output?.wake).not.toContain("for the listening stop");
-    });
-
-    it("with listen on, leaves listening once neither a background wait nor a listening Stop is pending", async () => {
-        const s = ids();
-        const r = `codex:${s("r")}`;
-        await hook("codex", "SessionStart", s("r"));
-        await codexTool(s("r"), "listen", { on: true });
-        expect(await hook("codex", "Stop", s("r"), { stop_hook_active: true })).toBeNull();   // listening Stop times out
-        expect(await status(r)).toBe("idle");
-        const background = openHook("codex", BACKGROUND_WAIT_EVENT, s("r"));
-        await until(async () => (await status(r)) === "listening");
-        expect((await background.response).payload.output).toEqual({ timeout: true });
-        expect(await status(r)).toBe("idle");                                   // the client asks no more: it can go stale
-    });
-
     it("never runs for an unknown session", async () => {
         expect(await hook("claude", BACKGROUND_WAIT_EVENT, ids()("nobody"))).toBeNull();
     });
 });
 
-describe("POST /api/hook: listen mode", () => {
-    it("times out to idle, and messages already notified do not wake it", async () => {
-        const s = ids();
-        const r = `codex:${s("r")}`;
-        await hook("codex", "SessionStart", s("s"));
-        await hook("codex", "SessionStart", s("r"));
-        await codexTool(s("r"), "listen", { on: true });
-
-        expect(await hook("codex", "Stop", s("r"))).toBeNull();
-        expect(await status(r)).toBe("idle");
-
-        await send(s("s"), r, "old news");
-        await hook("codex", "UserPromptSubmit", s("r"));
-        const startedAt = Date.now();
-        expect(await hook("codex", "Stop", s("r"), { stop_hook_active: true })).toBeNull();
-        expect(Date.now() - startedAt).toBeGreaterThanOrEqual(LISTEN_MS - 20);
-        expect(await status(r)).toBe("idle");
-    });
-
-    it("returns immediately with what arrived but was not notified before the wait began", async () => {
-        const s = ids();
-        await hook("codex", "SessionStart", s("s"));
-        await hook("claude", "SessionStart", s("r"));
-        await claudeTool(s("r"), "listen", { on: true });
-        await send(s("s"), `claude:${s("r")}`, "during continuation");
-        const out = await hook("claude", "Stop", s("r"), { stop_hook_active: true });
-        expect(out?.reason).toContain("during continuation");
-        expect(await status(`claude:${s("r")}`)).toBe("working");
-    });
-});
-
 describe("POST /api/hook: idle subscriptions", () => {
-    it("notifies a subscriber once when the target ends its turn, starts listening or goes offline", async () => {
+    it("notifies a subscriber once when the target ends its turn or goes offline", async () => {
         const s = ids();
         const t = `claude:${s("t")}`;
         await hook("codex", "SessionStart", s("w"));
@@ -527,14 +455,7 @@ describe("POST /api/hook: idle subscriptions", () => {
         await hook("claude", "Stop", s("t"));                                    // the subscription was one-shot
         expect(await hook("codex", "UserPromptSubmit", s("w"))).toBeNull();
 
-        // Entering listen mode counts as finishing the turn.
         await send(s("w"), t, "task 2", true);
-        await claudeTool(s("t"), "read");
-        await claudeTool(s("t"), "listen", { on: true });
-        expect(await hook("claude", "Stop", s("t"))).toBeNull();                 // waits LISTEN_MS, then idle
-        expect(context(await hook("codex", "UserPromptSubmit", s("w")))).toContain("finished its turn.");
-
-        await send(s("w"), t, "task 3", true);
         await hook("claude", "SessionEnd", s("t"));
         expect(context(await hook("codex", "UserPromptSubmit", s("w")))).toContain(`${nameOf("claude", "proj", s("t"))} (${t}) went offline.`);
     });

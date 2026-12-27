@@ -61,7 +61,7 @@ function writeClaude(command: string, mcp?: { command: string; args: string[]; e
     fs.mkdirSync(claudeDir, { recursive: true });
     const wait = waitTimeout === null ? [] : [{ hooks: [{ type: "command", command: `${command} --wait`, asyncRewake: true, timeout: waitTimeout }] }];
     const hooks: Record<string, unknown[]> = Object.fromEntries(CLAUDE_EVENTS.map(event => [
-        event, [{ hooks: [{ type: "command", command, timeout: event === "Stop" ? 600 : 10 }] }]
+        event, [{ hooks: [{ type: "command", command, timeout: 10 }] }]
     ]));
     hooks.Stop.unshift({ hooks: [{ type: "command", command: "notify-send done" }] });
     hooks.Stop.push(...wait);
@@ -75,7 +75,7 @@ function writeClaude(command: string, mcp?: { command: string; args: string[]; e
 
 function writeCodex(command: string, mcp?: { command: string; args: string[]; env?: Record<string, string> }): void {
     fs.mkdirSync(codexHome, { recursive: true });
-    fs.writeFileSync(path.join(codexHome, "hooks.json"), JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: "command", command, timeout: 600 }] }] } }));
+    fs.writeFileSync(path.join(codexHome, "hooks.json"), JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: "command", command, timeout: 10 }] }] } }));
     if (mcp) {
         fs.writeFileSync(path.join(codexHome, "config.toml"), [
             'model = "gpt-5"',

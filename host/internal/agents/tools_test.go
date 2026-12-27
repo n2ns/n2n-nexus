@@ -17,7 +17,7 @@ var dmTools = []struct {
 	args map[string]any
 }{
 	{"peers", nil}, {"send", map[string]any{"to": "x", "text": "hi"}}, {"read", nil},
-	{"reply", map[string]any{"messageId": "m", "text": "hi"}}, {"listen", map[string]any{"on": true}},
+	{"reply", map[string]any{"messageId": "m", "text": "hi"}},
 	{"set_profile", map[string]any{"note": "n"}}, {"broadcast", map[string]any{"text": "hi"}},
 }
 
@@ -45,11 +45,10 @@ func TestToolsValidateAndRefreshActivity(t *testing.T) {
 	h.hook("codex", "SessionStart", "a")
 	eq(t, h.codex("a", "read", map[string]any{"count": 51}).status, 400)
 	eq(t, h.codex("a", "send", map[string]any{"to": "x", "text": ""}).status, 400)
-	eq(t, h.codex("a", "listen", nil).status, 400)
 	eq(t, h.codex("a", "send", map[string]any{"to": "x", "text": strings.Repeat("y", testContract.Hook.Limits.MaxMessageChars+1)}).status, 400)
 
 	h.at(time.Minute)
-	eq(t, h.codex("a", "listen", map[string]any{"on": false}).status, 200)
+	eq(t, h.codex("a", "read", nil).status, 200)
 	eq(t, h.session("codex:a").LastActiveAt, store.ISO(h.t0.Add(time.Minute)))
 }
 
@@ -96,15 +95,6 @@ func TestPeers(t *testing.T) {
 	}
 	sort.Strings(keys)
 	eq(t, strings.Join(keys, ","), "client,cwd,environment,hostname,id,label,lastActiveAt,name,note,pendingApprovals,platform,status,tasks,title,utcOffset")
-}
-
-func TestListenTool(t *testing.T) {
-	h := start(t)
-	h.hook("codex", "SessionStart", "a")
-	eq(t, h.codex("a", "listen", map[string]any{"on": true}).result["listening"], any(true))
-	eq(t, h.session("codex:a").Listening, true)
-	eq(t, h.codex("a", "listen", map[string]any{"on": false}).result["listening"], any(false))
-	eq(t, h.session("codex:a").Listening, false)
 }
 
 func TestSetProfile(t *testing.T) {
@@ -256,10 +246,10 @@ func TestCleanup(t *testing.T) {
 	}
 
 	// Past the message TTL: the unread message expires, its sender gets a
-	// notice (which wakes its listening Stop) and the binding is gone. A dry
+	// notice (which wakes its background wait) and the binding is gone. A dry
 	// run before changes nothing.
-	h.codex("s", "listen", map[string]any{"on": true})
-	waiting := h.openHook("codex", "Stop", "s", stopActive)
+	h.hook("codex", "Stop", "s", stopActive)
+	waiting := h.openHook("codex", texts0BackgroundWait(), "s")
 	h.untilStatus("codex:s", "listening")
 	ttl := ms(timing.MessageTtlMs)
 	h.at(ttl + time.Second)
@@ -272,7 +262,7 @@ func TestCleanup(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 	eq(t, h.count("SELECT COUNT(*) FROM agent_messages WHERE id = ? AND status = 'expired'", stale), 1)
-	contains(t, waiting.wait(t).str("reason"), "expired unread")
+	contains(t, h.wokenText("s", waiting.wait(t)), "expired unread")
 	eq(t, h.count("SELECT COUNT(*) FROM tool_use_bindings"), 0)
 	answer := h.codex("r", "reply", map[string]any{"messageId": read, "text": "answer"}).result["messageId"].(string)
 

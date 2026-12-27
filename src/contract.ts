@@ -89,14 +89,14 @@ export const BACKGROUND_WAIT_EVENT: string = contract.backgroundWaitEvent;
  */
 export const WAKE_RESULT_EVENT: string = contract.wakeResultEvent;
 
-/** HTTP timeout of the hook command: a listening Stop may wait long, every other event is quick. */
-export const HOOK_STOP_REQUEST_TIMEOUT_MS: number = contract.timing.hookStopRequestTimeoutMs;
+/** HTTP timeout of one background-wait request, which the host holds open for listenWaitMs. */
+export const WAIT_REQUEST_TIMEOUT_MS: number = contract.timing.waitRequestTimeoutMs;
 export const SESSION_PULSE_MS: number = contract.timing.sessionPulseMs;
+/** HTTP timeout of the hook command. */
 export const HOOK_REQUEST_TIMEOUT_MS: number = contract.timing.hookRequestTimeoutMs;
-/** `timeout` (seconds) written into the client hook configuration. */
-export const HOOK_STOP_TIMEOUT_SEC: number = contract.timing.hookStopTimeoutSec;
 /** `timeout` (seconds) of the background wait hook; a conversation idle for longer is not woken. */
 export const WAIT_HOOK_TIMEOUT_SEC: number = contract.timing.waitHookTimeoutSec;
+/** `timeout` (seconds) written into the client hook configuration. */
 export const HOOK_TIMEOUT_SEC: number = contract.timing.hookTimeoutSec;
 /** `timeout` (seconds) of the Codex SessionEnd hook: Codex clamps a longer one to 3 s and warns about it. */
 export const CODEX_SESSION_END_TIMEOUT_SEC: number = contract.timing.codexSessionEndTimeoutSec;

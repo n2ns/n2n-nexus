@@ -366,41 +366,6 @@
     "publishOutputSchema": false
   },
   {
-    "name": "listen",
-    "title": "Listen for Messages",
-    "description": "on: after each turn, wait up to about 10 minutes for new direct messages and continue when one arrives (in Claude Code your user can press Esc to stop one wait). off: stop.",
-    "annotations": {
-      "readOnlyHint": false,
-      "destructiveHint": true,
-      "idempotentHint": true,
-      "openWorldHint": false
-    },
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "on": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "on"
-      ]
-    },
-    "outputSchema": {
-      "type": "object",
-      "properties": {
-        "listening": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "listening"
-      ],
-      "additionalProperties": false
-    },
-    "publishOutputSchema": false
-  },
-  {
     "name": "set_profile",
     "title": "Set My Profile",
     "description": "Set your display name, a short note on what you are working on, your conversation's title and/or a label for the machine you run on; others see them in peers, introductions and notifications. Pass at least one.",

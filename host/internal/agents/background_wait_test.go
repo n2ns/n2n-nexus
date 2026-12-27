@@ -331,46 +331,6 @@ func TestBackgroundWaitEnds(t *testing.T) {
 	h.untilStatus("claude:r", "idle")
 }
 
-func TestListeningStopDeliversBeforeBackgroundWait(t *testing.T) {
-	h := start(t)
-	h.hook("codex", "SessionStart", "s")
-	h.hook("claude", "UserPromptSubmit", "r")
-	h.claude("r", "listen", map[string]any{"on": true})
-	background := h.openHook("claude", texts0BackgroundWait(), "r") // registered first
-	h.until("wait registered", func() bool { h.ag.mu.Lock(); defer h.ag.mu.Unlock(); return len(h.ag.backgroundWaits("claude:r")) == 1 })
-	listening := h.openHook("claude", "Stop", "r", stopInactive)
-	h.untilStatus("claude:r", "listening")
-	h.until("listening stop held", func() bool { h.ag.mu.Lock(); defer h.ag.mu.Unlock(); return h.ag.listeningStop("claude:r") })
-	h.send("s", "claude:r", "for the listening stop", false)
-	stop := listening.wait(t)
-	eq(t, stop.str("decision"), "block")
-	contains(t, stop.str("reason"), "for the listening stop")
-	eq(t, background.wait(t)["timeout"], any(true)) // it did not take the message
-
-	// The next listening Stop times out; the client's next background wait delivers what arrives then.
-	h.hook("claude", "Stop", "r", stopActive)
-	again := h.openHook("claude", texts0BackgroundWait(), "r")
-	h.untilStatus("claude:r", "listening")
-	h.send("s", "claude:r", "for the background wait", false)
-	out := again.wait(t)
-	contains(t, out.str("wake"), "for the background wait")
-	notContains(t, out.str("wake"), "for the listening stop")
-}
-
-func TestListenOnLeavesListeningWhenNothingWaits(t *testing.T) {
-	h := start(t)
-	h.hook("codex", "SessionStart", "r")
-	h.codex("r", "listen", map[string]any{"on": true})
-	if out := h.hook("codex", "Stop", "r", stopActive); out != nil { // listening Stop times out
-		t.Fatal(out)
-	}
-	eq(t, h.status("codex:r"), "idle")
-	background := h.openHook("codex", texts0BackgroundWait(), "r")
-	h.untilStatus("codex:r", "listening")
-	eq(t, background.wait(t)["timeout"], any(true))
-	eq(t, h.status("codex:r"), "idle") // the client asks no more: it can go stale
-}
-
 func TestBackgroundWaitCountsAsActivity(t *testing.T) {
 	h := start(t)
 	h.hook("codex", "SessionStart", "r")
@@ -452,25 +412,6 @@ func TestContinuedTurnOffersToolAnnouncedMessagesAgain(t *testing.T) {
 	contains(t, wake, prefix+" 1 new direct message:")
 	contains(t, wake, "second")
 	eq(t, h.count("SELECT COUNT(*) FROM agent_messages WHERE id = ? AND status = 'read'", id), 1)
-}
-
-func TestContinuedTurnOffersToolAnnouncedMessagesAgainWhileListening(t *testing.T) {
-	h := start(t)
-	h.hook("codex", "SessionStart", "s")
-	h.hook("claude", "SessionStart", "r")
-	h.claude("r", "listen", map[string]any{"on": true})
-	h.hook("claude", "UserPromptSubmit", "r")
-	h.send("s", "claude:r", "first", false)
-	eq(t, h.hook("claude", "Stop", "r", stopInactive).str("decision"), "block")
-	h.send("s", "claude:r", "second", false)
-	contains(t, h.hook("claude", "PostToolUse", "r").context(), "second")
-	held := h.hook("claude", "Stop", "r", stopActive)
-	eq(t, held.str("decision"), "block")
-	contains(t, held.str("reason"), "second")
-	// Shown whole in the text that drives the turn: read, so the next Stop only waits.
-	if out := h.hook("claude", "Stop", "r", stopActive); out != nil {
-		t.Fatal(out)
-	}
 }
 
 // Offered again once: a message that is still unread after that (cut in the

@@ -33,16 +33,6 @@ describe("Antigravity conversations", () => {
         expect(stop?.reason).toContain("during the turn");
         expect(await hook("antigravity", "Stop", s("a"), { stop_hook_active: true })).toBeNull();
 
-        // A held listening Stop continues the same way.
-        expect((await antigravityTool(s("a"), "listen", { on: true })).status).toBe(200);
-        await hook("antigravity", "UserPromptSubmit", s("a"));
-        const listening = openHook("antigravity", "Stop", s("a"), { stop_hook_active: false });
-        await until(async () => (await status(a)) === "listening");
-        await send(s("s"), a, "while listening");
-        const held = (await listening.response).payload.output;
-        expect(held).toMatchObject({ decision: "continue" });
-        expect(held?.reason).toContain("while listening");
-
         // The other clients keep their shapes.
         await hook("codex", "UserPromptSubmit", s("c"));
         await send(s("s"), `codex:${s("c")}`, "to codex");

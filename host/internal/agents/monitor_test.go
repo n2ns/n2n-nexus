@@ -159,17 +159,14 @@ func TestMonitorCannotMaskLostStop(t *testing.T) {
 	eq(t, h.status("claude:continued"), "working")
 }
 
-func TestMonitorListeningStopContinuesTurn(t *testing.T) {
+func TestMonitorHeldStopContinuesTurn(t *testing.T) {
 	h := start(t)
 	token := map[string]any{"monitor_id": "m"}
 	h.hook("codex", "SessionStart", "s")
 	h.hook("codex", "SessionStart", "r", token)
 	h.hook("codex", "SessionPulse", "r", token)
-	h.codex("r", "listen", map[string]any{"on": true})
-	stop := h.openHook("codex", "Stop", "r", stopInactive)
-	h.untilStatus("codex:r", "listening")
 	h.send("s", "codex:r", "continue", false)
-	eq(t, stop.wait(t).str("decision"), "block")
+	eq(t, h.hook("codex", "Stop", "r", stopInactive).str("decision"), "block")
 	h.hook("codex", texts0BackgroundWait(), "r")
 	for d := time.Duration(0); d <= ms(timing.StaleSessionMs); d += ms(timing.SessionExpiryMs) / 2 {
 		h.at(d)

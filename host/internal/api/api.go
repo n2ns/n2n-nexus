@@ -507,7 +507,7 @@ func (s *Server) serveHook(w http.ResponseWriter, r *http.Request) {
 	}
 	out, err := hook(r.Context(), req.Client, req.Input)
 	if r.Context().Err() != nil {
-		return // the client went away (a listening Stop hook killed by the user)
+		return // the client went away (a background wait killed with its client)
 	}
 	if err != nil {
 		var te *ToolError

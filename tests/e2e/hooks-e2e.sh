@@ -12,9 +12,9 @@
 #                       2+3. a message arriving during a tool call (PostToolUse), then Stop continuing once
 #                       5. notifyWhenIdle
 # Manual (interactive), against the environment this script prints when run with KEEP=1:
-#   4. listen: in `CODEX_HOME=<dir>/codex-home codex resume <B> --dangerously-bypass-approvals-and-sandbox
-#      --dangerously-bypass-hook-trust`, ask it to turn listen on and end its turn; send it a message from
-#      Claude; it must continue by itself, and Esc must end the wait (status idle).
+#   4. idle wake: in `CODEX_HOME=<dir>/codex-home codex resume <B> --dangerously-bypass-approvals-and-sandbox
+#      --dangerously-bypass-hook-trust`, let it end a turn (the turn must end at once, status listening);
+#      send it a message from Claude; it must start a turn by itself.
 #   6. /clear: in an interactive `CLAUDE_CONFIG_DIR=<dir>/claude-home claude`, call peers, run /clear, send a
 #      message; peers shows the old id offline and the message comes from the new id.
 set -euo pipefail

@@ -184,7 +184,7 @@ describe("install claude", () => {
             permissions: { allow: ["Bash(ls:*)"] },
             hooks: {
                 PreToolUse: [userSettings.hooks.PreToolUse[0], { hooks: [entry(10)] }],
-                Stop: [userSettings.hooks.Stop[0], { hooks: [entry(600)] }, { hooks: [{ type: "command", command: `${command("claude")} --wait`, asyncRewake: true, timeout: 86400 }] }],
+                Stop: [userSettings.hooks.Stop[0], { hooks: [entry(10)] }, { hooks: [{ type: "command", command: `${command("claude")} --wait`, asyncRewake: true, timeout: 86400 }] }],
                 Notification: userSettings.hooks.Notification,
                 SessionStart: [{ hooks: [entry(10)] }],
                 SessionEnd: [{ hooks: [entry(10)] }],
@@ -445,7 +445,7 @@ describe("install codex", () => {
                 SessionEnd: [{ hooks: [entry(3)] }],
                 UserPromptSubmit: [{ hooks: [entry(10)] }],
                 PostToolUse: [{ hooks: [entry(10)] }],
-                Stop: [{ hooks: [entry(600)] }, { hooks: [{ ...entry(10), command: `${command("codex", "http://127.0.0.1:5799")} --wait`, commandWindows: `${codexWindowsCommand("http://127.0.0.1:5799")} '--wait'` }] }]
+                Stop: [{ hooks: [entry(10)] }, { hooks: [{ ...entry(10), command: `${command("codex", "http://127.0.0.1:5799")} --wait`, commandWindows: `${codexWindowsCommand("http://127.0.0.1:5799")} '--wait'` }] }]
             }
         });
         expect(calls()).toEqual([
@@ -506,7 +506,7 @@ describe("install codex", () => {
         const hooks = readJson(codexHooks()).hooks as Record<string, unknown[]>;
         expect(hooks.Stop).toEqual([
             original.hooks.Stop[0],
-            { hooks: [{ type: "command", command: command("codex"), commandWindows: codexWindowsCommand(), timeout: 600 }] },
+            { hooks: [{ type: "command", command: command("codex"), commandWindows: codexWindowsCommand(), timeout: 10 }] },
             { hooks: [{ type: "command", command: `${command("codex")} --wait`, commandWindows: `${codexWindowsCommand()} '--wait'`, timeout: 10 }] }
         ]);
         expect(hooks.PreToolUse).toBeUndefined();
@@ -737,7 +737,7 @@ describe("install antigravity", () => {
     const cliFile = () => path.join(gemini(), "antigravity-cli", "settings.json");
     const grant = (endpoint?: string) => `command(n2n-nexus hook antigravity --wait${endpoint ? ` --endpoint ${endpoint}` : ""})`;
     const hookFor = (endpoint?: string) => Object.fromEntries((["SessionStart", "PreInvocation", "Stop"] as const).map((event) =>
-        [event, [{ type: "command", command: antigravityHookCommand(NODE, ENTRY, event, endpoint), timeout: event === "Stop" ? 600 : 10 }]]));
+        [event, [{ type: "command", command: antigravityHookCommand(NODE, ENTRY, event, endpoint), timeout: 10 }]]));
     const otherHook = { "my-guard": { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: "guard.sh", timeout: 5 }] }] } };
     const cliSettings = { permissions: { allow: ["mcp(other/tool)"], deny: ["command(rm)"] }, enableTerminalSandbox: true, agentMode: "x" };
     const ideConfig = { userSettings: { globalPermissionGrants: { allow: ["command(ls)"] }, autoExecutionPolicy: "off" } };

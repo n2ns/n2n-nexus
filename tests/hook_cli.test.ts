@@ -205,18 +205,18 @@ describe("n2n-nexus hook, forwarding", () => {
         expect(fake.requests).toHaveLength(2);
     });
 
-    it("waits past the short timeout for Stop but gives up on other events", async () => {
+    it("gives up on a slow host for Stop as for other events", async () => {
         const output = { decision: "block", reason: "[n2n-nexus] new message" };
         fake.respond = () => ({ delayMs: 6_000, raw: JSON.stringify({ output }) });
         const [stop, post] = await Promise.all([
             runHook(["claude", "--endpoint", fake.endpoint], JSON.stringify({ hook_event_name: "Stop", session_id: "s" })),
             runHook(["claude", "--endpoint", fake.endpoint], JSON.stringify({ hook_event_name: "PostToolUse", session_id: "s" }))
         ]);
-        expect(stop).toMatchObject({ code: 0, stdout: JSON.stringify(output) + "\n" });
-        expect(stop.ms).toBeGreaterThanOrEqual(6_000);
-        // The other event did not wait for the answer (it would have printed it): its request timed out first.
-        expect(post).toMatchObject({ code: 0, stdout: "" });
-        expect(post.stderr).toContain("timed out after 5000 ms");
+        // Neither waited for the answer (it would have printed it): the requests timed out first.
+        for (const result of [stop, post]) {
+            expect(result).toMatchObject({ code: 0, stdout: "" });
+            expect(result.stderr).toContain("timed out after 5000 ms");
+        }
     }, 20_000);
 
     it("gives a SessionEnd a short budget, within Codex's 3 s SessionEnd limit", async () => {
@@ -305,16 +305,17 @@ describe("n2n-nexus hook antigravity, forwarding", () => {
         expect(skipped.input).toBeUndefined();
     });
 
-    it("waits past the short timeout for Stop only", async () => {
+    it("gives up on a slow host for Stop as for other events of Antigravity", async () => {
         const output = { decision: "continue", reason: "[n2n-nexus] new message" };
         fake.respond = () => ({ delayMs: 6_000, raw: JSON.stringify({ output }) });
         const [stop, pre] = await Promise.all([
             runHook(["antigravity", "Stop", "--endpoint", fake.endpoint], JSON.stringify({ ...base, executionNum: 0 })),
             runHook(["antigravity", "PreInvocation", "--endpoint", fake.endpoint], JSON.stringify({ ...base, invocationNum: 1 }))
         ]);
-        expect(stop).toMatchObject({ code: 0, stdout: JSON.stringify(output) + "\n" });
-        expect(pre).toMatchObject({ code: 0, stdout: "" });
-        expect(pre.stderr).toContain("timed out after 5000 ms");
+        for (const result of [stop, pre]) {
+            expect(result).toMatchObject({ code: 0, stdout: "" });
+            expect(result.stderr).toContain("timed out after 5000 ms");
+        }
     }, 20_000);
 });
 

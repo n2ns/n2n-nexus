@@ -487,7 +487,8 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 			return nil, nil, a.endSession(client, id, now)
 		}
 		a.monitorTurn(id, false)
-		return a.stop(ctx, client, id, input)
+		out, err := a.stop(client, id, input)
+		return out, nil, err
 	case "SessionEnd":
 		return nil, nil, a.endSession(client, id, now)
 	}
@@ -515,15 +516,12 @@ func (a *Agents) endSession(client, id string, now time.Time) error {
 	if err := a.storage.setStatus(id, "offline"); err != nil {
 		return err
 	}
-	if err := a.storage.setListening(id, false); err != nil {
-		return err
-	}
 	subscribers, err := a.storage.fireIdle(id, "offline", now)
 	a.wake(append([]string{id}, subscribers...)...)
 	return err
 }
 
-func (a *Agents) stop(ctx context.Context, client, id string, input map[string]any) (map[string]any, *waiter, error) {
+func (a *Agents) stop(client, id string, input map[string]any) (map[string]any, error) {
 	now := a.o.Clock.Now()
 	toolAnnounced := a.toolAnnounced[id]
 	toolMeetings := a.toolMeetings[id]
@@ -533,46 +531,31 @@ func (a *Agents) stop(ctx context.Context, client, id string, input map[string]a
 		// Past the automatic-turn limit, direct messages wait for the user; meeting news still holds the Stop.
 		b, err := a.gather(id, true, !a.autoTurnAllowed(id))
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		if b.wakes() {
-			text, err := a.holdWith(client, id, b, "unread", markNone)
+			text, err := a.holdWith(client, id, b, "unread")
 			if err != nil {
-				return nil, nil, err
+				return nil, err
 			}
 			if err := a.storage.setStatus(id, "working"); err != nil {
-				return nil, nil, err
+				return nil, err
 			}
 			a.monitorTurn(id, true)
-			return blockOutput(client, text), nil, nil
+			return blockOutput(client, text), nil
 		}
 	} else if len(toolAnnounced) > 0 || len(toolMeetings) > 0 {
 		// The Stop of a continued turn holds nothing, so the messages that only tool calls or the brief
-		// Stop that continued it announced and that are still unread count as not announced: the wait below or the background
+		// Stop that continued it announced and that are still unread count as not announced: the background
 		// wait delivers them, once (that announcement is not a tool call's).
 		if err := a.storage.unmarkUnread(id, toolAnnounced, toolMeetings); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
-	}
-	s, err := getSession(a.storage.db(), id)
-	if err != nil {
-		return nil, nil, err
-	}
-	if s.Listening {
-		if err := a.storage.setStatus(id, "listening"); err != nil {
-			return nil, nil, err
-		}
-		subscribers, err := a.storage.fireIdle(id, "idle", now)
-		a.wake(subscribers...)
-		if err != nil {
-			return nil, nil, err
-		}
-		return nil, a.waitForMessages(ctx, client, id), nil
 	}
 	// A blocked Stop continues without a new prompt. Retire its fallback
-	// only once the turn really ends, including after a listening Stop.
+	// only once the turn really ends.
 	a.endTurnWait(id)
-	return nil, nil, a.idle(id, now)
+	return nil, a.idle(id, now)
 }
 
 func (a *Agents) idle(id string, now time.Time) error {

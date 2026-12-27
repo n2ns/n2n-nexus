@@ -1,4 +1,4 @@
-// Direct-message tools (peers, send, read, reply, broadcast, listen, set_profile) through POST /api/tools/call.
+// Direct-message tools (peers, send, read, reply, broadcast, set_profile) through POST /api/tools/call.
 import { afterEach, describe, expect, it } from "vitest";
 import { HOOK, useHost, type Caller } from "./harness.js";
 import { NO_AGENT_SESSION_ERROR, SUBAGENT_ERROR, agentKit, context, ids, nameOf, type HookClient, type Profile } from "./agents.js";
@@ -22,11 +22,11 @@ const claude = <T>(sessionId: string, tool: string, args: Record<string, unknown
 
 const DM_TOOLS: [string, Record<string, unknown>][] = [
     ["peers", {}], ["send", { to: "x", text: "hi" }], ["read", {}], ["reply", { messageId: "m", text: "hi" }],
-    ["listen", { on: true }], ["set_profile", { note: "n" }], ["broadcast", { text: "hi" }]
+    ["set_profile", { note: "n" }], ["broadcast", { text: "hi" }]
 ];
 
 describe("direct-message tools: identity", () => {
-    it("rejects all seven tools without a resolvable session and leaves other tools alone", async () => {
+    it("rejects every tool without a resolvable session and leaves other tools alone", async () => {
         const s = ids();
         await hook("claude", "SessionStart", s("known"));
         const noSession = { ok: false, error: NO_AGENT_SESSION_ERROR };
@@ -57,19 +57,11 @@ describe("direct-message tools: identity", () => {
         await hook("codex", "SessionStart", s("a"));
         expect((await codex(s("a"), "read", { count: 51 })).status).toBe(400);
         expect((await codex(s("a"), "send", { to: "x", text: "" })).status).toBe(400);
-        expect((await codex(s("a"), "listen", {})).status).toBe(400);
-        expect((await codex(s("a"), "listen", { on: false })).status).toBe(200);
+        expect((await codex(s("a"), "read", { count: 1 })).status).toBe(200);
     });
 });
 
-describe("direct-message tools: listen, set_profile", () => {
-    it("listen returns the flag it set", async () => {
-        const s = ids();
-        await hook("codex", "SessionStart", s("a"));
-        expect((await codex(s("a"), "listen", { on: true })).payload.result).toEqual({ listening: true });
-        expect((await codex(s("a"), "listen", { on: false })).payload.result).toEqual({ listening: false });
-    });
-
+describe("direct-message tools: set_profile", () => {
     it("set_profile validates, keeps names unique among sessions that are not offline and returns the profile", async () => {
         const s = ids();
         await hook("codex", "SessionStart", s("a"));

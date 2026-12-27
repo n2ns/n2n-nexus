@@ -317,22 +317,6 @@ func (a *Agents) toolRead(c api.Call, args readArgs) (any, error) {
 	return map[string]any{"messages": items, "remaining": remaining}, nil
 }
 
-type listenArgs struct {
-	On bool `json:"on"`
-}
-
-func (a *Agents) toolListen(c api.Call, args listenArgs) (any, error) {
-	self, err := a.resolve(c)
-	if err != nil {
-		return nil, err
-	}
-	if err := a.storage.setListening(self.ID, args.On); err != nil {
-		return nil, err
-	}
-	a.wake(self.ID)
-	return map[string]any{"listening": args.On}, nil
-}
-
 type goOfflineArgs struct{}
 
 // toolGoOffline (go_offline): the conversation leaves peers when its current

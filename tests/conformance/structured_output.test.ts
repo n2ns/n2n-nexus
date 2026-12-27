@@ -66,7 +66,6 @@ describe("tool results", () => {
         }
         const listed = await call("peers") as { peers: { id: string; client: string }[] };
         expect(listed.peers).toContainEqual(expect.objectContaining({ id: "antigravity:ag", client: "antigravity" }));
-        await call("listen", { on: false });
         await call("go_offline", {}, "peer");
         await call("send", { to: "codex:peer", text: "direct hi", notifyWhenIdle: true });
         const inbox = await call("read", {}, "peer") as { messages: { messageId: string }[] };

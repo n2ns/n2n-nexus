@@ -58,17 +58,8 @@ func TestAntigravityIdentityAndOutputs(t *testing.T) {
 		t.Fatal(out)
 	}
 
-	// A held listening Stop continues it the same way.
-	eq(t, h.antigravity("a", "listen", map[string]any{"on": true}).status, 200)
-	h.hook("antigravity", "UserPromptSubmit", "a")
-	listening := h.openHook("antigravity", "Stop", "a", stopInactive)
-	h.untilStatus("antigravity:a", "listening")
-	h.send("s", "antigravity:a", "while listening", false)
-	held := listening.wait(t)
-	eq(t, held.str("decision"), "continue")
-	contains(t, held.str("reason"), "while listening")
-
 	// Mid-turn news (a later invocation of the turn) is injected too.
+	h.hook("antigravity", "UserPromptSubmit", "a")
 	h.send("s", "antigravity:a", "mid turn", false)
 	contains(t, h.hook("antigravity", "PostToolUse", "a").injected(), "mid turn")
 }

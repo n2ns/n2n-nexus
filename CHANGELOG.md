@@ -8,6 +8,16 @@ All notable changes to this project will be documented in this file.
 
 Windows archive installs now use `%LOCALAPPDATA%\Programs\N2N Nexus`. Running `install` migrates the old default service and tray registrations. The CLI updater finds both locations.
 
+Back up the database before upgrading the host: migration 0018 drops a column, and earlier hosts cannot open the upgraded database.
+
+### Removed
+
+- The `listen` tool. It made the Stop hook wait up to 590 seconds for messages after every turn, during which the client showed "Running Stop hooks..." and held back what the user typed. A conversation needs no tool to be reachable: the background wait that starts at the end of each turn wakes it when a message arrives.
+
+### Changed
+
+- The Stop hook always returns at once, and its timeout is 10 seconds instead of 600. Automatic updates refresh the installed hooks; otherwise run `n2n-nexus install <client>`. Start new conversations afterwards.
+
 ## [Host 0.22.0 / Client 0.22.1] - 2026-12-26
 
 **Upgrade the host manually.** Back up the database before upgrading. Migrations 0016 and 0017 preserve existing data and record dispatch status and meeting reads. Earlier hosts cannot open the upgraded database. Assignments made before migration lack the original status and use the current status on retry.

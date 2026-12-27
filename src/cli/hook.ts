@@ -16,7 +16,7 @@ import path from "node:path";
 import { entryScript } from "./entry.js";
 
 import {
-    BACKGROUND_WAIT_EVENT, WAKE_RESULT_EVENT, HOOK_INPUT_FIELDS, HOOK_REQUEST_TIMEOUT_MS, HOOK_STOP_REQUEST_TIMEOUT_MS, SESSION_END_REQUEST_TIMEOUT_MS, WAIT_HOOK_TIMEOUT_SEC, WAKE_RETRY_FIRST_DELAY_MS, WAKE_RETRY_MAX_DELAY_MS, noDaemonHint,
+    BACKGROUND_WAIT_EVENT, WAKE_RESULT_EVENT, HOOK_INPUT_FIELDS, HOOK_REQUEST_TIMEOUT_MS, WAIT_REQUEST_TIMEOUT_MS, SESSION_END_REQUEST_TIMEOUT_MS, WAIT_HOOK_TIMEOUT_SEC, WAKE_RETRY_FIRST_DELAY_MS, WAKE_RETRY_MAX_DELAY_MS, noDaemonHint,
     isHookClient, type HookClient, type HookResponse
 } from "../contract.js";
 import { NexusClient, NexusTransportError, REQUEST_TIMEOUT_CODE } from "../client/nexus-client.js";
@@ -174,7 +174,7 @@ async function forwardEvent(argv: string[], client: HookClient, configured: stri
     const sessionEnd = event === "SessionEnd";
     const offer = (event === "SessionStart" || event === "UserPromptSubmit") && !input.agent_id && input.session_id;
     if (offer) input.monitor_id = randomUUID();
-    const timeoutMs = event === "Stop" ? HOOK_STOP_REQUEST_TIMEOUT_MS : sessionEnd ? SESSION_END_REQUEST_TIMEOUT_MS : HOOK_REQUEST_TIMEOUT_MS;
+    const timeoutMs = sessionEnd ? SESSION_END_REQUEST_TIMEOUT_MS : HOOK_REQUEST_TIMEOUT_MS;
 
     /** Send to `endpoint`; nothing listening there is reported with what to do about it. */
     const send = async (endpoint: string): Promise<HookResponse> => {
@@ -192,9 +192,8 @@ async function forwardEvent(argv: string[], client: HookClient, configured: stri
         response = await send(target);
     } catch (error) {
         // The cached daemon is gone: look again, and fall back to the local endpoint if none answers.
-        // A timed-out Stop may have been waiting for messages on purpose, so only other events count a timeout.
         const code = error instanceof NexusTransportError ? error.code ?? "" : "";
-        const unreachable = UNREACHABLE_CODES.has(code) || (code === REQUEST_TIMEOUT_CODE && event !== "Stop");
+        const unreachable = UNREACHABLE_CODES.has(code) || code === REQUEST_TIMEOUT_CODE;
         if (configured !== DISCOVER_ENDPOINT || !unreachable || sessionEnd) throw error;
         const found = await resolveEndpoint(configured, { fresh: true });
         if (found === target) throw error;
@@ -267,7 +266,7 @@ export async function waitForWake(client: HookClient, sessionId: string, configu
         if (remaining <= 0 || stop()) return null;
         let response: HookResponse;
         try {
-            response = await new NexusClient({ endpoint }).hook({ client, input: { hook_event_name: BACKGROUND_WAIT_EVENT, session_id: sessionId, ...(promptId ? { prompt_id: promptId } : {}), ...(turnWait ? { turn_wait: true } : {}) } }, Math.min(HOOK_STOP_REQUEST_TIMEOUT_MS, remaining));
+            response = await new NexusClient({ endpoint }).hook({ client, input: { hook_event_name: BACKGROUND_WAIT_EVENT, session_id: sessionId, ...(promptId ? { prompt_id: promptId } : {}), ...(turnWait ? { turn_wait: true } : {}) } }, Math.min(WAIT_REQUEST_TIMEOUT_MS, remaining));
         } catch (error) {
             if (!(error instanceof NexusTransportError) || !WAIT_RETRY_CODES.has(error.code ?? "")) throw error;
             if (Date.now() + delay >= deadline) return null;

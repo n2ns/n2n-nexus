@@ -43,21 +43,6 @@ func receive[T any](c <-chan T) (T, bool) {
 
 // A hook whose client is already gone when the coordinator gets to it ends
 // without its first check: nothing is marked delivered that nobody received.
-func TestAbortedBeforeFirstCheckListening(t *testing.T) {
-	h := start(t, listenWait(time.Minute))
-	h.hook("codex", "SessionStart", "s")
-	h.hook("codex", "SessionStart", "r")
-	h.codex("r", "listen", map[string]any{"on": true})
-	h.send("s", "codex:r", "pending", false)
-	eq(t, h.count("SELECT COUNT(*) FROM agent_messages WHERE to_id = 'codex:r' AND notified_at IS NULL"), 1)
-
-	h.abortedHook("Stop", stopActive) // continuing a stop: it waits for messages
-	notified := h.count("SELECT COUNT(*) FROM agent_messages WHERE to_id = 'codex:r' AND notified_at IS NOT NULL")
-	if notified != 0 {
-		t.Errorf("message marked notified though nobody received the block output")
-	}
-}
-
 func TestAbortedBeforeFirstCheckBackground(t *testing.T) {
 	h := start(t, listenWait(time.Minute))
 	h.hook("codex", "SessionStart", "s")

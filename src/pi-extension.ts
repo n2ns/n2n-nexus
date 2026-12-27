@@ -8,7 +8,7 @@ declare const NODE: string;
 declare const ENTRY: string;
 declare const ENDPOINT: string | null;
 const CUSTOM_TYPE = "n2n-nexus";
-/** Longest a non-blocking hook may hold a pi step; the Stop hook may hold longer on purpose. */
+/** Longest a hook may hold a pi step. */
 const HOOK_TIMEOUT_MS = 15000;
 /** The session end must finish before pi exits. */
 const SESSION_END_TIMEOUT_MS = 1500;
@@ -123,7 +123,7 @@ export default function (pi: ExtensionAPI) {
         const myEpoch = ++epoch;
         const targetSession = sessionId;
         const current: { child?: ChildProcess; done: Promise<unknown> } = { done: Promise.resolve() };
-        const done = run(hookArgs(), event("Stop", { stop_hook_active: continued }), undefined, (child) => (current.child = child));
+        const done = run(hookArgs(), event("Stop", { stop_hook_active: continued }), HOOK_TIMEOUT_MS, (child) => (current.child = child));
         continued = false;
         current.done = done;
         stopping = current;

@@ -20,7 +20,7 @@ func NewClock() clock.Clock { return &clock.Settable{} }
 
 // RegisterFlags adds the test-only serve flags.
 func RegisterFlags(fs *flag.FlagSet, o *Options) {
-	fs.Int64Var(&o.ListenWaitMs, "test-listen-wait-ms", 0, "test build: listening wait in ms")
+	fs.Int64Var(&o.ListenWaitMs, "test-listen-wait-ms", 0, "test build: background wait in ms")
 }
 
 var (

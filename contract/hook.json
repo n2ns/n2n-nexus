@@ -44,9 +44,8 @@
   ],
   "timing": {
     "listenWaitMs": 590000,
-    "hookStopRequestTimeoutMs": 595000,
+    "waitRequestTimeoutMs": 595000,
     "hookRequestTimeoutMs": 5000,
-    "hookStopTimeoutSec": 600,
     "waitHookTimeoutSec": 86400,
     "hookTimeoutSec": 10,
     "codexSessionEndTimeoutSec": 3,
