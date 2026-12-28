@@ -4,7 +4,9 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [Host 0.22.3 / Client 0.22.3] - 2026-12-28
+
+Host 0.22.3 holds the two texts the host sends: the collaboration rules a session reads at its start and the description of `assign_task`. Everything else is in client 0.22.3. Neither needs the other. The host upgrades automatically: the contract version and the database stay the same.
 
 ### Added
 
