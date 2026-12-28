@@ -91,3 +91,27 @@ describe("readMcpCommand Antigravity JSON", () => {
         expect(readMcpCommand("antigravity", json)).toBeUndefined();
     });
 });
+
+describe("readMcpCommand Mr Six mcp.json", () => {
+    const json = path.join(dir, "mcp.json");
+    const server = { command: "/node", args: ["/npx", "-y", "n2n-nexus@latest", "mcp"] };
+
+    it("finds the server under mcpServers, under servers and at the top level, past a byte order mark", () => {
+        for (const layout of [{ mcpServers: { "n2n-nexus": server } }, { servers: { other: { command: "x" }, "n2n-nexus": server } }, { other: { command: "x" }, "n2n-nexus": server }]) {
+            fs.writeFileSync(json, "\uFEFF" + JSON.stringify(layout));
+            expect(readMcpCommand("mr-six", json), JSON.stringify(layout)).toEqual(server);
+        }
+        // "mcpServers" comes first, as for Mr Six: a server of that name elsewhere is not read.
+        fs.writeFileSync(json, JSON.stringify({ mcpServers: {}, servers: { "n2n-nexus": server } }));
+        expect(readMcpCommand("mr-six", json)).toBeUndefined();
+        fs.writeFileSync(json, "");
+        expect(readMcpCommand("mr-six", json)).toBeUndefined();
+    });
+
+    it("reads the endpoint, or says that Mr Six has taken its value out of the file", () => {
+        fs.writeFileSync(json, JSON.stringify({ mcpServers: { "n2n-nexus": { ...server, env: { NEXUS_ENDPOINT: "http://10.0.0.5:5688", PATH: "/bin" } } } }));
+        expect(readMcpCommand("mr-six", json)).toEqual({ ...server, endpoint: "http://10.0.0.5:5688" });
+        fs.writeFileSync(json, JSON.stringify({ mcpServers: { "n2n-nexus": { ...server, env: { NEXUS_ENDPOINT: "", PATH: "" } } } }));
+        expect(readMcpCommand("mr-six", json)).toEqual({ ...server, endpointHidden: true });
+    });
+});

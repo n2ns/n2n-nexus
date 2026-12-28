@@ -5,7 +5,7 @@
  * zod or the MCP SDK. The values come from contract/hook.json, which the host
  * (n2n-nexus-host) embeds too.
  *
- * Identity: every Claude Code / Codex / pi / Antigravity conversation is one agent session with
+ * Identity: every Claude Code / Codex / pi / Antigravity conversation, and every task of Mr Six, is one agent session with
  * id `<client>:<client session id>`. Hooks create and update sessions; tool
  * calls name their session through a {@link Caller} built from the MCP
  * request's `_meta`, never from model-supplied arguments.
@@ -19,7 +19,7 @@ const contract = JSON.parse(fs.readFileSync(new URL("../contract/hook.json", imp
 /** Protocol version of this client; the host reports its own in GET /health. */
 export const CONTRACT_VERSION: number = contract.contractVersion;
 
-export const HOOK_CLIENTS = contract.clients as readonly ["claude", "codex", "pi", "antigravity"];
+export const HOOK_CLIENTS = contract.clients as readonly ["claude", "codex", "pi", "antigravity", "mr-six"];
 export type HookClient = typeof HOOK_CLIENTS[number];
 
 export function isHookClient(value: unknown): value is HookClient {
@@ -39,12 +39,14 @@ export function isHookClient(value: unknown): value is HookClient {
  * `_meta["antigravity.google/conversation_id"]`, the conversation id its hooks
  * report as `conversationId`; a sub-agent is a sub-conversation whose
  * `_meta["antigravity.google/root_conversation_id"]` names another conversation,
- * sent as `rootSessionId`.
+ * sent as `rootSessionId`. Mr Six: `_meta.sessionId`, the session id of the
+ * task making the call, which its hook events carry as `session_id`.
  */
 export type Caller =
     | { client: "claude"; toolUseId: string }
     | { client: "codex"; sessionId: string; threadId?: string }
     | { client: "antigravity"; sessionId: string; rootSessionId?: string }
+    | { client: "mr-six"; sessionId: string }
     | { client: "pi"; clientPids: number[]; machine: { hostname: string; platform: string; environment: string } };
 
 /** MCP clientInfo names the adapter maps to a hook client. */
@@ -54,6 +56,7 @@ export const CODEX_SESSION_META_KEY: string = contract.meta.codexSessionKey;
 export const CODEX_THREAD_META_KEY: string = contract.meta.codexThreadKey;
 export const ANTIGRAVITY_CONVERSATION_META_KEY: string = contract.meta.antigravityConversationKey;
 export const ANTIGRAVITY_ROOT_CONVERSATION_META_KEY: string = contract.meta.antigravityRootConversationKey;
+export const MR_SIX_SESSION_META_KEY: string = contract.meta.mrSixSessionKey;
 
 /**
  * Hook stdin fields the host uses. The hook command forwards only these (plus

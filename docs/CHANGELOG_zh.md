@@ -4,6 +4,16 @@
 
 本项目的所有重大变更都将记录在此文件中。
 
+## [未发布]
+
+### 新增
+
+- `n2n-nexus install mr-six` 把语音助手 Mr Six 接成和 Claude Code、Codex、pi 一样的客户端。它内置的干活模型每做一件任务就是一个会话（`mr-six:<会话 ID>`）：别的会话在 `peers` 里能看到它，它用 `assign_task` 和 `send` 派活，等的回报或回信到了只叫醒那一件任务。`install` 把 hooks 写进 Mr Six 设置文件旁边的 `hooks.json`，把 MCP 服务写进同目录的 `mcp.json`，两个文件里的其他内容原样保留；`n2n-nexus uninstall mr-six` 把它们去掉，`n2n-nexus doctor mr-six` 检查它们（[安装第 3 步](INSTALL_zh.md#3-为-claude-codecodexpi-和-antigravity-安装客户端)）。MCP 适配器现在认得出 Mr Six 的调用来自哪件任务；以前这样的调用会报 "This call carries no agent session"。host 是 0.22.2 及以上就不用为此更新（更早的版本不认 `mr-six` 这个客户端），Mr Six 程序自己的那个会话也照旧。
+
+### 变更
+
+- `n2n-nexus install` 支持的客户端名单里加了 `mr-six`，host 用到这份名单的两处要到 host 下次发版才变：调用没有指明会话时的报错会列出 `mr-six`；Mr Six 的会话在会议里提了草案后，和普通对话一样会收到别人对草案表态的通知。
+
 ## [Host 0.22.3 / 客户端 0.22.3] - 2026-12-28
 
 Host 0.22.3 包含由 Host 发出的两段文字：会话启动时读到的协作规则和 `assign_task` 的说明。其余改动都在客户端 0.22.3 里。两边互不依赖。Host 可以自动升级：协议版本和数据库都没有变。

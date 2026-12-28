@@ -10,6 +10,8 @@
  * automatic title, appended again and again; only its last and, failing that,
  * first TRANSCRIPT_CHUNK_BYTES are read. Codex: `threads.name` (set by the
  * user) or else `threads.title` in the newest `$CODEX_HOME/state_<N>.sqlite`.
+ * Mr Six: a session is one task, which has no title of its own; the hook input's
+ * `prompt` (the task, or what the user added to it last) stands in for it.
  */
 import { open, readdir } from "node:fs/promises";
 import path from "node:path";
@@ -111,6 +113,7 @@ async function codexTitle(sessionId: unknown): Promise<string | undefined> {
  */
 export async function readTitle(client: HookClient, input: Record<string, unknown>): Promise<string | undefined> {
     if (client === "pi" || client === "antigravity") return undefined;
+    if (client === "mr-six") return input.hook_event_name === "UserPromptSubmit" ? cleanTitle(input.prompt) : undefined;
     let timer: NodeJS.Timeout | undefined;
     const budget = new Promise<undefined>((resolve) => { timer = setTimeout(resolve, TITLE_BUDGET_MS, undefined); });
     const read = client === "claude" ? claudeTitle(input.transcript_path) : codexTitle(input.session_id);

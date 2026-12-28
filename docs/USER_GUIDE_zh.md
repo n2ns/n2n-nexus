@@ -93,14 +93,14 @@ n2n-nexus-host version
 NEXUS_ENDPOINT=http://127.0.0.1:5688 n2n-nexus mcp [--id <实例 ID>]
 
 # 为 Claude Code、Codex、pi 或 Antigravity 安装 / 删除 hooks 和 MCP 服务（Claude Code、Codex 和 pi 还有用户级指令文件里的标记段落；pi 的 hooks 是一个扩展文件；Antigravity 还有规则文件和等待器的权限授权）
-n2n-nexus install <claude|codex|pi|antigravity> [--endpoint <url>] [--node <path>]
-n2n-nexus uninstall <claude|codex|pi|antigravity>
+n2n-nexus install <claude|codex|pi|antigravity|mr-six> [--endpoint <url>] [--node <path>]
+n2n-nexus uninstall <claude|codex|pi|antigravity|mr-six>
 n2n-nexus update
 n2n-nexus auto-update on|off|run
 
 # 检查已安装的 hook 和 MCP 命令是否还能运行，以及 host 是否以相同协议版本应答
 # （有问题时退出码 1）
-n2n-nexus doctor [claude|codex|pi|antigravity]
+n2n-nexus doctor [claude|codex|pi|antigravity|mr-six]
 
 # 为一个任务在独立的工作树和 tmux 服务器里启动工作会话；结束它
 n2n-nexus launch --repo <路径> --base <分支> --client <claude|codex|pi|antigravity> --task <任务ID> --prompt <文本>

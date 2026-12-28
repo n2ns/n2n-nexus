@@ -3,15 +3,16 @@ import path from "node:path";
 
 import type { HookClient } from "../contract.js";
 import { antigravityHooksFile } from "./antigravity.js";
-import { claudeConfigDir, codexHome } from "./client-dirs.js";
+import { claudeConfigDir, codexHome, mrSixConfigDir } from "./client-dirs.js";
 import { piExtensionFile } from "./pi.js";
-import { InstallError } from "./install-error.js";
+import { InstallError, jsonErrorPlace } from "./install-error.js";
 
 export type HooksFile = { hooks?: Record<string, unknown> } & Record<string, unknown>;
 
 export function configFile(client: HookClient): string {
     if (client === "pi") return piExtensionFile();
     if (client === "antigravity") return antigravityHooksFile();
+    if (client === "mr-six") return path.join(mrSixConfigDir(), "hooks.json");
     return client === "claude" ? path.join(claudeConfigDir(), "settings.json") : path.join(codexHome(), "hooks.json");
 }
 
@@ -28,12 +29,14 @@ function readObject(file: string, allowEmpty: boolean): Record<string, unknown> 
         if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
         throw error;
     }
+    // A byte order mark, which editors on Windows write and Mr Six reads past, is not part of the JSON.
+    text = text.replace(/^\uFEFF/, "");
     if (allowEmpty && !text.trim()) return {};
     let parsed: unknown;
     try {
         parsed = JSON.parse(text);
     } catch (error) {
-        throw new InstallError(`${file} is not valid JSON (${(error as Error).message}); fix it and run again.`);
+        throw new InstallError(`${file} is not valid JSON (${jsonErrorPlace(error)}); fix it and run again.`);
     }
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
         throw new InstallError(`${file} does not contain a JSON object; fix it and run again.`);
