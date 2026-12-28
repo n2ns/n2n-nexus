@@ -17,7 +17,7 @@ go test ./host/...
 npm run host:build-test && npm run test:conformance
 ```
 
-Pre-commit runs lint. Pre-push runs `go vet`, `go test ./host/...`, build, `npm test`, the test-host build and the conformance tests via lefthook. A push that changes only documents (every Markdown file, `docs/`, `assets/`, `skills/`, `.agents/` and `llms.txt`) skips the pre-push tests and CI.
+Pre-commit runs lint. Pre-push runs `go vet`, lint and the build via lefthook, which takes seconds; CI runs `go test ./host/...`, `npm test`, the test-host build and the conformance tests on Linux and Windows after the push. A push that changes only documents (every Markdown file, `docs/`, `assets/`, `skills/`, `.agents/` and `llms.txt`) skips the pre-push checks and CI. A release commit, which also changes the version number of the npm package, skips the pre-push checks; `ci/same-code.mjs` decides.
 
 For a full local run:
 

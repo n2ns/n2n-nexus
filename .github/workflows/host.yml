@@ -1,7 +1,9 @@
 name: CI
 
 # macOS checks are run manually for the current main commit.
-# A change to documents only does not run; keep the list equal to the paths of skip in lefthook.yml.
+# A change to documents only does not run; keep the list equal to the documents in ci/same-code.mjs.
+# A release commit that also changes the package version runs, and the release does not wait for it:
+# it goes by the last commit with the same code (see the nexus-release skill).
 on:
   push:
     branches: [main]
@@ -44,7 +46,7 @@ jobs:
       # tests/session_launch.test.ts runs launch and end with a real tmux.
       - if: runner.os == 'Linux'
         run: sudo apt-get install -y tmux
-      - run: node --test ci/macos.test.mjs
+      - run: node --test ci/macos.test.mjs ci/same-code.test.mjs
       - run: npm test
       - run: npm run host:build-test
       - run: npm run test:conformance

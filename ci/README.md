@@ -2,7 +2,8 @@
 
 GitHub Actions runs Linux and Windows for pushes to main and pull requests,
 except when only documents change.
-Run the following commands on the configured Mac, locally or over SSH.
+Run the following commands on the configured Mac, locally or over SSH, right after
+a push to main that changes code: a release goes by this result and does not wait for a run.
 
 ```sh
 service="gui/$(id -u)/local.n2n-nexus-ci"

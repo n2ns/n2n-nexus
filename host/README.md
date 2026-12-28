@@ -48,11 +48,11 @@ npm run test:conformance      # runs NEXUS_HOST_BIN, default host/bin/test/n2n-n
 
 The `testclock` build tag adds `POST /test/clock {"now": <ms> | null}` (pin or release the host's clock), `POST /test/shutdown` (stop the host gracefully, as SIGTERM does; the harness uses it on Windows) and `serve --test-listen-wait-ms <ms>` (shorter background wait); release builds have none of them. The harness (`tests/conformance/harness.ts`) starts one host per test file with a fresh `--root`, `--port 0` and the file's `settings.json`. `npm test` (client tests) also builds the test host first.
 
-The lefthook pre-push hook and CI (`.github/workflows/host.yml`, on ubuntu and windows) run all of the above, except for a push that changes only documents.
+CI (`.github/workflows/host.yml`, on ubuntu and windows) runs all of the above, except for a push that changes only documents. The lefthook pre-push hook runs only `go vet`, lint and the build, and skips a release commit (`ci/same-code.mjs`).
 
 ## Release
 
-1. Push the release commit to main and wait for CI to pass: nothing below runs the tests again. A release commit that changes only documents has no CI run; check the last tested commit as the [nexus-release skill](../.agents/skills/nexus-release/SKILL.md) says. On an Apple silicon Mac with Xcode and Go installed, run `bash host/release/macos.sh X.Y.Z` from a clean export of the release commit in the fixed temporary directory. This builds both Darwin architectures with Cocoa. Copy the two archives and `SHA256SUMS.darwin` from `dist/` back to the release machine. From the repository at the same commit, with those files in `$dist`, run:
+1. The script of the [nexus-release skill](../.agents/skills/nexus-release/SKILL.md) does all of this step and checks the result; the commands are here for a release by hand. Nothing below runs the tests: a commit with the same code as the release commit (`ci/same-code.mjs`) must have passed CI and the macOS check. Push the release commit to main. On an Apple silicon Mac with Xcode and Go installed, run `bash host/release/macos.sh X.Y.Z` from a clean export of the release commit in the fixed temporary directory. This builds both Darwin architectures with Cocoa. Copy the two archives and `SHA256SUMS.darwin` from `dist/` back to the release machine. From the repository at the same commit, with those files in `$dist`, run:
 
    ```bash
    version=X.Y.Z

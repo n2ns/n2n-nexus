@@ -48,11 +48,11 @@ npm run test:conformance      # 运行 NEXUS_HOST_BIN，默认 host/bin/test/n2n
 
 `testclock` 构建标签会加上 `POST /test/clock {"now": <ms> | null}`（固定或放开 host 的时钟）、`POST /test/shutdown`（像 SIGTERM 一样让 host 正常停止；测试框架在 Windows 上用它）和 `serve --test-listen-wait-ms <ms>`（缩短后台等待时间）；正式版本这三样都没有。测试框架（`tests/conformance/harness.ts`）为每个测试文件启动一个 host，使用全新的 `--root`、`--port 0` 和该文件的 `settings.json`。`npm test`（客户端测试）也会先构建测试 host。
 
-lefthook 的 pre-push hook 和 CI（`.github/workflows/host.yml`，在 ubuntu 和 windows 上）会运行以上全部内容，只改文档的推送除外。
+CI（`.github/workflows/host.yml`，在 ubuntu 和 windows 上）会运行以上全部内容，只改文档的推送除外。lefthook 的 pre-push hook 只运行 `go vet`、lint 和构建，并跳过发布提交（`ci/same-code.mjs`）。
 
 ## 发布
 
-1. 把发布提交推送到 main，等 CI 通过：后面的步骤都不再跑测试。只改文档的发布提交没有 CI 运行，按 [nexus-release skill](../.agents/skills/nexus-release/SKILL.md) 核对最近一次测试过的提交。在装有 Xcode 和 Go 的 Apple 芯片 Mac 上，从发布提交的干净导出（放在固定的临时目录）运行 `bash host/release/macos.sh X.Y.Z`，它用 Cocoa 构建两种 Darwin 架构。把 `dist/` 里的两个压缩包和 `SHA256SUMS.darwin` 复制回发布用的机器。在同一提交的仓库里，这些文件放在 `$dist`，运行：
+1. [nexus-release skill](../.agents/skills/nexus-release/SKILL.md) 的脚本会做完这一步并核对结果；下面的命令留给手工发布用。后面的步骤都不跑测试：必须有一个和发布提交代码相同的提交（`ci/same-code.mjs`）通过了 CI 和 macOS 检查。把发布提交推送到 main。在装有 Xcode 和 Go 的 Apple 芯片 Mac 上，从发布提交的干净导出（放在固定的临时目录）运行 `bash host/release/macos.sh X.Y.Z`，它用 Cocoa 构建两种 Darwin 架构。把 `dist/` 里的两个压缩包和 `SHA256SUMS.darwin` 复制回发布用的机器。在同一提交的仓库里，这些文件放在 `$dist`，运行：
 
    ```bash
    version=X.Y.Z

@@ -8,10 +8,11 @@ pre-commit:
       glob: "*.{ts,js}"
       run: npm run lint
 
-# A push that changes documents only skips the tests; keep the paths equal to paths-ignore in .github/workflows/host.yml.
+# Only the checks that take seconds: CI runs the tests on Linux and Windows after the push.
+# A push that changes only documents and the version number of the npm package skips them too: ci/same-code.mjs decides.
 pre-push:
   commands:
-    test:
+    check:
       skip:
-        - run: git diff --quiet @{push} HEAD -- . ':!docs' ':!assets' ':!skills' ':!.agents' ':!*.md' ':!llms.txt'
-      run: go vet ./... && go test ./host/... && npm run build && npm test && npm run host:build-test && npm run test:conformance
+        - run: node ci/same-code.mjs @{push} HEAD
+      run: go vet ./... && npm run lint && npm run build

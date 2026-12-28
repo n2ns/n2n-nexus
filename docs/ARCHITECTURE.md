@@ -229,11 +229,56 @@ host/
     └── testhooks/        test-build only (`-tags testclock`): POST /test/clock, POST /test/shutdown, --test-listen-wait-ms
 ```
 
+`n2n-nexus-host`: tray by default, `serve` in the foreground, `service install|uninstall|status`, `autostart on|off`, `auto-update on|off|run`, `install` (Windows: install or upgrade from a release folder), `version` (`host/cmd/n2n-nexus-host/main.go`).
+
+Per package:
+
+- `internal/config` — data and log directories per OS, `settings.json` (`host`, `port`, `discoveryPort`, `allowedHosts`, `rateLimit`, `rateBurst`, `maxAutoTurns`, `stanceReminderMinutes`, `meetingRetentionDays`, `retentionDays`). The only environment variable the host reads is `NEXUS_ROOT`.
+- `internal/protocol` — loads the embedded contract, compiles the schemas, strips undeclared argument keys, validates arguments and results.
+- `internal/store` — opens `<data dir>/nexus.db` (WAL, foreign keys, one connection), runs `migrations/NNNN_*.sql` in order (version in `PRAGMA user_version`), `Tx` for one transaction per write.
+- `internal/core` — project, doc, meeting, chat, event and task tools and their tables (`0001_core.sql`), the hourly cleanup (`cleanup.go`, which also runs the agents' through `api.Cleaner`).
+- `internal/cursors` — read cursors and meeting notification watermarks (`read_cursors`, `meeting_members.notified_id`), shared by core and agents.
+- `internal/agents` — conversations: the hook handler, the direct-message tools, their tables (`0002_agents.sql`). `agents.Agents` is the in-process coordinator holding all wait state behind one mutex.
+- `internal/taskdispatch` — shared SQL expressions and helpers for current task dispatches, deadlines and assignment message invalidation.
+- `internal/api` — HTTP server: `GET /health`, `GET /api/tools`, `POST /api/tools/call`, `POST /api/hook`; Host / Origin guard, 16 MB body limit, rate limits per conversation (per instance when none is identified), per address and per hook session.
+- `internal/discovery` — UDP LAN discovery responder. `internal/host` — assembles one host (single-instance `host.lock`, database, tools, server, discovery, hourly cleanup, `host.log` / `tray.log` rotation). `internal/tray` — tray menu and texts. `internal/service` — boot service and autostart files per OS, `serve --supervise`, Windows firewall script. `internal/update` — startup and on-demand host release verification and upgrade (archive, Homebrew, Scoop). `internal/clock`, `internal/testhooks` — the settable clock and `POST /test/clock` / `POST /test/shutdown` / `--test-listen-wait-ms`, compiled only with `-tags testclock`.
+
 The Go module is `github.com/n2ns/n2n-nexus` at the repository root, so the host embeds `contract/` directly. A tool exists only if it is in `contract/tools.json`; the host registers one handler per tool and logs any tool without a handler at startup.
 
 **Conversation state machine**: `agents.Agents` is the in-process coordinator of one host. It holds all in-memory conversation state — background waits, automatic-turn counts, wake times — behind one mutex; every hook and direct-message tool call runs under it, and whoever stores a message or notice delivers it to a waiting hook before releasing the lock. At startup it resets sessions a previous host left `listening` to `idle`. Shutting down answers held background waits with `{ "output": { "timeout": true } }` so they reconnect, before the server closes. Time comes from a `Clock`: the system clock in release builds, a clock the conformance tests set through `POST /test/clock` in the `testclock` build.
 
 **Discovery**: a host whose `host` is not a loopback address answers `n2n-nexus/discover` datagrams on UDP `discoveryPort` with `{"service":"n2n-nexus","version","host","port"}`. The query is padded with spaces to `discoveryQueryBytes` (512), and the host answers only that exact datagram and never with a reply longer than it: the source address is not verified, so a longer reply would let a forged query aim more bytes at another machine. Clients with `NEXUS_ENDPOINT=discover` broadcast the query on `NEXUS_DISCOVERY_PORT`, use the first answer and cache it in `~/.n2n-nexus/discovered-endpoint`.
+
+---
+
+## 🧩 Contract and client internals
+
+### Contract (`contract/`)
+
+The Go host embeds the public tool definitions, hook settings and error formats from `contract/`. The TypeScript client reads `hook.json` at run time. The conformance tests read all three JSON files. See [the contract guide](../contract/README.md) for the source files, generation command and versioning rules.
+
+### Client (`src/`, npm package `n2n-nexus`)
+
+`src/index.ts` routes to `NexusServer().run()` (`src/server/nexus.ts`, default `mcp`) or the `hook` / `install` / `uninstall` / `doctor` / `update` / `auto-update` commands (`src/cli/`). The hook path is imported dynamically and must stay free of the MCP SDK: it runs on every client tool call. The MCP proxy has no storage and never starts a host; the local updater keeps retry state for global hook upgrades; when none answers, tool calls fail with `noDaemonHint(endpoint)` (`src/contract.ts`) and the hooks skip: exit code 0, nothing on stdout (Claude Code's SessionStart and CwdChanged hooks still print the `watchPaths` of the conversation's wake file), one line on stderr.
+
+`src/server/nexus.ts` is a stateless proxy on the MCP TypeScript SDK v2 (`@modelcontextprotocol/server`): it serves stdio through `serveStdio(() => buildServer())`, fetches `GET /api/tools` in the background (the first `tools/list` waits up to 1 s), retries every 3 s while the host is unreachable and calls `sendToolListChanged()` on connect. `tools/call` → `POST /api/tools/call` with the instance ID (`src/server/instance-id.ts`) and a `caller` read from the request `_meta` (Claude Code `claudecode/toolUseId`, Codex `sessionId` and `threadId`, Antigravity `antigravity.google/conversation_id`; pi sends neither, so the adapter names the processes above it, `clientPids`, and its `machine`), never from model-supplied arguments. A call the host does not answer within the request timeout fails alone. `src/client/nexus-client.ts` is the HTTP client, `src/client/discovery.ts` the `discover` query side.
+
+`n2n-nexus hook <client>` forwards the hook stdin's `HOOK_INPUT_FIELDS` to `POST /api/hook` and prints `output` (`hook antigravity <Event>` maps Antigravity's camelCase input onto those fields and prints `{}` for a null output; `hook antigravity --wait` is the message waiter the model starts, see `antigravityInput` and `runAntigravityWait` in `src/cli/hook.ts`; `hook claude --wake` is Claude Code's FileChanged hook, which hands over what the detached standby wait of a turn wrote, see `src/cli/claude-wake.ts`); on any error it exits 0 with nothing on stdout and one line on stderr (`[n2n-nexus] hook: …`). See docs/TOOLS_REFERENCE.md#direct-messages-between-conversations.
+
+### Key SDK patterns
+
+```typescript
+// Capability must declare listChanged for notifications to work
+capabilities: { tools: { listChanged: true } }
+
+// On host connect (routed to subscriptions/listen on 2026-07-28 connections):
+server.sendToolListChanged();
+
+// 2026-07-28 has no initialize: read client identity per request
+ctx.mcpReq.envelope?.[CLIENT_INFO_META_KEY] ?? server.getClientVersion()
+```
+
+Tests in `tests/mcp_proxy.test.ts` run the request and response cases and the tool list change notifications against both a 2025-era client and a client pinned to 2026-07-28 (`@modelcontextprotocol/client`); the lifecycle, hung-daemon, dropped-tool and reconnect cases each run against one of them.
 
 ---
 

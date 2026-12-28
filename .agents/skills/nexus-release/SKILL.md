@@ -17,29 +17,33 @@ Run from the repository root. Keep advice and inspection read-only. Follow the u
 
 ## Prepare the release commit
 
+From the request to the published release, a release may take five minutes at most. It runs no tests of its own: the code was tested when it was pushed. So that this holds, start the macOS check (`ci/README.md`) right after every push to main that changes code, without waiting for a release.
+
+Make the release commit in one step and do not push it:
+
 - For the client, update `package.json` and `package-lock.json` together using `npm version "$client" --no-git-tag-version --ignore-scripts`. A Host-only release leaves the npm version alone.
 - Follow `CONTRIBUTING.md`. Date the released entries in `CHANGELOG.md` and `docs/CHANGELOG_zh.md`. Label each component and its own version unambiguously, including when numbers overlap. Keep pending changes under Unreleased in both languages. Split mixed entries and identify features waiting for the other side.
-- For the client, run `npm run build && npm run audit && npm run pack:dry-run`. Do not run the test suites by hand: the pre-push hook and CI run them.
-- Review the staged scope, including package contents and release notes. Follow the authorized commit and push procedure. Record the exact main SHA.
-- Before pushing any tag, Linux and Windows CI must have passed: the release workflows run no tests. A commit that changes only documents has no CI run of its own. In that case take the newest successful CI run on main as `$tested` and confirm that `git diff --name-only "$tested" "$sha" -- . ':!docs' ':!assets' ':!skills' ':!.agents' ':!*.md' ':!llms.txt'` prints nothing.
-- Run manual macOS CI per `ci/README.md`, verifying the SHA it actually tested.
+- Review the staged scope, then commit as `release: prepare Host X.Y.Z and client X.Y.Z`, naming the components released. Run no checks and no test suites by hand: the script below runs what a release needs.
 
-## Publish and verify each selected component
+## Publish and verify
 
-Pin every tag and build to the reviewed SHA. Push only the intended tag ref. Check each workflow's commit and final result. When publishing both, follow the upgrade order established by the compatibility checks.
+Run from the repository root on main, with the release commit as HEAD. Leave out the component that is not released:
 
-### Host
+```bash
+bash .agents/skills/nexus-release/release.sh --host "$host" --mac <ssh host> --client "$client"
+```
 
-1. Follow the Release section of `host/README.md`. On Apple silicon with Xcode and Go, run `bash host/release/macos.sh "$host"` from a clean export of that SHA. Retrieve both Darwin archives and `SHA256SUMS.darwin`, verify the hashes and remove the temporary export after verification.
-2. Create the `host-v$host` draft at that SHA with both archives before pushing the tag. Supply the body via `--notes-file` and compare the draft body with the file. Create the annotated tag with `git tag -a "host-v$host" -F "$dist/SHA256SUMS.darwin" "$sha"`. Push that tag to trigger `.github/workflows/host-release.yml`.
-3. Verify the published state, prerelease flag, six platform archives, checksums, attestations, `update.json` and `winget-manifests.zip`. Check the metadata against the intended build. For stable builds verify Homebrew and Scoop updates. Report winget submission separately as a manual step.
+`--mac` names an Apple silicon Mac with Xcode and Go, as ssh knows it. The script:
 
-### npm client
+1. Looks for a commit with the same code as the release commit that has passed CI on Linux and Windows and the macOS check. Two commits hold the same code when only documents and the version number of the npm package differ (`ci/same-code.mjs`). When there is none it stops and names what is missing: wait for that check or start the macOS check, then run the script again. At the same time it builds the two Darwin archives on the Mac from a clean export of the release commit, and builds, audits and packs the client.
+2. Pushes main, creates the `host-v$host` draft with the Darwin archives, creates the annotated Host tag from `SHA256SUMS.darwin` and the `v$client` tag at the release commit, and pushes both tags.
+3. Watches both release workflows and verifies the result. Host: published, nine files, the Darwin checksums of the tag, `update.json` at the version, attestations for the Darwin archives, Homebrew and Scoop at the version. Client: on npm as `latest`, with provenance.
 
-1. Follow the existing-package procedure in the global `npm-publish` skill. Verify the tagged commit's package version equals `$client`. Push `v$client` to trigger `.github/workflows/publish.yml` through trusted publishing.
-2. Check `npm view "n2n-nexus@$client" version nexusContractVersion dist.integrity dist.attestations --json` and separately verify `npm view n2n-nexus@latest version`. Allow for registry propagation. Do not republish while waiting.
+`--dry-run` stops before step 2. The script publishes both components at once: when the compatibility checks set an order, run it once for each component in that order. Publish a version with a `-` suffix by hand, as `host/README.md` says.
 
-On partial failure, inspect the existing tag, draft, assets, workflow jobs and registry first. Resume only unfinished work for the same SHA. Preserve published artifacts and tags. Report each component's actual state and outstanding checks separately.
+Report the commit the script printed, the time from the request to its last line, and winget submission separately as a manual step.
+
+When the script fails after it has pushed main, do not run it again. Before the tags are pushed, the draft and the local tags may exist already: the Host tag holds the checksums of the archives in the draft, so push the existing tags (`git push origin refs/tags/<tag>`) and verify by hand. After the tags are pushed, inspect the existing tag, draft, assets, workflow jobs and registry first. Resume only unfinished work for the same SHA by hand, with the commands in `host/README.md` and the global `npm-publish` skill. Do not republish while the registry is still processing. Preserve published artifacts and tags. Report each component's actual state and outstanding checks separately.
 
 ## Local rollout when requested
 

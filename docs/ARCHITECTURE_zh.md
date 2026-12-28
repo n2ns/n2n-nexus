@@ -227,11 +227,56 @@ host/
     └── testhooks/        只在测试构建（`-tags testclock`）中存在：POST /test/clock、POST /test/shutdown、--test-listen-wait-ms
 ```
 
+`n2n-nexus-host`：默认是托盘，`serve` 在前台运行，另有 `service install|uninstall|status`、`autostart on|off`、`auto-update on|off|run`、`install`（Windows：从发布文件夹安装或升级）和 `version`（`host/cmd/n2n-nexus-host/main.go`）。
+
+各个包：
+
+- `internal/config` — 各系统的数据和日志目录、`settings.json`（`host`、`port`、`discoveryPort`、`allowedHosts`、`rateLimit`、`rateBurst`、`maxAutoTurns`、`stanceReminderMinutes`、`meetingRetentionDays`、`retentionDays`）。host 只读一个环境变量：`NEXUS_ROOT`。
+- `internal/protocol` — 加载嵌入的协议，编译 schema，去掉未声明的参数键，校验参数和结果。
+- `internal/store` — 打开 `<数据目录>/nexus.db`（WAL、外键、单连接），按顺序执行 `migrations/NNNN_*.sql`（版本记在 `PRAGMA user_version`），`Tx` 让每次写入在一个事务里完成。
+- `internal/core` — 项目、文档、会议、聊天、事件和任务工具及其表（`0001_core.sql`），每小时一次的清理（`cleanup.go`，它也通过 `api.Cleaner` 执行 agents 的清理）。
+- `internal/cursors` — 读取游标与会议通知水位线（`read_cursors`、`meeting_members.notified_id`），core 与 agents 共用。
+- `internal/agents` — 对话：hook 处理函数、直接消息工具及其表（`0002_agents.sql`）。`agents.Agents` 是进程内的协调者，把全部等待状态放在一把互斥锁后面。
+- `internal/taskdispatch` — 当前任务派工、截止时间和派工消息失效的共用 SQL 表达式与辅助函数。
+- `internal/api` — HTTP 服务器：`GET /health`、`GET /api/tools`、`POST /api/tools/call`、`POST /api/hook`；Host / Origin 检查，16 MB 请求体上限，按对话（识别不出对话时按实例）、按地址和按 hook 会话限流。
+- `internal/discovery` — UDP 局域网发现应答。`internal/host` — 组装一个 host（单实例 `host.lock`、数据库、工具、服务器、发现、每小时清理、`host.log` / `tray.log` 轮转）。`internal/tray` — 托盘菜单及文本。`internal/service` — 各系统的开机服务和自启文件、`serve --supervise`、Windows 防火墙脚本。`internal/update` — 启动时和手动触发的 host 版本校验与升级（压缩包、Homebrew、Scoop）。`internal/clock`、`internal/testhooks` — 可设置的时钟以及 `POST /test/clock` / `POST /test/shutdown` / `--test-listen-wait-ms`，只在 `-tags testclock` 下编译。
+
 Go 模块是仓库根目录的 `github.com/n2ns/n2n-nexus`，所以 host 直接嵌入 `contract/`。工具只有出现在 `contract/tools.json` 里才存在；host 为每个工具注册一个处理函数，启动时记录缺少处理函数的工具。
 
 **会话状态机**：`agents.Agents` 是一个 host 的进程内协调者。它把全部内存中的对话状态——后台等待、自动轮次计数、唤醒时间——放在一把互斥锁后面；每个 hook 和直接消息工具调用都在锁内执行，存下消息或通知的一方在释放锁之前就把它交给正在等待的 hook。启动时把上一个 host 留下的 `listening` 会话复位为 `idle`。关闭时先用 `{ "output": { "timeout": true } }` 答复挂起的后台等待，让客户端重连，然后再关闭服务器。时间来自 `Clock`：正式版本用系统时间，`testclock` 构建中由一致性测试通过 `POST /test/clock` 设置。
 
 **发现**：`host` 不是回环地址的 host 在 UDP `discoveryPort` 上应答 `n2n-nexus/discover`，回复 `{"service":"n2n-nexus","version","host","port"}`。查询用空格补齐到 `discoveryQueryBytes`（512 字节），host 只应答正好这样的数据报，回复也从不比它长：源地址未经验证，回复更长就会让伪造的查询把更多字节引向另一台机器。`NEXUS_ENDPOINT=discover` 的客户端在 `NEXUS_DISCOVERY_PORT` 上广播查询，使用第一个应答并缓存在 `~/.n2n-nexus/discovered-endpoint`。
+
+---
+
+## 🧩 协议与客户端内部结构
+
+### 协议（`contract/`）
+
+Go host 嵌入 `contract/` 里的公开工具定义、hook 设置和错误格式。TypeScript 客户端在运行时读取 `hook.json`。一致性测试读取全部三个 JSON 文件。源文件、生成命令和版本规则见[协议说明](../contract/README.md)。
+
+### 客户端（`src/`，npm 包 `n2n-nexus`）
+
+`src/index.ts` 分发到 `NexusServer().run()`（`src/server/nexus.ts`，默认的 `mcp`）或 `hook` / `install` / `uninstall` / `doctor` / `update` / `auto-update` 命令（`src/cli/`）。hook 这条路径是动态导入的，必须不依赖 MCP SDK：客户端每次调用工具都会运行它。MCP 代理没有存储，也从不启动 host；本地更新器保存全局 hook 升级的重试状态；没有 host 应答时，工具调用以 `noDaemonHint(endpoint)`（`src/contract.ts`）失败，hook 则跳过：退出码 0，stdout 不输出任何内容（Claude Code 的 SessionStart 和 CwdChanged hook 仍会输出对话唤醒文件的 `watchPaths`），stderr 输出一行。
+
+`src/server/nexus.ts` 是基于 MCP TypeScript SDK v2（`@modelcontextprotocol/server`）的无状态代理：它通过 `serveStdio(() => buildServer())` 提供 stdio 服务，在后台请求 `GET /api/tools`（第一次 `tools/list` 最多等 1 秒），host 连不上时每 3 秒重试，连上时调用 `sendToolListChanged()`。`tools/call` → `POST /api/tools/call`，带上实例 ID（`src/server/instance-id.ts`）和从请求 `_meta` 读出的 `caller`（Claude Code 是 `claudecode/toolUseId`，Codex 是 `sessionId` 和 `threadId`，Antigravity 是 `antigravity.google/conversation_id`；pi 两者都不发，所以适配器报告它上面的进程 `clientPids` 和所在的 `machine`），绝不取自模型提供的参数。host 在请求超时内没有应答的调用只是这一次失败。`src/client/nexus-client.ts` 是 HTTP 客户端，`src/client/discovery.ts` 是 `discover` 的查询端。
+
+`n2n-nexus hook <client>` 把 hook stdin 里的 `HOOK_INPUT_FIELDS` 转发到 `POST /api/hook`，并输出 `output`（`hook antigravity <Event>` 把 Antigravity 的 camelCase 输入映射到这些字段，output 为 null 时输出 `{}`；`hook antigravity --wait` 是由模型启动的消息等待器，见 `src/cli/hook.ts` 里的 `antigravityInput` 和 `runAntigravityWait`；`hook claude --wake` 是 Claude Code 的 FileChanged hook，它把一轮里分离出去的待命等待写下的内容交出来，见 `src/cli/claude-wake.ts`）；遇到任何错误都以 0 退出，stdout 不输出，stderr 输出一行（`[n2n-nexus] hook: …`）。见 [TOOLS_REFERENCE_zh.md](TOOLS_REFERENCE_zh.md) 的“对话之间的直接消息”一节。
+
+### SDK 的几个关键用法
+
+```typescript
+// 必须声明 listChanged，通知才会生效
+capabilities: { tools: { listChanged: true } }
+
+// host 连上时（在 2026-07-28 的连接上经 subscriptions/listen 送达）：
+server.sendToolListChanged();
+
+// 2026-07-28 没有 initialize：每个请求各自读取客户端身份
+ctx.mcpReq.envelope?.[CLIENT_INFO_META_KEY] ?? server.getClientVersion()
+```
+
+`tests/mcp_proxy.test.ts` 里的测试对 2025 年代的客户端和固定在 2026-07-28 的客户端（`@modelcontextprotocol/client`）都跑请求与响应的用例和工具列表变更通知；生命周期、host 无响应、工具被移除和重连这几组用例各在其中一种客户端上跑。
 
 ---
 

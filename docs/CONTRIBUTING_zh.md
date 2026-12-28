@@ -17,7 +17,7 @@ go test ./host/...
 npm run host:build-test && npm run test:conformance
 ```
 
-pre-commit 运行 lint。pre-push 通过 lefthook 运行 `go vet`、`go test ./host/...`、构建、`npm test`、测试 host 构建和一致性测试。只改文档（所有 Markdown 文件、`docs/`、`assets/`、`skills/`、`.agents/` 和 `llms.txt`）的推送会跳过 pre-push 测试和 CI。
+pre-commit 运行 lint。pre-push 通过 lefthook 运行 `go vet`、lint 和构建，只要几秒；`go test ./host/...`、`npm test`、测试 host 构建和一致性测试在推送之后由 CI 在 Linux 和 Windows 上运行。只改文档（所有 Markdown 文件、`docs/`、`assets/`、`skills/`、`.agents/` 和 `llms.txt`）的推送会跳过 pre-push 检查和 CI。发布提交还会改 npm 包的版本号，它也跳过 pre-push 检查；由 `ci/same-code.mjs` 判断。
 
 完整的本地运行：
 
