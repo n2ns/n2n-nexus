@@ -1,0 +1,4 @@
+interface:
+  display_name: "Nexus Flow Test"
+  short_description: "Test how sessions behave with the texts n2n-nexus gives them"
+  default_prompt: "Use $nexus-flow-test to test how sessions behave with the changed skill or instructions."
