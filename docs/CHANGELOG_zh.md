@@ -15,7 +15,7 @@
 - 会话启动时读到的协作规则和 MCP 服务器 instructions 写明：要等回报或回复，就结束这一轮，不需要等待或睡眠的工具，消息一到会话就被叫醒。以前负责人派完活以后会调用等待后台工作的工具，那个工具立刻返回说没有可等的。
 - `nexus-launch-worker` skill 也适用于已经在线的会话：它的描述不再写“只在需要新会话时使用”，并写明用 `assign_task` 派给在线会话以后哪几步同样适用（验收报告，再让它合并自己的分支）。`assign_task` 的说明现在提醒负责人在验收或合并之前读这个 skill。以前只给在线会话派活的负责人读不到怎样验收和合并。
 - `nexus-launch-worker` skill 写明了几个工作会话要一个接一个合并、什么算一个任务，以及 launch 的 prompt 用来写什么。
-- 一句话就能让对话当负责人（orchestrator）：MCP 服务器 instructions 让它先读 `nexus-launch-worker` skill，skill 写明负责人自己不写代码，有在线的会话就把活派给它，没有就新开一个。
+- 一句话就能让对话当负责人（orchestrator）：MCP 服务器 instructions 让它先读 `nexus-launch-worker` skill，skill 写明负责人小活自己做，大的和能同时做的才派出去：有在线的会话就派给它，没有就新开一个。用户说“派出去”或“你自己做”，就照用户说的办。
 
 ### 修复
 

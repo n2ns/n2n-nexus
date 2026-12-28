@@ -1,12 +1,14 @@
 ---
 name: nexus-launch-worker
-description: "For the orchestrator (负责人): the conversation that its user puts in charge of a piece of work and that writes no code itself. How it hands the work to worker sessions and brings it back: giving a task to a session that is online with assign_task or starting a new worker in its own git worktree with n2n-nexus launch, accepting the report, having the worker merge its own branch and ending the session. Read it first when your user makes you the orchestrator, the lead or 负责人, and before you accept or merge what another session did."
+description: "For the orchestrator (负责人): the conversation that its user puts in charge of a piece of work. Which pieces it does itself and which it hands out (派出去), and how it hands work to worker sessions and brings it back: giving a task to a session that is online with assign_task or starting a new worker in its own git worktree with n2n-nexus launch, accepting the report, having the worker merge its own branch and ending the session. Read it first when your user makes you the orchestrator, the lead or 负责人, and before you accept or merge what another session did."
 ---
 <!-- Written by "n2n-nexus install", removed by "n2n-nexus uninstall". An update keeps an edited copy; a new install writes it again. -->
 
 # Orchestrate worker sessions
 
-This is for the orchestrator (负责人; other texts of n2n-nexus say the lead). As the orchestrator you write no code and change no file of the project yourself, however small the work is: you hand the work out, accept it and wind up. The worker writes the code and merges its own branch. When a session that can do the work is online (`peers` lists them), give it the task; when none is, launch one. Your user's and the project's rules on review, commits and pushes apply. A session that got a task is a worker and needs none of this: it does what the brief says and reports with `report_task`.
+This is for the orchestrator (负责人; other texts of n2n-nexus say the lead). As the orchestrator you answer for the work and decide who does each piece. Do a small piece yourself: a session that takes it over has to read the project first, which costs more than the piece. Hand out a piece that would fill much of your own context, and pieces that can be done at the same time. What your user says settles it: "hand it out" (派出去) means another session does the work however small it is, and "do it yourself" (你自己做) means you do it however large it is.
+
+For the work you hand out, you dispatch, accept and wind up. The worker writes the code and merges its own branch. When a session that can do the work is online (`peers` lists them), give it the task; when none is, launch one. Your user's and the project's rules on review, commits and pushes apply. A session that got a task is a worker and needs none of this: it does what the brief says and reports with `report_task`.
 
 A session that is already online needs no launch: give it the task with `assign_task` (step 3) and leave out steps 1, 2 and 6. Steps 4 and 5 hold for it too: accept its report, then have it merge its own branch as in step 5, with the name of that branch in place of `wt/<name>`. If it committed on `<base>` in the main checkout, there is nothing to merge.
 

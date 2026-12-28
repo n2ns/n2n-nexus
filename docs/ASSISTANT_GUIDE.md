@@ -132,7 +132,7 @@ Hand independent work to another conversation with `assign_task({ to, brief, tit
 
 #### Lead and worker conversations
 
-Work an online conversation can do goes to it with `assign_task({ to, brief })`, without a launch. Only when the work needs its own git worktree does a lead start a worker with `n2n-nexus launch` and end it with `n2n-nexus end`. The steps are in the [`nexus-launch-worker` skill](../skills/nexus-launch-worker/SKILL.md), which `n2n-nexus install` copies for each client. It also says how the lead accepts the work of a conversation that was already online and has it merged. The skill calls the lead the orchestrator (负责人): one sentence of the user that makes a conversation the orchestrator is enough for it to read the skill, and from then on it writes no code itself.
+Work an online conversation can do goes to it with `assign_task({ to, brief })`, without a launch. Only when the work needs its own git worktree does a lead start a worker with `n2n-nexus launch` and end it with `n2n-nexus end`. The steps are in the [`nexus-launch-worker` skill](../skills/nexus-launch-worker/SKILL.md), which `n2n-nexus install` copies for each client. It also says how the lead accepts the work of a conversation that was already online and has it merged. The skill calls the lead the orchestrator (负责人): one sentence of the user that makes a conversation the orchestrator is enough for it to read the skill. It then does small pieces itself and hands out large ones and those that can be done at the same time; "hand it out" (派出去) and "do it yourself" (你自己做) from the user settle it either way.
 
 ### 7. Maintenance
 
