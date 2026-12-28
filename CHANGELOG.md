@@ -6,13 +6,19 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- Two things the host takes from the list of clients that `n2n-nexus install` sets up, which now holds `mr-six`, come with the host's next release: the error of a call that names no session lists `mr-six`, and a session of Mr Six that posted a meeting draft gets the notices about the stances on it, like any conversation.
+
+## [Client 0.22.4] - 2026-12-28
+
 ### Added
 
 - `n2n-nexus install mr-six` sets up Mr Six, a voice companion, as a client like Claude Code, Codex and pi. Each task of its built-in worker is a session of its own (`mr-six:<session id>`): the other sessions see it in `peers`, it hands out work with `assign_task` and `send`, and the report or answer it waits for wakes that task and no other. `install` writes the hooks into the `hooks.json` and the MCP server into the `mcp.json` beside Mr Six's settings file and keeps everything else in them; `n2n-nexus uninstall mr-six` takes both out again and `n2n-nexus doctor mr-six` checks them ([installation, step 3](docs/INSTALL.md#3-install-the-client-for-claude-code-codex-pi-and-antigravity)). The MCP adapter now names the task behind a call of Mr Six; before, such a call failed with "This call carries no agent session". A host from 0.22.2 on needs no update for it (an earlier one refuses the client `mr-six`), and the session of Mr Six's own program stays as it is.
 
-### Changed
+### Fixed
 
-- Two things the host takes from the list of clients that `n2n-nexus install` sets up, which now holds `mr-six`, come with the host's next release: the error of a call that names no session lists `mr-six`, and a session of Mr Six that posted a meeting draft gets the notices about the stances on it, like any conversation.
+- When a configuration file is not valid JSON, the error of `n2n-nexus install` and `doctor` names the place and no longer quotes the file, which can hold keys.
 
 ## [Host 0.22.3 / Client 0.22.3] - 2026-12-28
 
