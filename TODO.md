@@ -3,6 +3,7 @@
 ## Backlog
 
 ### Near-term
+- [ ] Deferred: AGY sessions sharing one ACP process can stay on the online list after closing. With two sessions open, closing one left both visible after 63 seconds. With `agy acp --process-per-session`, both subscription and direct queries tracked each exit. When revisited, verify that closing one session in shared mode removes only that session, the other still answers, and closing the last clears the list.
 - [ ] Leads dispatch with tasks by default: steps 1–5 of [docs/plans/task-dispatch-by-default.md](docs/plans/task-dispatch-by-default.md) shipped in 0.18.0; its real-client run (section 3) is still to do
 - [ ] winget: N2NS.n2n-nexus-host 0.19.1 is submitted as microsoft/winget-pkgs#511740 (2026-12-20). The earlier PR, microsoft/winget-pkgs#460226 (first as 0.9.0, last updated to 0.18.0 on 2026-12-14), passed validation (Validation-Completed) and still waits for a moderator's approval; the CLA is agreed. Once one is merged, change "coming soon" in docs/INSTALL.md / docs/INSTALL_zh.md to `winget install N2NS.n2n-nexus-host`, and submit later versions from the `winget-manifests.zip` of each release
 - [ ] Confirm the detached standby wait and the `FileChanged` wake (see Client 0.22.1 in CHANGELOG.md) in the VS Code extension's own window: a resumed voice conversation answers its first prompt, and a conversation is woken after an interrupt. Tested on 2026-12-25 with a test host and the extension's program run from a script: idle, after an interrupt, after a directory change, and in a voice conversation
