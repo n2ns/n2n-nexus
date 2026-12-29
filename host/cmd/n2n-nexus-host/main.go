@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -18,37 +20,54 @@ import (
 	"nexus/host/internal/service"
 	"nexus/host/internal/testhooks"
 	"nexus/host/internal/tray"
+	"nexus/host/internal/update"
 )
 
 // version is set at build time: -ldflags "-X main.version=0.9.0".
 var version = "dev"
 
 const usage = `usage:
-  n2n-nexus-host                                   tray (default)
+  n2n-nexus-host [--root <dir>]                    tray (default)
   n2n-nexus-host serve [--host <addr>] [--port <port>] [--root <dir>] [--supervise [--log-dir <dir>]]
   n2n-nexus-host service install|uninstall|status [--host <addr>] [--port <port>] [--root <dir>]
-  n2n-nexus-host autostart on|off
+  n2n-nexus-host autostart on|off [--root <dir>]
   n2n-nexus-host install [--dir <dir>]             Windows: install or upgrade from this release folder
-  n2n-nexus-host auto-update off
-  n2n-nexus-host auto-update on|run [--root <dir>] [--method archive|brew|scoop]
+  n2n-nexus-host relay pair|status [--root <dir>]   pair reads the pairing code of one relay from standard input
+  n2n-nexus-host relay off [--root <dir>] [<address of the relay>]   without the address: all relays
+  n2n-nexus-host control status|lan|autostart|relay-pair|relay-off|update-check|update-install [--root <dir>]
+  n2n-nexus-host auto-update check|off|status [--root <dir>]
+  n2n-nexus-host auto-update run|on [--root <dir>] [--method archive|brew|scoop]
+  n2n-nexus-host auto-update info
   n2n-nexus-host version
 `
 
 func main() {
 	args := os.Args[1:]
-	if len(args) == 0 {
+	if len(args) == 0 || (strings.HasPrefix(args[0], "-") && args[0] != "-h" && args[0] != "--help") {
+		root, code := parseTrayArgs(args)
+		if code != 0 {
+			os.Exit(code)
+		}
 		// Windows: the console build hands the tray to the GUI build next to it and returns.
-		if launchTray(executable()) {
+		if launchTray(executable(), args) {
 			fmt.Println("Started the n2n-nexus-host tray.")
 			return
 		}
-		os.Exit(runTray())
+		os.Exit(runTray(root))
 	}
 	// The Windows tray build has no console (-H=windowsgui): print to the
 	// terminal it was started from, if any.
 	attachConsole()
 	cmd, args := args[0], args[1:]
 	switch cmd {
+	case "tray":
+		root, code := parseTrayArgs(args)
+		if code != 0 {
+			os.Exit(code)
+		}
+		os.Exit(runTray(root))
+	case "auto-update":
+		os.Exit(autoUpdate(args))
 	case "serve":
 		os.Exit(serve(args))
 	case "service":
@@ -57,8 +76,10 @@ func main() {
 		os.Exit(autostart(args))
 	case "install":
 		os.Exit(install(args))
-	case "auto-update":
-		os.Exit(autoUpdate(args))
+	case "relay":
+		os.Exit(relayCmd(args, os.Stdin, os.Stdout, os.Stderr))
+	case "control":
+		os.Exit(controlCmd(args, os.Stdin, os.Stdout, os.Stderr))
 	case "version":
 		fmt.Println(version)
 	case "help", "-h", "--help":
@@ -67,6 +88,24 @@ func main() {
 		fmt.Fprintf(os.Stderr, "unknown command %q\n%s", cmd, usage)
 		os.Exit(2)
 	}
+}
+
+func parseTrayArgs(args []string) (string, int) {
+	if len(args) == 0 {
+		return "", 0
+	}
+	fs := flag.NewFlagSet("n2n-nexus-host", flag.ContinueOnError)
+	root := fs.String("root", "", "data directory (default: NEXUS_ROOT, then the platform data directory)")
+	if err := fs.Parse(args); err != nil {
+		attachConsole()
+		return "", 2
+	}
+	if fs.NArg() > 0 {
+		attachConsole()
+		fmt.Fprintf(os.Stderr, "unexpected argument %q\n%s", fs.Arg(0), usage)
+		return "", 2
+	}
+	return *root, 0
 }
 
 func executable() string {
@@ -78,12 +117,31 @@ func executable() string {
 	return exe
 }
 
-func runTray() int {
+func runTray(root string) int {
 	dataDir := config.DataDir()
+	autostartRoot := ""
+	if root != "" {
+		abs, err := filepath.Abs(root)
+		if err != nil {
+			attachConsole()
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		dataDir = abs
+		autostartRoot = abs
+	}
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return 1
 	}
-	err := tray.Run(tray.Options{Version: version, DataDir: dataDir, LogDir: config.LogDir(), Exe: executable(), ServiceUpdateRequested: trayServiceUpdateRecovery()}, startHostUpdate)
+	err := tray.Run(tray.Options{
+		Version:                version,
+		DataDir:                dataDir,
+		LogDir:                 config.LogDir(),
+		Exe:                    trayExecutable(executable()),
+		BundleVersion:          installedBundle(),
+		AutostartRoot:          autostartRoot,
+		ServiceUpdateRequested: trayServiceUpdateRecovery(),
+	}, startHostUpdate)
 	if err != nil {
 		attachConsole()
 		fmt.Fprintln(os.Stderr, err)
@@ -127,57 +185,82 @@ func serve(args []string) int {
 		logger.Print(err)
 		return 1
 	}
-	launchPath := executable()
-	started := time.Now() // before the settings load: restart requests from now on are for this serve
-	settings, err := config.LoadSettings(dataDir)
-	if err != nil {
-		logger.Print(err)
-		return 1
-	}
-	settings.Override(*hostFlag, *port)
 	supervisor, _ := strconv.Atoi(os.Getenv(host.SupervisorEnv))
-	h, err := host.Start(host.Options{Version: version, DataDir: dataDir, Settings: settings, Logger: logger, Test: test, SupervisorPID: supervisor})
-	if err != nil {
-		logger.Print(err)
-		return 1
-	}
-	// The conformance harness reads the port from this line.
-	logger.Print(host.ReadyLine(version, h))
-	if dispatchServiceUpdate(supervisor) {
-		launchUpdateWorker("service-start", dataDir, logger)
-	} else {
-		startHostUpdate(dataDir, logger)
-	}
-	logger.Printf("data: %s", dataDir)
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
-	restart := make(chan struct{})
-	done := make(chan struct{})
-	defer close(done)
+	defer signal.Stop(stop)
 	if supervisor > 0 {
 		service.WatchSupervisor(supervisor, func() { stop <- syscall.SIGTERM })
-		// The tray asks for a restart through a file; its supervisor then starts serve again.
-		host.WatchRestart(dataDir, started, time.Second, done, func() { close(restart) })
-	} else {
-		host.WatchRequest(dataDir, host.UpdateRestartFile, started, time.Second, done, func() { close(restart) })
 	}
-	select {
-	case <-stop:
-	case <-testhooks.Shutdown():
-	case <-restart:
-		logger.Print("restart requested")
-		if supervisor == 0 {
+	launchPath := executable()
+	firstStart := true
+	for {
+		started := time.Now() // before the settings load: restart requests from now on are for this serve
+		settings, err := config.LoadSettings(dataDir)
+		if err != nil {
+			logger.Print(err)
+			return 1
+		}
+		// On an in-process restart triggered by settings.json (e.g. `control lan`),
+		// reload the host from settings.json instead of re-applying the initial --host flag.
+		if firstStart {
+			settings.Override(*hostFlag, *port)
+		} else {
+			settings.Override("", *port)
+		}
+		h, err := host.Start(host.Options{Version: version, DataDir: dataDir, Settings: settings, Logger: logger, Test: test, SupervisorPID: supervisor})
+		if err != nil {
+			logger.Print(err)
+			return 1
+		}
+		// The conformance harness reads the port from this line.
+		logger.Print(host.ReadyLine(version, h))
+		if firstStart && !config.Bundled() {
+			if dispatchServiceUpdate(supervisor) {
+				launchUpdateWorker("service-start", dataDir, logger)
+			} else {
+				startHostUpdate(dataDir, logger)
+			}
+		}
+		firstStart = false
+		logger.Printf("data: %s", dataDir)
+		restart := make(chan struct{})
+		done := make(chan struct{})
+		upgrade := make(chan struct{})
+		h.WatchUpgrade(dataDir, done, func() { close(upgrade) })
+		update.WatchHost(launchPath, dataDir, done, logger)
+		host.WatchRestart(dataDir, started, time.Second, done, func() { close(restart) })
+		select {
+		case <-stop:
+			close(done)
+			logger.Print("shutting down")
 			h.Stop()
-			if err := service.Relaunch(launchPath); err != nil {
-				logger.Print(err)
-				return 1
+			return 0
+		case <-testhooks.Shutdown():
+			close(done)
+			logger.Print("shutting down")
+			h.Stop()
+			return 0
+		case <-upgrade:
+			close(done)
+			h.Stop()
+			if supervisor == 0 {
+				if err := service.Relaunch(launchPath); err != nil {
+					logger.Print(err)
+					return 1
+				}
 			}
 			return 0
+		case <-restart:
+			close(done)
+			logger.Print("restart requested")
+			h.Stop()
+			if supervisor > 0 {
+				return 0
+			}
+			// Foreground serve reloads settings.json in-process.
 		}
 	}
-	logger.Print("shutting down")
-	h.Stop()
-	return 0
 }
 
 // superviseServe runs `serve` with every flag given except --supervise, logging to logDir.
@@ -257,14 +340,22 @@ func install(args []string) int {
 }
 
 func autostart(args []string) int {
-	if len(args) != 1 || (args[0] != "on" && args[0] != "off") {
+	pos, root, err := extractRootFlag(args)
+	if err != nil || len(pos) != 1 || (pos[0] != "on" && pos[0] != "off") {
 		fmt.Fprint(os.Stderr, usage)
 		return 2
 	}
-	on := args[0] == "on"
-	where, err := service.SetAutostartChoice(trayExecutable(executable()), on)
+	if root != "" {
+		root, err = filepath.Abs(root)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "autostart %s: %v\n", pos[0], err)
+			return 1
+		}
+	}
+	on := pos[0] == "on"
+	where, err := service.SetAutostartChoiceWithRoot(trayExecutable(executable()), root, on)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "autostart %s: %v\n", args[0], err)
+		fmt.Fprintf(os.Stderr, "autostart %s: %v\n", pos[0], err)
 		return 1
 	}
 	if on {

@@ -12,16 +12,20 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"nexus/host/internal/config"
 )
 
 // DefaultInstallDir is where `install` puts the programs: %LOCALAPPDATA%\Programs\N2N Nexus.
 func DefaultInstallDir() string {
+	if config.Bundled() {
+		return filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs", "Nexus Next")
+	}
 	return filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs", "N2N Nexus")
 }
 
 // Only the standard destination takes over registrations from the old default.
 func legacyInstallDir(dir string) string {
-	if !strings.EqualFold(filepath.Clean(dir), DefaultInstallDir()) {
+	if config.Bundled() || !strings.EqualFold(filepath.Clean(dir), DefaultInstallDir()) {
 		return ""
 	}
 	return filepath.Join(filepath.Dir(dir), "n2n-nexus-host")

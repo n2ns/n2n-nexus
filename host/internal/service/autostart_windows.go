@@ -10,15 +10,15 @@ const goos = "windows"
 
 const runKeyPath = `HKCU\` + RunKey
 
-// setRunValue writes or deletes HKCU\...\Run "n2n-nexus-host".
-func setRunValue(exe string, on bool) (string, error) {
+// setRunValue writes or deletes HKCU\...\Run RunValue.
+func setRunValue(exe, root string, on bool) (string, error) {
 	k, _, err := registry.CreateKey(registry.CURRENT_USER, RunKey, registry.SET_VALUE)
 	if err != nil {
 		return runKeyPath, err
 	}
 	defer k.Close()
 	if on {
-		return runKeyPath, k.SetStringValue(RunValue, WindowsRunValue(exe))
+		return runKeyPath, k.SetStringValue(RunValue, WindowsRunValueWithRoot(exe, root))
 	}
 	if err := k.DeleteValue(RunValue); err != nil && !errors.Is(err, registry.ErrNotExist) {
 		return runKeyPath, err

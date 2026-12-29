@@ -27,7 +27,7 @@ func setHostStartupUpdates(action string, args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if fs.NArg() != 0 || (action == "off" && len(args) != 0) {
+	if fs.NArg() != 0 || (action == "off" && *method != "") {
 		return fmt.Errorf("unexpected arguments to auto-update %s", action)
 	}
 	_, err := prepareHostUpdate(context.Background(), action, *root, *method)

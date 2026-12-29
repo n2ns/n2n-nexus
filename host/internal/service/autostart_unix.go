@@ -9,6 +9,6 @@ import (
 
 var goos = runtime.GOOS
 
-func setRunValue(string, bool) (string, error) { return "", errors.New("not Windows") }
+func setRunValue(string, string, bool) (string, error) { return "", errors.New("not Windows") }
 
 func runValueSet() bool { return false }

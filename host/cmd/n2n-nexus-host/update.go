@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"time"
 
 	"nexus/host/internal/config"
@@ -15,6 +16,25 @@ import (
 )
 
 func autoUpdate(args []string) int {
+	if config.Bundled() {
+		if err := componentUpdate(args, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "auto-update:", err)
+			return 1
+		}
+		return 0
+	}
+	if len(args) > 0 && (args[0] == "status" || args[0] == "check") {
+		pos, _, err := extractRootFlag(args)
+		if err != nil || len(pos) != 1 {
+			fmt.Fprint(os.Stderr, usage)
+			return 2
+		}
+		if err := standaloneQuery(args[0], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "auto-update:", err)
+			return 1
+		}
+		return 0
+	}
 	if len(args) > 0 && (args[0] == "service-start" || args[0] == "service-login") {
 		return serviceUpdateCommand(args)
 	}
@@ -78,4 +98,23 @@ func autoUpdate(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+func standaloneQuery(action string, out io.Writer) error {
+	if action == "status" {
+		file, err := updateRootFile()
+		if err != nil {
+			return err
+		}
+		_, err = os.Stat(filepath.Join(filepath.Dir(file), "host-updates-disabled"))
+		if err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		stable := update.StableVersion(version)
+		fmt.Fprintf(out, "N2N Nexus Host %s; automatic updates: %t; channel configured: %t\n", version, stable && os.IsNotExist(err), stable)
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	return update.CheckStandalone(ctx, version, out)
 }

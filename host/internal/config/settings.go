@@ -45,10 +45,14 @@ func (s *Settings) Override(host string, port int) {
 
 // Defaults are the settings of a fresh install.
 func Defaults() Settings {
+	port := 5688
+	if Bundled() {
+		port = 5799
+	}
 	return Settings{
 		Host:                  "127.0.0.1",
-		Port:                  5688,
-		DiscoveryPort:         5688,
+		Port:                  port,
+		DiscoveryPort:         port,
 		AllowedHosts:          []string{},
 		RateLimit:             20,
 		RateBurst:             60,

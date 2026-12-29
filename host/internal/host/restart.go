@@ -12,8 +12,8 @@ import (
 // the scheduled task's S4U logon (OpenProcess is denied), but it can write here.
 const RestartRequestFile = "restart-request"
 
-// UpdateRestartFile asks a foreground host or tray to relaunch its installed program.
-const UpdateRestartFile = "update-restart-request"
+// UpdateRestartFile asks the named host PID to relaunch after active tasks finish.
+const UpdateRestartFile = "host-update-request"
 
 // RequestRestart asks the supervised serve for dataDir to restart.
 func RequestRestart(dataDir string) error {
