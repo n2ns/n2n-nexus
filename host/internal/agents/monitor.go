@@ -156,7 +156,7 @@ func (a *Agents) pulse(id string, input map[string]any, now time.Time) (map[stri
 func (a *Agents) monitorTimer(id string, m *sessionMonitor, d time.Duration) *time.Timer {
 	return time.AfterFunc(d, func() {
 		a.mu.Lock()
-		defer a.mu.Unlock()
+		defer a.unlockAndNotifyPeers()
 		if a.monitors[id] == m && !a.closed {
 			a.logErr("monitor", a.checkMonitor(id, m, a.o.Clock.Now()))
 		}

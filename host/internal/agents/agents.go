@@ -83,6 +83,7 @@ type Agents struct {
 	// inEvent is the session whose own hook event runs now: its background waits,
 	// which an Antigravity event leaves open, deliver nothing meanwhile.
 	inEvent string
+	peers   peerWatches
 }
 
 // dispatch is one wake handed to a client (backgroundWait), kept so that a
@@ -162,12 +163,13 @@ func (a *Agents) Register(srv *api.Server) {
 	srv.Register("assign_task", a.locked(api.Tool(assignTaskArgs{}, a.toolAssignTask)))
 	srv.Register("report_task", a.locked(api.Tool(reportTaskArgs{}, a.toolReportTask)))
 	srv.SetHook(a.Hook)
+	srv.SetPeerWatch(a.watchPeers)
 }
 
 func (a *Agents) locked(fn api.ToolFunc) api.ToolFunc {
 	return func(c api.Call) (any, error) {
 		a.mu.Lock()
-		defer a.mu.Unlock()
+		defer a.unlockAndNotifyPeers()
 		return fn(c)
 	}
 }
@@ -177,7 +179,7 @@ func (a *Agents) locked(fn api.ToolFunc) api.ToolFunc {
 // hook would mark it.
 func (a *Agents) OnlineSessions() (int, error) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
+	defer a.unlockAndNotifyPeers()
 	now := a.o.Clock.Now()
 	if err := a.expireMonitors(now); err != nil {
 		return 0, err
@@ -203,6 +205,7 @@ func (a *Agents) Close() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if !a.closed {
+		a.peers.stopTimer()
 		a.closed = true
 		for id := range a.monitors {
 			a.forgetMonitor(id)
@@ -313,7 +316,7 @@ func (a *Agents) await(ctx context.Context, w *waiter) map[string]any {
 		if !w.finished {
 			end()
 		}
-		a.mu.Unlock()
+		a.unlockAndNotifyPeers()
 	}
 	<-w.done
 	return w.out

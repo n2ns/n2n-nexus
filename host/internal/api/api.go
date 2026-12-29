@@ -224,13 +224,14 @@ type Options struct {
 
 // Server routes requests to the registered tools and hook handler.
 type Server struct {
-	opts      Options
-	mu        sync.RWMutex
-	tools     map[string]ToolFunc
-	hook      HookFunc
-	instances *RateLimiter
-	addresses *RateLimiter
-	hooks     *RateLimiter
+	opts       Options
+	mu         sync.RWMutex
+	tools      map[string]ToolFunc
+	hook       HookFunc
+	watchPeers PeerWatchFunc
+	instances  *RateLimiter
+	addresses  *RateLimiter
+	hooks      *RateLimiter
 	// hookAddresses bounds hooks per client address apart from tool calls (many sessions from one address).
 	hookAddresses *RateLimiter
 	allowed       map[string]bool

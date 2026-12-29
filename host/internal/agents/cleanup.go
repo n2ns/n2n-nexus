@@ -18,7 +18,7 @@ import (
 // that no direct message, broadcast or delivery references and that hold no wait. With dryRun it changes nothing and reports what it would do.
 func (a *Agents) Cleanup(ctx context.Context, dryRun bool) (api.Cleanup, error) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
+	defer a.unlockAndNotifyPeers()
 	var out api.Cleanup
 	now := a.o.Clock.Now()
 	if !dryRun {

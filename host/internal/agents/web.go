@@ -14,7 +14,7 @@ const linkGrace = time.Minute
 // confirmed (WakeResult) counts as not delivered.
 func (a *Agents) LinkClosed(ids []string) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
+	defer a.unlockAndNotifyPeers()
 	for _, id := range ids {
 		s, err := getSession(a.storage.db(), id)
 		if err != nil {

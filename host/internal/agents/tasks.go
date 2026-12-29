@@ -390,6 +390,6 @@ func (a *Agents) remindUnaccepted(now time.Time) error {
 // hook events and tool calls run it too.
 func (a *Agents) RemindAssignments(context.Context) (string, error) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
+	defer a.unlockAndNotifyPeers()
 	return "", a.remindUnaccepted(a.o.Clock.Now())
 }

@@ -87,18 +87,18 @@ func (a *Agents) Hook(ctx context.Context, client string, input map[string]any) 
 	if input["hook_event_name"] == "SessionPulse" {
 		session, _ := input["session_id"].(string)
 		out, err := a.pulse(sessionKey(client, session), input, a.o.Clock.Now())
-		a.mu.Unlock()
+		a.unlockAndNotifyPeers()
 		return out, err
 	}
 	if err := a.expireMonitors(a.o.Clock.Now()); err != nil {
-		a.mu.Unlock()
+		a.unlockAndNotifyPeers()
 		return nil, err
 	}
 	out, w, err := a.hook(ctx, client, input)
 	if err == nil && w == nil {
 		out = a.offerMonitor(client, input, out)
 	}
-	a.mu.Unlock()
+	a.unlockAndNotifyPeers()
 	if err != nil || w == nil {
 		return out, err
 	}

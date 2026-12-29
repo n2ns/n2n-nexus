@@ -229,7 +229,7 @@ func (a *Agents) members(meetingID string, activeOnly bool) ([]string, error) {
 // of its active members check for news.
 func (a *Agents) MeetingUpdated(meetingID string) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
+	defer a.unlockAndNotifyPeers()
 	ids, err := a.members(meetingID, true)
 	a.logErr("meeting updated", err)
 	a.wake(ids...)
@@ -240,7 +240,7 @@ func (a *Agents) MeetingUpdated(meetingID string) {
 // are woken with it, async ones see it at their next hook.
 func (a *Agents) MeetingClosed(meetingID, byID string) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
+	defer a.unlockAndNotifyPeers()
 	var topic string
 	var summary sql.NullString
 	if err := a.storage.db().QueryRowContext(bg, "SELECT topic, summary FROM meetings WHERE id = ?", meetingID).Scan(&topic, &summary); err != nil {
@@ -283,7 +283,7 @@ func (a *Agents) MeetingClosed(meetingID, byID string) {
 // have not left) are woken with it, others see it at their next hook.
 func (a *Agents) MeetingNotice(meetingID string, to []string, text string) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
+	defer a.unlockAndNotifyPeers()
 	now := a.o.Clock.Now()
 	told := map[string]bool{}
 	err := a.storage.tx(func(tx *sql.Tx) error {

@@ -25,17 +25,18 @@ const linkPath = "/api/link"
 // linkSilence is how long a link may send nothing before the host ends it.
 var linkSilence = 45 * time.Second
 
-// linkBacklog is how many answers and changes of module data may wait for a slow
+// linkBacklog is how many answers and notifications may wait for a slow
 // program. One that falls further behind loses its link and watches again.
 const linkBacklog = 1024
 
-// linkRequest is one frame to the host. Exactly one of Hook, Call, Data, Tools, Relays and Beat is set.
+// linkRequest is one frame to the host. Exactly one of Hook, Call, Data, WatchPeers, Tools, Relays and Beat is set.
 type linkRequest struct {
 	ID   int64           `json:"id"`
 	Hook json.RawMessage `json:"hook"`
 	Call json.RawMessage `json:"call"`
 	// Data is an operation on the data of a module (internal/modules).
-	Data json.RawMessage `json:"data"`
+	Data       json.RawMessage `json:"data"`
+	WatchPeers json.RawMessage `json:"watchPeers"`
 	// Tools asks for the body of GET /api/tools.
 	Tools bool `json:"tools"`
 	// Relays asks for the addresses of the relays the host is paired with.
@@ -50,6 +51,24 @@ type linkAnswer struct {
 	Body   any   `json:"body"`
 }
 
+// PeerWatch queues a snapshot and then changes on one link. The callbacks
+// must not block. End drops the link if its view can no longer be kept current.
+type PeerWatch struct {
+	IDs      []string
+	Snapshot func(body any)
+	Delta    func(change any)
+	End      func()
+}
+
+// PeerWatchFunc starts a watch and returns the function that ends it.
+type PeerWatchFunc func(*PeerWatch) (func(), error)
+
+func (s *Server) SetPeerWatch(fn PeerWatchFunc) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.watchPeers = fn
+}
+
 // Link is what the host does for one link, whatever carries its frames: a
 // WebSocket of its own (serveLink) or a channel of the relay's connection
 // (internal/relay).
@@ -59,10 +78,11 @@ type Link struct {
 	cancel  context.CancelFunc
 	address string
 	write   func(ctx context.Context, frame any) error
-	// queue: answers and changes of module data leave in their order.
-	queue    chan any
-	watcher  *modules.Watcher
-	requests sync.WaitGroup
+	// queue: answers and notifications leave in their order.
+	queue     chan any
+	watcher   *modules.Watcher
+	stopPeers func()
+	requests  sync.WaitGroup
 	// mu: no request begins once Close waits for them.
 	mu     sync.Mutex
 	closed bool
@@ -179,12 +199,44 @@ func (l *Link) Receive(raw []byte) error {
 			}
 			return s.toolCall(l.ctx, req.Call)
 		})
+	case req.WatchPeers != nil:
+		l.watchPeers(req.ID, req.WatchPeers)
 	case req.Data != nil:
 		s.opts.Modules.Do(l.ctx, l.watcher, req.Data, func(status int, body map[string]any) { l.push(linkAnswer{req.ID, status, body}) })
 	default:
-		l.send(linkAnswer{req.ID, http.StatusBadRequest, errorBody("Expected one of hook, call, data, tools, relays and beat")})
+		l.send(linkAnswer{req.ID, http.StatusBadRequest, errorBody("Expected one of hook, call, data, watchPeers, tools, relays and beat")})
 	}
 	return nil
+}
+
+func (l *Link) watchPeers(id int64, raw json.RawMessage) {
+	s := l.s
+	s.mu.RLock()
+	watch := s.watchPeers
+	s.mu.RUnlock()
+	var params struct {
+		IDs []string `json:"ids"`
+	}
+	switch {
+	case watch == nil:
+		l.push(linkAnswer{id, http.StatusNotImplemented, errorBody("Peer discovery unavailable")})
+	case l.stopPeers != nil:
+		l.push(linkAnswer{id, http.StatusBadRequest, errorBody("Already watching peers on this link")})
+	case s.opts.Contract.Tool("peers").ValidateArgs(raw) != nil || json.Unmarshal(raw, &params) != nil:
+		l.push(linkAnswer{id, http.StatusBadRequest, errorBody("watchPeers expects an object with optional peers ids")})
+	default:
+		stop, err := watch(&PeerWatch{
+			IDs:      params.IDs,
+			Snapshot: func(body any) { l.push(linkAnswer{id, http.StatusOK, body}) },
+			Delta:    func(change any) { l.push(map[string]any{"peerDelta": change}) },
+			End:      l.End,
+		})
+		if err != nil {
+			l.push(linkAnswer{id, http.StatusInternalServerError, errorBody(err.Error())})
+			return
+		}
+		l.stopPeers = stop
+	}
 }
 
 // Close ends the link with its requests and waits, and tells which sessions
@@ -195,6 +247,9 @@ func (l *Link) Close() {
 	l.mu.Lock()
 	l.closed = true
 	l.mu.Unlock()
+	if l.stopPeers != nil {
+		l.stopPeers()
+	}
 	l.requests.Wait()
 	if l.s.opts.Modules != nil {
 		l.s.opts.Modules.Leave(l.watcher)

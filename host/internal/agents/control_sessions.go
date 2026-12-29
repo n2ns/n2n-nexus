@@ -6,7 +6,7 @@ import "nexus/host/internal/api"
 // creating or modifying any session row.
 func (a *Agents) ListOnlineSessions() ([]api.OnlineSession, error) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
+	defer a.unlockAndNotifyPeers()
 	now := a.o.Clock.Now()
 	if err := a.expireMonitors(now); err != nil {
 		return nil, err
