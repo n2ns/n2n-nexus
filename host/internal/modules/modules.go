@@ -105,6 +105,10 @@ func (d *Data) do(ctx context.Context, w *Watcher, raw []byte) (map[string]any, 
 	if r.Key == "" && r.Op != "list" && r.Op != "watch" {
 		return nil, badRequest("data: key is required")
 	}
+	// Keep transient notifications separate from persisted module state.
+	if r.Op == "publish" && !strings.HasPrefix(r.Module, "live-") {
+		return nil, badRequest("data: publish requires a live- channel")
+	}
 	switch r.Op {
 	case "get":
 		var value string
@@ -113,9 +117,15 @@ func (d *Data) do(ctx context.Context, w *Watcher, raw []byte) (map[string]any, 
 			return map[string]any{"found": false}, nil
 		}
 		return map[string]any{"found": true, "value": json.RawMessage(value)}, err
-	case "put":
+	case "put", "publish":
 		if len(r.Value) == 0 {
 			return nil, badRequest("data: value is required")
+		}
+		// Presence changes and discovery replies are only meaningful to
+		// current listeners. They must never become a stored snapshot.
+		if r.Op == "publish" {
+			d.tell(Change{Module: r.Module, Key: r.Key, Value: r.Value})
+			return map[string]any{}, nil
 		}
 		_, err := d.store.DB.ExecContext(ctx, `INSERT INTO module_data (module, key, value, updated_at) VALUES (?, ?, ?, ?)
 			ON CONFLICT(module, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
@@ -145,7 +155,7 @@ func (d *Data) do(ctx context.Context, w *Watcher, raw []byte) (map[string]any, 
 		}
 		return map[string]any{"items": items}, nil
 	}
-	return nil, badRequest("data: op is get, put, delete, list or watch")
+	return nil, badRequest("data: op is get, put, publish, delete, list or watch")
 }
 
 func (d *Data) list(ctx context.Context, module, prefix string) ([]Item, error) {

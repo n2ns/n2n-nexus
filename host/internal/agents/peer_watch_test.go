@@ -165,3 +165,80 @@ func TestWatchPeersDuringBackgroundWait(t *testing.T) {
 		eq(t, right.Known[0], right.Upsert[0])
 	}
 }
+
+// Two conversations can share one application process. The presence of the
+// other conversation must neither mask an exit nor disappear along with it.
+func TestPeerWatchClientLifetimes(t *testing.T) {
+	for _, client := range []string{"claude", "codex", "pi", "antigravity"} {
+		for _, mode := range []string{"exit", "timeout", "reconnect"} {
+			t.Run(client+"/"+mode, func(t *testing.T) {
+				h := start(t)
+				id := func(name string) string { return client + ":" + name }
+				pulse := func(name string, exited bool) {
+					h.hook(client, "SessionPulse", name, map[string]any{"monitor_id": name, "shared": true, "exited": exited})
+				}
+				begin := func(name string) {
+					h.hook(client, "SessionStart", name, map[string]any{"monitor_id": name})
+					pulse(name, false)
+					h.hook(client, "UserPromptSubmit", name)
+				}
+				begin("a")
+				const sub = `{"id":1,"watchPeers":{}}`
+				l, next := watchLink(t, h, sub)
+				defer l.Close()
+				first := next().Body.Peers
+				eq(t, len(first), 1)
+				eq(t, first[0].ID, id("a"))
+				eq(t, first[0].Status, "working")
+				begin("b")
+				for _, expected := range []string{"idle", "working"} {
+					d := next().PeerDelta
+					eq(t, len(d.Upsert), 1)
+					eq(t, d.Upsert[0].ID, id("b"))
+					eq(t, d.Upsert[0].Status, expected)
+				}
+				if mode == "exit" {
+					h.hook(client, "Stop", "b")
+					eq(t, next().PeerDelta.Upsert[0].Status, "idle")
+					if client == "antigravity" {
+						// AGY has no native SessionEnd. Its monitor reports the process exit.
+						pulse("b", true)
+					} else {
+						h.hook(client, "SessionEnd", "b", map[string]any{"reason": "exit"})
+					}
+				} else {
+					ttl := ms(timing.SessionExpiryMs)
+					h.at(ttl - time.Second)
+					pulse("a", false)
+					if mode == "reconnect" {
+						pulse("b", false)
+					}
+					h.at(ttl + time.Second)
+					// Exercise the expiry check without advancing real time.
+					if _, err := h.ag.ListOnlineSessions(); err != nil {
+						t.Fatal(err)
+					}
+					if mode == "reconnect" {
+						h.hook(client, "Stop", "b")
+						changed := next().PeerDelta
+						eq(t, len(changed.Removed), 0)
+						eq(t, len(changed.Upsert), 1)
+						eq(t, changed.Upsert[0].Status, "idle")
+						pulse("b", true)
+					}
+				}
+				d := next().PeerDelta
+				eq(t, len(d.Removed), 1)
+				eq(t, d.Removed[0], id("b"))
+				eq(t, len(d.Upsert), 0)
+				eq(t, h.status(id("a")), "working")
+				fresh, snapshot := watchLink(t, h, sub)
+				defer fresh.Close()
+				got := snapshot().Body.Peers
+				eq(t, len(got), 1)
+				eq(t, got[0].ID, id("a"))
+				eq(t, got[0].Status, "working")
+			})
+		}
+	}
+}

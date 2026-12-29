@@ -24,6 +24,8 @@ host/
 
 ## Build and run
 
+Desktop packaging sets `NEXUS_DESKTOP_UPDATER=1` for `host/release/component.sh` to also build `mr-six-update` for installations without Host. Standalone Host builds omit the helper.
+
 Requires the Go version in `go.mod`.
 
 ```bash

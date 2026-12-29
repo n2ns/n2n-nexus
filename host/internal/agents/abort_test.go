@@ -107,7 +107,7 @@ func TestDisconnectDoesNotExpireResumedAntigravity(t *testing.T) {
 }
 
 func TestBackgroundTimeoutKeepsIdleSession(t *testing.T) {
-	h := start(t, listenWait(20 * time.Millisecond))
+	h := start(t, listenWait(20*time.Millisecond))
 	h.hook("codex", "SessionStart", "r")
 	h.hook("codex", testContract.Hook.BackgroundWaitEvent, "r")
 	h.at(2 * time.Minute)
@@ -137,4 +137,25 @@ func TestDisconnectFollowedByActivityKeepsClient(t *testing.T) {
 	eq(t, h.status("codex:reconnect"), "listening")
 	wait.cancel()
 	h.untilStatus("codex:reconnect", "idle")
+}
+
+// A Stop hook can finish in transit after its own session has already exited.
+func TestLateStopAfterExit(t *testing.T) {
+	for _, client := range []string{"codex", "claude", "pi", "antigravity"} {
+		t.Run(client, func(t *testing.T) {
+			h := start(t)
+			h.hook(client, "SessionStart", "r", map[string]any{"monitor_id": "r"})
+			h.hook(client, "UserPromptSubmit", "r")
+			if client == "antigravity" {
+				h.hook(client, "SessionPulse", "r", map[string]any{"monitor_id": "r", "exited": true})
+			} else {
+				h.hook(client, "SessionEnd", "r", map[string]any{"reason": "exit"})
+			}
+			eq(t, h.status(client+":r"), "offline")
+			h.hook(client, "Stop", "r")
+			eq(t, h.status(client+":r"), "offline")
+			h.hook(client, "SessionStart", "r")
+			eq(t, h.status(client+":r"), "idle")
+		})
+	}
 }

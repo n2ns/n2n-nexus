@@ -270,6 +270,14 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		a.observeTool(id, event, input)
 		return nil, nil, nil
 	}
+	// A turn may finish while its client is shutting down. An explicit exit
+	// wins over a delayed Stop; a prompt or SessionStart can still resume it.
+	if event == "Stop" {
+		s, err := getSession(a.storage.db(), id)
+		if err != nil || (s != nil && s.HasRuntime && s.Status == "offline" && s.StaleFrom == "") {
+			return nil, nil, err
+		}
+	}
 	promptID, _ := input["prompt_id"].(string)
 	piInterrupt := client == "pi" && event == "Interrupt"
 	interrupted := piInterrupt || (client == "claude" && (event == "Interrupt" || event == "StopFailure"))

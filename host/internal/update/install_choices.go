@@ -16,7 +16,7 @@ func macChoices(dir string) string {
 <plist version="1.0">
 <array>
 `)
-	for _, choice := range [][2]string{{"worker", "nexus-worker"}, {"client", "Mr Six.app"}} {
+	for _, choice := range [][2]string{{"host", "n2n-nexus-host"}, {"worker", "nexus-worker"}, {"client", "Mr Six.app"}} {
 		selected := 0
 		if _, err := os.Stat(filepath.Join(dir, choice[1])); err == nil {
 			selected = 1

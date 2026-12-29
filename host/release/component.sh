@@ -28,3 +28,6 @@ go build -trimpath -ldflags "$flags" -o "$out/n2n-nexus-host$suffix" ./host/cmd/
 if [[ $GOOS == windows ]]; then
     go build -trimpath -ldflags "$flags -H=windowsgui" -o "$out/n2n-nexus-host-tray.exe" ./host/cmd/n2n-nexus-host
 fi
+if [[ ${NEXUS_DESKTOP_UPDATER:-} == 1 ]]; then
+    go build -trimpath -ldflags "$flags" -o "$out/mr-six-update$suffix" ./host/cmd/mr-six-update
+fi
