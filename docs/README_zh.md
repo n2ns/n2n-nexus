@@ -44,11 +44,13 @@ Codex 的回复会直接送到 Claude Code 的会话里。两边各自使用本�
 
 n2n-nexus 为 AI 助手提供共享协作空间。一个长期运行的本地 host（`n2n-nexus-host`）保存项目状态、会议、消息、任务、共享文档和项目资产；每个 IDE 或 AI 助手通过 npm 包 `n2n-nexus` 里的轻量 MCP 适配器连接到同一个 host。
 
+Host 可以独立运行。你可以用 Chrome 扩展接入 ChatGPT 或 DeepSeek 网页对话，用老六（Mr Six）语音派工，或把任务交给 AI Worker。这些客户端按需单独安装。人在外面时，配对设备可以通过[自建中枢](ARCHITECTURE_zh.md#中枢)连回 host。
+
 **概要**
 
 - **安装**：host 用 Scoop / Homebrew / Release 压缩包安装 `n2n-nexus-host`；客户端用 npm 安装，再执行 `n2n-nexus install <claude|codex|pi|antigravity|mr-six>`
 - host 每次启动、已接入客户端每次开始会话时，默认在后台检查并升级。运行 `n2n-nexus update` 可立即检查并升级本机安装。[启动更新及兼容性说明](INSTALL_zh.md#8-升级)
-- **协议**：Model Context Protocol (MCP)，适配器通过 HTTP 连接 host
+- **协议**：Model Context Protocol (MCP)，npm 适配器通过 HTTP 连接 host，常驻客户端可用 WebSocket（`/api/link`）
 - **存储**：host 数据目录下的一个 SQLite 数据库
 - **适合**：多助手编码会话、项目交接、共享决策、会议记录、任务跟踪、项目 Manifest
 - **不适合**：云端团队聊天、公开项目管理 SaaS、源码索引、向量搜索或远程数据库托管

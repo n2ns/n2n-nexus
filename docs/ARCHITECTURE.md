@@ -16,6 +16,8 @@
 │  │  POST /api/tools │  │  numbered migrations,│  │
 │  │       /call      │  │  one transaction     │  │
 │  │  POST /api/hook  │  │  per write           │  │
+│  │ GET /api/sessions│  │                      │  │
+│  │ GET /api/link    │  │                      │  │
 │  └──────┬───────────┘  └──────────────────────┘  │
 │  Tools, conversations, LAN discovery, cleanup    │
 └─────────┼────────────────────────────────────────┘
@@ -27,11 +29,12 @@ MCP-A  MCP-B  MCP-C      hooks (Claude Code / Codex / pi / Antigravity)
 n2n-nexus (npm): stateless adapter, one per MCP connection
 ```
 
-Two programs share one protocol:
+The host runs independently. Clients share its protocol.
 
 - **`n2n-nexus-host`** (Go, `host/`): owns all data, tool definitions and business logic. Installed from GitHub Releases, Homebrew or Scoop.
 - **`n2n-nexus`** (TypeScript, npm, `src/`): the client only — the MCP adapter (`mcp`), the hook command (`hook`), `install` / `uninstall` for Claude Code, Codex, pi, Google Antigravity and Mr Six, and `doctor`. `skills/` holds the skills that `install` copies for each client (`src/cli/skills.ts`). The local maintenance commands are `update` and `auto-update`. The npm updater stores a lock and pending hook refreshes per global prefix.
-- **`contract/`** is the single source of the protocol between them: `tools.json` (generated from `tool-source/`, with every tool's name, title, description, annotations, input and output JSON Schema), `hook.json` (hook fields, `_meta` keys, the LAN discovery query, timings, limits, notification texts) and `errors.json` (endpoints, error body, status codes). The host embeds these files, the client reads `hook.json` at run time, and the conformance tests in `tests/conformance/` check a host against them. `GET /health` reports the host's `contractVersion`; `n2n-nexus doctor` compares it with the client's.
+- **Direct clients** connect through `/api/link`. The Chrome extension lives in `adapters/chrome/`. Mr Six and AI Worker are separate applications. AI Worker registers as `mr-six:worker`, receives tasks through `BackgroundWait` and acknowledges delivery with `WakeResult`. The host runs without any of them.
+- **`contract/`** is the single source of the host protocol: `tools.json` (generated from `tool-source/`, with every tool's name, title, description, annotations, input and output JSON Schema), `hook.json` (hook fields, `_meta` keys, the LAN discovery query, timings, limits, notification texts) and `errors.json` (endpoints, error body, status codes). The host embeds these files, the client reads `hook.json` at run time, and the conformance tests in `tests/conformance/` check a host against them. `GET /health` reports the host's `contractVersion`; `n2n-nexus doctor` compares it with the client's.
 
 ### Core Principles
 
@@ -149,10 +152,10 @@ Limits:
 
 ## 💾 Data Persistence
 
-All data lives in one SQLite file, `nexus.db`, in the host's data directory, next to `settings.json` and `host.lock` (locations per OS: [User guide](USER_GUIDE.md#data-and-logs)).
+All data lives in one SQLite file, `nexus.db`, in the host's data directory, next to `settings.json`, `host.lock`, `host-id` (the `hostId` of `GET /health`) and, once paired with a relay, `relay.json` (the pairings with their tokens, readable by this user only) and `relay-state.json` (locations per OS: [User guide](USER_GUIDE.md#data-and-logs)).
 
-- **Schema**: numbered migrations embedded in the host (`host/internal/store/migrations/0001_core.sql` to `0017_meeting_read_ranges.sql`) run in order at startup, each in one transaction; the version is `PRAGMA user_version`. A database whose version is above the host's is refused, with a message to upgrade the host or, when the release says so, to delete `nexus.db`. The first two files hold the initial schema of one owner each (`0001_core.sql`: internal/core; `0002_agents.sql`: internal/agents); every schema change since adds a numbered file, so the current schema is all of them together.
-- **Tables**: `projects` (scalar manifest fields as columns, structured fields as JSON, internal docs as text), `project_relations` and `project_assets` (asset bytes as BLOBs; both cascade on project rename and delete), `global_strategy`, `global_docs`, `meetings` (with `status`, `is_default` and the user's seat), `meeting_messages` (numbered per meeting with `seq`), `meeting_members` (who takes part, how, and what they were told), `meeting_approvers` (the required approvers of a meeting's current draft), `meeting_stances` (each member's stance on a proposal), `decisions`, `global_messages`, `events`, `tasks` and `task_dispatches` (assigned work, the recipient’s status at assignment, reports, and whether the owner was told it was not accepted in time), `read_cursors` (what each reader has read of global chat and each meeting, and whether its last post to a meeting was refused for unread messages), and for conversations `agent_sessions`, `agent_messages` (`wake` = 0 for a notice that an assignee sends its task's owner, which never wakes it or holds its Stop), `broadcasts` and `broadcast_deliveries` (one row per broadcast and per recipient; the `agent_inbox` view joins direct messages and deliveries into one inbox), `agent_notices`, `agent_idle_subscriptions` and `hooked_instances` (adapter instances whose calls resolved a conversation, for chat and meeting identity).
+- **Schema**: numbered migrations embedded in the host (`host/internal/store/migrations/0001_core.sql` to `0025_session_gone.sql`) run in order at startup, each in one transaction; the version is `PRAGMA user_version`. A database whose version is above the host's is refused, with a message to upgrade the host or, when the release says so, to delete `nexus.db`. The first two files hold the initial schema of one owner each (`0001_core.sql`: internal/core; `0002_agents.sql`: internal/agents); every schema change since adds a numbered file, so the current schema is all of them together.
+- **Tables**: `projects` (scalar manifest fields as columns, structured fields as JSON, internal docs as text), `project_relations` and `project_assets` (asset bytes as BLOBs; both cascade on project rename and delete), `global_strategy`, `global_docs`, `meetings` (with `status`, `is_default` and the user's seat), `meeting_messages` (numbered per meeting with `seq`), `meeting_members` (who takes part, how, and what they were told), `meeting_approvers` (the required approvers of a meeting's current draft), `meeting_stances` (each member's stance on a proposal), `decisions`, `global_messages`, `events`, `tasks` and `task_dispatches` (assigned work, the recipient’s status at assignment, reports, and whether the owner was told it was not accepted in time; `tasks.request_id` is the `requestId` that created a task, unique per creating conversation), `read_cursors` (what each reader has read of global chat and each meeting, and whether its last post to a meeting was refused for unread messages), and for conversations `agent_sessions`, `agent_messages` (`request_id` is the `requestId` of `send`, unique per sender; `wake` = 0 for a notice that an assignee sends its task's owner, which never wakes it or holds its Stop), `broadcasts` and `broadcast_deliveries` (one row per broadcast and per recipient; the `agent_inbox` view joins direct messages and deliveries into one inbox), `agent_notices`, `agent_idle_subscriptions` and `hooked_instances` (adapter instances whose calls resolved a conversation, for chat and meeting identity).
 - **In-memory tables** use SQLite `temp_store=MEMORY`. Closing the connection discards `tool_use_bindings`, `pi_client_pids`, `session_runtime` and `interrupted_reads`. While an interrupted backlog is held, `current_read_cursors` uses a temporary meeting cursor above it. Durable `meeting_read_ranges` record reads beyond the gap until the ordinary cursor catches up. The `session_states` view joins live state with durable profiles. Exact activity times stay in memory. After restart cleanup uses `retained_at`, rounded up to the hour.
 - **Transactions**: every write is one transaction, so a multi-row change (a meeting message, starting / ending / reopening a meeting, renaming a project, or saving a task dispatch or report with its message) is applied completely or not at all. The database runs in WAL mode with `foreign_keys` on and a 5 s busy timeout, through a single connection.
 - **Only the host opens the database**. MCP adapters and hooks go through HTTP.
@@ -209,7 +212,7 @@ A host takes an exclusive lock on `<data dir>/host.lock` before it opens the dat
 
 ```
 host/
-├── cmd/n2n-nexus-host/   command line: tray (default), serve, service, autostart, install (Windows), auto-update, version
+├── cmd/n2n-nexus-host/   command line: tray (default), serve, service, autostart, install (Windows), auto-update, relay, control, version
 └── internal/
     ├── config/           data and log directories, settings.json
     ├── protocol/         loads the embedded contract (contract/contract.go), compiles the JSON Schemas,
@@ -219,9 +222,11 @@ host/
     ├── cursors/          read cursors and meeting notification watermarks shared by core and agents
     ├── agents/           conversations: hooks, direct-message tools, waits, their tables
     ├── taskdispatch/     shared SQL expressions and helpers for task dispatches and deadlines
-    ├── api/              HTTP server: the 4 endpoints, Host / Origin guard, body limit, rate limits
+    ├── modules/          JSON storage and subscriptions by module and key prefix
+    ├── api/              HTTP server: the endpoints and the link, Host / Origin guard, body limit, rate limits
     ├── discovery/        UDP LAN discovery responder
-    ├── host/             assembles one host: lock, database, tools, server, discovery, hourly cleanup, logs
+    ├── relay/            the pairings with the user's relays and the connections to them
+    ├── host/             assembles one host: lock, database, tools, server, discovery, relay, hourly cleanup, logs
     ├── tray/             tray menu and its English / Chinese texts
     ├── service/          boot service, tray autostart, the `serve --supervise` supervisor, firewall script
     ├── update/           startup and manual host release verification and upgrade
@@ -229,25 +234,38 @@ host/
     └── testhooks/        test-build only (`-tags testclock`): POST /test/clock, POST /test/shutdown, --test-listen-wait-ms
 ```
 
-`n2n-nexus-host`: tray by default, `serve` in the foreground, `service install|uninstall|status`, `autostart on|off`, `auto-update on|off|run`, `install` (Windows: install or upgrade from a release folder), `version` (`host/cmd/n2n-nexus-host/main.go`).
+`n2n-nexus-host`: tray by default, `serve` in the foreground, `service install|uninstall|status`, `autostart on|off`, `auto-update check|run|on|off|status`, `install` (Windows: install or upgrade from a release folder), `control`, `relay pair|off|status`, `version` (`host/cmd/n2n-nexus-host/main.go`).
 
 Per package:
 
-- `internal/config` — data and log directories per OS, `settings.json` (`host`, `port`, `discoveryPort`, `allowedHosts`, `rateLimit`, `rateBurst`, `maxAutoTurns`, `stanceReminderMinutes`, `meetingRetentionDays`, `retentionDays`). The only environment variable the host reads is `NEXUS_ROOT`.
+- `internal/config` — data and log directories per OS, `settings.json` (`host`, `port`, `discoveryPort`, `allowedHosts`, `rateLimit`, `rateBurst`, `maxAutoTurns`, `stanceReminderMinutes`, `meetingRetentionDays`, `retentionDays`). `NEXUS_ROOT` overrides the data directory.
 - `internal/protocol` — loads the embedded contract, compiles the schemas, strips undeclared argument keys, validates arguments and results.
 - `internal/store` — opens `<data dir>/nexus.db` (WAL, foreign keys, one connection), runs `migrations/NNNN_*.sql` in order (version in `PRAGMA user_version`), `Tx` for one transaction per write.
 - `internal/core` — project, doc, meeting, chat, event and task tools and their tables (`0001_core.sql`), the hourly cleanup (`cleanup.go`, which also runs the agents' through `api.Cleaner`).
 - `internal/cursors` — read cursors and meeting notification watermarks (`read_cursors`, `meeting_members.notified_id`), shared by core and agents.
 - `internal/agents` — conversations: the hook handler, the direct-message tools, their tables (`0002_agents.sql`). `agents.Agents` is the in-process coordinator holding all wait state behind one mutex.
 - `internal/taskdispatch` — shared SQL expressions and helpers for current task dispatches, deadlines and assignment message invalidation.
-- `internal/api` — HTTP server: `GET /health`, `GET /api/tools`, `POST /api/tools/call`, `POST /api/hook`; Host / Origin guard, 16 MB body limit, rate limits per conversation (per instance when none is identified), per address and per hook session.
+- `internal/modules` — the data of modules, small programs loaded by clients such as AI Worker (`0021_module_data.sql`): JSON values under the keys of a module, with word of every change to the links that watch it. The host knows no module.
+- `internal/api` — HTTP server: `GET /health`, `GET /api/sessions`, `GET /api/tools`, `POST /api/tools/call`, `POST /api/hook`, and `GET /api/link`, one WebSocket that carries the same requests (`link.go`, whose `Link` does not know what carries its frames, so a device behind the relay is served by the same code); Host / Origin guard, 16 MB body limit, rate limits per conversation (per instance when none is identified), per address and per hook session.
+- `internal/relay` — the pairings (`relay.json`), the connections to the user's relays and the phones that are brought from one to the others (`phones.go`), see [Relay](#relay). The messages and their transport are in `link/` at the repository root, shared with the relay.
 - `internal/discovery` — UDP LAN discovery responder. `internal/host` — assembles one host (single-instance `host.lock`, database, tools, server, discovery, hourly cleanup, `host.log` / `tray.log` rotation). `internal/tray` — tray menu and texts. `internal/service` — boot service and autostart files per OS, `serve --supervise`, Windows firewall script. `internal/update` — startup and on-demand host release verification and upgrade (archive, Homebrew, Scoop). `internal/clock`, `internal/testhooks` — the settable clock and `POST /test/clock` / `POST /test/shutdown` / `--test-listen-wait-ms`, compiled only with `-tags testclock`.
 
-The Go module is `github.com/n2ns/n2n-nexus` at the repository root, so the host embeds `contract/` directly. A tool exists only if it is in `contract/tools.json`; the host registers one handler per tool and logs any tool without a handler at startup.
+The Go module is `nexus` at the repository root, so the host embeds `contract/` directly. A tool exists only if it is in `contract/tools.json`; the host registers one handler per tool and logs any tool without a handler at startup.
 
 **Conversation state machine**: `agents.Agents` is the in-process coordinator of one host. It holds all in-memory conversation state — background waits, automatic-turn counts, wake times — behind one mutex; every hook and direct-message tool call runs under it, and whoever stores a message or notice delivers it to a waiting hook before releasing the lock. At startup it resets sessions a previous host left `listening` to `idle`. Shutting down answers held background waits with `{ "output": { "timeout": true } }` so they reconnect, before the server closes. Time comes from a `Clock`: the system clock in release builds, a clock the conformance tests set through `POST /test/clock` in the `testclock` build.
 
 **Discovery**: a host whose `host` is not a loopback address answers `n2n-nexus/discover` datagrams on UDP `discoveryPort` with `{"service":"n2n-nexus","version","host","port"}`. The query is padded with spaces to `discoveryQueryBytes` (512), and the host answers only that exact datagram and never with a reply longer than it: the source address is not verified, so a longer reply would let a forged query aim more bytes at another machine. Clients with `NEXUS_ENDPOINT=discover` broadcast the query on `NEXUS_DISCOVERY_PORT`, use the first answer and cache it in `~/.n2n-nexus/discovered-endpoint`.
+
+### Relay
+
+The user's devices reach the host from outside the local network through relays on the user's own servers ([deployment](../relay/deploy/README.md)). The host connects to all of them at once, so the computer needs no public address, and works the same when there is no relay or none can be reached.
+
+- `n2n-nexus-host relay pair` stores the relay's address and token from a pairing code. There can be several; one with the same address takes the place of the earlier one, and the first is the main one. The running host looks at the file every second and follows; the connections to the other relays go on. `relay off` ends one or all. Only `wss://` addresses are accepted, and `ws://127.0.0.1` for tests; redirects are not followed.
+- A device asks for the addresses of the relays with `{ id, relays: true }` on its link, and tries them by itself when it is away.
+- Each relay sends the registrations of its phones when the host connects and when they change (`phones`: digest of the token, name, times). The host merges them in memory and sends each relay what it lacks, so a phone added or revoked on one relay is so on all. A revoked phone stays revoked.
+- The host connects to `/api/host` with the token as `Authorization: Bearer` and first sends its `hostId`. After a lost connection it tries again after 1 s, doubling up to 60 s; when the relay refuses the token (401 or 403) or asks to wait (429), after 5 minutes. A change of the state is logged once and shown by `relay status`.
+- Each device is a channel of that connection (`open`, `on`, `close`) and one `api.Link`, like a WebSocket on `/api/link`, without the `hostname` frame. When its channel or the whole connection ends, its requests and waits end and its sessions have a minute to come back. A device that changes networks often comes back before the host knows that: the `SessionStart` of `mr-six` and `web` means a new link, and undoes the wake that was not confirmed on the old one, which is then delivered again. The host ends a channel itself, with `close`, after a frame that is no JSON object or when the device falls too far behind. The per-address limits count by device.
+- A call that a device left at the relay (`later`) runs like any tool call, one after the other in the order of arrival, and is answered with its status and body. It waits for the rate limit to clear because the relay forwards the first answer. The relay repeats a call whose answer it did not get. A queued `assign_task` should include a `requestId` in its tool arguments: the same conversation repeating it gets the first task. `send` takes a `requestId` as well, for a device that lost its connection before the answer.
 
 ---
 
@@ -255,7 +273,7 @@ The Go module is `github.com/n2ns/n2n-nexus` at the repository root, so the host
 
 ### Contract (`contract/`)
 
-The Go host embeds the public tool definitions, hook settings and error formats from `contract/`. The TypeScript client reads `hook.json` at run time. The conformance tests read all three JSON files. See [the contract guide](../contract/README.md) for the source files, generation command and versioning rules.
+The Go host embeds the public tool definitions, hook settings, error formats and signed update manifest schema from `contract/`. The local `control` command follows `contract/control.json`. The TypeScript client reads `hook.json` at run time. The conformance tests use `hook.json`, `tools.json` and `errors.json`. See [the contract guide](../contract/README.md) for the source files, generation command and versioning rules.
 
 ### Client (`src/`, npm package `n2n-nexus`)
 
@@ -264,6 +282,16 @@ The Go host embeds the public tool definitions, hook settings and error formats 
 `src/server/nexus.ts` is a stateless proxy on the MCP TypeScript SDK v2 (`@modelcontextprotocol/server`): it serves stdio through `serveStdio(() => buildServer())`, fetches `GET /api/tools` in the background (the first `tools/list` waits up to 1 s), retries every 3 s while the host is unreachable and calls `sendToolListChanged()` on connect. `tools/call` → `POST /api/tools/call` with the instance ID (`src/server/instance-id.ts`) and a `caller` read from the request `_meta` (Claude Code `claudecode/toolUseId`, Codex `sessionId` and `threadId`, Antigravity `antigravity.google/conversation_id`, Mr Six `sessionId`; pi sends none, so the adapter names the processes above it, `clientPids`, and its `machine`), never from model-supplied arguments. A call the host does not answer within the request timeout fails alone. `src/client/nexus-client.ts` is the HTTP client, `src/client/discovery.ts` the `discover` query side.
 
 `n2n-nexus hook <client>` forwards the hook stdin's `HOOK_INPUT_FIELDS` to `POST /api/hook` and prints `output` (`hook antigravity <Event>` maps Antigravity's camelCase input onto those fields and prints `{}` for a null output; `hook antigravity --wait` is the message waiter the model starts, see `antigravityInput` and `runAntigravityWait` in `src/cli/hook.ts`; `hook claude --wake` is Claude Code's FileChanged hook, which hands over what the detached standby wait of a turn wrote, see `src/cli/claude-wake.ts`); on any error it exits 0 with nothing on stdout and one line on stderr (`[n2n-nexus] hook: …`). See docs/TOOLS_REFERENCE.md#direct-messages-between-conversations.
+
+### Link and module data
+
+`GET /api/link` upgrades to a WebSocket. Send `{ id, hook }` or `{ id, call }` with the corresponding HTTP request body. Match each response `{ id, status, body }` to its request by numeric `id`. Hooks, calls and waits can finish out of order. A client can ask for `{ id, tools: true }` or `{ id, relays: true }`. A local connection also receives `{ hostname }`. Send `{ beat: true }` every 15 seconds to keep an idle link open. The host closes a silent link after 45 seconds.
+
+For module data send `{ id, data: { module, op, key, value } }`. A module name matches `[a-z0-9-]{1,48}`. Keys are up to 300 bytes. Use `get`, `put` (with a JSON value) or `delete` for a single key. For `list` and `watch`, the key is a prefix, empty for all. A watch returns a snapshot, then ordered `changed` frames including the caller's own writes. After reconnecting, watch again. The host stores the data in `module_data`. Module code runs in the client.
+
+### Chrome extension (`adapters/chrome/`)
+
+A chat page the user connected with the extension's icon is a session `web:<site>/<conversation>`. `adapters/chrome/src/conversation.ts` runs in the page and decides everything: when a turn begins and ends (hook events `UserPromptSubmit` and `Stop`), when the text of a background wait may be typed into the box, and which `nexus` code blocks of a finished answer run as tool calls. `adapters/chrome/src/background.ts` holds the one link to the host for all pages and no state, because Chrome may end it at any time. A site is one file in `adapters/chrome/src/sites/` (`site.ts` says what it must give) plus its address in `adapters/chrome/src/sites/index.ts` and `manifest.json`. The host never adds messages to the output of a web session's hooks (`internal/agents/web.go` and the `web` branches in `hooks.go`): the page's prompt is already sent, so messages arrive only through the wait. `key` in `manifest.json` fixes the extension's ID, `webExtensionId` in `contract/hook.json`; change both together.
 
 ### Key SDK patterns
 
@@ -284,32 +312,34 @@ Tests in `tests/mcp_proxy.test.ts` run the request and response cases and the to
 
 ## 📡 HTTP API
 
-The host has four endpoints (see `contract/errors.json`):
+The host has six endpoints (see `contract/errors.json`):
 
 ```
-GET  /health                 { ok, service: "n2n-nexus", version, contractVersion, sessions: { online } }
+GET  /health                 { ok, service: "n2n-nexus", version, contractVersion, hostId, sessions: { online } }
+GET  /api/sessions           { sessions: [{ id, name, client }] }  online sessions only
 GET  /api/tools              Tool definitions from contract/tools.json (JSON Schema)
 POST /api/tools/call         { tool, args, instanceId, caller? } → { ok: true, result }
 POST /api/hook               Client hook event { client, input } → { output }; the BackgroundWait event is the background wait
+GET  /api/link               WebSocket for a program that keeps running: hooks, tool calls and background waits side by side
 ```
 
-Every capability is a tool; there are no other REST routes (an unknown route is 404). A tool call validates `args` against the tool's input schema after dropping keys the schema does not declare (except on strict objects with `additionalProperties: false`, which reject undeclared keys, and map objects whose `additionalProperties` defines a value schema; 400 `Invalid arguments for <tool>: ...`), and the result against its output schema. A failure the caller caused, including "not found", is 400 with the error text; an unknown tool is 404. Errors have the body `{ ok: false, error }`.
+Unknown routes return 404. A tool call validates `args` against the tool's input schema after dropping keys the schema does not declare (except on strict objects with `additionalProperties: false`, which reject undeclared keys, and map objects whose `additionalProperties` defines a value schema; 400 `Invalid arguments for <tool>: ...`), and the result against its output schema. A failure the caller caused, including "not found", is 400 with the error text; an unknown tool is 404. `send` and `assign_task` return 410 for an unknown or uninstalled session ID. Errors have the body `{ ok: false, error }`.
 
 ### Request guards
 
-The host has no authentication, so it keeps web pages out: it rejects browser-originated requests (`Origin` header or cross-site `Sec-Fetch-Site`: 403), `Host` names that are neither IP literals nor `localhost`, `host.docker.internal` or a name in `allowedHosts` (403, prevents DNS rebinding), POST bodies that are not `application/json` (415) and bodies above 16 MB (413).
+The host trusts local callers and restricts web access. It rejects browser-originated requests (`Origin` header or cross-site `Sec-Fetch-Site`: 403; only `/api/link` accepts one origin, that of the Chrome extension), `Host` names that are neither IP literals nor `localhost`, `host.docker.internal` or a name in `allowedHosts` (403, prevents DNS rebinding), POST bodies that are not `application/json` (415) and bodies above 16 MB (413).
 
 Rate limits are token buckets (`rateLimit` per second, `rateBurst` at once; `rateLimit: 0` disables them), answered with 429 and `Retry-After`:
 
-- tool calls per conversation (the session the hooks identify from the caller's Claude `toolUseId`, Codex `sessionId`, Antigravity `sessionId` or pi `clientPids` and `machine`), else per `instanceId`, and, because these IDs are self-declared, per client address at 5x;
+- tool calls per conversation (the session the hooks identify from the caller's Claude `toolUseId`, Codex `sessionId`, Antigravity `sessionId` or pi `clientPids` and `machine`), else per `instanceId`, and, because these IDs are self-declared, per client address (per device through the relay) at 5x;
 - hooks per conversation (`<client>:<session_id>`) and per client address at 5x, in buckets of their own, so a busy conversation's hooks do not use up the tool-call budget of its address;
-- `GET /health` and `GET /api/tools` are not limited.
+- `GET /health`, `GET /api/sessions` and `GET /api/tools` are not limited.
 
 The trust model is unchanged: every process of the same operating-system user is trusted. See `SECURITY.md`.
 
 ## Scope Boundaries
 
-- No cloud bridge by default.
+- No cloud bridge by default. The host connects only to relays that the user paired it with.
 - No cross-machine live sync by default — point `NEXUS_ENDPOINT` at a reachable host for that, or set it to `discover` to find a host with LAN access on through a UDP broadcast.
 - Single host node; no built-in clustering.
-- No authentication layer in the open-source baseline.
+- The host trusts local clients. Relays authenticate paired devices.

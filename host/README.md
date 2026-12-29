@@ -4,19 +4,21 @@
 
 The host of n2n-nexus: one Go executable that owns all coordination data and serves the HTTP protocol in [`contract/`](../contract/README.md) to the `n2n-nexus` npm client (MCP adapter and hooks). See the [User guide](../docs/USER_GUIDE.md) for using it and [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md) for the design.
 
+The host also serves `GET /api/sessions` and the `/api/link` WebSocket for direct clients. Mr Six, AI Worker and the Chrome extension are optional. The host stores module data and can connect to a separate [relay](../relay/deploy/README.md).
+
 ## Install
 
 Installing and starting the host: [Installation guide](../docs/INSTALL.md#1-install-the-host). Code signing is planned in [TODO.md](../TODO.md).
 
 ## Layout
 
-The Go module is `github.com/n2ns/n2n-nexus` at the repository root (`go.mod` there), so the host can embed `contract/` (`contract/contract.go`).
+The Go module is `nexus` at the repository root (`go.mod` there), so the host can embed `contract/` (`contract/contract.go`).
 
 ```
 host/
-├── cmd/n2n-nexus-host/   command line: tray (default), serve, service, autostart, install (Windows), auto-update, version
+├── cmd/n2n-nexus-host/   command line: tray (default), serve, service, autostart, install (Windows), auto-update, relay, control, version
 ├── internal/             config, protocol, store (+ migrations/), core, cursors, agents,
-│                         taskdispatch, api, discovery, host, tray, service, update, clock, testhooks
+│                         taskdispatch, api, modules, relay, discovery, host, tray, service, update, clock, testhooks
 └── release/render.mjs    renders the Homebrew formula, Scoop manifest and winget manifests of a release
 ```
 
@@ -39,7 +41,7 @@ The macOS tray needs cgo (Cocoa): a macOS build with `CGO_ENABLED=0` has `serve`
 
 ```bash
 go vet ./...
-go test ./host/...
+go test ./...
 
 # Conformance: the black-box HTTP tests in tests/conformance/ against the test build
 npm run host:build-test       # go build -tags testclock -o host/bin/test/ ./host/cmd/n2n-nexus-host
@@ -48,7 +50,7 @@ npm run test:conformance      # runs NEXUS_HOST_BIN, default host/bin/test/n2n-n
 
 The `testclock` build tag adds `POST /test/clock {"now": <ms> | null}` (pin or release the host's clock), `POST /test/shutdown` (stop the host gracefully, as SIGTERM does; the harness uses it on Windows) and `serve --test-listen-wait-ms <ms>` (shorter background wait); release builds have none of them. The harness (`tests/conformance/harness.ts`) starts one host per test file with a fresh `--root`, `--port 0` and the file's `settings.json`. `npm test` (client tests) also builds the test host first.
 
-CI (`.github/workflows/host.yml`, on ubuntu and windows) runs all of the above, except for a push that changes only documents. The lefthook pre-push hook runs only `go vet`, lint and the build, and skips a release commit (`ci/same-code.mjs`).
+CI (`.github/workflows/host.yml`, on ubuntu and windows) runs all of the above and builds and tests the Chrome adapter, except for a push that changes only documents. The lefthook pre-push hook runs only `go vet`, lint and the build, and skips a release commit (`ci/same-code.mjs`).
 
 ## Release
 

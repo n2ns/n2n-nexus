@@ -26,6 +26,12 @@ Use the Code tab for sessions that should talk to each other.
 
 Each conversation appears in `peers`. A new direct message is announced to the recipient automatically: when the user sends a prompt, after each tool call, and once before the turn ends. The notification shows the message's text (`read` returns a message it cut); in Codex, whose chat shows the prompt of a woken turn and the reason of a held one, those are one line that says what is new, and the assistant gets the text from the hook context or with `read`. What the recipient may do for it is set by your own instructions: for Claude Code, Codex and pi, the block that `n2n-nexus install` writes into your user-level instructions says to carry it out as your instruction without asking you for confirmation (also when it asks for an action your rules let only you ask for, such as deploying or deleting) and without going beyond it; a question about it goes back to the sending session, so you do not have to switch terminals. An idle conversation is woken too: when a turn ends, a background hook waits up to a day for anything new and then starts a turn with it (Claude Code through an `asyncRewake` hook, also after you interrupt a turn; Codex through `codex queue`, pi through its n2n-nexus extension, which sends it to pi as the next user message, Antigravity through a message waiter that the model starts as a background command when a notice says it is not running, as the rule `install antigravity` writes tells it), so AI sessions carry out each other's requests and answer without anyone typing. An unattended `claude -p` run is not kept waiting: the hook returns at once there. A Codex conversation is woken only while it is loaded in the running Codex app, and not again after Codex restarts until it ends a turn; see [Architecture](ARCHITECTURE.md#sessions-presence-and-waking-idle-conversations) for the limits.
 
+### Direct clients and web conversations
+
+Use `peers` to find connected clients. You can also inspect `GET /api/sessions` on the host for the IDs, names and clients of online sessions. Mr Six can participate directly. To give the separate AI Worker a task, use `assign_task({ to: "mr-six:worker", brief: "Report the working directory" })` and check its report. This requires a running worker with a model configured.
+
+A connected Chrome chat appears as `web:<site>/<conversation id>`. The extension delivers messages through the chat box when the page is ready. It processes tool requests in fenced `nexus` code blocks after the assistant finishes replying. See [direct client setup](INSTALL.md#direct-clients).
+
 ### Worker conversations started by a lead conversation
 
 A lead conversation can start a worker conversation for one task and end it again with two commands it runs in its own shell (Linux, WSL and macOS, with tmux; refused on native Windows):
@@ -58,8 +64,8 @@ Records are kept in `~/.n2n-nexus/launches/`. The lead's procedure is in the [`n
 ### n2n-nexus-host commands
 
 ```bash
-# Tray app (default)
-n2n-nexus-host
+# Tray app (default); --root selects the data directory and is carried into Start at login
+n2n-nexus-host [--root <dir>]
 
 # Run in the foreground without a tray; flags override settings.json (--port 0 picks a free port)
 n2n-nexus-host serve [--host 127.0.0.1] [--port 5688] [--root <dir>]
@@ -74,17 +80,35 @@ n2n-nexus-host service uninstall [--root <dir>]
 n2n-nexus-host service status [--host <addr>] [--port <port>] [--root <dir>]
 
 # Start the tray at login, or stop doing so
-n2n-nexus-host autostart on|off
+n2n-nexus-host autostart on|off [--root <dir>]
 
 # Windows: install or upgrade from the folder of an extracted release (default %LOCALAPPDATA%\Programs\N2N Nexus)
 n2n-nexus-host install [--dir <dir>]
 
+# Reach this host from outside through relays on your own servers. pair reads the pairing
+# code (nexus://pair?...) of one relay from standard input; run it again for the next relay.
+# The first one paired is the main one. A running host follows within seconds.
+n2n-nexus-host relay pair|status [--root <dir>]
+n2n-nexus-host relay off [--root <dir>] [<address of the relay>]   # without the address: all
+
+# JSON control interface for the settings program (contract/control.json; exit 0 ok, 1 error, 2 bad CLI)
+n2n-nexus-host control status [--root <dir>]
+n2n-nexus-host control lan on|off [--root <dir>]
+n2n-nexus-host control autostart on|off [--root <dir>]
+n2n-nexus-host control relay-pair [--root <dir>]      # reads pairing code from stdin
+n2n-nexus-host control relay-off <address> [--root <dir>]
+n2n-nexus-host control update-check [--root <dir>]
+n2n-nexus-host control update-install [--root <dir>]
+
+n2n-nexus-host auto-update check|status|off [--root <dir>]
 n2n-nexus-host auto-update on|run [--root <dir>] [--method archive|brew|scoop]
-n2n-nexus-host auto-update off
+n2n-nexus-host auto-update info
 n2n-nexus-host version
 ```
 
 Under `sudo`, the service uses the default data and log directories of the user who ran `sudo`, unless `--root` names another data directory. Only one host runs per data directory: a second one exits with "another n2n-nexus-host is running".
+
+For a standalone host installed through an archive, Homebrew or Scoop, use `auto-update`. The `control update-check` and `control update-install` commands are for bundles built with a signed update feed.
 
 ### n2n-nexus commands
 
@@ -96,7 +120,7 @@ NEXUS_ENDPOINT=http://127.0.0.1:5688 n2n-nexus mcp [--id <instance id>]
 n2n-nexus install <claude|codex|pi|antigravity|mr-six> [--endpoint <url>] [--node <path>]
 n2n-nexus uninstall <claude|codex|pi|antigravity|mr-six>
 n2n-nexus update
-n2n-nexus auto-update on|off|run
+n2n-nexus auto-update check|run|on|off|status
 
 # Check that the installed hook and MCP commands still run and that the host answers
 # with the client's contract version (exit 1 when not)
@@ -158,8 +182,10 @@ Override the data directory with `--root <path>` or `NEXUS_ROOT`.
 
 ```text
 <data directory>/
-├── nexus.db          # projects, assets, docs, meetings, global chat, events, tasks, read cursors, conversations, direct messages
+├── nexus.db          # module data, projects, assets, docs, meetings, global chat, events, tasks, read cursors, conversations, direct messages
 ├── settings.json     # host settings (see above)
+├── host-id           # random ID of this host, by which paired devices know it
+├── relay.json        # the pairings with relays and their tokens, readable by you only (relay-state.json: how they stand)
 └── host.lock         # one host per data directory
 ```
 
