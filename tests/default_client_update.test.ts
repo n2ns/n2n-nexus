@@ -58,12 +58,15 @@ it("checks each session start without waiting for npm; off survives restarts but
     const pref = async (action: string) => {
         const r = await runCli(["auto-update", action], { entry, env });
         expect(r.code, r.stderr).toBe(0);
+        return r.stdout;
     };
-    const event = async (name: string) => {
-        const r = await runCli(["hook", "pi", "--endpoint", "http://127.0.0.1:1"], { entry, env, timeoutMs: 10_000,
-            stdin: JSON.stringify({ session_id: "fixture", hook_event_name: name }) });
+    const event = async (name: string, client = "pi") => {
+        const args = client === "antigravity" ? [client, name] : [client];
+        const input = client === "antigravity" ? { conversationId: "fixture" } : { session_id: "fixture", hook_event_name: name };
+        const r = await runCli(["hook", ...args, "--endpoint", "http://127.0.0.1:1"], { entry, env, timeoutMs: 10_000,
+            stdin: JSON.stringify(input) });
         expect(r.code, r.stderr).toBe(0);
-        expect(r.stdout).toBe("");
+        if (client === "pi" || client === "codex") expect(r.stdout).toBe("");
     };
     try {
         // If the hook waits for npm it will time out: the registry cannot answer until it returns.
@@ -92,7 +95,7 @@ it("checks each session start without waiting for npm; off survives restarts but
         expect((await diagnosis()).stdout).toContain("coordinated update");
         manifest = healthyManifest;
         hold = true;
-        await event("SessionStart");
+        await event("SessionStart", "claude");
         await expect.poll(() => requests, { timeout: 10_000 }).toBe(2);
         // A competing updater cannot replace the last completed result with a lock error.
         const competing = await runCli(["auto-update", "startup"], { entry, env });
@@ -102,7 +105,9 @@ it("checks each session start without waiting for npm; off survives restarts but
         pending.at(-1)!.end(manifest);
         await waitIdle();
         expect((await diagnosis()).stdout).not.toContain("coordinated update");
+        expect(await pref("status")).toContain("session-start updates: on");
         await pref("off");
+        expect(await pref("status")).toContain("session-start updates: off");
         await event("SessionStart");
         await pref("startup"); // even a worker already launched before off rechecks the choice
         expect(requests).toBe(2);
@@ -110,11 +115,11 @@ it("checks each session start without waiting for npm; off survives restarts but
         expect(requests).toBe(3);
         await pref("on");
         await event("PostToolUse");
-        await event("SessionStart");
+        await event("SessionStart", "codex");
         await expect.poll(() => requests, { timeout: 10_000 }).toBe(4);
         await waitIdle();
         deny = true;
-        await event("SessionStart");
+        await event("SessionStart", "antigravity");
         await expect.poll(() => requests, { timeout: 10_000 }).toBe(5);
         await waitIdle();
         const report = (await diagnosis()).stdout;

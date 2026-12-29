@@ -22,8 +22,8 @@ USAGE:
   n2n-nexus uninstall <claude|codex|pi|antigravity|mr-six>
                      Remove the hooks and the MCP server installed by install
   n2n-nexus update    Upgrade the installed client and host on this machine
-  n2n-nexus auto-update on|off|run
-                     Manage session-start updates of this global installation (enabled by default), or check now
+  n2n-nexus auto-update check|run|on|off|status
+                     Check for or install a global client update, or manage session-start updates (on by default)
   n2n-nexus doctor [claude|codex|pi|antigravity|mr-six]
                      Check that the Node path and entry script in the installed hooks and
                      the Node path and npx in the MCP command exist and run, and that the
@@ -86,20 +86,21 @@ async function main() {
                 await setClientStartupUpdates(action);
                 return;
             }
-            if (action === "run" || action === "startup") {
+            if (action === "check" || action === "status" || action === "run" || action === "startup") {
                 if (action === "startup" && !(await import("./cli/startup-update.js")).shouldCheckClient()) return;
-                const { updateGlobalClient, UpdateFailure } = await import("./cli/auto-update.js");
+                const { checkGlobalClient, updateGlobalClient, UpdateFailure, NotGlobalClientError } = await import("./cli/auto-update.js");
                 try {
-                    await updateGlobalClient();
+                    if (action === "check" || action === "status") checkGlobalClient(action);
+                    else await updateGlobalClient();
                 } catch (error) {
-                    if (!(error instanceof UpdateFailure)) throw error;
+                    if (!(error instanceof UpdateFailure || error instanceof NotGlobalClientError)) throw error;
                     console.error("[n2n-nexus] Client update failed:", error.message);
                     process.exitCode = 1;
                 }
                 return;
             }
         }
-        process.stderr.write("Usage: n2n-nexus auto-update on|off|run\n");
+        process.stderr.write("Usage: n2n-nexus auto-update check|run|on|off|status\n");
         process.exit(2);
     }
 

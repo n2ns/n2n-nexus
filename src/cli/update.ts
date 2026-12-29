@@ -37,12 +37,19 @@ export function localHostCommand(): Command | undefined {
             else dirs.push(current, legacy);
         }
         dirs.push(path.join(process.env.SCOOP || path.join(os.homedir(), "scoop"), "apps/n2n-nexus-host/current"));
+        if (process.env.LOCALAPPDATA) dirs.push(path.join(process.env.LOCALAPPDATA, "Programs", "Nexus Next"));
     } else if (process.platform === "darwin") {
-        dirs.push("/opt/homebrew/bin", "/usr/local/bin");
+        dirs.push("/opt/homebrew/bin", "/usr/local/bin", path.join(os.homedir(), "Applications", "Nexus Next"));
     }
-    for (const dir of dirs) {
+    for (const dir of new Set(dirs)) {
         const file = path.join(dir, name);
-        if (isFile(file)) return { exe: file, args: ["auto-update", "run"] };
+        if (!isFile(file)) continue;
+        // Both host distributions use this name. Older builds accept run but cannot identify themselves.
+        const status = spawnSync(file, ["auto-update", "status"], { windowsHide: true, timeout: 10_000, encoding: "utf8" });
+        if (status.error) throw status.error;
+        if (status.status === 2) continue;
+        if (status.status !== 0) throw new Error(`host status exited with ${status.signal ?? status.status}`);
+        if (/^(?:N2N Nexus|Nexus Next) Host(?:\s|$)/.test(status.stdout)) return { exe: file, args: ["auto-update", "run"] };
     }
     return undefined;
 }
@@ -65,7 +72,7 @@ export async function runUpdate(argv: string[]): Promise<number> {
             if (result.status === 2) throw new Error("This host did not accept auto-update. Upgrade a legacy host once using its original installation method.");
             if (result.status !== 0) throw new Error(`host updater exited with ${result.signal ?? result.status}`);
         } else {
-            process.stdout.write("Host: no local installation found on PATH or in the standard install location, skipped.\n");
+            process.stdout.write("Host: no compatible local installation found on PATH or in the standard install locations, skipped.\n");
         }
     } catch (error) {
         failed = true;

@@ -32,7 +32,7 @@ const root = path.join(prefix, process.platform === "win32" ? "" : "lib", "node_
 const entry = path.join(root, "build", "index.js");
 const extension = path.join(tmp, "pi", "extensions", "n2n-nexus.ts");
 const env: NodeJS.ProcessEnv = {
-    ...npmTestEnv(), HOME: tmp, USERPROFILE: tmp,
+    ...npmTestEnv(), HOME: tmp, USERPROFILE: tmp, LOCALAPPDATA: path.join(tmp, "local"),
     CLAUDE_CONFIG_DIR: path.join(tmp, "claude"), CODEX_HOME: path.join(tmp, "codex"), PI_CODING_AGENT_DIR: path.join(tmp, "pi"),
     npm_config_prefix: prefix, npm_config_cache: path.join(tmp, "cache"),
     npm_config_audit: "false", npm_config_fund: "false", npm_config_fetch_retries: "0", npm_config_userconfig: path.join(tmp, ".npmrc"),
@@ -240,6 +240,11 @@ it("defers an incompatible version, installs the exact compatible release and re
     expect(incompatible.code).toBe(1);
     expect(tarballDownloads).toBe(0);
     compatible = true;
+    const check = await runCli(["auto-update", "check"], { entry, env });
+    expect(check.code, check.stderr).toBe(0);
+    expect(check.stdout).toContain(`${before} → ${after}`);
+    expect(tarballDownloads).toBe(0);
+    expect(JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).version).toBe(before);
     // Exercise the user-facing entry point with an isolated host command. Its
     // arguments are checked in a native fixture so Windows also takes the normal path.
     const bin = path.join(tmp, "host-bin");
@@ -251,6 +256,10 @@ import (
     "os"
 )
 func main() {
+    if len(os.Args) == 3 && os.Args[1] == "auto-update" && os.Args[2] == "status" {
+        fmt.Println("N2N Nexus Host")
+        return
+    }
     if len(os.Args) != 3 || os.Args[1] != "auto-update" || os.Args[2] != "run" {
         os.Exit(2)
     }
@@ -267,6 +276,12 @@ func main() {
     expect(interrupted.code).toBe(1);
     expect(JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).version).toBe(after);
 
+    const id = createHash("sha256").update(fs.realpathSync(prefix)).digest("hex").slice(0, 24);
+    const pending = path.join(tmp, ".local/state/n2n-nexus/client-update", id, "pending.json");
+    const current = await runCli(["auto-update", "check"], { entry, env });
+    expect(current.code, current.stderr).toBe(0);
+    expect(current.stdout).toContain("no newer stable release");
+    expect(fs.existsSync(pending)).toBe(true);
     const resumed = await run();
     expect(resumed.code, resumed.stderr).toBe(0);
     const updated = fs.readFileSync(extension, "utf8");

@@ -1,0 +1,276 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Conversation, type Link, type Saved, type Store } from "../src/conversation";
+import type { Answer, HookOutput, State } from "../src/protocol";
+import type { Site } from "../src/sites/site";
+
+/** A chat page: a textarea, a send button, a stop button while answering, and answers. */
+class Page implements Site {
+    id = "test";
+    prompts: string[] = [];
+    accepts = true;
+    constructor() { document.body.innerHTML = "<main></main><textarea></textarea><button id=send></button>"; document.querySelector<HTMLElement>("#send")!.onclick = () => this.take(); }
+    conversation = (url: URL) => url.pathname.match(/\/c\/(\w+)/)?.[1] ?? null;
+    title = () => "Title";
+    input = () => document.querySelector("textarea");
+    sendButton = () => (this.accepts && this.input()!.value ? document.querySelector<HTMLElement>("#send") : null);
+    stopButton = () => document.querySelector<HTMLElement>("#stop");
+    lastAnswer = () => [...document.querySelectorAll("main > div")].at(-1) ?? null;
+    readCode = (element: Element) => (element.tagName === "PRE" ? { element, language: element.className, text: element.textContent! } : undefined);
+    /** The user or the extension sends what is in the box. */
+    take(text = this.input()!.value) {
+        this.prompts.push(text);
+        this.input()!.value = "";
+        document.body.insertAdjacentHTML("beforeend", "<button id=stop></button>");
+    }
+    answer(html: string) {
+        document.querySelector("main")!.insertAdjacentHTML("beforeend", `<div>${html}</div>`);
+        this.stopButton()?.remove();
+    }
+}
+
+const nexus = (...calls: object[]) => calls.map((c) => `<pre class="nexus">${JSON.stringify(c)}</pre>`).join("");
+const output = (o: HookOutput): Answer => ({ status: 200, body: { output: o } });
+
+let page: Page;
+let conversation: Conversation;
+let saved: Map<string, Saved>;
+let asked: [string, unknown][];
+let states: [State, string][];
+let wake: ((o: HookOutput) => void) | undefined;
+let calls: (tool: string, args: unknown) => Answer;
+
+function open() {
+    const link: Link = {
+        async ask(ask) {
+            if ("tools" in ask) return { status: 200, body: { tools: [{ name: "peers", description: "Lists. More.", inputSchema: {} }] } };
+            if ("call" in ask) { asked.push([ask.call.tool, ask.call.args]); return calls(ask.call.tool, ask.call.args); }
+            const event = ask.hook.input.hook_event_name;
+            asked.push([event, event === "WakeResult" ? ask.hook.input.ok : event === "SessionStart" ? ask.hook.input.source : ask.hook.input.session_id]);
+            if (event === "SessionStart") return output({ hookSpecificOutput: { additionalContext: "[n2n-nexus] hello" } });
+            if (event === "BackgroundWait") return new Promise((resolve) => { wake = (o) => resolve(output(o)); });
+            return output(null);
+        },
+        after: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+        own: () => { /* the worker's */ },
+        show: (state, note = "") => states.push([state, note]),
+        frame: () => { /* the page is visible */ },
+    };
+    const store: Store = { get: async (s) => structuredClone(saved.get(s)), set: async (s, v) => { if (v) saved.set(s, structuredClone(v)); else saved.delete(s); } };
+    conversation = new Conversation(page, link, store);
+    conversation.look();
+}
+/** Time passes and the page is looked at, as the observer and the ticks do. */
+async function pass(ms = 3000) {
+    for (let t = 0; t < ms; t += 250) {
+        conversation.look();
+        await vi.advanceTimersByTimeAsync(250);
+    }
+}
+const events = () => asked.map(([name]) => name);
+
+/** A connected conversation that has answered the introduction and waits. */
+async function connected() {
+    history.replaceState(null, "", "/c/one");
+    open();
+    await conversation.toggle();
+    await conversation.linkChanged(true);
+    await pass();
+    page.answer("<p>ready</p>");
+    await pass();
+    expect(events()).toEqual(["SessionStart", "UserPromptSubmit", "Stop", "BackgroundWait"]);
+    asked = [];
+}
+
+beforeEach(() => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    page = new Page();
+    saved = new Map();
+    asked = [];
+    states = [];
+    wake = undefined;
+    calls = () => ({ status: 200, body: { result: {} } });
+});
+afterEach(() => { vi.useRealTimers(); });
+
+describe("a connected conversation", () => {
+    it("is introduced once and then waits", async () => {
+        await connected();
+        expect(page.prompts).toEqual(["[n2n-nexus] hello"]);
+        expect(saved.get("test/one")).toMatchObject({ introduced: true });
+        expect(states.at(-1)).toEqual(["on", ""]);
+    });
+
+    it("leaves a page alone that nobody connected", async () => {
+        history.replaceState(null, "", "/c/other");
+        open();
+        await conversation.linkChanged(true);
+        page.take("mine");
+        await pass();
+        page.answer(nexus({ tool: "peers" }));
+        await pass();
+        expect(asked).toEqual([]);
+        expect(page.prompts).toEqual(["mine"]);
+    });
+
+    it("connects a new chat when its first message gives it an address", async () => {
+        history.replaceState(null, "", "/");
+        open();
+        await conversation.toggle();
+        expect(states.at(-1)![0]).toBe("armed");
+        page.take("question");
+        history.replaceState(null, "", "/c/new");
+        await pass();
+        await conversation.linkChanged(true);
+        page.answer("<p>answer</p>");
+        await pass();
+        expect(page.prompts).toEqual(["question", "[n2n-nexus] hello"]);
+    });
+
+    it("does not connect an older chat that the user opens instead", async () => {
+        history.replaceState(null, "", "/");
+        open();
+        await conversation.toggle();
+        history.replaceState(null, "", "/c/old");
+        page.answer("<p>an old answer</p>");
+        await pass();
+        expect(saved.size).toBe(0);
+        expect(states.at(-1)![0]).toBe("off");
+    });
+
+    it("gets a message typed in, runs the blocks of its answer and types the results", async () => {
+        await connected();
+        wake!({ wake: "[n2n-nexus] do it", dispatchId: "d1", messageIds: ["m1"] });
+        await pass();
+        expect(page.prompts.at(-1)).toBe("[n2n-nexus] do it");
+        expect(asked).toContainEqual(["WakeResult", true]);
+        asked = [];
+        calls = (tool) => (tool === "peers" ? { status: 200, body: { result: { peers: [] } } } : { status: 200, body: { result: { messageId: "x" } } });
+        page.answer(`<h1>Report</h1><p>All of it.</p>${nexus({ tool: "reply", args: { messageId: "m1" }, answer: true }, { tool: "peers" })}`);
+        await pass();
+        expect(asked.slice(0, 2)).toEqual([["reply", { messageId: "m1", text: "# Report\n\nAll of it." }], ["peers", {}]]);
+        expect(page.prompts.at(-1)).toBe('[n2n-nexus] Tool results\n\npeers:\n{"peers":[]}');
+        page.answer("<p>done</p>");
+        await pass();
+        expect(events().slice(-2)).toEqual(["Stop", "BackgroundWait"]);
+    });
+
+    it("needs no new turn for a message that was sent", async () => {
+        await connected();
+        page.take("tell them");
+        await pass();
+        page.answer(nexus({ tool: "send", args: { to: "a", text: "b" } }));
+        await pass();
+        expect(events()).toEqual(["UserPromptSubmit", "send", "Stop", "BackgroundWait"]);
+        expect(page.prompts).toHaveLength(2);
+    });
+
+    it("types nothing while the user writes, and gives the message back when the user sends first", async () => {
+        await connected();
+        page.input()!.value = "my dra";
+        wake!({ wake: "message", dispatchId: "d1", messageIds: ["m1"] });
+        await pass();
+        expect(states.at(-1)![0]).toBe("waiting");
+        page.input()!.value = "";
+        conversation.key({ isTrusted: true });
+        await pass(9000);
+        expect(page.prompts).toHaveLength(1);
+        page.take("mine");
+        await pass();
+        expect(asked.slice(-2)).toEqual([["WakeResult", false], ["UserPromptSubmit", "test/one"]]);
+        expect(page.prompts).toEqual(["[n2n-nexus] hello", "mine"]);
+    });
+
+    it("types the message 10 seconds after the last key", async () => {
+        await connected();
+        conversation.key({ isTrusted: true });
+        wake!({ wake: "message", dispatchId: "d1", messageIds: ["m1"] });
+        await pass(9000);
+        expect(page.prompts).toHaveLength(1);
+        await pass(3000);
+        expect(page.prompts.at(-1)).toBe("message");
+    });
+
+    it("does not type a message twice when the host did not hear that it arrived", async () => {
+        await connected();
+        wake!({ wake: "message", dispatchId: "d1", messageIds: ["m1"] });
+        await pass();
+        page.answer("<p>ok</p>");
+        await pass();
+        asked = [];
+        wake!({ wake: "message", dispatchId: "d2", messageIds: ["m1"] });
+        await pass();
+        expect(asked).toEqual([["WakeResult", true], ["Stop", "test/one"], ["BackgroundWait", "test/one"]]);
+        expect(page.prompts.filter((p) => p === "message")).toHaveLength(1);
+    });
+
+    it("stops and says so when the page does not take the message", async () => {
+        await connected();
+        page.accepts = false;
+        wake!({ wake: "message", dispatchId: "d1", messageIds: ["m1"] });
+        await pass(12_000);
+        expect(asked.at(-1)).toEqual(["WakeResult", false]);
+        expect(states.at(-1)![0]).toBe("stuck");
+        expect(page.input()!.value).toBe("");
+        page.accepts = true;
+        page.take("mine");
+        await pass();
+        page.answer("<p>ok</p>");
+        await pass();
+        expect(events().slice(-2)).toEqual(["Stop", "BackgroundWait"]);
+        wake!({ wake: "message", dispatchId: "d2", messageIds: ["m1"] });
+        await pass();
+        expect(page.prompts.at(-1)).toBe("message");
+    });
+
+    it("runs the last answer once across a reload", async () => {
+        await connected();
+        page.take("go");
+        await pass(500);
+        page.answer(nexus({ tool: "send", args: { to: "a", text: "b" } }));
+        open(); // before the blocks ran
+        await vi.advanceTimersByTimeAsync(0);
+        void conversation.linkChanged(true);
+        await pass();
+        expect(asked.filter(([name]) => name === "send")).toHaveLength(1);
+        expect(asked).toContainEqual(["SessionStart", "resume"]);
+        open();
+        await vi.advanceTimersByTimeAsync(0);
+        void conversation.linkChanged(true);
+        await pass();
+        expect(asked.filter(([name]) => name === "send")).toHaveLength(1);
+        expect(page.prompts).toEqual(["[n2n-nexus] hello", "go"]);
+    });
+
+    it("runs nothing of an answer the user stopped", async () => {
+        await connected();
+        page.take("go");
+        await pass(500);
+        conversation.clicked({ isTrusted: true, target: page.stopButton() } as unknown as Event);
+        page.answer(nexus({ tool: "send", args: { to: "a", text: "b" } }));
+        await pass();
+        expect(events()).toEqual(["UserPromptSubmit", "Stop", "BackgroundWait"]);
+    });
+
+    it("returns errors, and stops after three in a row", async () => {
+        await connected();
+        page.take("go");
+        for (let i = 0; i < 3; i++) {
+            await pass();
+            page.answer('<pre class="nexus">{"tool"</pre>');
+        }
+        await pass();
+        expect(page.prompts).toHaveLength(4);
+        expect(page.prompts.at(-1)).toContain("not valid JSON");
+        expect(states.at(-1)![0]).toBe("stuck");
+    });
+
+    it("goes offline at another click", async () => {
+        await connected();
+        await conversation.toggle();
+        expect(saved.size).toBe(0);
+        expect(states.at(-1)![0]).toBe("off");
+        page.take("mine");
+        await pass();
+        expect(asked).toEqual([]);
+    });
+});

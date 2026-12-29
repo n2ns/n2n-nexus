@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import os from "node:os";
 import { afterEach, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
 import { updateGlobalClient } from "../src/cli/auto-update.js";
@@ -7,6 +8,10 @@ import { localHostCommand, runUpdate } from "../src/cli/update.js";
 
 vi.mock("node:child_process", async (original) => ({ ...(await original<typeof import("node:child_process")>()), spawnSync: vi.fn() }));
 vi.mock("../src/cli/auto-update.js", () => ({ updateGlobalClient: vi.fn(), NotGlobalClientError: class extends Error {} }));
+
+function statusResult(text: string, status = 0) {
+    return { status, signal: null, output: [], pid: 42, stdout: Buffer.from(text), stderr: Buffer.alloc(0) };
+}
 
 afterEach(() => {
     vi.restoreAllMocks();
@@ -22,8 +27,8 @@ it("updates both installations through the one command and reports a host failur
         if (file !== binary) throw Object.assign(new Error("missing"), { code: "ENOENT" });
         return { isFile: () => true } as fs.Stats;
     });
-    expect(localHostCommand()).toEqual({ exe: binary, args: ["auto-update", "run"] });
-    vi.mocked(spawnSync).mockReturnValue({ status: 1, signal: null, output: [], pid: 42, stdout: null, stderr: null });
+    vi.mocked(spawnSync).mockReturnValueOnce(statusResult("N2N Nexus Host dev"))
+        .mockReturnValueOnce(statusResult("", 1));
     expect(await runUpdate([])).toBe(1);
     expect(spawnSync).toHaveBeenCalledWith(binary, ["auto-update", "run"], expect.anything());
     expect(updateGlobalClient).toHaveBeenCalledOnce();
@@ -54,6 +59,7 @@ it("prefers the branded Windows installation even with the old default on PATH",
     const legacy = path.join(old, "n2n-nexus-host.exe");
     const files = new Set([next, legacy]);
     vi.spyOn(fs, "statSync").mockImplementation(file => ({ isFile: () => files.has(String(file)) }) as fs.Stats);
+    vi.mocked(spawnSync).mockReturnValue(statusResult("N2N Nexus Host dev"));
     const original = process.platform;
     try {
         Object.defineProperty(process, "platform", { value: "win32" });
@@ -81,6 +87,7 @@ it("uses Homebrew paths on macOS without probing Windows program directories", (
     const stat = vi.spyOn(fs, "statSync").mockImplementation(file => ({
         isFile: () => file === path.join("/usr/local/bin", "n2n-nexus-host"),
     }) as fs.Stats);
+    vi.mocked(spawnSync).mockReturnValue(statusResult("N2N Nexus Host dev"));
     const original = process.platform;
     try {
         Object.defineProperty(process, "platform", { value: "darwin" });
@@ -92,4 +99,34 @@ it("uses Homebrew paths on macOS without probing Windows program directories", (
     } finally {
         Object.defineProperty(process, "platform", { value: original });
     }
+});
+
+it.each(["win32", "darwin"])("recognizes the bundled Nexus Next Host on %s when PATH has an incompatible host", platform => {
+    const local = path.resolve("Local");
+    const other = path.resolve("other");
+    const name = platform === "win32" ? "n2n-nexus-host.exe" : "n2n-nexus-host";
+    const programs = platform === "win32" ? path.join(local, "Programs") : path.join(os.homedir(), "Applications");
+    const bundled = path.join(programs, "Nexus Next", name);
+    const custom = path.join(other, name);
+    vi.stubEnv("LOCALAPPDATA", local);
+    vi.stubEnv("PATH", other);
+    vi.spyOn(fs, "statSync").mockImplementation(file => ({ isFile: () => file === bundled || file === custom }) as fs.Stats);
+    vi.mocked(spawnSync).mockImplementation(file => file === custom ? statusResult("Another Host") : statusResult("Nexus Next Host dev"));
+    const original = process.platform;
+    try {
+        Object.defineProperty(process, "platform", { value: platform });
+        expect(localHostCommand()).toEqual({ exe: bundled, args: ["auto-update", "run"] });
+        expect(spawnSync).toHaveBeenCalledWith(bundled, ["auto-update", "status"], expect.anything());
+    } finally {
+        Object.defineProperty(process, "platform", { value: original });
+    }
+});
+
+it("does not run a host updater that lacks status, and still upgrades the client", async () => {
+    vi.stubEnv("PATH", path.resolve("legacy"));
+    vi.spyOn(fs, "statSync").mockImplementation(() => ({ isFile: () => true }) as fs.Stats);
+    vi.mocked(spawnSync).mockReturnValue(statusResult("", 2));
+    expect(await runUpdate([])).toBe(0);
+    expect(spawnSync).not.toHaveBeenCalledWith(expect.anything(), ["auto-update", "run"], expect.anything());
+    expect(updateGlobalClient).toHaveBeenCalledOnce();
 });

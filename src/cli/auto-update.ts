@@ -13,7 +13,7 @@ import { localTimestamp } from "./local-time.js";
 import { npxFor, probeNode, satisfiesEngines, stableNodePath } from "./node-runtime.js";
 import { registeredHooks } from "./registered-hooks.js";
 import { skillHashes } from "./skills.js";
-import { clientUpdateStateDir } from "./startup-update.js";
+import { clientUpdateStateDir, shouldCheckClient } from "./startup-update.js";
 
 export class NotGlobalClientError extends Error {}
 
@@ -105,6 +105,41 @@ export function clientUpdateLocation() {
     return { stateDir: clientUpdateStateDir(prefix), verified, prefix };
 }
 
+function compatibleRelease(node: string, npm: string, entry: string) {
+    const metadata: Candidate | Candidate[] = JSON.parse(npmCommand(node, npm, ["view", `${pkg.name}@latest`, "version", "nexusContractVersion", "engines", "--json", "--prefer-online"]));
+    // npm 12 wraps even a single version in an array. The latest tag must resolve to exactly one release.
+    const releases = Array.isArray(metadata) ? metadata : [metadata];
+    const [release] = releases;
+    if (releases.length !== 1 || !release?.version || !stableVersion.test(release.version)) throw new UpdateFailure("The npm latest tag does not name a stable release.");
+    if (!newerStable(release.version, pkg.version)) {
+        process.stdout.write(`Client ${pkg.version}: no newer stable release (npm latest: ${release.version}).\n`);
+        return;
+    }
+    if (release.nexusContractVersion !== CONTRACT_VERSION) {
+        throw new UpdateFailure(`Client ${release.version} requires a coordinated update: its contract is different or unknown.`);
+    }
+    const hooks = registeredHooks(entry);
+    const nodes = new Set([node, ...[...hooks.values()].map((hook) => hook.node)]);
+    for (const installedNode of nodes) {
+        const version = probeNode(installedNode).version;
+        if (!version || !release.engines?.node || !satisfiesEngines(version, release.engines.node)) {
+            throw new UpdateFailure(`Client ${release.version} cannot run on a registered Node version. Update Node first.`);
+        }
+    }
+    return { version: release.version, hooks };
+}
+
+/** A manual query never acquires the installation lock or resumes a pending refresh. */
+export function checkGlobalClient(action: "check" | "status"): void {
+    const { node, npm, entry } = globalNpm();
+    if (action === "status") {
+        process.stdout.write(`Client ${pkg.version} session-start updates: ${shouldCheckClient() ? "on" : "off"}\n`);
+        return;
+    }
+    const candidate = compatibleRelease(node, npm, entry);
+    if (candidate) process.stdout.write(`Client update available: ${pkg.version} → ${candidate.version}.\n`);
+}
+
 export async function updateGlobalClient(): Promise<void> {
     const { stateDir, verified } = clientUpdateLocation();
     const issue = updateStatePermissionIssue(stateDir);
@@ -131,37 +166,21 @@ export async function updateGlobalClient(): Promise<void> {
         const pending: Pending | undefined = fs.existsSync(pendingFile)
             ? JSON.parse(fs.readFileSync(pendingFile, "utf8")) : undefined;
         if (pending?.version === pkg.version) finishRefresh(node, entry, pendingFile);
-        stage = "read the latest release metadata from npm";
-        const metadata: Candidate | Candidate[] = JSON.parse(npmCommand(node, npm, ["view", `${pkg.name}@latest`, "version", "nexusContractVersion", "engines", "--json", "--prefer-online"]));
-        // npm 12 wraps even a single version in an array. The latest tag must resolve to exactly one release.
-        const releases = Array.isArray(metadata) ? metadata : [metadata];
-        const [release] = releases;
-        if (releases.length !== 1 || !release?.version || !stableVersion.test(release.version)) throw new UpdateFailure("The npm latest tag does not name a stable release.");
-        if (!newerStable(release.version, pkg.version)) {
+        stage = "check the latest npm release and registered client hooks";
+        const candidate = compatibleRelease(node, npm, entry);
+        if (!candidate) {
             fs.rmSync(failureFile, { force: true });
-            process.stdout.write(`Client ${pkg.version}: no newer stable release (npm latest: ${release.version}).\n`);
             return;
         }
-        if (release.nexusContractVersion !== CONTRACT_VERSION) {
-            throw new UpdateFailure(`Client ${release.version} requires a coordinated update: its contract is different or unknown.`);
-        }
+        const { version, hooks } = candidate;
         if (updatePermissionIssue(entry, prefix)) {
             throw new UpdateFailure(`The npm installation is not writable. ${migrationHint()}`);
-        }
-        stage = "read the registered client hooks";
-        const hooks = registeredHooks(entry);
-        const nodes = new Set([node, ...[...hooks.values()].map((hook) => hook.node)]);
-        for (const installedNode of nodes) {
-            const version = probeNode(installedNode).version;
-            if (!version || !release.engines?.node || !satisfiesEngines(version, release.engines.node)) {
-                throw new UpdateFailure(`Client ${release.version} cannot run on a registered Node version. Update Node first.`);
-            }
         }
 
         // Keep the old templates across npm replacing us, including a crash after installation
         // or a later retry of a partially completed refresh with no newer npm version.
         stage = "prepare the hook registrations for the new client";
-        const next: Pending = { version: release.version, templates: {}, skills: skillHashes() };
+        const next: Pending = { version, templates: {}, skills: skillHashes() };
         for (const [client, registration] of hooks) {
             next.templates[client] = hookTemplate(client);
             if (client === "antigravity") next.antigravityRuleHash = defaultAntigravityRuleHash(registration.endpoint);
@@ -171,11 +190,11 @@ export async function updateGlobalClient(): Promise<void> {
         fs.writeFileSync(tmp, JSON.stringify(next), { mode: 0o600 });
         fs.renameSync(tmp, pendingFile);
         stage = "install the new npm client";
-        npmCommand(node, npm, ["install", "-g", "--prefix", prefix, "--ignore-scripts", "--engine-strict", `${pkg.name}@${release.version}`]);
+        npmCommand(node, npm, ["install", "-g", "--prefix", prefix, "--ignore-scripts", "--engine-strict", `${pkg.name}@${version}`]);
         stage = "refresh the installed hooks";
         finishRefresh(node, entry, pendingFile);
         fs.rmSync(failureFile, { force: true });
-        process.stdout.write(`Updated global client ${pkg.version} → ${release.version}.\n`);
+        process.stdout.write(`Updated global client ${pkg.version} → ${version}.\n`);
     } catch (error) {
         if (locked && !(error instanceof NotGlobalClientError) && !(error instanceof ClientAlreadyChanged)) {
             const reason = error instanceof UpdateFailure ? error.message : `Could not ${stage}.`;

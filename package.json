@@ -95,7 +95,7 @@
     "pack:dry-run": "npm pack --dry-run",
     "check": "npm run lint && npm test && npm run build && npm run audit && npm run pack:dry-run",
     "test:publish": "npm run build && npm test && npm pack --dry-run",
-    "lint": "eslint src tests",
+    "lint": "eslint src tests adapters/chrome/src adapters/chrome/tests",
     "prepublishOnly": "npm run check"
   },
   "dependencies": {
