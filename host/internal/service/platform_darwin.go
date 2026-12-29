@@ -8,7 +8,7 @@ import (
 	"os"
 )
 
-const launchdTarget = "system/" + DaemonLabel
+var launchdTarget = "system/" + DaemonLabel
 
 func checkTarget(target) error { return nil }
 

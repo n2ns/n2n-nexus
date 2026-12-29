@@ -1,0 +1,36 @@
+package update
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"testing"
+)
+
+func TestMacChoicesKeepWhatIsInstalled(t *testing.T) {
+	dir := t.TempDir()
+	selected := func() string {
+		found := regexp.MustCompile(`<string>(worker|client)</string>[^/]*/key>\s*<string>selected</string>\s*<key>attributeSetting</key>\s*<integer>(\d)</integer>`).
+			FindAllStringSubmatch(macChoices(dir), -1)
+		text := ""
+		for _, m := range found {
+			text += m[1] + m[2] + " "
+		}
+		return text
+	}
+	if got := selected(); got != "worker0 client0 " {
+		t.Fatalf("nothing installed: %q", got)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "nexus-worker"), nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := selected(); got != "worker1 client0 " {
+		t.Fatalf("only the worker installed: %q", got)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "Mr Six.app"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := selected(); got != "worker1 client1 " {
+		t.Fatalf("both installed: %q", got)
+	}
+}

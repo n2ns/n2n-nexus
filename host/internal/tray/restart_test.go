@@ -278,7 +278,7 @@ func TestTrayUpdateWatchAfterRecoveringFromStartFailure(t *testing.T) {
 	if a.h == nil {
 		t.Fatalf("could not recover: %v", a.lastErr)
 	}
-	if err := os.WriteFile(filepath.Join(dir, host.UpdateRestartFile), []byte("restart\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, host.UpdateRestartFile), []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -286,4 +286,48 @@ func TestTrayUpdateWatchAfterRecoveringFromStartFailure(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("recovered tray did not consume the update restart")
 	}
+}
+
+func TestTrayInProcessRestartsOnRequest(t *testing.T) {
+	dataDir := t.TempDir()
+	logDir := t.TempDir()
+	s := config.Defaults()
+	s.Host = "127.0.0.1"
+	s.Port = 0
+	if err := config.SaveSettings(dataDir, s); err != nil {
+		t.Fatal(err)
+	}
+	a, logs := newApp(Options{Version: "test", DataDir: dataDir, LogDir: logDir, Exe: "/tmp/n2n-nexus-host"})
+	defer logs.Close()
+	a.mu.Lock()
+	a.start()
+	if a.h == nil {
+		a.mu.Unlock()
+		t.Fatalf("tray did not start in-process host: %v", a.lastErr)
+	}
+	s.Port = a.h.Addr.Port
+	a.mu.Unlock()
+	defer func() {
+		a.mu.Lock()
+		a.stopHost()
+		a.mu.Unlock()
+	}()
+	if err := config.SaveSettings(dataDir, s); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SetLAN(dataDir, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.RequestRestart(dataDir); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if info, err := host.ReadLock(dataDir); err == nil && info.Held && strings.HasPrefix(info.Address, "0.0.0.0:") {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	info, _ := host.ReadLock(dataDir)
+	t.Fatalf("in-process tray host did not restart onto 0.0.0.0: lock=%+v", info)
 }

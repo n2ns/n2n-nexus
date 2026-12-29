@@ -87,6 +87,7 @@ func HealthAddr(bindHost string, port int) string {
 // HealthInfo is what GET /health reports about a host.
 type HealthInfo struct {
 	Version string
+	HostID  string
 	Online  int // agent sessions that are not offline
 }
 
@@ -104,6 +105,7 @@ func Health(addr string, timeout time.Duration) (HealthInfo, bool) {
 	var body struct {
 		Service  string `json:"service"`
 		Version  string `json:"version"`
+		HostID   string `json:"hostId"`
 		Sessions struct {
 			Online int `json:"online"`
 		} `json:"sessions"`
@@ -111,7 +113,7 @@ func Health(addr string, timeout time.Duration) (HealthInfo, bool) {
 	if json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&body) != nil || body.Service != "n2n-nexus" {
 		return HealthInfo{}, false
 	}
-	return HealthInfo{Version: body.Version, Online: body.Sessions.Online}, true
+	return HealthInfo{Version: body.Version, HostID: body.HostID, Online: body.Sessions.Online}, true
 }
 
 // Probe asks http://addr/health whether an n2n-nexus host answers and returns its version.

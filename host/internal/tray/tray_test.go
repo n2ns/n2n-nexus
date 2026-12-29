@@ -5,7 +5,10 @@ import (
 	"encoding/binary"
 	"fmt"
 	"image/png"
+	"os"
+	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -19,8 +22,8 @@ func TestSetLANTogglesOnlyTheHost(t *testing.T) {
 	if err := config.SaveSettings(dir, s); err != nil {
 		t.Fatal(err)
 	}
-	on, err := setLAN(dir, true)
-	if err != nil || on.Host != "0.0.0.0" || !isLAN(on) {
+	on, err := SetLAN(dir, true)
+	if err != nil || on.Host != "0.0.0.0" || !IsLAN(on) {
 		t.Fatalf("on: %+v %v", on, err)
 	}
 	read, _ := config.LoadSettings(dir)
@@ -29,15 +32,15 @@ func TestSetLANTogglesOnlyTheHost(t *testing.T) {
 	if !reflect.DeepEqual(read, want) {
 		t.Fatalf("settings.json after on: %+v, want %+v", read, want)
 	}
-	off, err := setLAN(dir, false)
-	if err != nil || off.Host != "127.0.0.1" || isLAN(off) {
+	off, err := SetLAN(dir, false)
+	if err != nil || off.Host != "127.0.0.1" || IsLAN(off) {
 		t.Fatalf("off: %+v %v", off, err)
 	}
 	if read, _ := config.LoadSettings(dir); !reflect.DeepEqual(read, s) {
 		t.Fatalf("settings.json after off: %+v, want %+v", read, s)
 	}
 	// A fresh data directory gets the defaults plus the host.
-	fresh, err := setLAN(t.TempDir(), true)
+	fresh, err := SetLAN(t.TempDir(), true)
 	if err != nil || fresh.Port != 5688 || fresh.Host != "0.0.0.0" {
 		t.Fatalf("fresh: %+v %v", fresh, err)
 	}
@@ -157,5 +160,23 @@ func TestIcons(t *testing.T) {
 		if w != size || err != nil || img.Bounds().Dx() != size {
 			t.Fatalf("ico entry %d: width %d, %v", i, w, err)
 		}
+	}
+}
+
+func TestSettingsExe(t *testing.T) {
+	dir := t.TempDir()
+	hostExe := filepath.Join(dir, "n2n-nexus-host")
+	if got := SettingsExe(hostExe); got != "" {
+		t.Fatalf("absent settings returned %q", got)
+	}
+	want := filepath.Join(dir, settingsName(runtime.GOOS))
+	if err := os.MkdirAll(filepath.Dir(want), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(want, []byte("bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := SettingsExe(hostExe); got != want {
+		t.Fatalf("present settings = %q, want %q", got, want)
 	}
 }

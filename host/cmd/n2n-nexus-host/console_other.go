@@ -18,7 +18,7 @@ func attachConsole() {}
 func trayExecutable(self string) string { return self }
 
 // launchTray: only Windows ships a separate tray build.
-func launchTray(string) bool { return false }
+func launchTray(string, []string) bool { return false }
 
 func dispatchServiceUpdate(int) bool               { return false }
 func trayServiceUpdateRecovery() func(*log.Logger) { return nil }

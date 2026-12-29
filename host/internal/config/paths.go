@@ -9,7 +9,18 @@ import (
 	"runtime"
 )
 
-const appDir = "n2n-nexus"
+// BundleVersion is set by the desktop and component builds. A standalone
+// release keeps its existing registration names, data root and update source.
+var BundleVersion string
+
+func Bundled() bool { return BundleVersion != "" }
+
+var AppDir = func() string {
+	if Bundled() {
+		return "nexus-next"
+	}
+	return "n2n-nexus"
+}()
 
 // DataDir is NEXUS_ROOT when set, else the platform's per-user data directory.
 func DataDir() string {
@@ -19,13 +30,16 @@ func DataDir() string {
 	home, _ := os.UserHomeDir()
 	switch runtime.GOOS {
 	case "windows":
+		if Bundled() && os.Getenv("APPDATA") != "" {
+			return filepath.Join(os.Getenv("APPDATA"), "nexus", "host")
+		}
 		if dir := os.Getenv("LOCALAPPDATA"); dir != "" {
-			return filepath.Join(dir, appDir)
+			return filepath.Join(dir, AppDir)
 		}
 	case "darwin":
 	default:
 		if dir := os.Getenv("XDG_DATA_HOME"); dir != "" {
-			return filepath.Join(dir, appDir)
+			return filepath.Join(dir, AppDir)
 		}
 	}
 	return DataDirIn(home)
@@ -37,11 +51,17 @@ func DataDir() string {
 func DataDirIn(home string) string {
 	switch runtime.GOOS {
 	case "windows":
-		return filepath.Join(home, "AppData", "Local", appDir)
+		if Bundled() {
+			return filepath.Join(home, "AppData", "Roaming", "nexus", "host")
+		}
+		return filepath.Join(home, "AppData", "Local", AppDir)
 	case "darwin":
-		return filepath.Join(home, "Library", "Application Support", appDir)
+		if Bundled() {
+			return filepath.Join(home, "Library", "Application Support", "nexus", "host")
+		}
+		return filepath.Join(home, "Library", "Application Support", AppDir)
 	default:
-		return filepath.Join(home, ".local", "share", appDir)
+		return filepath.Join(home, ".local", "share", AppDir)
 	}
 }
 
@@ -51,12 +71,12 @@ func LogDir() string {
 	switch runtime.GOOS {
 	case "windows":
 		if dir := os.Getenv("LOCALAPPDATA"); dir != "" {
-			return filepath.Join(dir, appDir, "logs")
+			return filepath.Join(dir, AppDir, "logs")
 		}
 	case "darwin":
 	default:
 		if dir := os.Getenv("XDG_STATE_HOME"); dir != "" {
-			return filepath.Join(dir, appDir)
+			return filepath.Join(dir, AppDir)
 		}
 	}
 	return LogDirIn(home)
@@ -67,10 +87,10 @@ func LogDir() string {
 func LogDirIn(home string) string {
 	switch runtime.GOOS {
 	case "windows":
-		return filepath.Join(home, "AppData", "Local", appDir, "logs")
+		return filepath.Join(home, "AppData", "Local", AppDir, "logs")
 	case "darwin":
-		return filepath.Join(home, "Library", "Logs", appDir)
+		return filepath.Join(home, "Library", "Logs", AppDir)
 	default:
-		return filepath.Join(home, ".local", "state", appDir)
+		return filepath.Join(home, ".local", "state", AppDir)
 	}
 }

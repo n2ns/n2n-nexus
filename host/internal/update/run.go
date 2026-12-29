@@ -250,16 +250,15 @@ func activate(ctx context.Context, root, exe string, target Build, before host.L
 		return err
 	}
 	switch info.Role {
-	case host.RoleSupervised:
-		err = host.RequestRestart(root)
-	case host.RoleTray, host.RoleServe:
-		err = os.WriteFile(filepath.Join(root, host.UpdateRestartFile), []byte("restart\n"), 0600)
+	case host.RoleSupervised, host.RoleTray, host.RoleServe:
 	default:
 		return fmt.Errorf("unknown host role %q", info.Role)
 	}
-	if err != nil {
+	file := filepath.Join(root, host.UpdateRestartFile)
+	if err = os.WriteFile(file, []byte(strconv.Itoa(info.PID)), 0600); err != nil {
 		return err
 	}
+	defer os.Remove(file)
 	wait, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	ticker := time.NewTicker(250 * time.Millisecond)

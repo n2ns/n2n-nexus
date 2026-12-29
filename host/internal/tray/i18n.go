@@ -14,10 +14,16 @@ type texts struct {
 	OnlineSessions   string // %d: agent sessions not offline
 	ServiceDown      string
 	ServiceNotBack   string // %d: seconds waited
+	Settings         string
 	OpenLogs         string
 	OpenData         string
 	LAN              string
 	Autostart        string
+	CheckUpdates     string
+	UpdateTo         string // %s: version
+	UpdateAvailable  string // %s: version
+	UpdateUpToDate   string // %s: version
+	UpdateFailed     string // %s: error
 	Restart          string
 	Quit             string
 	FirewallNotice   string // %d TCP port, %d UDP discovery port
@@ -34,10 +40,16 @@ var english = texts{
 	OnlineSessions:   "Online sessions: %d",
 	ServiceDown:      "the background service does not answer",
 	ServiceNotBack:   "The background service did not answer within %d s of the restart; see the log folder.",
+	Settings:         "Settings…",
 	OpenLogs:         "Open log folder",
 	OpenData:         "Open data folder",
 	LAN:              "Allow LAN access",
 	Autostart:        "Start at login",
+	CheckUpdates:     "Check for updates",
+	UpdateTo:         "Update to %s",
+	UpdateAvailable:  "Version %s is available. Update from the tray menu or Settings.",
+	UpdateUpToDate:   "You are already on the latest version (%s).",
+	UpdateFailed:     "Update failed: %s",
 	Restart:          "Restart",
 	Quit:             "Quit",
 	FirewallNotice:   "LAN access is on. Allow TCP port %d and UDP port %d (discovery) in your firewall so other machines can reach this host.",
@@ -54,10 +66,16 @@ var chinese = texts{
 	OnlineSessions:   "在线会话：%d",
 	ServiceDown:      "后台服务无响应",
 	ServiceNotBack:   "重启后后台服务在 %d 秒内没有响应，请查看日志目录。",
+	Settings:         "设置…",
 	OpenLogs:         "打开日志目录",
 	OpenData:         "打开数据目录",
 	LAN:              "允许局域网访问",
 	Autostart:        "登录后自启",
+	CheckUpdates:     "检查更新",
+	UpdateTo:         "更新到 %s",
+	UpdateAvailable:  "发现新版本 %s，可在托盘菜单或设置中更新。",
+	UpdateUpToDate:   "当前已是最新版本（%s）。",
+	UpdateFailed:     "更新失败：%s",
 	Restart:          "重启",
 	Quit:             "退出",
 	FirewallNotice:   "已开启局域网访问。请在防火墙中放行 TCP 端口 %d 和 UDP 端口 %d（发现），其他机器才能连接本机。",
@@ -65,6 +83,9 @@ var chinese = texts{
 	RestartNoControl: "正在运行的 host 不是由托盘或后台服务启动的，请在启动它的地方重启。",
 	Error:            "n2n-nexus host：%s",
 }
+
+// SystemChinese reports whether the user's system language is Chinese.
+func SystemChinese() bool { return systemChinese() }
 
 // textsFor is the Chinese texts when zh, else the English ones.
 func textsFor(zh bool) texts {

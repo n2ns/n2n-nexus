@@ -5,21 +5,26 @@ import (
 	"fmt"
 	"strings"
 	"unicode/utf16"
+
+	"nexus/host/internal/config"
+)
+
+const (
+	RunKey          = `Software\Microsoft\Windows\CurrentVersion\Run`
+	NotElevatedExit = 3             // exit code of a PowerShell script run without administrator rights
+	serviceLogName  = "service.log" // launchd's stdout / stderr of the supervisor
 )
 
 // Names of what install and autostart register.
-const (
-	TaskName         = "n2n-nexus-host" // Windows scheduled task
-	RunValue         = "n2n-nexus-host" // Windows HKCU\...\Run value
-	RunKey           = `Software\Microsoft\Windows\CurrentVersion\Run`
-	DaemonLabel      = "io.n2ns.n2n-nexus-host" // macOS LaunchDaemon
+var (
+	TaskName         = config.AppDir + "-host" // Windows scheduled task
+	RunValue         = config.AppDir + "-host" // Windows HKCU\...\Run value
+	DaemonLabel      = "io.n2ns." + TaskName   // macOS LaunchDaemon
 	DaemonPlistPath  = "/Library/LaunchDaemons/" + DaemonLabel + ".plist"
-	TrayLabel        = "io.n2ns.n2n-nexus-host.tray" // macOS LaunchAgent of the tray
-	SystemdUnit      = "n2n-nexus-host.service"      // Linux
+	TrayLabel        = DaemonLabel + ".tray" // macOS LaunchAgent of the tray
+	SystemdUnit      = TaskName + ".service" // Linux
 	SystemdUnitPath  = "/etc/systemd/system/" + SystemdUnit
-	DesktopEntryName = "n2n-nexus-host.desktop" // Linux ~/.config/autostart
-	NotElevatedExit  = 3                        // exit code of a PowerShell script run without administrator rights
-	serviceLogName   = "service.log"            // launchd's stdout / stderr of the supervisor
+	DesktopEntryName = TaskName + ".desktop" // Linux ~/.config/autostart
 )
 
 // ServeArgs are the arguments every service runs the executable with: the
@@ -176,7 +181,7 @@ Write-Output "PID $($listener.OwningProcess): $($owner.CommandLine)"
 
 // FirewallRuleNames are the inbound rules LAN mode adds on Windows.
 func FirewallRuleNames(port, discoveryPort int) (tcp, udp string) {
-	return fmt.Sprintf("n2n-nexus-host TCP %d", port), fmt.Sprintf("n2n-nexus-host UDP %d (discovery)", discoveryPort)
+	return fmt.Sprintf("%s TCP %d", TaskName, port), fmt.Sprintf("%s UDP %d (discovery)", TaskName, discoveryPort)
 }
 
 // WindowsFirewallScript runs, elevated through a UAC prompt, netsh commands
@@ -239,9 +244,16 @@ func LaunchDaemonPlist(exe, dataDir, logDir, user, home string) string {
 }
 
 // TrayLaunchAgentPlist is ~/Library/LaunchAgents/io.n2ns.n2n-nexus-host.tray.plist: the tray at login.
-func TrayLaunchAgentPlist(exe string) string {
+func TrayLaunchAgentPlist(exe string) string { return TrayLaunchAgentPlistWithRoot(exe, "") }
+
+// TrayLaunchAgentPlistWithRoot is the macOS LaunchAgent plist for the tray, with --root when root is non-empty.
+func TrayLaunchAgentPlistWithRoot(exe, root string) string {
+	args := []string{exe}
+	if root != "" {
+		args = append(args, "--root", root)
+	}
 	return plistHeader + fmt.Sprintf("\t<key>Label</key>\n\t<string>%s</string>\n", TrayLabel) +
-		plistArgs([]string{exe}) +
+		plistArgs(args) +
 		"\t<key>RunAtLoad</key>\n\t<true/>\n\t<key>LimitLoadToSessionType</key>\n\t<string>Aqua</string>\n" +
 		"</dict>\n</plist>\n"
 }
@@ -288,7 +300,14 @@ func desktopExecQuote(s string) string {
 }
 
 // DesktopEntry is ~/.config/autostart/n2n-nexus-host.desktop: the tray at login.
-func DesktopEntry(exe string) string {
+func DesktopEntry(exe string) string { return DesktopEntryWithRoot(exe, "") }
+
+// DesktopEntryWithRoot is the XDG autostart desktop entry for the tray, with --root when root is non-empty.
+func DesktopEntryWithRoot(exe, root string) string {
+	execLine := desktopExecQuote(exe)
+	if root != "" {
+		execLine += " " + desktopExecQuote("--root") + " " + desktopExecQuote(root)
+	}
 	return fmt.Sprintf(`[Desktop Entry]
 Type=Application
 Name=n2n-nexus host
@@ -296,11 +315,20 @@ Comment=n2n-nexus host in the system tray
 Exec=%s
 Terminal=false
 X-GNOME-Autostart-enabled=true
-`, desktopExecQuote(exe))
+`, execLine)
 }
 
 // WindowsRunValue is the HKCU Run value: the quoted executable (the tray).
-func WindowsRunValue(exe string) string { return `"` + exe + `"` }
+func WindowsRunValue(exe string) string { return WindowsRunValueWithRoot(exe, "") }
+
+// WindowsRunValueWithRoot is the HKCU Run value: the quoted executable, with --root when root is non-empty.
+func WindowsRunValueWithRoot(exe, root string) string {
+	v := `"` + exe + `"`
+	if root != "" {
+		v += ` --root "` + rootArg(root) + `"`
+	}
+	return v
+}
 
 // WindowsInteractiveUpdateScript uses the service owner's ordinary interactive
 // logon for credentials. Existing S4U boot tasks can add the companion on their

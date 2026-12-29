@@ -126,6 +126,15 @@ func TestArchiveUpdate(t *testing.T) {
 			})
 			t.Cleanup(func() { http.DefaultTransport = real })
 			var out bytes.Buffer
+			if tc.wantError == "" {
+				if err := CheckStandalone(t.Context(), old.Version, &out); err != nil || !strings.Contains(out.String(), newer.Version+" available") {
+					t.Fatalf("check: %v %s", err, out.String())
+				}
+				if disk, err := inspect(t.Context(), exe); err != nil || disk != old {
+					t.Fatalf("check changed installation: %+v %v", disk, err)
+				}
+				out.Reset()
+			}
 			err = run(t.Context(), exe, old.Version, root, "", false, &out)
 			if tc.wantError != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
@@ -181,8 +190,8 @@ func TestRunningHostMustConfirmVersion(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "did not confirm") {
 		t.Fatalf("old service accepted: %v", err)
 	}
-	if _, err = os.Stat(filepath.Join(root, host.RestartRequestFile)); err != nil {
-		t.Fatal(err)
+	if _, err = os.Stat(filepath.Join(root, host.UpdateRestartFile)); !os.IsNotExist(err) {
+		t.Fatal("left an upgrade request after timeout")
 	}
 }
 
@@ -249,7 +258,7 @@ func TestStartupWaitsAndActivatesInstalledBuild(t *testing.T) {
 		t.Fatal(err)
 	}
 	for {
-		if _, err := os.Stat(filepath.Join(root, host.RestartRequestFile)); err == nil {
+		if data, err := os.ReadFile(filepath.Join(root, host.UpdateRestartFile)); err == nil && string(data) == "123" {
 			break
 		}
 		select {
