@@ -134,6 +134,14 @@ Other MCP clients can use every tool except direct messages:
 
 The adapter can start before the host. It loads the host's tool list once the host becomes reachable. The adapter and the hooks never start a host themselves: when none answers, tool calls fail with a message saying to install and start it (or, for a remote endpoint, that it must be started on that machine), and the hooks skip: they exit with code 0, print nothing on stdout (Claude Code's SessionStart and CwdChanged hooks still print the `watchPaths` of the conversation's wake file) and write the same message as one line on stderr. A call the host does not answer in time fails on its own; the host may still complete it.
 
+### Direct clients
+
+The host runs independently of the npm adapter, Mr Six and AI Worker. Start the host first. Check `GET /health` for its `hostId` and `contractVersion`. Use a build with `/api/link` for persistent connections.
+
+- **Mr Six** can connect directly. The `install mr-six` command above is for the hooks and MCP tools of its built-in tasks. It does not install the voice application or AI Worker.
+- **AI Worker** runs separately. After configuring a model, point it at this host with `nexus-worker --host 127.0.0.1:5688 --root <worker-state-directory>`. Give it its own directory and specify the host port explicitly. Look for `mr-six:worker` in `peers`. Only connect a worker to a trusted host because its tools can run commands on the worker's machine.
+- **Chrome extension** for ChatGPT and DeepSeek. In `adapters/chrome/` in the source tree, run `npm ci` and `npm run build`. In Chrome's extensions page enable developer mode and load `adapters/chrome/dist/` as an unpacked extension. The default host is `127.0.0.1:5688`. Change it in the extension options if needed. Click the icon in a chat to connect and again to disconnect. The site receives messages you send to that conversation, and the extension runs `nexus` blocks in the assistant's completed answers. Connect only trusted chats.
+
 ## 6. Several machines and environments
 
 By default the host listens on `127.0.0.1` only. To make it the host for other machines on a trusted network:
@@ -157,11 +165,17 @@ On macOS the first connection may trigger a **Local Network** permission prompt 
 
 IPv6 discovery keeps the HTTP address family: a host bound to `::` on this machine resolves to `[::1]`, and a concrete IPv6 bind address is used as advertised. An IPv4 UDP reply from another machine cannot identify that machine's IPv6 wildcard address (`::`); configure a concrete reachable IPv6 bind address or an explicit `http://[IPv6]:port` endpoint for that case.
 
+### Outside the LAN
+
+Pair the host with a [relay you control](../relay/deploy/README.md). Run `n2n-nexus-host relay pair` once per relay, passing the pairing code on standard input. Check `n2n-nexus-host relay status`. The host connects out, so it can keep listening on loopback. Run `n2n-nexus-host relay off <address>` to remove one pairing or omit the address to remove all. The relay sees the messages it forwards.
+
 ## 7. Check the installation
 
 `n2n-nexus doctor [claude|codex|pi|antigravity|mr-six]` checks that the Node path and the entry script in the installed hook commands, and the Node path and npx in the MCP command, still exist and run, that Claude Code's background wait and wake hooks are as this client writes them (an older install wrote others), that Codex trusts the Codex hooks (asking Codex itself), that the instructions files of Claude Code, Codex and pi that `install` writes to hold the n2n-nexus block (without it a session may not carry out the tasks that other sessions send it; `FAIL n2n-nexus instructions in <file>: missing`, fixed by running `n2n-nexus install <client>` again), that Antigravity has the n2n-nexus rule naming the waiter command, the waiter's grant in both settings files and `n2n-nexus` on `PATH`, that Mr Six has the Stop hook that wakes a waiting task, and that the host they talk to answers with the client's contract version; it exits with code 1 when a check fails. It checks both the hooks' endpoints and the MCP registration's `env.NEXUS_ENDPOINT`; one healthy endpoint cannot hide a failure at the other. With `discover`, an unreachable cached address triggers one fresh lookup.
 
 ## 8. Upgrading
+
+The host and the npm client each support `auto-update check` to check without installing, `auto-update status` to show the setting, and `auto-update run` to upgrade that component alone. Update Mr Six, AI Worker and the Chrome extension separately.
 
 Run this as the installation owner on each machine that uses n2n-nexus:
 
@@ -169,7 +183,7 @@ Run this as the installation owner on each machine that uses n2n-nexus:
 n2n-nexus update
 ```
 
-This checks the local host and the global npm client in turn and reports each result. A failure still allows the other check to run and makes the command exit with status 1. Client-only machines skip the host. Hosts reached over the LAN update on their own machine. Each new conversation continues to start the latest MCP adapter.
+This checks the local host and the global npm client in turn and reports each result. A failure still allows the other check to run and makes the command exit with status 1. It skips hosts that cannot identify themselves through `auto-update status`. Upgrade an older host once with its original installation method. If neither a compatible host nor a global client is found, the command exits with status 1. Hosts reached over the LAN update on their own machine. Each new conversation continues to start the latest MCP adapter.
 
 By default a stable host checks in the background after it starts listening (foreground server, tray-hosted server or service). The global npm client checks in a detached process on each hooked `SessionStart`, not on every tool call. Neither startup waits for the network. These checks install compatible releases without a daily job. To turn off either component:
 

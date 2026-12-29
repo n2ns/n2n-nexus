@@ -134,6 +134,14 @@ Claude Code 不需要这一步：`install claude` 写入 `settings.json` 后，h
 
 适配器可以先于 host 启动。host 可访问后，适配器会加载工具列表。适配器和 hooks 从不自己启动 host：连不上时，工具调用会报错并提示安装并启动它（远程地址则提示需在那台机器上启动），hooks 则跳过：以退出码 0 退出，stdout 不输出（Claude Code 的 SessionStart 和 CwdChanged hook 仍会输出对话唤醒文件的 `watchPaths`），把同样的提示作为一行写到 stderr。host 没有及时应答的调用只让这一次失败，host 可能仍会执行完。
 
+### 直连客户端
+
+Host 可以独立运行，无需启动 npm 适配器、老六或 AI Worker。先启动 host，用 `GET /health` 查看 `hostId` 和 `contractVersion`。长连接需要支持 `/api/link` 的版本。
+
+- **老六（Mr Six）**可以直接连 host。上面的 `install mr-six` 只给它的内置任务配置 hooks 和 MCP 工具。语音程序和 AI Worker 各自单独安装。
+- **AI Worker** 独立运行。配置好模型后，用 `nexus-worker --host 127.0.0.1:5688 --root <Worker状态目录>` 指向本机 host。为它指定独立的状态目录，显式写出 host 的端口。连接成功后在 `peers` 里能找到 `mr-six:worker`。Worker 的工具能在所在机器执行命令，只连接可信的 host。
+- **Chrome 扩展**支持 ChatGPT 和 DeepSeek。在源码的 `adapters/chrome/` 目录依次运行 `npm ci` 和 `npm run build`。在 Chrome 扩展程序页打开开发者模式，选择“加载已解压的扩展程序”，选中 `adapters/chrome/dist/`。默认连接 `127.0.0.1:5688`，可在扩展选项中修改。打开对话，点扩展图标接入，再点一次断开。发给这个会话的消息会交给网站，扩展会在助手回答完毕后执行其中的 `nexus` 代码块，只接入可信的对话。
+
 ## 6. 多台机器和多个环境
 
 host 默认只监听 `127.0.0.1`。要让它成为可信网络里其他机器的 host：
@@ -157,11 +165,17 @@ macOS 上第一次连接时，系统可能会为运行客户端的应用（Claud
 
 IPv6 发现会保持 HTTP 的地址族：本机监听 `::` 时使用 `[::1]`，具体 IPv6 监听地址则按应答中的地址连接。另一台机器的 IPv4 UDP 应答无法确定它的 IPv6 通配监听地址（`::`）；这种情况请配置具体可达的 IPv6 监听地址，或显式指定 `http://[IPv6]:端口`。
 
+### 在局域网外连接
+
+给 host 配对[自己管理的中枢](../relay/deploy/README.md)。每台中枢运行一次 `n2n-nexus-host relay pair`，从标准输入传入配对码。用 `n2n-nexus-host relay status` 查看状态。host 主动连出去，本机可以继续只监听回环地址。`n2n-nexus-host relay off <地址>` 解除一台的配对，省略地址会解除全部配对。中枢能看到转发的消息内容。
+
 ## 7. 检查安装
 
 `n2n-nexus doctor [claude|codex|pi|antigravity|mr-six]` 检查已安装的 hook 命令里的 Node 路径与入口脚本、MCP 命令里的 Node 路径与 npx 是否仍然存在、能否运行，Claude Code 的后台等待和唤醒 hook 是否与当前客户端写入的一致（旧版 install 写入的不同），Codex 是否信任 Codex 的 hooks（直接问 Codex），Claude Code、Codex 和 pi 由 `install` 写入的指令文件里是否有 n2n-nexus 的那一段（缺了它，会话可能不照别的会话派来的任务做；报告为 `FAIL n2n-nexus instructions in <文件>: missing`，重新运行 `n2n-nexus install <client>` 即可补上），Antigravity 是否有写着等待器命令的 n2n-nexus 规则、两个设置文件里是否有等待器的授权、`PATH` 上能否找到 `n2n-nexus`，Mr Six 是否有叫醒等待中任务的 Stop hook，以及它们连接的 host 是否应答、协议版本是否与客户端一致，有检查失败时以退出码 1 退出。检查会同时读取 hooks 的地址和 MCP 注册中的 `env.NEXUS_ENDPOINT`，一方连接正常不会掩盖另一方的连接故障。使用 `discover` 时，缓存地址连不上会重新查找一次。
 
 ## 8. 升级
+
+host 和 npm 客户端都可以用 `auto-update check` 只检查版本、`auto-update status` 查看设置、`auto-update run` 单独升级。老六、AI Worker 和 Chrome 扩展各自升级。
 
 在每台使用 n2n-nexus 的机器上，用安装时的用户执行：
 
@@ -169,7 +183,7 @@ IPv6 发现会保持 HTTP 的地址族：本机监听 `::` 时使用 `[::1]`，�
 n2n-nexus update
 ```
 
-这条命令依次检查本机的 host 和全局 npm 客户端，分别报告结果。一项失败仍会检查另一项，任一项失败时最终退出码为 1。只装客户端的机器会跳过 host；通过局域网连接的其他机器各自更新。MCP 适配器仍在新对话启动时使用最新版。
+这条命令依次检查本机的 host 和全局 npm 客户端，分别报告结果。一项失败仍会检查另一项，任一项失败时最终退出码为 1。如果 host 无法通过 `auto-update status` 表明身份，命令会跳过它。旧版 host 请先按原安装方式升级一次。如果兼容的 host 和全局客户端都找不到，命令退出码为 1。通过局域网连接的其他机器各自更新。MCP 适配器仍在新对话启动时使用最新版。
 
 默认情况下，正式版 host 每次开始监听后（前台、托盘内或后台服务）会在后台检查更新。全局 npm 客户端在每次已接入会话的 `SessionStart` 事件中启动独立进程检查，不在每次工具调用时检查。两者都不等待网络才启动，只安装兼容版本，不注册每日任务。需要关闭时，可以分别执行：
 

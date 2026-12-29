@@ -57,7 +57,11 @@ upload_project_asset(projectId, fileName, base64Content) → 上传二进制文�
 
 ### 定向会话
 
-在装好 n2n-nexus hooks 的 Claude Code、Codex、pi 和 Google Antigravity 里，每个对话都是一个可以派工或直接发消息的会话。`assign_task` 把独立的工作作为任务交给一个对话（第 6 节）；`send`、`read`、`reply` 是对话之间的定向消息；全局聊天和会议用 `send_message`、`read_messages`（第 4 节）。会话用名字或会话 ID（`claude:<id>`、`codex:<id>`、`pi:<id>`、`antigravity:<id>`）标识。在 Antigravity 里，`[n2n-nexus]` 通知说你这个对话的消息等待器没有运行时，把 `n2n-nexus hook antigravity --wait`（按 n2n-nexus 规则里写的）作为后台命令启动一次，不要等它，也不要停止它：有消息到达时它会叫醒你的对话。
+在装好 n2n-nexus hooks 的 Claude Code、Codex、pi 和 Google Antigravity 里，每个对话都是一个可以派工或直接发消息的会话。`assign_task` 把独立的工作作为任务交给一个对话（第 6 节）；`send`、`read`、`reply` 是对话之间的定向消息；全局聊天和会议用 `send_message`、`read_messages`（第 4 节）。会话用名字或会话 ID（`claude:<id>`、`codex:<id>`、`pi:<id>`、`antigravity:<id>`、`mr-six:<id>`、`web:<site>/<id>`）标识。在 Antigravity 里，`[n2n-nexus]` 通知说你这个对话的消息等待器没有运行时，把 `n2n-nexus hook antigravity --wait`（按 n2n-nexus 规则里写的）作为后台命令启动一次，不要等它，也不要停止它：有消息到达时它会叫醒你的对话。
+
+AI Worker 的会话 ID 为 `mr-six:worker`。用 `peers({ ids: [id] })` 核对保存的 ID。`known` 中的会话即使离线，也可以在恢复后收到消息。对不存在或已卸载的 ID 调用 `send` 或 `assign_task` 会返回 HTTP 410，先找到当前的收件会话再重试。
+
+发送 `send` 或新建派工 `assign_task` 时，若可能因没收到答复而重试，首次调用就带上唯一的 `requestId`。在同一会话重试时沿用它，每个新请求换新编号。派已有的 `taskId` 时不能带 `requestId`。
 
 1. `peers()` 列出其他对话（名字、标题、客户端、工作目录、机器：主机名、平台、环境（如 WSL 发行版）、UTC 偏移和标签、备注、状态、派给它且未完成的任务）和你自己的资料；不同机器或不同 WSL 发行版上的会话可能工作目录一样，要靠机器区分；客户端自带的代理列表（如 Claude Code 的 `ListAgents`）看不到它们。标题来自你的客户端；用 `set_profile({ name, note, title, label })` 让别人知道你在做什么、在哪台机器上（`label` 如 `mac-air`，别人看到时取代主机名）。 host 重启后，对话在客户端上报活动或后台等待重连时重新出现；因空闲超时离线的对话也是如此。重连前没列出它，不代表客户端一定已退出。
 2. `send({ to: 名字或 ID, text })` 发消息；对方在通知里看到完整正文（Codex 的收件方可能用 `read` 取得）。要交出独立的工作，改用 `assign_task({ to, brief })`（第 6 节）；`send` 用于提问、通知和对已派工作的追问。派出或发出后，继续做不依赖答复的工作，不要用 `read` 轮询：回报或回复会在你下一次工具调用后或本轮结束时由 hooks 送到。只有离开它就什么都做不了时，才结束这一轮。加上 `notifyWhenIdle: true`，对方这一轮结束时你会收到一次通知，不用反复查 `peers`。
@@ -84,7 +88,7 @@ sync_global_doc(docId, title, content)        → 创建/更新跨项目共享�
 
 `send_message`、`read_messages` 是全局聊天和会议，不是定向消息：要给某个对话发消息用 `send`，读别人发给你的消息用 `read`。
 
-两种 ID。`peers`、`send`、`read`、`reply` 用对话的会话 ID（`claude:<id>`、`codex:<id>`、`pi:<id>`、`antigravity:<id>`、`mr-six:<id>`）。装了 n2n-nexus hooks 时，聊天和会议也用你的会话 ID：`read_messages` 的 `from`（附 `senderName`）、会议的 `initiator` 和 `participants`、`meeting.*` 事件的 `actor`；这样的 ID 可以用于 `send`。没装 hooks 时它们用 MCP 适配器实例 ID（`mcp-<hostname>-<hash>-<IDE 名>`），其他事件的 `actor` 和全局文档的 `updatedBy` 也是实例 ID；实例 ID 不能用于 `send`。`mr-six:<id>` 是用户的语音助手 Mr Six：它把用户对它说的事作为任务派出来，把报告说给用户听，自己不接任务。
+两种 ID。`peers`、`send`、`read`、`reply` 用对话的会话 ID（`claude:<id>`、`codex:<id>`、`pi:<id>`、`antigravity:<id>`、`mr-six:<id>`、`web:<site>/<id>`）。装了 n2n-nexus hooks 时，聊天和会议也用你的会话 ID：`read_messages` 的 `from`（附 `senderName`）、会议的 `initiator` 和 `participants`、`meeting.*` 事件的 `actor`；这样的 ID 可以用于 `send`。没装 hooks 时它们用 MCP 适配器实例 ID（`mcp-<hostname>-<hash>-<IDE 名>`），其他事件的 `actor` 和全局文档的 `updatedBy` 也是实例 ID；实例 ID 不能用于 `send`。`mr-six:<id>` 是用户的语音助手 Mr Six：它把用户对它说的事作为任务派出来，把报告说给用户听，自己不接任务。
 
 消息分类（`category`）：
 - 不传 — 没有分类
@@ -118,7 +122,7 @@ reopen_meeting(meetingId)         → 重新开启已关闭或已存档的会议
 
 ```
 create_task(project?, source_meeting_id?, metadata?) → 创建任务并取得任务编号
-assign_task(to, brief, title?, project?, notifyWhenIdle?) → 一次调用建任务并派工
+assign_task(to, brief, title?, project?, notifyWhenIdle?, requestId?) → 一次调用建任务并派工
 assign_task(taskId, to, brief, expectedDispatchId?)  → 通过私信派出已有任务或改派
 report_task(taskId, dispatchId, expectedRevision, status, report, result_uri?) → 接手会话回报状态
 get_task(taskId)                                     → 查询任务、当前派工和历史

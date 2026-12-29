@@ -16,6 +16,8 @@
 │  │  POST /api/tools │  │  带编号的迁移脚本，    │  │
 │  │       /call      │  │  每个写操作一个事务    │  │
 │  │  POST /api/hook  │  │                      │  │
+│  │ GET /api/sessions│  │                      │  │
+│  │ GET /api/link    │  │                      │  │
 │  └──────┬───────────┘  └──────────────────────┘  │
 │   工具、对话、局域网发现、定时清理                 │
 └─────────┼────────────────────────────────────────┘
@@ -27,11 +29,12 @@ MCP-A  MCP-B  MCP-C      hooks（Claude Code / Codex / pi / Antigravity）
 n2n-nexus（npm）：无状态适配器，每条 MCP 连接一个
 ```
 
-两个程序共用一份协议：
+Host 独立运行，各客户端共用同一份协议。
 
 - **`n2n-nexus-host`**（Go，`host/`）：保存全部数据、工具定义和业务逻辑。从 GitHub Releases、Homebrew 或 Scoop 安装。
 - **`n2n-nexus`**（TypeScript，npm，`src/`）：只有客户端——MCP 适配器（`mcp`）、hook 命令（`hook`）、为 Claude Code、Codex、pi、Google Antigravity 和 Mr Six 执行的 `install` / `uninstall`，以及 `doctor`。`skills/` 存放 `install` 为每个客户端复制的 skill（`src/cli/skills.ts`）。本地维护命令为 `update` 和 `auto-update`，npm 更新器按全局安装位置保存升级锁和待刷新的 hook 配置。
-- **`contract/`** 是两边协议的唯一来源：`tools.json`（从 `tool-source/` 生成，包含每个工具的名称、标题、说明、annotations、输入和输出 JSON Schema）、`hook.json`（hook 字段、`_meta` 键名、局域网发现查询串、时限、上限、通知文本）、`errors.json`（接口、错误格式、状态码）。host 嵌入这些文件，客户端运行时读取 `hook.json`，`tests/conformance/` 里的一致性测试用它们检验 host。`GET /health` 返回 host 的 `contractVersion`，`n2n-nexus doctor` 拿它和客户端的版本比较。
+- **直连客户端**通过 `/api/link` 接入。Chrome 扩展在 `adapters/chrome/`。老六和 AI Worker 是两个独立程序。AI Worker 注册为 `mr-six:worker`，通过 `BackgroundWait` 接收任务，用 `WakeResult` 确认收到。无需启动这些客户端即可运行 host。
+- **`contract/`** 是host 协议的唯一来源：`tools.json`（从 `tool-source/` 生成，包含每个工具的名称、标题、说明、annotations、输入和输出 JSON Schema）、`hook.json`（hook 字段、`_meta` 键名、局域网发现查询串、时限、上限、通知文本）、`errors.json`（接口、错误格式、状态码）。host 嵌入这些文件，客户端运行时读取 `hook.json`，`tests/conformance/` 里的一致性测试用它们检验 host。`GET /health` 返回 host 的 `contractVersion`，`n2n-nexus doctor` 拿它和客户端的版本比较。
 
 ### 核心原则
 
@@ -147,10 +150,10 @@ Antigravity 没有能在后台等待的 hook，所以它的等待器是一条由
 
 ## 💾 数据持久化
 
-全部数据都在 host 数据目录里的一个 SQLite 文件 `nexus.db` 中，同一目录下还有 `settings.json` 和 `host.lock`（各系统的位置见[使用手册](USER_GUIDE_zh.md#数据和日志)）。
+全部数据都在 host 数据目录里的一个 SQLite 文件 `nexus.db` 中，同一目录下还有 `settings.json`、`host.lock`、`host-id`（`GET /health` 里的 `hostId`），和中枢配对后还有 `relay.json`（配对信息和令牌，只有本用户能读）和 `relay-state.json`（各系统的位置见[使用手册](USER_GUIDE_zh.md#数据和日志)）。
 
-- **表结构**：嵌入 host 的编号迁移脚本（`host/internal/store/migrations/0001_core.sql` 到 `0017_meeting_read_ranges.sql`）在启动时按序执行，每个文件一个事务；版本号存在 `PRAGMA user_version`。版本高于 host 的数据库会被拒绝，提示升级 host，或在版本说明要求时删除 `nexus.db`。前两个文件各包含一个模块的初始表结构（`0001_core.sql`：internal/core；`0002_agents.sql`：internal/agents）；之后每次改表结构都新增一个编号文件，当前表结构是它们合在一起的结果。
-- **表**：`projects`（manifest 的标量字段各占一列，结构化字段存 JSON，内部文档存文本）、`project_relations` 和 `project_assets`（资产内容存 BLOB；两者都随项目改名、删除级联）、`global_strategy`、`global_docs`、`meetings`（带 `status`、`is_default` 和用户席位）、`meeting_messages`（用 `seq` 按会议编号）、`meeting_members`（谁参加、以什么方式、已提醒到哪里）、`meeting_approvers`（会议当前稿的必需认可人）、`meeting_stances`（每个成员对提案的表态）、`decisions`、`global_messages`、`events`、`tasks` 和 `task_dispatches`（派工、接手方当时的状态与回报，以及是否已因超时未接告知负责人）、`read_cursors`（每个读者在全局聊天和各会议里读到哪里，以及它上一次在会议里发言是否因未读被拒），以及对话用的 `agent_sessions`、`agent_messages`（接手方发给任务负责人的告知 `wake` 为 0，不叫醒负责人、不拦它的 Stop）、`broadcasts` 和 `broadcast_deliveries`（每次广播一行、每个收件方一行；`agent_inbox` 视图把直接消息和送达记录合成一个收件箱）、`agent_notices`、`agent_idle_subscriptions`，以及 `hooked_instances`（调用时解析出过对话的适配器实例，用于聊天和会议的身份识别）。
+- **表结构**：嵌入 host 的编号迁移脚本（`host/internal/store/migrations/0001_core.sql` 到 `0025_session_gone.sql`）在启动时按序执行，每个文件一个事务；版本号存在 `PRAGMA user_version`。版本高于 host 的数据库会被拒绝，提示升级 host，或在版本说明要求时删除 `nexus.db`。前两个文件各包含一个模块的初始表结构（`0001_core.sql`：internal/core；`0002_agents.sql`：internal/agents）；之后每次改表结构都新增一个编号文件，当前表结构是它们合在一起的结果。
+- **表**：`projects`（manifest 的标量字段各占一列，结构化字段存 JSON，内部文档存文本）、`project_relations` 和 `project_assets`（资产内容存 BLOB；两者都随项目改名、删除级联）、`global_strategy`、`global_docs`、`meetings`（带 `status`、`is_default` 和用户席位）、`meeting_messages`（用 `seq` 按会议编号）、`meeting_members`（谁参加、以什么方式、已提醒到哪里）、`meeting_approvers`（会议当前稿的必需认可人）、`meeting_stances`（每个成员对提案的表态）、`decisions`、`global_messages`、`events`、`tasks` 和 `task_dispatches`（派工、接手方当时的状态与回报，以及是否已因超时未接告知负责人；`tasks.request_id` 是建任务时的 `requestId`，同一建任务的会话里不重复）、`read_cursors`（每个读者在全局聊天和各会议里读到哪里，以及它上一次在会议里发言是否因未读被拒），以及对话用的 `agent_sessions`、`agent_messages`（`request_id` 是 `send` 的 `requestId`，同一发送方里不重复；接手方发给任务负责人的告知 `wake` 为 0，不叫醒负责人、不拦它的 Stop）、`broadcasts` 和 `broadcast_deliveries`（每次广播一行、每个收件方一行；`agent_inbox` 视图把直接消息和送达记录合成一个收件箱）、`agent_notices`、`agent_idle_subscriptions`，以及 `hooked_instances`（调用时解析出过对话的适配器实例，用于聊天和会议的身份识别）。
 - **内存表**使用 SQLite `temp_store=MEMORY`。`tool_use_bindings`、`pi_client_pids`、`session_runtime` 和 `interrupted_reads` 随连接销毁。中断前的消息暂缓投递时，`current_read_cursors` 通过临时游标读取后续会议消息。持久表 `meeting_read_ranges` 记录这些已读区间，直到普通游标追上。`session_states` 将运行状态和持久资料关联。精确活动时间只在内存中维护，资料清理使用向上取整到小时的 `retained_at` 作为重启后的依据。
 - **事务**：每个写操作一个事务。会议状态和消息、项目改名、任务派工或回报及其私信等多行修改在同一事务内提交。数据库使用 WAL 模式，开启 `foreign_keys`，忙等超时 5 秒，只用一个连接。
 - **只有 host 打开数据库**。MCP 适配器和 hooks 都走 HTTP。
@@ -207,7 +210,7 @@ host 在打开数据库之前对 `<数据目录>/host.lock` 加独占锁，并�
 
 ```
 host/
-├── cmd/n2n-nexus-host/   命令行：托盘（默认）、serve、service、autostart、install（Windows）、auto-update、version
+├── cmd/n2n-nexus-host/   命令行：托盘（默认）、serve、service、autostart、install（Windows）、auto-update、relay、control、version
 └── internal/
     ├── config/           数据和日志目录、settings.json
     ├── protocol/         加载嵌入的协议（contract/contract.go），编译 JSON Schema，
@@ -217,9 +220,11 @@ host/
     ├── cursors/          core 与 agents 共用的读取游标与会议通知水位线
     ├── agents/           对话：hooks、直接消息工具、等待，以及它们的表
     ├── taskdispatch/     任务派工与截止时间的共用 SQL 表达式与辅助函数
-    ├── api/              HTTP 服务器：4 个接口、Host / Origin 检查、请求体上限、限流
+    ├── modules/          按模块和键前缀存取 JSON、订阅变化
+    ├── api/              HTTP 服务器：各接口和长连接、Host / Origin 检查、请求体上限、限流
     ├── discovery/        UDP 局域网发现应答
-    ├── host/             组装一个 host：锁、数据库、工具、服务器、发现、每小时清理、日志
+    ├── relay/            和用户的各台中枢配对、连接
+    ├── host/             组装一个 host：锁、数据库、工具、服务器、发现、中枢、每小时清理、日志
     ├── tray/             托盘菜单及中英文文本
     ├── service/          开机服务、托盘自启、`serve --supervise` 监督进程、防火墙脚本
     ├── update/           启动和手动触发的 host 版本校验与升级
@@ -227,7 +232,7 @@ host/
     └── testhooks/        只在测试构建（`-tags testclock`）中存在：POST /test/clock、POST /test/shutdown、--test-listen-wait-ms
 ```
 
-`n2n-nexus-host`：默认是托盘，`serve` 在前台运行，另有 `service install|uninstall|status`、`autostart on|off`、`auto-update on|off|run`、`install`（Windows：从发布文件夹安装或升级）和 `version`（`host/cmd/n2n-nexus-host/main.go`）。
+`n2n-nexus-host`：默认是托盘，`serve` 在前台运行，另有 `service install|uninstall|status`、`autostart on|off`、`auto-update check|run|on|off|status`、`install`（Windows：从发布文件夹安装或升级）、`control`、`relay pair|off|status` 和 `version`（`host/cmd/n2n-nexus-host/main.go`）。
 
 各个包：
 
@@ -238,14 +243,27 @@ host/
 - `internal/cursors` — 读取游标与会议通知水位线（`read_cursors`、`meeting_members.notified_id`），core 与 agents 共用。
 - `internal/agents` — 对话：hook 处理函数、直接消息工具及其表（`0002_agents.sql`）。`agents.Agents` 是进程内的协调者，把全部等待状态放在一把互斥锁后面。
 - `internal/taskdispatch` — 当前任务派工、截止时间和派工消息失效的共用 SQL 表达式与辅助函数。
-- `internal/api` — HTTP 服务器：`GET /health`、`GET /api/tools`、`POST /api/tools/call`、`POST /api/hook`；Host / Origin 检查，16 MB 请求体上限，按对话（识别不出对话时按实例）、按地址和按 hook 会话限流。
+- `internal/modules` — 模块的数据（`0021_module_data.sql`）；模块是由 AI Worker 等客户端加载的小程序。按模块和键保存 JSON，并把每次变化通知正在关注的连接。host 不认识任何一个模块。
+- `internal/api` — HTTP 服务器：`GET /health`、`GET /api/sessions`、`GET /api/tools`、`POST /api/tools/call`、`POST /api/hook`，以及用一个 WebSocket 承载同样请求的 `GET /api/link`（`link.go`，其中的 `Link` 不管消息由什么承载，所以经中枢来的设备用的是同一套处理）；Host / Origin 检查，16 MB 请求体上限，按对话（识别不出对话时按实例）、按地址和按 hook 会话限流。
+- `internal/relay` — 配对信息（`relay.json`）、到用户各台中枢的连接，以及把一台中枢上的手机带到其他几台（`phones.go`），见[中枢](#中枢)。消息和收发在仓库根目录的 `link/`，和中枢共用。
 - `internal/discovery` — UDP 局域网发现应答。`internal/host` — 组装一个 host（单实例 `host.lock`、数据库、工具、服务器、发现、每小时清理、`host.log` / `tray.log` 轮转）。`internal/tray` — 托盘菜单及文本。`internal/service` — 各系统的开机服务和自启文件、`serve --supervise`、Windows 防火墙脚本。`internal/update` — 启动时和手动触发的 host 版本校验与升级（压缩包、Homebrew、Scoop）。`internal/clock`、`internal/testhooks` — 可设置的时钟以及 `POST /test/clock` / `POST /test/shutdown` / `--test-listen-wait-ms`，只在 `-tags testclock` 下编译。
 
-Go 模块是仓库根目录的 `github.com/n2ns/n2n-nexus`，所以 host 直接嵌入 `contract/`。工具只有出现在 `contract/tools.json` 里才存在；host 为每个工具注册一个处理函数，启动时记录缺少处理函数的工具。
+Go 模块是仓库根目录的 `nexus`，所以 host 直接嵌入 `contract/`。工具只有出现在 `contract/tools.json` 里才存在；host 为每个工具注册一个处理函数，启动时记录缺少处理函数的工具。
 
 **会话状态机**：`agents.Agents` 是一个 host 的进程内协调者。它把全部内存中的对话状态——后台等待、自动轮次计数、唤醒时间——放在一把互斥锁后面；每个 hook 和直接消息工具调用都在锁内执行，存下消息或通知的一方在释放锁之前就把它交给正在等待的 hook。启动时把上一个 host 留下的 `listening` 会话复位为 `idle`。关闭时先用 `{ "output": { "timeout": true } }` 答复挂起的后台等待，让客户端重连，然后再关闭服务器。时间来自 `Clock`：正式版本用系统时间，`testclock` 构建中由一致性测试通过 `POST /test/clock` 设置。
 
 **发现**：`host` 不是回环地址的 host 在 UDP `discoveryPort` 上应答 `n2n-nexus/discover`，回复 `{"service":"n2n-nexus","version","host","port"}`。查询用空格补齐到 `discoveryQueryBytes`（512 字节），host 只应答正好这样的数据报，回复也从不比它长：源地址未经验证，回复更长就会让伪造的查询把更多字节引向另一台机器。`NEXUS_ENDPOINT=discover` 的客户端在 `NEXUS_DISCOVERY_PORT` 上广播查询，使用第一个应答并缓存在 `~/.n2n-nexus/discovered-endpoint`。
+
+### 中枢
+
+用户的设备在局域网外经用户自己服务器上的中枢连到 host（[部署说明](../relay/deploy/README.md)）。中枢可以有几台，由 host 主动去连，同时连着所有的，所以电脑不需要公网地址；没有中枢或都连不上时，其他功能照常。
+
+- `n2n-nexus-host relay pair` 从配对码取出中枢的地址和令牌存下来。可以有几台，地址相同的换掉原来的，最先配对的是主用。运行中的 host 每秒看一次这个文件并照着改，到其他中枢的连接不受影响；`relay off` 断开一台或全部。只接受 `wss://` 地址，测试可以用 `ws://127.0.0.1`；不跟随重定向。
+- 设备在自己的连接上用 `{ id, relays: true }` 问到各台中枢的地址，出门时自己挨个试。
+- 每台中枢在 host 连上时和名单有变化时，发来自己登记的手机（`phones`：令牌的摘要、名字、时间）。host 在内存里合起来，哪台缺什么就补给它，所以在一台上添加或作废手机，几台都生效。作废过的不会再有效。
+- host 带着 `Authorization: Bearer` 令牌连 `/api/host`，先发自己的 `hostId`。断开后过 1 秒重连，每次加倍，最长 60 秒；中枢拒绝令牌（401 或 403）或要求等待（429）时，过 5 分钟再试。状态变化只记一次日志，`relay status` 可以查看。
+- 每台设备是这个连接里的一路（`open`、`on`、`close`），对应一个 `api.Link`，和 `/api/link` 上的一个 WebSocket 一样，只是没有 `hostname` 消息。这一路或整个连接断开时，它的请求和等待随即结束，它的会话有一分钟时间接回。设备换网络时，常常在 host 发现之前就接回来了：`mr-six` 和 `web` 的 `SessionStart` 表示换了新连接，旧连接上没有确认的那次唤醒随即撤销，再送一次。收到不是 JSON 对象的内容，或者设备落后太多时，host 自己用 `close` 关掉这一路。按地址的限流在这里按设备计。
+- 设备留在中枢的调用（`later`）和普通工具调用一样执行，按收到的先后一件一件做，答回状态和内容。遇到限流时等待，不答 429，因为中枢会把第一个答复交给设备。没收到答复的调用，中枢会再交一次。排队的 `assign_task` 要在工具参数里带 `requestId`：同一会话再次使用，得到的还是第一次建的任务。`send` 也有 `requestId`，给没收到答复就断线的设备用。
 
 ---
 
@@ -253,7 +271,7 @@ Go 模块是仓库根目录的 `github.com/n2ns/n2n-nexus`，所以 host 直接�
 
 ### 协议（`contract/`）
 
-Go host 嵌入 `contract/` 里的公开工具定义、hook 设置和错误格式。TypeScript 客户端在运行时读取 `hook.json`。一致性测试读取全部三个 JSON 文件。源文件、生成命令和版本规则见[协议说明](../contract/README.md)。
+Go host 嵌入 `contract/` 里的公开工具定义、hook 设置、错误格式和签名更新清单的 schema。本机 `control` 命令遵循 `contract/control.json`。TypeScript 客户端在运行时读取 `hook.json`。一致性测试使用 `hook.json`、`tools.json` 和 `errors.json`。源文件、生成命令和版本规则见[协议说明](../contract/README.md)。
 
 ### 客户端（`src/`，npm 包 `n2n-nexus`）
 
@@ -262,6 +280,16 @@ Go host 嵌入 `contract/` 里的公开工具定义、hook 设置和错误格式
 `src/server/nexus.ts` 是基于 MCP TypeScript SDK v2（`@modelcontextprotocol/server`）的无状态代理：它通过 `serveStdio(() => buildServer())` 提供 stdio 服务，在后台请求 `GET /api/tools`（第一次 `tools/list` 最多等 1 秒），host 连不上时每 3 秒重试，连上时调用 `sendToolListChanged()`。`tools/call` → `POST /api/tools/call`，带上实例 ID（`src/server/instance-id.ts`）和从请求 `_meta` 读出的 `caller`（Claude Code 是 `claudecode/toolUseId`，Codex 是 `sessionId` 和 `threadId`，Antigravity 是 `antigravity.google/conversation_id`，Mr Six 是 `sessionId`；pi 都不发，所以适配器报告它上面的进程 `clientPids` 和所在的 `machine`），绝不取自模型提供的参数。host 在请求超时内没有应答的调用只是这一次失败。`src/client/nexus-client.ts` 是 HTTP 客户端，`src/client/discovery.ts` 是 `discover` 的查询端。
 
 `n2n-nexus hook <client>` 把 hook stdin 里的 `HOOK_INPUT_FIELDS` 转发到 `POST /api/hook`，并输出 `output`（`hook antigravity <Event>` 把 Antigravity 的 camelCase 输入映射到这些字段，output 为 null 时输出 `{}`；`hook antigravity --wait` 是由模型启动的消息等待器，见 `src/cli/hook.ts` 里的 `antigravityInput` 和 `runAntigravityWait`；`hook claude --wake` 是 Claude Code 的 FileChanged hook，它把一轮里分离出去的待命等待写下的内容交出来，见 `src/cli/claude-wake.ts`）；遇到任何错误都以 0 退出，stdout 不输出，stderr 输出一行（`[n2n-nexus] hook: …`）。见 [TOOLS_REFERENCE_zh.md](TOOLS_REFERENCE_zh.md) 的“对话之间的直接消息”一节。
+
+### 长连接和模块数据
+
+`GET /api/link` 升级到 WebSocket。用 `{ id, hook }` 或 `{ id, call }` 发送对应的 HTTP 请求体。用数字 `id` 把响应 `{ id, status, body }` 对应到请求，hook、工具调用和等待可以乱序完成。用 `{ id, tools: true }` 查询工具，用 `{ id, relays: true }` 查询中枢地址。本机连接还会收到 `{ hostname }`。空闲时每 15 秒发一次 `{ beat: true }` 保持连接。连续 45 秒没有消息时 host 关闭连接。
+
+用 `{ id, data: { module, op, key, value } }` 操作模块数据。模块名匹配 `[a-z0-9-]{1,48}`，键最长 300 字节。对单个键用 `get`、`put`（附 JSON 值）或 `delete`。`list` 和 `watch` 用键作前缀，空前缀表示全部。`watch` 先返回快照，随后按顺序推送 `changed`，也包含本连接自己的写入。重连后要重新订阅。host 把数据存进 `module_data`，模块代码由客户端运行。
+
+### Chrome 扩展（`adapters/chrome/`）
+
+用户点扩展图标接入的聊天页面是一个会话 `web:<站点>/<对话编号>`。`adapters/chrome/src/conversation.ts` 在页面里运行，判断都在这里：一轮什么时候开始和结束（hook 事件 `UserPromptSubmit` 和 `Stop`），后台等待拿到的文字什么时候可以填进输入框，答完的回答里哪些 `nexus` 代码块作为工具调用执行。`adapters/chrome/src/background.ts` 为所有页面保持一个到 host 的连接，不存状态，因为 Chrome 随时可能结束它。一个网站是 `adapters/chrome/src/sites/` 里的一个文件（`site.ts` 写明要提供什么），再加上 `adapters/chrome/src/sites/index.ts` 和 `manifest.json` 里的网址。host 从不把消息放进网页会话的 hook 输出（`internal/agents/web.go` 和 `hooks.go` 里的 `web` 分支）：页面的提问已经发出，消息只经后台等待送达。`manifest.json` 的 `key` 决定扩展 ID，即 `contract/hook.json` 的 `webExtensionId`，两处要一起改。
 
 ### SDK 的几个关键用法
 
@@ -282,32 +310,34 @@ ctx.mcpReq.envelope?.[CLIENT_INFO_META_KEY] ?? server.getClientVersion()
 
 ## 📡 HTTP 接口
 
-host 只有四个接口（见 `contract/errors.json`）：
+host 有六个接口（见 `contract/errors.json`）：
 
 ```
-GET  /health                 { ok, service: "n2n-nexus", version, contractVersion, sessions: { online } }
+GET  /health                 { ok, service: "n2n-nexus", version, contractVersion, hostId, sessions: { online } }
+GET  /api/sessions           { sessions: [{ id, name, client }] }  仅在线会话
 GET  /api/tools              contract/tools.json 中的工具定义（JSON Schema）
 POST /api/tools/call         { tool, args, instanceId, caller? } → { ok: true, result }
 POST /api/hook               客户端 hook 事件 { client, input } → { output }；BackgroundWait 事件即后台等待
+GET  /api/link               常驻程序用的 WebSocket：hook 事件、工具调用和后台等待同时进行
 ```
 
-所有能力都是工具，没有其他 REST 路由（未知路由返回 404）。工具调用先去掉 schema 未声明的键（设置 `additionalProperties: false` 的严格对象会拒绝未声明的键，以 `additionalProperties` 定义值 schema 的键值映射对象则保留并校验所有键），再按输入 schema 校验 `args`（400 `Invalid arguments for <tool>: ...`），结果按输出 schema 校验。调用方造成的失败（包括“找不到”）返回 400 和错误文字；未知工具返回 404。错误体为 `{ ok: false, error }`。
+未知路由返回 404。工具调用先去掉 schema 未声明的键（设置 `additionalProperties: false` 的严格对象会拒绝未声明的键，以 `additionalProperties` 定义值 schema 的键值映射对象则保留并校验所有键），再按输入 schema 校验 `args`（400 `Invalid arguments for <tool>: ...`），结果按输出 schema 校验。调用方造成的失败（包括“找不到”）返回 400 和错误文字；未知工具返回 404。`send` 和 `assign_task` 的目标会话 ID 不存在或程序已卸载时返回 410。错误体为 `{ ok: false, error }`。
 
 ### 请求防护
 
-host 没有身份认证，所以要挡住网页：拒绝浏览器发起的请求（带 `Origin` 头或跨站 `Sec-Fetch-Site`：403）、既不是 IP 也不是 `localhost`、`host.docker.internal` 或 `allowedHosts` 中名称的 `Host`（403，防 DNS rebinding）、不是 `application/json` 的 POST（415）和超过 16 MB 的请求体（413）。
+host 没有身份认证，所以要挡住网页：拒绝浏览器发起的请求（带 `Origin` 头或跨站 `Sec-Fetch-Site`：403；只有 `/api/link` 接受一个来源，即本项目的 Chrome 扩展）、既不是 IP 也不是 `localhost`、`host.docker.internal` 或 `allowedHosts` 中名称的 `Host`（403，防 DNS rebinding）、不是 `application/json` 的 POST（415）和超过 16 MB 的请求体（413）。
 
 限流使用令牌桶（每秒 `rateLimit`，可突发 `rateBurst`；`rateLimit: 0` 关闭），超限返回 429 和 `Retry-After`：
 
-- 工具调用按对话计（hooks 根据调用方的 Claude `toolUseId`、Codex `sessionId`、Antigravity `sessionId` 或 pi 的 `clientPids` 和 `machine` 识别出的会话），识别不出时按 `instanceId` 计，另外因为这些 ID 是自报的，再按客户端地址以 5 倍额度计；
+- 工具调用按对话计（hooks 根据调用方的 Claude `toolUseId`、Codex `sessionId`、Antigravity `sessionId` 或 pi 的 `clientPids` 和 `machine` 识别出的会话），识别不出时按 `instanceId` 计，另外因为这些 ID 是自报的，再按客户端地址（经中枢时按设备）以 5 倍额度计；
 - hooks 按对话（`<client>:<session_id>`）计，并按客户端地址以 5 倍额度计，都是独立的桶，忙碌对话的 hooks 不会占用该地址的工具调用额度；
-- `GET /health` 和 `GET /api/tools` 不限流。
+- `GET /health`、`GET /api/sessions` 和 `GET /api/tools` 不限流。
 
 信任模型不变：同一操作系统用户的所有进程都被视为可信。见[安全文档](SECURITY_zh.md)。
 
 ## 边界说明
 
-- 默认不提供云端桥接。
+- 默认不提供云端桥接。host 只连用户给它配对的中枢。
 - 默认不做跨机器实时同步——如需要，让 `NEXUS_ENDPOINT` 指向可达的 host，或设为 `discover`，通过 UDP 广播查找开启了局域网访问的 host。
 - 单 host 节点，不内置集群。
-- 开源基础版本不包含认证层。
+- host 信任本地客户端。中枢对配对设备做身份验证。

@@ -4,19 +4,21 @@
 
 n2n-nexus 的 host：一个 Go 可执行文件，保存全部协调数据，并向 `n2n-nexus` npm 客户端（MCP 适配器和 hooks）提供 [`contract/`](../contract/README.md) 中定义的 HTTP 协议。使用方法见[使用手册](../docs/USER_GUIDE_zh.md)，设计见 [docs/ARCHITECTURE_zh.md](../docs/ARCHITECTURE_zh.md)。
 
+host 还提供 `GET /api/sessions` 和直连客户端用的 `/api/link` WebSocket。老六、AI Worker 和 Chrome 扩展按需接入。host 保存模块数据，也能连接独立部署的[中枢](../relay/deploy/README.md)。
+
 ## 安装
 
 安装和启动 host：见[安装手册](../docs/INSTALL_zh.md#1-安装-host)。代码签名的计划见 [TODO.md](../TODO.md)。
 
 ## 目录结构
 
-Go 模块是仓库根目录的 `github.com/n2ns/n2n-nexus`（`go.mod` 在根目录），所以 host 可以嵌入 `contract/`（`contract/contract.go`）。
+Go 模块是仓库根目录的 `nexus`（`go.mod` 在根目录），所以 host 可以嵌入 `contract/`（`contract/contract.go`）。
 
 ```
 host/
-├── cmd/n2n-nexus-host/   命令行：托盘（默认）、serve、service、autostart、install（Windows）、auto-update、version
+├── cmd/n2n-nexus-host/   命令行：托盘（默认）、serve、service、autostart、install（Windows）、auto-update、relay、control、version
 ├── internal/             config、protocol、store（+ migrations/）、core、cursors、agents、
-│                         taskdispatch、api、discovery、host、tray、service、update、clock、testhooks
+│                         taskdispatch、api、modules、relay、discovery、host、tray、service、update、clock、testhooks
 └── release/render.mjs    生成一次发布的 Homebrew formula、Scoop manifest 和 winget manifest
 ```
 
@@ -39,7 +41,7 @@ macOS 托盘需要 cgo（Cocoa）：用 `CGO_ENABLED=0` 构建的 macOS 版本�
 
 ```bash
 go vet ./...
-go test ./host/...
+go test ./...
 
 # 一致性测试：tests/conformance/ 里的黑盒 HTTP 测试，针对测试构建运行
 npm run host:build-test       # go build -tags testclock -o host/bin/test/ ./host/cmd/n2n-nexus-host
@@ -48,7 +50,7 @@ npm run test:conformance      # 运行 NEXUS_HOST_BIN，默认 host/bin/test/n2n
 
 `testclock` 构建标签会加上 `POST /test/clock {"now": <ms> | null}`（固定或放开 host 的时钟）、`POST /test/shutdown`（像 SIGTERM 一样让 host 正常停止；测试框架在 Windows 上用它）和 `serve --test-listen-wait-ms <ms>`（缩短后台等待时间）；正式版本这三样都没有。测试框架（`tests/conformance/harness.ts`）为每个测试文件启动一个 host，使用全新的 `--root`、`--port 0` 和该文件的 `settings.json`。`npm test`（客户端测试）也会先构建测试 host。
 
-CI（`.github/workflows/host.yml`，在 ubuntu 和 windows 上）会运行以上全部内容，只改文档的推送除外。lefthook 的 pre-push hook 只运行 `go vet`、lint 和构建，并跳过发布提交（`ci/same-code.mjs`）。
+CI（`.github/workflows/host.yml`，在 ubuntu 和 windows 上）会运行以上全部内容，并构建和测试 Chrome 适配器，只改文档的推送除外。lefthook 的 pre-push hook 只运行 `go vet`、lint 和构建，并跳过发布提交（`ci/same-code.mjs`）。
 
 ## 发布
 

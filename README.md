@@ -44,11 +44,13 @@ Other MCP clients and several machines: see the [Installation guide](docs/INSTAL
 
 n2n-nexus gives AI assistants a shared coordination workspace. A long-running local host, `n2n-nexus-host`, owns project state, meetings, messages, tasks, shared docs, and project assets. Lightweight MCP adapters from the `n2n-nexus` npm package connect each IDE or assistant to the same host.
 
+The host also runs on its own. Connect a ChatGPT or DeepSeek conversation with the Chrome extension, use Mr Six as a voice client, or assign work to AI Worker. These clients are optional and installed separately. A [self-hosted relay](docs/ARCHITECTURE.md#relay) lets paired devices reach the host from outside your network.
+
 **Quick summary**
 
 - **Install**: the host `n2n-nexus-host` with Scoop / Homebrew / a Releases archive; the client with npm, then `n2n-nexus install <claude|codex|pi|antigravity|mr-six>`
 - The host checks for updates when it starts; the global client checks when a hooked session starts. Run `n2n-nexus update` to check and upgrade this machine immediately. [Startup updates and compatibility](docs/INSTALL.md#8-upgrading)
-- **Protocol**: Model Context Protocol (MCP); the adapters reach the host over HTTP
+- **Protocol**: Model Context Protocol (MCP); the npm adapter uses HTTP and persistent clients can use WebSocket (`/api/link`)
 - **Storage**: one SQLite database in the host's data directory
 - **Good for**: multi-assistant coding sessions, project handoffs, shared decisions, meeting records, task tracking, project manifests
 - **Not for**: cloud team chat, public project management SaaS, source code indexing, vector search or remote database hosting

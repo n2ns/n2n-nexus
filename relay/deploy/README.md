@@ -1,8 +1,8 @@
 # 部署中枢
 
-把中枢 `nexus-relay` 装到用户自己的两台服务器上，一台主用，一台备用。两台都一直开着，各有自己的域名，互不相识；电脑同时连两台，手机先连主用，连不上就自己换备用，见[方案](../../docs/design.md)第 10 节“几台中枢”。服务器要有 systemd、Nginx 和 Certbot。都在 WSL 里用 `relay/deploy/deploy.sh`。
+把中枢 `nexus-relay` 装到用户自己的两台服务器上，一台主用，一台备用。两台都一直开着，各有自己的域名，互不相识；电脑同时连两台，手机先连主用，连不上就自己换备用，见[中枢架构](../../docs/ARCHITECTURE_zh.md#中枢)。服务器要有 systemd、Nginx 和 Certbot。都在 WSL 里用 `relay/deploy/deploy.sh`。
 
-服务器和域名写在 `~/.secrets-local/nexus-next/relay/server.conf`，不进仓库。两个域名不要在同一个主域名下，免得一起被拦：
+服务器和域名写在 `deploy.sh` 指定的私有目录（`private`）下的 `server.conf`，不进仓库。两个域名不要在同一个主域名下，免得一起被拦：
 
 ```bash
 main=<主用的 ssh 主机名>
@@ -25,7 +25,7 @@ backup_domain=<备用的域名>
 | `admin-password` | 给两台的管理页 `https://<域名>/admin` 各生成新密码，存进 `server.conf` 旁边的 `admin-main.password` 和 `admin-backup.password`，不显示；以前的登录全部失效。没生成过密码时管理页一律回 404 |
 | `admin-off` | 关掉两台的管理页，直到再生成密码 |
 
-第一次用：`install`、`publish`、`admin-password`，再给电脑 `add <名字> host`，在电脑上对两个配对码各跑一次 `n2n-nexus-host relay pair < <文件>`，先主用。手机在“设置 → 中枢”里扫任意一台管理页的二维码。
+第一次用：`install`、`publish`、`admin-password`，再给电脑 `add <名字> host`，在电脑上对两个配对码各跑一次 `n2n-nexus-host relay pair < <文件>`，先主用。在兼容的手机客户端扫描任意一台管理页的配对二维码。中枢能看到转发的内容，配对设备可以调用 host 的工具，只给可信设备配对。
 
 ## 服务器上有什么
 
@@ -33,7 +33,7 @@ backup_domain=<备用的域名>
 - 数据：`/var/lib/nexus-relay/relay.db`，每次 `install` 前备份到同目录的 `backups/<时间>`，留最近 5 份。
 - 服务：`nexus-relay.service`，用自己的用户 `nexus-relay`，只听 `127.0.0.1:27608`。
 - Nginx：`sites-available/<域名>`。公网只开放 `/api/link`、`/api/host`、`/admin` 和 `/app/`。
-- 安装文件：`/srv/nexus-app`，在 `/app/` 下载，由 `packaging/publish.sh` 上传。现在只有备用那台有。
+- Nginx 将 `/app/` 映射到 `/srv/nexus-app/`。中枢部署脚本不上传应用安装文件。
 - 证书：各有一张，Certbot 签发，用机器上已有的定时任务续期。
 - 域名：各一条 A 记录，仅 DNS。
 
