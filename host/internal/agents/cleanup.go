@@ -5,8 +5,8 @@ import (
 	"database/sql"
 	"errors"
 
-	"github.com/n2ns/n2n-nexus/host/internal/api"
-	"github.com/n2ns/n2n-nexus/host/internal/store"
+	"nexus/host/internal/api"
+	"nexus/host/internal/store"
 )
 
 // Cleanup (api.Cleaner) expires unread direct messages (telling the senders)

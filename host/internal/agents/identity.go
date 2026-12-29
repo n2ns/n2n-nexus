@@ -4,8 +4,8 @@ import (
 	"database/sql"
 	"errors"
 
-	"github.com/n2ns/n2n-nexus/host/internal/api"
-	"github.com/n2ns/n2n-nexus/host/internal/store"
+	"nexus/host/internal/api"
+	"nexus/host/internal/store"
 )
 
 // identityRetryError: the call's instance has acted as a hooked conversation
@@ -138,8 +138,8 @@ func (a *Agents) otherCallerSession(c api.Call) (string, error) {
 			return sessionKey("antigravity", c.Caller.RootSessionID), nil
 		}
 		return sessionKey("antigravity", c.Caller.SessionID), nil
-	case mrSix:
-		return sessionKey(mrSix, c.Caller.SessionID), nil
+	case mrSix, web:
+		return sessionKey(c.Caller.Client, c.Caller.SessionID), nil
 	case "pi":
 		// The session the nearest of the adapter's ancestors that is a pi process on this
 		// machine last reported in a hook event; no expiry, as the process reports on every

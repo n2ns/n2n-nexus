@@ -6,9 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/n2ns/n2n-nexus/host/internal/api"
-	"github.com/n2ns/n2n-nexus/host/internal/store"
-	"github.com/n2ns/n2n-nexus/host/internal/taskdispatch"
+	"nexus/host/internal/api"
+	"nexus/host/internal/store"
+	"nexus/host/internal/taskdispatch"
 )
 
 func notFoundTask(id string) error { return api.Errorf("Task '%s' not found.", id) }
@@ -30,31 +30,27 @@ type task struct {
 	Dispatches      []json.RawMessage `json:"dispatches,omitempty"`
 }
 
-const dispatchJSON = `json_object('id', d.id, 'ownerId', d.owner_id, 'assigneeId', d.assignee_id,
+const dispatchJSON = `json_object('id', d.id, 'ownerId', d.owner_id,
+	'ownerName', COALESCE((SELECT NULLIF(title, '') FROM agent_sessions WHERE id = d.owner_id), d.owner_name),
+	'assigneeId', d.assignee_id,
 	'assigneeName', d.assignee_name, 'brief', d.brief, 'messageId', d.message_id, 'status', d.status,
 	'revision', d.revision, 'report', d.report, 'result_uri', d.result_uri, 'updated_at', d.updated_at)`
 
-// dispatchOut is a dispatchJSON object with its updated_at shown in local time (store.Local).
-type dispatchOut struct {
-	ID           string `json:"id"`
-	OwnerID      string `json:"ownerId"`
-	AssigneeID   string `json:"assigneeId"`
-	AssigneeName string `json:"assigneeName"`
-	Brief        string `json:"brief"`
-	MessageID    string `json:"messageId"`
-	Status       string `json:"status"`
-	Revision     int64  `json:"revision"`
-	Report       string `json:"report"`
-	ResultURI    string `json:"result_uri"`
-	UpdatedAt    string `json:"updated_at"`
-}
-
+// Preserve all dispatch fields and localize only the timestamp.
 func localDispatch(data []byte) (json.RawMessage, error) {
-	var d dispatchOut
+	var d map[string]json.RawMessage
 	if err := json.Unmarshal(data, &d); err != nil {
 		return nil, err
 	}
-	d.UpdatedAt = store.Local(d.UpdatedAt)
+	var updated string
+	if err := json.Unmarshal(d["updated_at"], &updated); err != nil {
+		return nil, err
+	}
+	local, err := json.Marshal(store.Local(updated))
+	if err != nil {
+		return nil, err
+	}
+	d["updated_at"] = local
 	return json.Marshal(d)
 }
 

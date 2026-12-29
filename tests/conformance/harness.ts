@@ -51,6 +51,7 @@ export const TOOLS_CONTRACT = readContract<{ contractVersion: number; tools: Con
 export const HOOK = readContract<{
     contractVersion: number;
     clients: string[];
+    webExtensionId: string;
     discoveryQuery: string;
     discoveryQueryBytes: number;
     backgroundWaitEvent: string;
@@ -70,7 +71,7 @@ export const ERRORS = readContract<{ contractVersion: number; maxBodyBytes: numb
 
 export type HttpResponse<T> = { status: number; headers: http.IncomingHttpHeaders; body: string; payload: T };
 export type ToolReply<T> = { ok: boolean; result?: T; error?: string };
-export type Caller = { client: "claude"; toolUseId: string } | { client: "codex"; sessionId: string; threadId?: string } | { client: "antigravity"; sessionId: string; rootSessionId?: string } | { client: "mr-six"; sessionId: string } | { client: "pi"; clientPids: number[]; machine: { hostname: string; platform: string; environment: string } };
+export type Caller = { client: "claude"; toolUseId: string } | { client: "codex"; sessionId: string; threadId?: string } | { client: "antigravity"; sessionId: string; rootSessionId?: string } | { client: "mr-six" | "web"; sessionId: string } | { client: "pi"; clientPids: number[]; machine: { hostname: string; platform: string; environment: string } };
 
 /** A request body sent as is instead of JSON-encoded. */
 export class RawBody {

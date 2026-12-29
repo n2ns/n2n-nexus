@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/n2ns/n2n-nexus/host/internal/host"
+	"nexus/host/internal/host"
 )
 
 // RestartDelay is how long `serve --supervise` waits before restarting serve.

@@ -16,9 +16,9 @@ import (
 
 	"fyne.io/systray"
 
-	"github.com/n2ns/n2n-nexus/host/internal/config"
-	"github.com/n2ns/n2n-nexus/host/internal/host"
-	"github.com/n2ns/n2n-nexus/host/internal/service"
+	"nexus/host/internal/config"
+	"nexus/host/internal/host"
+	"nexus/host/internal/service"
 )
 
 // refreshInterval is how often the menu re-reads the session count and whether the service answers.

@@ -1,5 +1,5 @@
 // Package host assembles and runs one host: the database, the tools, the HTTP
-// server, LAN discovery, the hourly maintenance and the stance reminders.
+// server, LAN discovery, the connection to the relay, the hourly maintenance and the stance reminders.
 // serve and the tray both use it.
 package host
 
@@ -8,20 +8,23 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"time"
 
-	"github.com/n2ns/n2n-nexus/host/internal/agents"
-	"github.com/n2ns/n2n-nexus/host/internal/api"
-	"github.com/n2ns/n2n-nexus/host/internal/config"
-	"github.com/n2ns/n2n-nexus/host/internal/core"
-	"github.com/n2ns/n2n-nexus/host/internal/discovery"
-	"github.com/n2ns/n2n-nexus/host/internal/program"
-	"github.com/n2ns/n2n-nexus/host/internal/protocol"
-	"github.com/n2ns/n2n-nexus/host/internal/store"
-	"github.com/n2ns/n2n-nexus/host/internal/testhooks"
+	"nexus/host/internal/agents"
+	"nexus/host/internal/api"
+	"nexus/host/internal/config"
+	"nexus/host/internal/core"
+	"nexus/host/internal/discovery"
+	"nexus/host/internal/modules"
+	"nexus/host/internal/program"
+	"nexus/host/internal/protocol"
+	"nexus/host/internal/relay"
+	"nexus/host/internal/store"
+	"nexus/host/internal/testhooks"
 )
 
 // MaintainInterval is how often the cleanup runs.
@@ -52,6 +55,7 @@ type Options struct {
 type Host struct {
 	Addr   *net.TCPAddr
 	server *http.Server
+	api    *api.Server
 	store  *store.Store
 	agents *agents.Agents
 	cancel context.CancelFunc
@@ -60,6 +64,8 @@ type Host struct {
 	lock   *Lock
 	// stopDiscovery closes the discovery socket.
 	stopDiscovery func()
+	// stopRelay ends the connection to the relay.
+	stopRelay func()
 }
 
 // Start takes the data directory's single-instance lock, opens the database
@@ -89,6 +95,10 @@ func start(o Options, lock *Lock) (*Host, error) {
 	if err != nil {
 		return nil, err
 	}
+	id, err := hostID(o.DataDir)
+	if err != nil {
+		return nil, err
+	}
 	st, err := store.Open(o.DataDir)
 	if err != nil {
 		return nil, err
@@ -111,7 +121,11 @@ func start(o Options, lock *Lock) (*Host, error) {
 	srv := api.New(api.Options{
 		Version: o.Version, Contract: contract, Clock: clk,
 		AllowedHosts: allowed, RateLimit: o.Settings.RateLimit, RateBurst: o.Settings.RateBurst,
-		Logger: o.Logger, Health: ag.Health, SessionOf: ag.SessionOf,
+		Logger: o.Logger, Health: func() map[string]any {
+			body := map[string]any{"hostId": id}
+			maps.Copy(body, ag.Health())
+			return body
+		}, Sessions: ag.ListOnlineSessions, SessionOf: ag.SessionOf, LinkClosed: ag.LinkClosed, Modules: modules.New(st, clk), Relays: func() []string { return relay.Addresses(o.DataDir) },
 	})
 	c := core.New(core.Deps{Store: st, Clock: clk, Contract: contract, Logger: o.Logger, Identities: ag, SessionExpiry: ag.SessionExpiry, Meetings: ag,
 		Cleaner: ag, MeetingRetentionDays: o.Settings.MeetingRetentionDays, RetentionDays: o.Settings.RetentionDays})
@@ -141,7 +155,7 @@ func start(o Options, lock *Lock) (*Host, error) {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	h := &Host{Addr: ln.Addr().(*net.TCPAddr), store: st, agents: ag, cancel: cancel, done: make(chan struct{}), logger: o.Logger, lock: lock}
+	h := &Host{Addr: ln.Addr().(*net.TCPAddr), api: srv, store: st, agents: ag, cancel: cancel, done: make(chan struct{}), logger: o.Logger, lock: lock}
 	h.server = &http.Server{Handler: srv, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 
 	// run runs a periodic job and logs its line or its error.
@@ -182,6 +196,7 @@ func start(o Options, lock *Lock) (*Host, error) {
 		every(RemindInterval, "stance reminders", func(ctx context.Context) (string, error) { return c.RemindStances(ctx, after) })
 	}
 	every(AssignmentCheckInterval, "assignment reminders", ag.RemindAssignments)
+	h.stopRelay = relay.Start(relay.Options{DataDir: o.DataDir, HostID: id, Server: srv, Logger: o.Logger})
 	go func() {
 		defer close(h.done)
 		if err := h.server.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -213,6 +228,8 @@ func (h *Host) OnlineSessions() (int, error) { return h.agents.OnlineSessions() 
 func (h *Host) Stop() {
 	// Answer held hooks before closing: background waits retry.
 	h.agents.Close()
+	h.stopRelay()
+	h.api.CloseLinks()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = h.server.Shutdown(ctx)

@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/n2ns/n2n-nexus/host/internal/api"
-	"github.com/n2ns/n2n-nexus/host/internal/store"
+	"nexus/host/internal/api"
+	"nexus/host/internal/store"
 )
 
 // consensusSender is the sender of the DECISION a consensus writes.

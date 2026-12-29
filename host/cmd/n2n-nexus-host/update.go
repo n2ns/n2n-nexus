@@ -9,9 +9,9 @@ import (
 	"os"
 	"time"
 
-	"github.com/n2ns/n2n-nexus/host/internal/config"
-	"github.com/n2ns/n2n-nexus/host/internal/host"
-	"github.com/n2ns/n2n-nexus/host/internal/update"
+	"nexus/host/internal/config"
+	"nexus/host/internal/host"
+	"nexus/host/internal/update"
 )
 
 func autoUpdate(args []string) int {

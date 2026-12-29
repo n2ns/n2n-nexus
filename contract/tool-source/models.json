@@ -19,7 +19,8 @@
           "codex",
           "pi",
           "antigravity",
-          "mr-six"
+          "mr-six",
+          "web"
         ]
       },
       "cwd": {
@@ -122,6 +123,9 @@
         "type": "string"
       },
       "ownerId": {
+        "type": "string"
+      },
+      "ownerName": {
         "type": "string"
       },
       "assigneeId": {

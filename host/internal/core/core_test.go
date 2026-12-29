@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/n2ns/n2n-nexus/host/internal/api"
-	"github.com/n2ns/n2n-nexus/host/internal/clock"
-	"github.com/n2ns/n2n-nexus/host/internal/protocol"
-	"github.com/n2ns/n2n-nexus/host/internal/store"
+	"nexus/host/internal/api"
+	"nexus/host/internal/clock"
+	"nexus/host/internal/protocol"
+	"nexus/host/internal/store"
 )
 
 var start = time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)

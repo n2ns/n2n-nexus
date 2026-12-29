@@ -12,7 +12,7 @@ import (
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
-	"github.com/n2ns/n2n-nexus/contract"
+	"nexus/contract"
 )
 
 // Tool is one entry of contract/tools.json.
@@ -96,13 +96,15 @@ func (h Hook) DiscoveryDatagram() string {
 
 // Hook mirrors contract/hook.json.
 type Hook struct {
-	ContractVersion     int      `json:"contractVersion"`
-	Clients             []string `json:"clients"`
-	MCPServerName       string   `json:"mcpServerName"`
-	DiscoveryQuery      string   `json:"discoveryQuery"`
-	DiscoveryQueryBytes int      `json:"discoveryQueryBytes"`
-	BackgroundWaitEvent string   `json:"backgroundWaitEvent"`
-	WakeResultEvent     string   `json:"wakeResultEvent"`
+	ContractVersion int      `json:"contractVersion"`
+	Clients         []string `json:"clients"`
+	// WebExtensionID is the Chrome extension that may open /api/link from a browser.
+	WebExtensionID      string `json:"webExtensionId"`
+	MCPServerName       string `json:"mcpServerName"`
+	DiscoveryQuery      string `json:"discoveryQuery"`
+	DiscoveryQueryBytes int    `json:"discoveryQueryBytes"`
+	BackgroundWaitEvent string `json:"backgroundWaitEvent"`
+	WakeResultEvent     string `json:"wakeResultEvent"`
 	Timing              struct {
 		ListenWaitMs          int64 `json:"listenWaitMs"`
 		WakePromptWindowMs    int64 `json:"wakePromptWindowMs"`
@@ -128,6 +130,7 @@ type Hook struct {
 		NotifyClosing           string `json:"notifyClosing"`
 		StopClosing             string `json:"stopClosing"`
 		StatusNote              string `json:"statusNote"`
+		WebInstructions         string `json:"webInstructions"`
 		SessionStartClosing     string `json:"sessionStartClosing"`
 		CollaborationRules      string `json:"collaborationRules"`
 		MessageTrustNote        string `json:"messageTrustNote"`

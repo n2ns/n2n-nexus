@@ -4,8 +4,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/n2ns/n2n-nexus/host/internal/api"
-	"github.com/n2ns/n2n-nexus/host/internal/store"
+	"nexus/host/internal/api"
+	"nexus/host/internal/store"
 )
 
 type profile struct {
@@ -98,8 +98,8 @@ func (a *Agents) resolve(c api.Call) (*session, error) {
 // wake it or hold its Stop, whether or not it expects a reply, except a notice
 // (no reply wanted, not a reply) from a session that holds an unfinished task the
 // recipient assigned to it, which waits for the recipient's next prompt, tool
-// call or wake.
-func (a *Agents) deliver(from, to *session, text string, replyTo *message, notifyWhenIdle, expectsReply bool) (any, error) {
+// call or wake. requestID is the one of send, "" for none.
+func (a *Agents) deliver(from, to *session, text, requestID string, replyTo *message, notifyWhenIdle, expectsReply bool) (any, error) {
 	if to.ID == from.ID {
 		return nil, api.Errorf("You cannot send a message to yourself.")
 	}
@@ -112,7 +112,7 @@ func (a *Agents) deliver(from, to *session, text string, replyTo *message, notif
 		}
 		wake = !held
 	}
-	id, err := a.storage.addMessage(from.ID, to.ID, text, replyTo, expectsReply, wake, now)
+	id, err := a.storage.addMessage(from.ID, to.ID, text, requestID, replyTo, expectsReply, wake, now)
 	if err != nil {
 		return nil, err
 	}
@@ -127,7 +127,9 @@ func (a *Agents) deliver(from, to *session, text string, replyTo *message, notif
 	return sent{MessageID: id, To: recipient{ID: to.ID, Name: to.Name, Status: to.Status}}, nil
 }
 
-type peersArgs struct{}
+type peersArgs struct {
+	IDs []string `json:"ids"`
+}
 
 func (a *Agents) toolPeers(c api.Call, args peersArgs) (any, error) {
 	self, err := a.resolve(c)
@@ -161,12 +163,27 @@ func (a *Agents) toolPeers(c api.Call, args peersArgs) (any, error) {
 	for _, p := range list {
 		peers = append(peers, withTasks(p))
 	}
-	return map[string]any{"self": withTasks(self), "peers": peers, "hint": a.o.Contract.Hook.Texts.PeersHint}, nil
+	result := map[string]any{"self": withTasks(self), "peers": peers, "hint": a.o.Contract.Hook.Texts.PeersHint}
+	if args.IDs != nil {
+		known := []profile{}
+		for _, id := range args.IDs {
+			s, err := a.storage.knownSession(id)
+			if err != nil {
+				return nil, err
+			}
+			if s != nil {
+				known = append(known, withTasks(s))
+			}
+		}
+		result["known"] = known
+	}
+	return result, nil
 }
 
 type sendArgs struct {
 	To             string `json:"to"`
 	Text           string `json:"text"`
+	RequestID      string `json:"requestId"`
 	NotifyWhenIdle bool   `json:"notifyWhenIdle"`
 	ExpectsReply   bool   `json:"expectsReply"`
 }
@@ -176,14 +193,20 @@ func (a *Agents) toolSend(c api.Call, args sendArgs) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if args.RequestID != "" {
+		// Every tool call here holds a.mu, so of two that arrive together the second finds the message.
+		if first, err := a.storage.requestedMessage(self.ID, args.RequestID); first != nil || err != nil {
+			return first, err
+		}
+	}
 	to, err := a.storage.findRecipient(args.To)
 	if err != nil {
 		return nil, err
 	}
 	if to == nil {
-		return nil, api.Errorf("Unknown recipient '%s'. Call peers for session ids and names.", args.To)
+		return nil, noRecipient(args.To, "Unknown recipient '"+args.To+"'. Call peers for session ids and names.")
 	}
-	return a.deliver(self, to, args.Text, nil, args.NotifyWhenIdle, args.ExpectsReply)
+	return a.deliver(self, to, args.Text, args.RequestID, nil, args.NotifyWhenIdle, args.ExpectsReply)
 }
 
 type broadcastArgs struct {
@@ -267,7 +290,7 @@ func (a *Agents) toolReply(c api.Call, args replyArgs) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	out, err := a.deliver(self, sender, args.Text, original, false, args.ExpectsReply)
+	out, err := a.deliver(self, sender, args.Text, "", original, false, args.ExpectsReply)
 	if err != nil {
 		return nil, err
 	}

@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"io/fs"
 	"path/filepath"
@@ -43,7 +44,7 @@ func historicalDatabase(t *testing.T, version int, rows ...string) string {
 
 func assertLatestVersion(t *testing.T, s *Store) {
 	t.Helper()
-	const latest = 19
+	const latest = 25
 	var got int
 	if err := s.DB.QueryRow("PRAGMA user_version").Scan(&got); err != nil || got != latest {
 		t.Fatalf("user_version %d, want %d: %v", got, latest, err)
@@ -405,6 +406,7 @@ func TestMigrationTaskNoticesKeepMessagesWaking(t *testing.T) {
 		`SELECT COUNT(*) FROM agent_messages WHERE id = 'm' AND wake = 1 AND text = 'kept'`:                       1,
 		`SELECT COUNT(*) FROM agent_inbox WHERE id = 'm' AND kind = 'direct' AND wake = 1`:                        1,
 		`SELECT COUNT(*) FROM task_dispatches WHERE id = 'd' AND accept_reminded = 0 AND assignee_status IS NULL`: 1,
+		`SELECT COUNT(*) FROM task_dispatches WHERE id = 'd' AND owner_name = 'a'`:                                1,
 		`SELECT COUNT(*) FROM pragma_foreign_key_check`:                                                           0,
 	} {
 		var got int
@@ -525,5 +527,61 @@ func TestMigrationAddsMrSix(t *testing.T) {
 		if err := s.DB.QueryRow(q).Scan(&got); err != nil || got != want {
 			t.Fatalf("%s = %d, want %d: %v", q, got, want, err)
 		}
+	}
+}
+
+// 0022 adds the requestId of a task; the tasks from before have none and may share a creator.
+func TestMigrationAddsTaskRequests(t *testing.T) {
+	dir := historicalDatabase(t, 21,
+		`INSERT INTO tasks (id, status, created_at, updated_at, creator_id) VALUES ('t1', 'pending', 't', 't', 'codex:1'), ('t2', 'completed', 't', 't', 'codex:1')`)
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	assertLatestVersion(t, s)
+	var n int
+	if err := s.DB.QueryRow("SELECT COUNT(*) FROM tasks WHERE request_id = '' AND creator_id = 'codex:1'").Scan(&n); err != nil || n != 2 {
+		t.Fatalf("%d tasks kept, want 2: %v", n, err)
+	}
+	insert := func(id, creator string) error {
+		_, err := s.DB.Exec(`INSERT INTO tasks (id, status, created_at, updated_at, creator_id, request_id) VALUES (?, 'pending', 't', 't', ?, 'r')`, id, creator)
+		return err
+	}
+	if err := errors.Join(insert("t3", "codex:1"), insert("t4", "codex:2")); err != nil {
+		t.Fatal(err)
+	}
+	if insert("t5", "codex:1") == nil {
+		t.Fatal("two tasks of one conversation share a requestId")
+	}
+}
+
+// 0023 adds the requestId of a message; the messages from before have none and may share a sender.
+func TestMigrationAddsMessageRequests(t *testing.T) {
+	dir := historicalDatabase(t, 22,
+		`INSERT INTO agent_sessions (id, client, name, cwd, created_at, retained_at, hostname, platform, utc_offset)
+			VALUES ('codex:1', 'codex', 'a', '/p', 't', 't', 'box', 'wsl', 0), ('codex:2', 'codex', 'b', '/p', 't', 't', 'box', 'wsl', 0)`,
+		`INSERT INTO agent_messages (id, from_id, to_id, text, status, created_at, expires_at, expects_reply) VALUES
+			('m1', 'codex:1', 'codex:2', 'one', 'unread', 't', 't', 1), ('m2', 'codex:1', 'codex:2', 'two', 'read', 't', 't', 1)`)
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	assertLatestVersion(t, s)
+	var n int
+	if err := s.DB.QueryRow("SELECT COUNT(*) FROM agent_inbox i JOIN agent_messages m ON m.id = i.id WHERE m.request_id = '' AND i.text IN ('one', 'two')").Scan(&n); err != nil || n != 2 {
+		t.Fatalf("%d messages kept, want 2: %v", n, err)
+	}
+	insert := func(id, from, to string) error {
+		_, err := s.DB.Exec(`INSERT INTO agent_messages (id, from_id, to_id, text, status, created_at, expires_at, expects_reply, request_id)
+			VALUES (?, ?, ?, 'x', 'unread', 't', 't', 1, 'r')`, id, from, to)
+		return err
+	}
+	if err := errors.Join(insert("m3", "codex:1", "codex:2"), insert("m4", "codex:2", "codex:1")); err != nil {
+		t.Fatal(err)
+	}
+	if insert("m5", "codex:1", "codex:2") == nil {
+		t.Fatal("two messages of one conversation share a requestId")
 	}
 }

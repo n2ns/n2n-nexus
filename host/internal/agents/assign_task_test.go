@@ -3,6 +3,7 @@ package agents
 import (
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -36,7 +37,7 @@ func TestAssignTaskWithoutTaskIDLeavesNoTaskWhenRefused(t *testing.T) {
 	h := start(t)
 	h.hook("codex", "SessionStart", "s")
 	h.hook("codex", "SessionStart", "r")
-	eq(t, h.codex("s", "assign_task", map[string]any{"to": "codex:nobody", "brief": "Work"}).status, 400)
+	eq(t, h.codex("s", "assign_task", map[string]any{"to": "codex:nobody", "brief": "Work"}).status, 410)
 	reassign := h.codex("s", "assign_task", map[string]any{"to": "codex:r", "brief": "Work", "expectedDispatchId": "d"})
 	eq(t, reassign.status, 400)
 	contains(t, reassign.error, "taskId")
@@ -72,4 +73,51 @@ func TestAssignmentRetryReturnsOriginalReceipt(t *testing.T) {
 	}
 	eq(t, h.count("SELECT count(*) FROM task_dispatches"), 1)
 	eq(t, h.count("SELECT count(*) FROM agent_messages"), 1)
+}
+
+func TestAssignTaskWithARequestIDCreatesOneTask(t *testing.T) {
+	h := start(t)
+	for _, id := range []string{"s", "other", "r", "r2"} {
+		h.hook("codex", "SessionStart", id)
+	}
+	args := map[string]any{"to": "codex:r", "brief": "Work", "requestId": "q1"}
+	receipts := make([]toolReply, 10)
+	var all sync.WaitGroup
+	for i := range receipts {
+		all.Go(func() { receipts[i] = h.codex("s", "assign_task", args) })
+	}
+	all.Wait()
+	first := receipts[0]
+	for _, r := range receipts {
+		if r.status != 200 || r.result["taskId"] != first.result["taskId"] || r.result["messageId"] != first.result["messageId"] {
+			t.Fatalf("got %d %v %s, want %v", r.status, r.result, r.error, first.result)
+		}
+	}
+	eq(t, h.count("SELECT count(*) FROM tasks"), 1)
+	eq(t, h.count("SELECT count(*) FROM agent_messages"), 1)
+
+	// It stays that task when it has moved on, is over, or the host has started again.
+	taskID := first.result["taskId"]
+	moved := h.codex("s", "assign_task", map[string]any{"taskId": taskID, "to": "codex:r2", "brief": "Work", "expectedDispatchId": first.result["dispatchId"]})
+	eq(t, moved.status, 200)
+	if _, err := h.ag.storage.db().Exec("UPDATE tasks SET status = 'cancelled' WHERE id = ?", taskID); err != nil {
+		t.Fatal(err)
+	}
+	h.stop()
+	h.open()
+	again := h.codex("s", "assign_task", map[string]any{"to": "codex:gone", "brief": "Work", "requestId": "q1"})
+	eq(t, again.status, 200)
+	eq(t, again.result["taskId"], taskID)
+	eq(t, again.result["dispatchId"], moved.result["dispatchId"])
+	eq(t, h.count("SELECT count(*) FROM tasks"), 1)
+
+	// Another request, or the same ID from another conversation, is another task.
+	eq(t, h.codex("s", "assign_task", map[string]any{"to": "codex:r", "brief": "Work", "requestId": "q2"}).status, 200)
+	eq(t, h.codex("other", "assign_task", args).status, 200)
+	eq(t, h.count("SELECT count(*) FROM tasks"), 3)
+
+	// A refused request leaves nothing, so it can be repeated; taskId names a task already.
+	eq(t, h.codex("s", "assign_task", map[string]any{"to": "codex:gone", "brief": "Work", "requestId": "q3"}).status, 410)
+	eq(t, h.codex("s", "assign_task", map[string]any{"to": "codex:r", "brief": "Work", "requestId": "q3"}).status, 200)
+	eq(t, h.codex("s", "assign_task", map[string]any{"to": "codex:r", "brief": "Work", "requestId": "q4", "taskId": taskID}).status, 400)
 }

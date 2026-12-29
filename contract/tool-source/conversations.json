@@ -2,14 +2,25 @@
   {
     "name": "peers",
     "title": "List Peers",
-    "description": "List the AI sessions (Claude Code / Codex / pi / Antigravity conversations) of your own user that you can hand work to with assign_task or message with send, and your own profile; your client's own agent list (such as ListAgents) does not show them. Each profile says which machine the conversation runs on: hostname, platform (darwin, linux, wsl or win32), environment (the WSL distribution, else \"\") and utcOffset (local time minus UTC, in minutes), as its hooks report them with every event, and the label it set with set_profile. title is the conversation's title (from its client, or set with set_profile), for display only. status: listening (waiting for messages, answers right away), working or idle (sees a message when its user next sends a prompt or it next calls a tool). tasks lists the open tasks assigned to each session (a listening session with no tasks is free), and hint says how to hand work over. Sessions that are offline (ended, or no activity for 30 minutes) are not listed, but a message sent to one's session id waits for it.",
+    "description": "List the AI sessions (Claude Code / Codex / pi / Antigravity conversations) of your own user that you can hand work to with assign_task or message with send, and your own profile; your client's own agent list (such as ListAgents) does not show them. Each profile says which machine the conversation runs on: hostname, platform (darwin, linux, wsl or win32), environment (the WSL distribution, else \"\") and utcOffset (local time minus UTC, in minutes), as its hooks report them with every event, and the label it set with set_profile. title is the conversation's title (from its client, or set with set_profile), for display only. status: listening (waiting for messages, answers right away), working or idle (sees a message when its user next sends a prompt or it next calls a tool). tasks lists the open tasks assigned to each session (a listening session with no tasks is free), and hint says how to hand work over. Sessions that are offline (ended, or no activity for 30 minutes) are not listed, but a message sent to one's session id waits for it; ids asks about certain sessions, offline ones included.",
     "annotations": {
       "readOnlyHint": true,
       "openWorldHint": false
     },
     "inputSchema": {
       "type": "object",
-      "properties": {}
+      "properties": {
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "maxItems": 50,
+          "description": "Session ids to look up as well: known has a profile for each that this host knows, also when it is offline. One that never registered, or whose program was uninstalled, is missing there."
+        }
+      }
     },
     "outputSchema": {
       "type": "object",
@@ -22,6 +33,13 @@
           "items": {
             "$ref": "models.json#/sessionProfile"
           }
+        },
+        "known": {
+          "type": "array",
+          "items": {
+            "$ref": "models.json#/sessionProfile"
+          },
+          "description": "Only with ids: those of them that this host knows, in any status"
         },
         "hint": {
           "type": "string",
@@ -61,6 +79,12 @@
           "minLength": 1,
           "maxLength": 32000,
           "description": "Plain text, shown whole in the recipient's notification (read returns a message that is cut or, in Codex, only named there)."
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "For a program that may have to repeat the call: a random ID of this request. The same conversation repeating it gets the message it sent the first time; no second one is sent."
         },
         "notifyWhenIdle": {
           "default": false,

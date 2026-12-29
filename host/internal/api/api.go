@@ -1,5 +1,6 @@
 // Package api is the host's HTTP server: GET /health, GET /api/tools,
-// POST /api/tools/call and POST /api/hook (contract/errors.json), behind the
+// POST /api/tools/call, POST /api/hook (contract/errors.json) and the WebSocket
+// GET /api/link that carries the same requests (link.go), behind the
 // Host / browser-origin guard, the body limit and the rate limits. Tools and
 // the hook handler are registered by the core and agents packages.
 package api
@@ -18,10 +19,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/n2ns/n2n-nexus/contract"
-	"github.com/n2ns/n2n-nexus/host/internal/clock"
-	"github.com/n2ns/n2n-nexus/host/internal/protocol"
-	"github.com/n2ns/n2n-nexus/host/internal/testhooks"
+	"nexus/contract"
+	"nexus/host/internal/clock"
+	"nexus/host/internal/modules"
+	"nexus/host/internal/protocol"
+	"nexus/host/internal/testhooks"
 )
 
 // An adapter can miss a host restart between calls. Tie its list to the
@@ -164,6 +166,13 @@ type CleanedSession struct {
 	Name string `json:"name"`
 }
 
+// OnlineSession is one session returned by GET /api/sessions.
+type OnlineSession struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Client string `json:"client"`
+}
+
 // ToolFunc handles a tool; the result must satisfy the tool's output schema.
 type ToolFunc func(c Call) (any, error)
 
@@ -171,8 +180,14 @@ type ToolFunc func(c Call) (any, error)
 // ctx ends when the client goes away or the host shuts down.
 type HookFunc func(ctx context.Context, client string, input map[string]any) (map[string]any, error)
 
-// ToolError is a failure the caller caused (400 with its message).
-type ToolError struct{ Message string }
+// ToolError is a failure the caller caused (its message with Status, 400 when that is 0).
+type ToolError struct {
+	Message string
+	Status  int
+}
+
+// Gone returns the ToolError of a call for a conversation that is not known (410).
+func Gone(message string) error { return &ToolError{Message: message, Status: http.StatusGone} }
 
 func (e *ToolError) Error() string { return e.Message }
 
@@ -192,10 +207,19 @@ type Options struct {
 	Logger       *log.Logger
 	// Health adds fields to GET /health (the agents' session count), nil for none.
 	Health func() map[string]any
+	// Sessions lists the online sessions for GET /api/sessions (read-only), nil for none.
+	Sessions func() ([]OnlineSession, error)
 	// SessionOf names the conversation a caller belongs to, "" when it cannot be
 	// identified; tool calls are then limited per conversation instead of per
 	// instance. Nil limits every call per instance.
 	SessionOf func(c *Caller) string
+	// LinkClosed is told which sessions sent hook events on a link that ended.
+	// Not those that have since moved to another link.
+	LinkClosed func(ids []string)
+	// Modules keeps the data of modules, reached on a link.
+	Modules *modules.Data
+	// Relays are the addresses of the relays the host is paired with, nil for none.
+	Relays func() []string
 }
 
 // Server routes requests to the registered tools and hook handler.
@@ -210,6 +234,13 @@ type Server struct {
 	// hookAddresses bounds hooks per client address apart from tool calls (many sessions from one address).
 	hookAddresses *RateLimiter
 	allowed       map[string]bool
+	// links are the open links; closeLinks ends them.
+	links      sync.WaitGroup
+	linksCtx   context.Context
+	closeLinks context.CancelFunc
+	// linkOf is the link each session last sent an event on.
+	linkMu sync.Mutex
+	linkOf map[string]*Link
 }
 
 // DefaultAllowedHosts may address the host besides IP literals.
@@ -222,7 +253,11 @@ func New(opts Options) *Server {
 		allowed[strings.ToLower(strings.TrimSpace(h))] = true
 	}
 	now := opts.Clock.Now
+	linksCtx, closeLinks := context.WithCancel(context.Background())
 	return &Server{
+		linksCtx:      linksCtx,
+		closeLinks:    closeLinks,
+		linkOf:        map[string]*Link{},
 		opts:          opts,
 		tools:         map[string]ToolFunc{},
 		instances:     NewRateLimiter(opts.RateLimit, opts.RateBurst, now),
@@ -318,9 +353,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// Health and the tool list stay reachable so adapters can tell "busy" from "down";
 	// hooks have their own per-session budget (serveHook).
-	exempt := (r.Method == http.MethodGet && (path == "/health" || path == "/api/tools")) ||
+	exempt := (r.Method == http.MethodGet && (path == "/health" || path == "/api/tools" || path == "/api/sessions")) ||
 		(r.Method == http.MethodPost && path == "/api/hook")
-	if !exempt {
+	if !exempt && path != linkPath { // each call on a link is counted (serveLink)
 		if wait := s.addresses.Take("address:" + remoteIP(r)); wait > 0 {
 			writeCloseError(w, rateLimited(wait, "this client address"))
 			return
@@ -345,11 +380,23 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
 			w.Header().Set("Connection", "close")
 		}
-		defs := make([]map[string]any, 0, len(s.opts.Contract.Tools))
-		for _, t := range s.opts.Contract.Tools {
-			defs = append(defs, t.Definition())
+		writeJSON(w, 200, s.toolList(), map[string]string{"X-Nexus-Tools": toolsRevision})
+	case r.Method == http.MethodGet && path == "/api/sessions":
+		if r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
+			w.Header().Set("Connection", "close")
 		}
-		writeJSON(w, 200, map[string]any{"tools": defs}, map[string]string{"X-Nexus-Tools": toolsRevision})
+		list := []OnlineSession{}
+		if s.opts.Sessions != nil {
+			got, err := s.opts.Sessions()
+			if err != nil {
+				writeCloseError(w, &httpError{status: http.StatusInternalServerError, message: err.Error()})
+				return
+			}
+			if got != nil {
+				list = got
+			}
+		}
+		writeJSON(w, 200, map[string]any{"sessions": list}, nil)
 	case r.Method == http.MethodPost && path == "/api/tools/call":
 		if revision := r.Header.Get("X-Nexus-Tools"); revision != "" && revision != toolsRevision {
 			writeCloseError(w, &httpError{status: http.StatusPreconditionFailed, message: "Tool definitions changed. Refresh the tool list and try again. The tool was not run."})
@@ -358,17 +405,35 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.serveToolCall(w, r)
 	case r.Method == http.MethodPost && path == "/api/hook":
 		s.serveHook(w, r)
+	case r.Method == http.MethodGet && path == linkPath:
+		s.serveLink(w, r)
 	default:
 		writeCloseError(w, &httpError{status: http.StatusNotFound, message: fmt.Sprintf("Not found: %s %s", r.Method, path)})
 	}
 }
 
+func (s *Server) toolList() map[string]any {
+	defs := make([]map[string]any, 0, len(s.opts.Contract.Tools))
+	for _, t := range s.opts.Contract.Tools {
+		defs = append(defs, t.Definition())
+	}
+	return map[string]any{"tools": defs}
+}
+
 func (s *Server) serveToolCall(w http.ResponseWriter, r *http.Request) {
 	body, e := readBody(w, r)
-	if e != nil {
-		writeError(w, e)
-		return
+	if e == nil {
+		var out map[string]any
+		if out, e = s.toolCall(r.Context(), body); e == nil {
+			writeJSON(w, 200, out, nil)
+			return
+		}
 	}
+	writeError(w, e)
+}
+
+// toolCall runs the tool call in body (contract/hook.json, schemas.toolCall) and returns the response body.
+func (s *Server) toolCall(ctx context.Context, body []byte) (map[string]any, *httpError) {
 	var req struct {
 		Tool       string          `json:"tool"`
 		Args       json.RawMessage `json:"args"`
@@ -376,20 +441,17 @@ func (s *Server) serveToolCall(w http.ResponseWriter, r *http.Request) {
 		Caller     json.RawMessage `json:"caller"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
-		writeError(w, &httpError{status: 400, message: "Request body must be a JSON object"})
-		return
+		return nil, &httpError{status: 400, message: "Request body must be a JSON object"}
 	}
 	if req.Tool == "" {
-		writeError(w, &httpError{status: 400, message: "tool is required"})
-		return
+		return nil, &httpError{status: 400, message: "tool is required"}
 	}
 	tool := s.opts.Contract.Tool(req.Tool)
 	s.mu.RLock()
 	fn := s.tools[req.Tool]
 	s.mu.RUnlock()
 	if tool == nil || fn == nil {
-		writeError(w, &httpError{status: 404, message: fmt.Sprintf("Unknown tool: '%s'", req.Tool)})
-		return
+		return nil, &httpError{status: 404, message: fmt.Sprintf("Unknown tool: '%s'", req.Tool)}
 	}
 	instance, _ := req.InstanceID.(string)
 	caller := parseCaller(req.Caller)
@@ -400,13 +462,11 @@ func (s *Server) serveToolCall(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case session != "":
 		if wait := s.instances.Take("session:" + session); wait > 0 {
-			writeError(w, rateLimited(wait, fmt.Sprintf("conversation '%s'", session)))
-			return
+			return nil, rateLimited(wait, fmt.Sprintf("conversation '%s'", session))
 		}
 	case instance != "":
 		if wait := s.instances.Take("instance:" + instance); wait > 0 {
-			writeError(w, rateLimited(wait, fmt.Sprintf("instance '%s'", instance)))
-			return
+			return nil, rateLimited(wait, fmt.Sprintf("instance '%s'", instance))
 		}
 	}
 	args := req.Args
@@ -415,24 +475,24 @@ func (s *Server) serveToolCall(w http.ResponseWriter, r *http.Request) {
 	}
 	args, err := tool.StripArgs(args)
 	if err != nil {
-		writeError(w, &httpError{status: 400, message: fmt.Sprintf("Invalid arguments for %s: %s", req.Tool, err)})
-		return
+		return nil, &httpError{status: 400, message: fmt.Sprintf("Invalid arguments for %s: %s", req.Tool, err)}
 	}
 	if err := tool.ValidateArgs(args); err != nil {
-		writeError(w, &httpError{status: 400, message: fmt.Sprintf("Invalid arguments for %s: %s", req.Tool, err)})
-		return
+		return nil, &httpError{status: 400, message: fmt.Sprintf("Invalid arguments for %s: %s", req.Tool, err)}
 	}
-	call := Call{Ctx: r.Context(), InstanceID: instance, Caller: caller, Session: session, Args: args}
+	call := Call{Ctx: ctx, InstanceID: instance, Caller: caller, Session: session, Args: args}
 	result, err := fn(call)
 	if err != nil {
 		var te *ToolError
 		if errors.As(err, &te) {
-			writeError(w, &httpError{status: 400, message: te.Message})
-			return
+			status := te.Status
+			if status == 0 {
+				status = 400
+			}
+			return nil, &httpError{status: status, message: te.Message}
 		}
 		s.opts.Logger.Printf("tool %s failed: %v", req.Tool, err)
-		writeError(w, &httpError{status: 500, message: err.Error()})
-		return
+		return nil, &httpError{status: 500, message: err.Error()}
 	}
 	raw, err := json.Marshal(result)
 	if err == nil {
@@ -441,10 +501,9 @@ func (s *Server) serveToolCall(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// A host defect, not the caller's fault.
 		s.opts.Logger.Printf("result of %s does not match its contract: %v", req.Tool, err)
-		writeError(w, &httpError{status: 500, message: fmt.Sprintf("Result of %s does not match its contract: %v", req.Tool, err)})
-		return
+		return nil, &httpError{status: 500, message: fmt.Sprintf("Result of %s does not match its contract: %v", req.Tool, err)}
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "result": json.RawMessage(raw)}, nil)
+	return map[string]any{"ok": true, "result": json.RawMessage(raw)}, nil
 }
 
 func parseCaller(raw json.RawMessage) *Caller {
@@ -464,6 +523,8 @@ func parseCaller(raw json.RawMessage) *Caller {
 		return &Caller{Client: "antigravity", SessionID: c.SessionID, RootSessionID: c.RootSessionID}
 	case c.Client == "mr-six" && c.SessionID != "":
 		return &Caller{Client: "mr-six", SessionID: c.SessionID}
+	case c.Client == "web" && c.SessionID != "":
+		return &Caller{Client: "web", SessionID: c.SessionID}
 	case c.Client == "pi" && len(c.ClientPIDs) > 0 && len(c.ClientPIDs) <= maxCallerPIDs && c.Machine != nil && c.Machine.Hostname != "":
 		for _, pid := range c.ClientPIDs {
 			if pid <= 0 {
@@ -483,50 +544,55 @@ func (s *Server) serveHook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body, e := readBody(w, r)
-	if e != nil {
-		writeError(w, e)
-		return
+	if e == nil {
+		var out map[string]any
+		if out, e = s.hookCall(r.Context(), body); e == nil {
+			if r.Context().Err() == nil { // else the client went away (a background wait killed with its client)
+				writeJSON(w, 200, out, nil)
+			}
+			return
+		}
 	}
+	writeError(w, e)
+}
+
+// hookCall runs the hook event in body (contract/hook.json, schemas.hookRequest) and returns the response body.
+func (s *Server) hookCall(ctx context.Context, body []byte) (map[string]any, *httpError) {
 	var req struct {
 		Client string         `json:"client"`
 		Input  map[string]any `json:"input"`
 	}
-	if err := json.Unmarshal(body, &req); err != nil || req.Input == nil || (req.Client != "claude" && req.Client != "codex" && req.Client != "pi" && req.Client != "antigravity" && req.Client != "mr-six") {
-		writeError(w, &httpError{status: 400, message: "Invalid hook request: expected {client: \"claude\" | \"codex\" | \"pi\" | \"antigravity\" | \"mr-six\", input: object}"})
-		return
+	if err := json.Unmarshal(body, &req); err != nil || req.Input == nil || (req.Client != "claude" && req.Client != "codex" && req.Client != "pi" && req.Client != "antigravity" && req.Client != "mr-six" && req.Client != "web") {
+		return nil, &httpError{status: 400, message: "Invalid hook request: expected {client: \"claude\" | \"codex\" | \"pi\" | \"antigravity\" | \"mr-six\" | \"web\", input: object}"}
 	}
 	if session, _ := req.Input["session_id"].(string); session != "" {
 		if wait := s.hooks.Take("session:" + req.Client + ":" + session); wait > 0 {
-			writeError(w, rateLimited(wait, "this session's hooks"))
-			return
+			return nil, rateLimited(wait, "this session's hooks")
 		}
 	}
 	s.mu.RLock()
 	hook := s.hook
 	s.mu.RUnlock()
 	if hook == nil {
-		writeJSON(w, 200, map[string]any{"output": nil}, nil)
-		return
+		return map[string]any{"output": nil}, nil
 	}
-	out, err := hook(r.Context(), req.Client, req.Input)
-	if r.Context().Err() != nil {
-		return // the client went away (a background wait killed with its client)
+	out, err := hook(ctx, req.Client, req.Input)
+	if ctx.Err() != nil {
+		return map[string]any{"output": nil}, nil // nobody reads it
 	}
 	if err != nil {
 		var te *ToolError
 		if errors.As(err, &te) {
-			writeError(w, &httpError{status: 400, message: te.Message})
-			return
+			return nil, &httpError{status: 400, message: te.Message}
 		}
 		s.opts.Logger.Printf("hook %s failed: %v", req.Client, err)
-		writeError(w, &httpError{status: 500, message: err.Error()})
-		return
+		return nil, &httpError{status: 500, message: err.Error()}
 	}
 	var output any
 	if out != nil {
 		output = out
 	}
-	writeJSON(w, 200, map[string]any{"output": output}, nil)
+	return map[string]any{"output": output}, nil
 }
 
 var bodyReadTimeout = 30 * time.Second

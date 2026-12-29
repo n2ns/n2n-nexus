@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -10,9 +11,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/n2ns/n2n-nexus/host/internal/api"
-	"github.com/n2ns/n2n-nexus/host/internal/store"
-	"github.com/n2ns/n2n-nexus/host/internal/taskdispatch"
+	"nexus/host/internal/api"
+	"nexus/host/internal/store"
+	"nexus/host/internal/taskdispatch"
 )
 
 type assignTaskArgs struct {
@@ -22,6 +23,7 @@ type assignTaskArgs struct {
 	ExpectedDispatchID string `json:"expectedDispatchId"`
 	Title              string `json:"title"`
 	Project            string `json:"project"`
+	RequestID          string `json:"requestId"`
 	NotifyWhenIdle     bool   `json:"notifyWhenIdle"`
 }
 
@@ -64,6 +66,22 @@ func (a *Agents) notListeningNote(s recipient) string {
 	return fmt.Sprintf(a.o.Contract.Hook.Texts.AssignedNotListening, s.Name, s.Status, a.acceptMinutes())
 }
 
+// requestedTask is the receipt of the task that the conversation created with
+// this requestId, with its current dispatch; nil when there is none.
+func (a *Agents) requestedTask(ownerID, requestID string) (*assignmentReceipt, error) {
+	var r assignmentReceipt
+	err := a.storage.db().QueryRowContext(bg, `SELECT t.id, d.id, d.message_id, d.assignee_id, d.assignee_name,
+		COALESCE(d.assignee_status, s.status, 'offline')
+		FROM tasks t JOIN task_dispatches d ON `+taskdispatch.Current+`
+		LEFT JOIN session_runtime s ON s.id = d.assignee_id WHERE t.creator_id = ? AND t.request_id = ?`, ownerID, requestID).
+		Scan(&r.TaskID, &r.DispatchID, &r.MessageID, &r.To.ID, &r.To.Name, &r.To.Status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	r.Note = a.notListeningNote(r.To)
+	return &r, err
+}
+
 func (a *Agents) toolAssignTask(c api.Call, args assignTaskArgs) (any, error) {
 	owner, err := a.resolveConversation(c)
 	if err != nil {
@@ -75,6 +93,15 @@ func (a *Agents) toolAssignTask(c api.Call, args assignTaskArgs) (any, error) {
 	newTask := args.TaskID == ""
 	if newTask && args.ExpectedDispatchID != "" {
 		return nil, api.Errorf("Give the taskId of the task to reassign with expectedDispatchId, or omit both to create a task.")
+	}
+	if args.RequestID != "" {
+		if !newTask {
+			return nil, api.Errorf("requestId is for a task that this call creates: omit it or taskId.")
+		}
+		// Every tool call here holds a.mu, so of two that arrive together the second finds the task.
+		if receipt, err := a.requestedTask(owner.ID, args.RequestID); receipt != nil || err != nil {
+			return receipt, err
+		}
 	}
 	project := strings.TrimSpace(args.Project)
 	if args.Project != "" && project == "" {
@@ -96,8 +123,8 @@ func (a *Agents) toolAssignTask(c api.Call, args assignTaskArgs) (any, error) {
 			if err != nil {
 				return err
 			}
-			if _, err := tx.ExecContext(bg, `INSERT INTO tasks (id, status, progress, metadata, created_at, updated_at, project, creator_id)
-				VALUES (?, 'pending', 0.0, ?, ?, ?, ?, ?)`, args.TaskID, string(metadata), store.ISO(now), store.ISO(now), project, owner.ID); err != nil {
+			if _, err := tx.ExecContext(bg, `INSERT INTO tasks (id, status, progress, metadata, created_at, updated_at, project, creator_id, request_id)
+				VALUES (?, 'pending', 0.0, ?, ?, ?, ?, ?, ?)`, args.TaskID, string(metadata), store.ISO(now), store.ISO(now), project, owner.ID, args.RequestID); err != nil {
 				return err
 			}
 		}
@@ -131,7 +158,10 @@ func (a *Agents) toolAssignTask(c api.Call, args assignTaskArgs) (any, error) {
 			receipt.DispatchID, receipt.MessageID, receipt.To = currentID, messageID, original
 			return nil
 		}
-		if assignee == nil || assignee.ID == owner.ID {
+		if assignee == nil {
+			return noRecipient(args.To, "Choose another known conversation (call peers for session IDs and names).")
+		}
+		if assignee.ID == owner.ID {
 			return api.Errorf("Choose another known conversation (call peers for session IDs and names).")
 		}
 		receipt.To = recipient{ID: assignee.ID, Name: assignee.Name, Status: assignee.Status}
@@ -162,14 +192,14 @@ func (a *Agents) toolAssignTask(c api.Call, args assignTaskArgs) (any, error) {
 			"A report holds at most 2400 characters: put a longer result into a file and its path into result_uri. "+
 			"Use reply only to ask the sender a question.\n\n%s",
 			args.TaskID, receipt.DispatchID, revision, revision, args.Brief)
-		receipt.MessageID, err = a.storage.insertMessage(tx, owner.ID, assignee.ID, text, nil, false, true, now, expiresAt)
+		receipt.MessageID, err = a.storage.insertMessage(tx, owner.ID, assignee.ID, text, "", nil, false, true, now, expiresAt)
 		if err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(bg, `INSERT INTO task_dispatches
-			(id, task_id, previous_id, owner_id, assignee_id, assignee_name, assignee_status, brief, message_id, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, receipt.DispatchID, args.TaskID, currentID,
-			owner.ID, assignee.ID, assignee.Name, assignee.Status, args.Brief, receipt.MessageID, store.ISO(now)); err != nil {
+			(id, task_id, previous_id, owner_id, owner_name, assignee_id, assignee_name, assignee_status, brief, message_id, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, receipt.DispatchID, args.TaskID, currentID,
+			owner.ID, cmp.Or(owner.Title, owner.Name), assignee.ID, assignee.Name, assignee.Status, args.Brief, receipt.MessageID, store.ISO(now)); err != nil {
 			return err
 		}
 		if messageID != "" {
@@ -297,7 +327,7 @@ func (a *Agents) toolReportTask(c api.Call, args reportTaskArgs) (any, error) {
 		if args.ResultURI != "" {
 			text += "\n\nEvidence: " + args.ResultURI
 		}
-		if _, err := a.storage.insertMessage(tx, self.ID, owner, text, nil, false, true, now, a.storage.messageDeadline(now)); err != nil {
+		if _, err := a.storage.insertMessage(tx, self.ID, owner, text, "", nil, false, true, now, a.storage.messageDeadline(now)); err != nil {
 			return err
 		}
 		notify = owner

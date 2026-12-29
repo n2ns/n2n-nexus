@@ -2,15 +2,16 @@ package agents
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/n2ns/n2n-nexus/host/internal/protocol"
-	"github.com/n2ns/n2n-nexus/host/internal/store"
-	"github.com/n2ns/n2n-nexus/host/internal/taskdispatch"
+	"nexus/host/internal/protocol"
+	"nexus/host/internal/store"
+	"nexus/host/internal/taskdispatch"
 )
 
 // message is an item of a session's inbox (the agent_inbox view): a direct
@@ -46,16 +47,30 @@ type notice struct {
 
 // addMessage adds an unread direct message and returns its id; replyTo is
 // the inbox item it answers, nil for none; wake false: it never wakes the
-// recipient or holds its Stop.
-func (a *conversationStore) addMessage(fromID, toID, text string, replyTo *message, expectsReply, wake bool, now time.Time) (string, error) {
-	return a.insertMessage(a.db(), fromID, toID, text, replyTo, expectsReply, wake, now, a.messageDeadline(now))
+// recipient or holds its Stop. requestID is the one of send, "" for none.
+func (a *conversationStore) addMessage(fromID, toID, text, requestID string, replyTo *message, expectsReply, wake bool, now time.Time) (string, error) {
+	return a.insertMessage(a.db(), fromID, toID, text, requestID, replyTo, expectsReply, wake, now, a.messageDeadline(now))
+}
+
+// requestedMessage is what send answered when the session sent a message with
+// this requestID, with the recipient's name and status of now; nil when there is none.
+func (a *conversationStore) requestedMessage(fromID, requestID string) (*sent, error) {
+	var m sent
+	err := a.db().QueryRowContext(bg, `SELECT m.id, s.id, s.name, COALESCE(r.status, 'offline')
+		FROM agent_messages m JOIN agent_sessions s ON s.id = m.to_id
+		LEFT JOIN session_runtime r ON r.id = s.id WHERE m.from_id = ? AND m.request_id = ?`, fromID, requestID).
+		Scan(&m.MessageID, &m.To.ID, &m.To.Name, &m.To.Status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return &m, err
 }
 
 func (a *conversationStore) messageDeadline(now time.Time) time.Time {
 	return now.Add(ms(a.hook.Timing.MessageTtlMs))
 }
 
-func (a *conversationStore) insertMessage(q querier, fromID, toID, text string, replyTo *message, expectsReply, wake bool, now, expiresAt time.Time) (string, error) {
+func (a *conversationStore) insertMessage(q querier, fromID, toID, text, requestID string, replyTo *message, expectsReply, wake bool, now, expiresAt time.Time) (string, error) {
 	var direct, broadcast *string
 	if replyTo != nil {
 		if replyTo.Kind == "broadcast" {
@@ -66,8 +81,8 @@ func (a *conversationStore) insertMessage(q querier, fromID, toID, text string, 
 	}
 	id := uuid.NewString()
 	_, err := q.ExecContext(bg,
-		"INSERT INTO agent_messages (id, from_id, to_id, text, reply_to, reply_to_broadcast, status, created_at, expires_at, expects_reply, wake) VALUES (?, ?, ?, ?, ?, ?, 'unread', ?, ?, ?, ?)",
-		id, fromID, toID, text, direct, broadcast, store.ISO(now), store.ISO(expiresAt), expectsReply, wake)
+		"INSERT INTO agent_messages (id, from_id, to_id, text, reply_to, reply_to_broadcast, status, created_at, expires_at, expects_reply, wake, request_id) VALUES (?, ?, ?, ?, ?, ?, 'unread', ?, ?, ?, ?, ?)",
+		id, fromID, toID, text, direct, broadcast, store.ISO(now), store.ISO(expiresAt), expectsReply, wake, requestID)
 	return id, err
 }
 

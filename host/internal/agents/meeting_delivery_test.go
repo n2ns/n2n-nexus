@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/n2ns/n2n-nexus/host/internal/api"
-	"github.com/n2ns/n2n-nexus/host/internal/core"
+	"nexus/host/internal/api"
+	"nexus/host/internal/core"
 )
 
 // startMeetingDelivery runs both sides of meeting notifications through HTTP.

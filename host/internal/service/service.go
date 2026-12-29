@@ -19,9 +19,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/n2ns/n2n-nexus/host/internal/config"
-	"github.com/n2ns/n2n-nexus/host/internal/host"
-	"github.com/n2ns/n2n-nexus/host/internal/program"
+	"nexus/host/internal/config"
+	"nexus/host/internal/host"
+	"nexus/host/internal/program"
 )
 
 // ErrNotElevated is returned when the command needs administrator / root rights.

@@ -14,9 +14,9 @@ import (
 	"time"
 
 	"github.com/gofrs/flock"
-	"github.com/n2ns/n2n-nexus/host/internal/host"
-	"github.com/n2ns/n2n-nexus/host/internal/program"
-	"github.com/n2ns/n2n-nexus/host/internal/service"
+	"nexus/host/internal/host"
+	"nexus/host/internal/program"
+	"nexus/host/internal/service"
 )
 
 // Run updates the installation from which it was invoked, preserving the host's

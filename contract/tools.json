@@ -925,14 +925,25 @@
     {
       "name": "peers",
       "title": "List Peers",
-      "description": "List the AI sessions (Claude Code / Codex / pi / Antigravity conversations) of your own user that you can hand work to with assign_task or message with send, and your own profile; your client's own agent list (such as ListAgents) does not show them. Each profile says which machine the conversation runs on: hostname, platform (darwin, linux, wsl or win32), environment (the WSL distribution, else \"\") and utcOffset (local time minus UTC, in minutes), as its hooks report them with every event, and the label it set with set_profile. title is the conversation's title (from its client, or set with set_profile), for display only. status: listening (waiting for messages, answers right away), working or idle (sees a message when its user next sends a prompt or it next calls a tool). tasks lists the open tasks assigned to each session (a listening session with no tasks is free), and hint says how to hand work over. Sessions that are offline (ended, or no activity for 30 minutes) are not listed, but a message sent to one's session id waits for it.",
+      "description": "List the AI sessions (Claude Code / Codex / pi / Antigravity conversations) of your own user that you can hand work to with assign_task or message with send, and your own profile; your client's own agent list (such as ListAgents) does not show them. Each profile says which machine the conversation runs on: hostname, platform (darwin, linux, wsl or win32), environment (the WSL distribution, else \"\") and utcOffset (local time minus UTC, in minutes), as its hooks report them with every event, and the label it set with set_profile. title is the conversation's title (from its client, or set with set_profile), for display only. status: listening (waiting for messages, answers right away), working or idle (sees a message when its user next sends a prompt or it next calls a tool). tasks lists the open tasks assigned to each session (a listening session with no tasks is free), and hint says how to hand work over. Sessions that are offline (ended, or no activity for 30 minutes) are not listed, but a message sent to one's session id waits for it; ids asks about certain sessions, offline ones included.",
       "annotations": {
         "readOnlyHint": true,
         "openWorldHint": false
       },
       "inputSchema": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            "maxItems": 50,
+            "description": "Session ids to look up as well: known has a profile for each that this host knows, also when it is offline. One that never registered, or whose program was uninstalled, is missing there."
+          }
+        }
       },
       "outputSchema": {
         "type": "object",
@@ -957,7 +968,8 @@
                   "codex",
                   "pi",
                   "antigravity",
-                  "mr-six"
+                  "mr-six",
+                  "web"
                 ]
               },
               "cwd": {
@@ -1075,7 +1087,8 @@
                     "codex",
                     "pi",
                     "antigravity",
-                    "mr-six"
+                    "mr-six",
+                    "web"
                   ]
                 },
                 "cwd": {
@@ -1172,6 +1185,127 @@
               "additionalProperties": false
             }
           },
+          "known": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "title": {
+                  "description": "The conversation's title as its client shows it, or as set with set_profile; for display only (send takes the name or id)",
+                  "type": "string"
+                },
+                "client": {
+                  "type": "string",
+                  "enum": [
+                    "claude",
+                    "codex",
+                    "pi",
+                    "antigravity",
+                    "mr-six",
+                    "web"
+                  ]
+                },
+                "cwd": {
+                  "type": "string"
+                },
+                "hostname": {
+                  "type": "string",
+                  "description": "The machine the conversation runs on, as its hooks report it (without a .local suffix)"
+                },
+                "platform": {
+                  "type": "string",
+                  "enum": [
+                    "darwin",
+                    "linux",
+                    "wsl",
+                    "win32"
+                  ],
+                  "description": "The operating system of that machine; wsl is a Linux distribution under Windows"
+                },
+                "environment": {
+                  "type": "string",
+                  "description": "Tells environments that share the host name apart: the WSL distribution; \"\" otherwise"
+                },
+                "utcOffset": {
+                  "type": "integer",
+                  "minimum": -1440,
+                  "maximum": 1440,
+                  "description": "The machine's local time minus UTC, in minutes"
+                },
+                "label": {
+                  "type": "string",
+                  "description": "A short machine label the session set with set_profile, shown in place of the hostname; \"\" when none"
+                },
+                "note": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "working",
+                    "idle",
+                    "listening",
+                    "offline"
+                  ]
+                },
+                "pendingApprovals": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "peers only: number of outstanding Claude Code permission requests. Ambiguous matches remain pending until the tool batch ends."
+                },
+                "waitingForApproval": {
+                  "type": "boolean",
+                  "description": "Present and true when Claude Code has a pending permission request. The session status remains working."
+                },
+                "lastActiveAt": {
+                  "type": "string"
+                },
+                "tasks": {
+                  "type": "array",
+                  "description": "peers only: the tasks assigned to this session that are still open (dispatch assigned, accepted or blocked; task pending or running and not past its deadline); [] when none",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "taskId": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "taskId",
+                      "title"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "title",
+                "client",
+                "cwd",
+                "hostname",
+                "platform",
+                "environment",
+                "utcOffset",
+                "label",
+                "note",
+                "status",
+                "lastActiveAt"
+              ],
+              "additionalProperties": false
+            },
+            "description": "Only with ids: those of them that this host knows, in any status"
+          },
           "hint": {
             "type": "string",
             "description": "How to hand work to a session or ask it something"
@@ -1210,6 +1344,12 @@
             "minLength": 1,
             "maxLength": 32000,
             "description": "Plain text, shown whole in the recipient's notification (read returns a message that is cut or, in Codex, only named there)."
+          },
+          "requestId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "For a program that may have to repeat the call: a random ID of this request. The same conversation repeating it gets the message it sent the first time; no second one is sent."
           },
           "notifyWhenIdle": {
             "default": false,
@@ -1572,7 +1712,8 @@
                   "codex",
                   "pi",
                   "antigravity",
-                  "mr-six"
+                  "mr-six",
+                  "web"
                 ]
               },
               "cwd": {
@@ -3477,6 +3618,12 @@
             "description": "Project key shared across machines, such as a repository name.",
             "maxLength": 128
           },
+          "requestId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "For a program that may have to repeat the call: a random ID of this request. The same conversation repeating it gets the task it created the first time and no second one. Not with taskId."
+          },
           "notifyWhenIdle": {
             "default": false,
             "description": "Get one notice when the recipient next finishes its turn or goes offline, as with send",
@@ -3728,6 +3875,9 @@
               "ownerId": {
                 "type": "string"
               },
+              "ownerName": {
+                "type": "string"
+              },
               "assigneeId": {
                 "type": "string"
               },
@@ -3789,6 +3939,9 @@
                   "type": "string"
                 },
                 "ownerId": {
+                  "type": "string"
+                },
+                "ownerName": {
                   "type": "string"
                 },
                 "assigneeId": {
@@ -3987,6 +4140,9 @@
                       "type": "string"
                     },
                     "ownerId": {
+                      "type": "string"
+                    },
+                    "ownerName": {
                       "type": "string"
                     },
                     "assigneeId": {

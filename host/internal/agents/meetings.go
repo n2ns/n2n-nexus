@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/n2ns/n2n-nexus/host/internal/cursors"
-	"github.com/n2ns/n2n-nexus/host/internal/store"
+	"nexus/host/internal/cursors"
+	"nexus/host/internal/store"
 )
 
 // Meetings reach their members through the same notifications as direct

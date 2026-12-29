@@ -22,6 +22,7 @@
         "service": "n2n-nexus",
         "version": "<host version>",
         "contractVersion": 6,
+        "hostId": "<random ID of this host, made at its first start; it tells hosts apart and is no secret>",
         "sessions": {
           "online": "<number of agent sessions not offline>"
         }
@@ -30,20 +31,28 @@
     "GET /api/tools": {
       "200": "{ tools: [{ name, title, description, inputSchema, outputSchema (only when publishOutputSchema), annotations }] } from tools.json"
     },
+    "GET /api/sessions": {
+      "200": "{ sessions: [{ id, name, client }] } of agent sessions not offline (read-only)"
+    },
     "POST /api/tools/call": {
       "200": "{ ok: true, result }",
       "400": "missing tool, invalid args, or the tool failed",
       "404": "unknown tool",
+      "410": "send or assign_task to a session ID that this host does not know or whose program was uninstalled (leaves in its SessionEnd)",
       "412": "optional X-Nexus-Tools header differs from GET /api/tools; tool not run"
     },
     "POST /api/hook": {
       "200": "{ output }",
       "400": "invalid hook request"
+    },
+    "GET /api/link": {
+      "101": "WebSocket of JSON text frames. To the host: { id, hook: <body of POST /api/hook> }, { id, call: <body of POST /api/tools/call> }, { id, data: { module, op, key, value } }, { id, tools: true }, { id, relays: true } (answered with { relays: [<wss:// address>] }, the relays the host is paired with, the main one first) or { beat: true }. From the host: { id, status, body } with the status and body of the HTTP endpoint, { beat: true }, { changed: { module, key, value } or { module, key, deleted: true } } for module data the link watches, and { hostname } first when the program runs on the host's computer. Either side ends a link that was silent for 45 seconds",
+      "data": "The values of a module (name: a-z, 0-9, hyphen), any JSON under keys of up to 300 bytes. get { found, value }; put and delete {}; list { items: [{ key, value }] } of the keys that begin with key; watch answers like list and then sends every later change as a changed frame, in order, the link's own included"
     }
   },
   "guards": {
     "400": "missing Host header",
-    "403": "Host neither an IP literal nor an allowed name; Origin header present; cross-site Sec-Fetch-Site",
+    "403": "Host neither an IP literal nor an allowed name; Origin header present (GET /api/link accepts the origin of the Chrome extension, webExtensionId in hook.json); cross-site Sec-Fetch-Site",
     "404": "unknown route",
     "413": "body above 16 MiB",
     "415": "POST without Content-Type application/json",

@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { HOOK, sleep, until, useHost } from "./harness.js";
 import { agentKit, BACKGROUND_WAIT_EVENT, TEST_MACHINE, WAKE_RESULT_EVENT } from "./agents.js";
+import { closeLinks, openLink } from "./link.js";
 
 type Task = {
     id: string; status: string; progress: number; source_meeting_id: string | null; metadata: Record<string, unknown>;
@@ -83,6 +84,35 @@ describe("task tools", () => {
         expect(missing.status).toBe(400);
         expect(missing.payload.error).toContain("not found");
         expect((await get(task.task_id))?.progress).toBe(0);
+    });
+
+    it("creates one task for a requestId, however often and wherever the conversation sends it", async () => {
+        const { hook, codexTool, endSessions } = agentKit(host);
+        try {
+            for (const id of ["request-sender", "request-other", "request-assignee"]) await hook("codex", "SessionStart", id);
+            const args = { to: "codex:request-assignee", brief: "Open the folder", project: "requests", requestId: "4f7c" };
+            type Assignment = { taskId: string; dispatchId: string; messageId: string };
+            const assign = async (session: string, extra: object = {}) => {
+                const res = await codexTool<Assignment>(session, "assign_task", { ...args, ...extra });
+                expect(res.status, res.body).toBe(200);
+                return res.payload.result!;
+            };
+            const together = await Promise.all(Array.from({ length: 8 }, () => assign("request-sender")));
+            for (const receipt of together) expect(receipt).toEqual(together[0]);
+            await host.restart();
+            expect(await assign("request-sender")).toMatchObject({ taskId: together[0].taskId, dispatchId: together[0].dispatchId, messageId: together[0].messageId });
+            const link = await openLink(host);
+            const linked = await link.ask<{ result: Assignment }>({ call: { tool: "assign_task", args, caller: { client: "codex", sessionId: "request-sender" } } });
+            expect(linked.body.result.taskId).toBe(together[0].taskId);
+            expect((await codexTool("request-sender", "list_tasks", { project: "requests" })).payload.result).toMatchObject({ count: 1 });
+
+            const others = [await assign("request-sender", { requestId: "4f7d" }), await assign("request-other")];
+            expect(new Set([together[0], ...others].map((r) => r.taskId)).size).toBe(3);
+            expect((await codexTool("request-sender", "assign_task", { ...args, taskId: together[0].taskId })).status).toBe(400);
+        } finally {
+            closeLinks();
+            await endSessions();
+        }
     });
 
     it("hands off work across clients, tracks a reassignment and sends only current reports", async () => {

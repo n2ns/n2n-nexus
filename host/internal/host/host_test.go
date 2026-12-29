@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/n2ns/n2n-nexus/host/internal/config"
+	"nexus/host/internal/config"
 )
 
 // GET /health reports the agent sessions that are not offline.

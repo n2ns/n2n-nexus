@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/n2ns/n2n-nexus/host/internal/api"
+	"nexus/host/internal/api"
 )
 
 type stanceArgs struct {

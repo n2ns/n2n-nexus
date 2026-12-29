@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Mr Six, AI Worker and browser sessions can connect through the Host over WebSocket. The Host reconnects paired relays, stores module data and deduplicates retried task and message requests. Neither Mr Six nor AI Worker is required to run Nexus.
+
 ### Changed
 
 - Two things the host takes from the list of clients that `n2n-nexus install` sets up, which now holds `mr-six`, come with the host's next release: the error of a call that names no session lists `mr-six`, and a session of Mr Six that posted a meeting draft gets the notices about the stances on it, like any conversation.

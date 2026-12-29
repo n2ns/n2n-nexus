@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/n2ns/n2n-nexus/host/internal/config"
-	"github.com/n2ns/n2n-nexus/host/internal/program"
+	"nexus/host/internal/config"
+	"nexus/host/internal/program"
 )
 
 // UpdateRoot locates the data of the installed service that launches this exact

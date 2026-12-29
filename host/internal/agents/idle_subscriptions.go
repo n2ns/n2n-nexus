@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/n2ns/n2n-nexus/host/internal/store"
+	"nexus/host/internal/store"
 )
 
 // subscribeIdle adds a one-shot notifyWhenIdle subscription; repeating it restarts its lifetime.

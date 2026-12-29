@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/n2ns/n2n-nexus/host/internal/protocol"
+	"nexus/host/internal/protocol"
 )
 
 // Query is the contract's discovery datagram, as clients send it.

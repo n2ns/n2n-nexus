@@ -55,6 +55,9 @@ func (s *Server) guard(r *http.Request) *httpError {
 	if net.ParseIP(name) == nil && !parseIPv6Literal(name) && !s.allowed[name] {
 		return &httpError{status: 403, message: "Host '" + name + "' is not allowed; use an IP address or add it to allowedHosts in settings.json"}
 	}
+	if r.URL.Path == linkPath && s.fromExtension(r) {
+		return nil
+	}
 	if _, ok := r.Header["Origin"]; ok {
 		return &httpError{status: 403, message: "Requests from browser origins are not allowed"}
 	}
@@ -68,6 +71,13 @@ func (s *Server) guard(r *http.Request) *httpError {
 		}
 	}
 	return nil
+}
+
+// fromExtension: the request comes from this project's Chrome extension. A web
+// page cannot send this origin; the extension's ID is fixed by its manifest key.
+func (s *Server) fromExtension(r *http.Request) bool {
+	origins := r.Header["Origin"]
+	return len(origins) == 1 && origins[0] == "chrome-extension://"+s.opts.Contract.Hook.WebExtensionID
 }
 
 func readAll(r io.Reader) ([]byte, error) { return io.ReadAll(r) }

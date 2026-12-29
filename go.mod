@@ -1,15 +1,17 @@
-module github.com/n2ns/n2n-nexus
+module nexus
 
 go 1.27.5
 
 require (
 	fyne.io/systray v1.12.2
+	github.com/coder/websocket v1.8.17
 	github.com/gofrs/flock v0.13.1
 	github.com/google/uuid v1.6.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	golang.org/x/sys v0.49.0
 	gopkg.in/natefinch/lumberjack.v2 v2.2.1
 	modernc.org/sqlite v1.61.0
+	rsc.io/qr v0.2.0
 )
 
 require (

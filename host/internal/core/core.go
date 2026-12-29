@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/n2ns/n2n-nexus/host/internal/api"
-	"github.com/n2ns/n2n-nexus/host/internal/clock"
-	"github.com/n2ns/n2n-nexus/host/internal/protocol"
-	"github.com/n2ns/n2n-nexus/host/internal/store"
+	"nexus/host/internal/api"
+	"nexus/host/internal/clock"
+	"nexus/host/internal/protocol"
+	"nexus/host/internal/store"
 )
 
 // Deps are what the core tools need.

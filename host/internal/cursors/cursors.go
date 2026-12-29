@@ -5,7 +5,7 @@ package cursors
 import (
 	"database/sql"
 
-	"github.com/n2ns/n2n-nexus/host/internal/store"
+	"nexus/host/internal/store"
 )
 
 // Read moves reader's read cursor of a context ("meeting" or "global") to row;

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/n2ns/n2n-nexus/host/internal/config"
+	"nexus/host/internal/config"
 )
 
 // Stop lets a background wait retry on the restarted host.

@@ -6,7 +6,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"github.com/n2ns/n2n-nexus/host/internal/service"
+	"nexus/host/internal/service"
 )
 
 // notice shows a message box (blocking; call it from its own goroutine).

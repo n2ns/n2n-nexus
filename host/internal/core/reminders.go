@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/n2ns/n2n-nexus/host/internal/store"
+	"nexus/host/internal/store"
 )
 
 // stanceReminder is what one meeting's reminder tells, after the commit.

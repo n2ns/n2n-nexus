@@ -6,9 +6,9 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/n2ns/n2n-nexus/host/internal/config"
-	"github.com/n2ns/n2n-nexus/host/internal/discovery"
-	"github.com/n2ns/n2n-nexus/host/internal/service"
+	"nexus/host/internal/config"
+	"nexus/host/internal/discovery"
+	"nexus/host/internal/service"
 )
 
 // Options configure the tray.

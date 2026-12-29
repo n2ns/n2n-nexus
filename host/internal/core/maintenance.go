@@ -4,7 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 
-	"github.com/n2ns/n2n-nexus/host/internal/api"
+	"nexus/host/internal/api"
 )
 
 // ---------------------------------------------------------------------------

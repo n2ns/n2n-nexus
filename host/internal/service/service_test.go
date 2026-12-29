@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/n2ns/n2n-nexus/host/internal/config"
-	"github.com/n2ns/n2n-nexus/host/internal/host"
+	"nexus/host/internal/config"
+	"nexus/host/internal/host"
 )
 
 func TestSettingsForAppliesFlags(t *testing.T) {

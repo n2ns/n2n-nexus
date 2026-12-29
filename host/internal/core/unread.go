@@ -4,9 +4,9 @@ import (
 	"database/sql"
 	"fmt"
 
-	"github.com/n2ns/n2n-nexus/host/internal/cursors"
-	"github.com/n2ns/n2n-nexus/host/internal/protocol"
-	"github.com/n2ns/n2n-nexus/host/internal/store"
+	"nexus/host/internal/cursors"
+	"nexus/host/internal/protocol"
+	"nexus/host/internal/store"
 )
 
 // Posting to a meeting, and taking a stance in it, need the messages of

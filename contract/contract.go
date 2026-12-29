@@ -12,3 +12,6 @@ var HookJSON []byte
 
 //go:embed errors.json
 var ErrorsJSON []byte
+
+//go:embed release.json
+var ReleaseJSON []byte

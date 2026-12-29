@@ -8,9 +8,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/n2ns/n2n-nexus/host/internal/api"
-	"github.com/n2ns/n2n-nexus/host/internal/cursors"
-	"github.com/n2ns/n2n-nexus/host/internal/store"
+	"nexus/host/internal/api"
+	"nexus/host/internal/cursors"
+	"nexus/host/internal/store"
 )
 
 // ---------------------------------------------------------------------------

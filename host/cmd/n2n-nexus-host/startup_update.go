@@ -14,10 +14,10 @@ import (
 	"time"
 
 	"github.com/gofrs/flock"
-	"github.com/n2ns/n2n-nexus/host/internal/host"
-	"github.com/n2ns/n2n-nexus/host/internal/program"
-	"github.com/n2ns/n2n-nexus/host/internal/service"
-	"github.com/n2ns/n2n-nexus/host/internal/update"
+	"nexus/host/internal/host"
+	"nexus/host/internal/program"
+	"nexus/host/internal/service"
+	"nexus/host/internal/update"
 )
 
 func setHostStartupUpdates(action string, args []string) error {

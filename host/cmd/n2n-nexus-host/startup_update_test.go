@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/n2ns/n2n-nexus/host/internal/host"
-	"github.com/n2ns/n2n-nexus/host/internal/service"
+	"nexus/host/internal/host"
+	"nexus/host/internal/service"
 )
 
 // A copy of the test executable stands in for an installed stable release,

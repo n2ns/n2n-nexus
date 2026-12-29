@@ -15,14 +15,15 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/n2ns/n2n-nexus/host/internal/api"
-	"github.com/n2ns/n2n-nexus/host/internal/clock"
-	"github.com/n2ns/n2n-nexus/host/internal/protocol"
-	"github.com/n2ns/n2n-nexus/host/internal/store"
+	"nexus/host/internal/api"
+	"nexus/host/internal/clock"
+	"nexus/host/internal/protocol"
+	"nexus/host/internal/store"
 )
 
 // Options configure the agents.
@@ -422,7 +423,19 @@ func (a *Agents) backgroundWait(ctx context.Context, sessionID string, turnWait 
 			wake.messageIDs, wake.noticeIDs = d.messageIDs, d.noticeIDs
 		}
 		a.wokenAt[sessionID] = wake
-		finish(map[string]any{"wake": text, "dispatchId": d.id})
+		out := map[string]any{"wake": text, "dispatchId": d.id}
+		if s.Client == web || s.Client == mrSix {
+			// These store a wake before they confirm it: by the ids they know one they already have.
+			// Meeting news counts too, else its text is dropped when it comes with a message they have.
+			ids := slices.Clone(d.messageIDs)
+			for _, n := range b.news {
+				for _, m := range n.messages {
+					ids = append(ids, fmt.Sprintf("%s/%d", n.meetingID, m.seq))
+				}
+			}
+			out["messageIds"], out["noticeIds"] = ids, d.noticeIDs
+		}
+		finish(out)
 	}
 	a.startWait(ctx, w)
 	return w
@@ -574,7 +587,11 @@ func (a *Agents) introduce(sessionID string) (string, error) {
 		}
 		lines = append(lines, h.Texts.StatusNote)
 	}
-	lines = append(lines, h.Texts.SessionStartClosing, h.Texts.CollaborationRules)
+	if self.Client == web {
+		lines = append(lines, h.Texts.WebInstructions)
+	} else {
+		lines = append(lines, h.Texts.SessionStartClosing, h.Texts.CollaborationRules)
+	}
 	return strings.Join(lines, "\n"), nil
 }
 

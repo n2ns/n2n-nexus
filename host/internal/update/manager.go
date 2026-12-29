@@ -11,8 +11,8 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/n2ns/n2n-nexus/host/internal/program"
-	"github.com/n2ns/n2n-nexus/host/internal/service"
+	"nexus/host/internal/program"
+	"nexus/host/internal/service"
 )
 
 var recipeOption = regexp.MustCompile(`^--with-nexus-recipe-([a-f0-9]{64})$`)

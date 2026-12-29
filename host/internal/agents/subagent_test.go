@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/n2ns/n2n-nexus/host/internal/api"
+	"nexus/host/internal/api"
 )
 
 // A sub-agent shares its conversation's session. Claude Code and Codex name it

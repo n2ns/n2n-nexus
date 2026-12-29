@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/n2ns/n2n-nexus/host/internal/host"
+	"nexus/host/internal/host"
 )
 
 // helperEnv makes the test binary act as a fake serve child.

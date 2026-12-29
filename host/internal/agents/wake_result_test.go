@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/n2ns/n2n-nexus/host/internal/store"
+	"nexus/host/internal/store"
 )
 
 // logTo makes the host log into buf from now on.
@@ -33,7 +33,11 @@ func wokenSession(t *testing.T, h *harness) hookOutput {
 	waiting := h.openHook("claude", texts0BackgroundWait(), "r")
 	h.untilStatus("claude:r", "listening")
 	// A notice stored without waking anyone: the message below wakes the wait with both.
-	if _, err := h.ag.storage.db().Exec("INSERT INTO agent_notices (session_id, text, created_at) VALUES ('claude:r', 'a notice for r', '2026-01-01T00:00:00.000Z')"); err != nil {
+	// With the lock, because the wait looks for messages once more after it is listening.
+	h.ag.mu.Lock()
+	_, err := h.ag.storage.db().Exec("INSERT INTO agent_notices (session_id, text, created_at) VALUES ('claude:r', 'a notice for r', '2026-01-01T00:00:00.000Z')")
+	h.ag.mu.Unlock()
+	if err != nil {
 		t.Fatal(err)
 	}
 	h.send("s", "claude:r", "ping", false)

@@ -136,6 +136,20 @@ describe("direct-message tools: send, reply, read", () => {
         expect(JSON.stringify(await hook("codex", "UserPromptSubmit", s("off")))).toContain("to offline");
     });
 
+    it("send with a requestId sends one message, however often it is repeated", async () => {
+        const s = ids();
+        await hook("claude", "SessionStart", s("a"));
+        await hook("codex", "SessionStart", s("b"));
+        const args = { to: `codex:${s("b")}`, text: "once", requestId: "4f7c" };
+        const first = await claude<Sent>(s("a"), "send", args);
+        expect(first.status, first.body).toBe(200);
+        const again = await claude<Sent>(s("a"), "send", args);
+        expect(again.payload.result).toEqual(first.payload.result);
+        const other = await claude<Sent>(s("a"), "send", { ...args, requestId: "4f7d" });
+        expect(other.payload.result?.messageId).not.toBe(first.payload.result?.messageId);
+        expect(JSON.stringify((await codex(s("b"), "read")).payload.result).match(/"text":"once"/g)).toHaveLength(2);
+    });
+
     it("read returns unread messages oldest first in pages and marks them read", async () => {
         const s = ids();
         const r = `claude:${s("r")}`;

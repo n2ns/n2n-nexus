@@ -5,8 +5,8 @@ import (
 	"database/sql"
 	"time"
 
-	"github.com/n2ns/n2n-nexus/host/internal/protocol"
-	"github.com/n2ns/n2n-nexus/host/internal/store"
+	"nexus/host/internal/protocol"
+	"nexus/host/internal/store"
 )
 
 // Queries on the agent tables. Every caller holds Agents.mu, so a read

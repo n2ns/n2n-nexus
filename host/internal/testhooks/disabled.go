@@ -6,7 +6,7 @@ import (
 	"flag"
 	"net/http"
 
-	"github.com/n2ns/n2n-nexus/host/internal/clock"
+	"nexus/host/internal/clock"
 )
 
 // Enabled reports whether this is the conformance-test build.

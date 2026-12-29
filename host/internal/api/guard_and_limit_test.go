@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/n2ns/n2n-nexus/host/internal/clock"
-	"github.com/n2ns/n2n-nexus/host/internal/protocol"
+	"nexus/host/internal/clock"
+	"nexus/host/internal/protocol"
 )
 
 func TestGuardAcceptsIPv6ZoneID(t *testing.T) {

@@ -13,11 +13,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/n2ns/n2n-nexus/host/internal/config"
-	"github.com/n2ns/n2n-nexus/host/internal/host"
-	"github.com/n2ns/n2n-nexus/host/internal/service"
-	"github.com/n2ns/n2n-nexus/host/internal/testhooks"
-	"github.com/n2ns/n2n-nexus/host/internal/tray"
+	"nexus/host/internal/config"
+	"nexus/host/internal/host"
+	"nexus/host/internal/service"
+	"nexus/host/internal/testhooks"
+	"nexus/host/internal/tray"
 )
 
 // version is set at build time: -ldflags "-X main.version=0.9.0".

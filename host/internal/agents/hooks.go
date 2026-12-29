@@ -5,8 +5,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/n2ns/n2n-nexus/host/internal/api"
-	"github.com/n2ns/n2n-nexus/host/internal/store"
+	"nexus/host/internal/api"
+	"nexus/host/internal/store"
 )
 
 func sessionKey(client, clientSessionID string) string { return client + ":" + clientSessionID }
@@ -291,11 +291,29 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 			return nil, nil, err
 		}
 	}
+	source, _ := input["source"].(string)
+	compacted := event == "SessionStart" && source == "compact"
 	// Any real event of the session follows a wake it was handed: delivered, or overtaken by real input.
-	delete(a.dispatches, id)
+	// But a program with a link of its own confirms each wake, and its SessionStart is a new link: a wake
+	// that it has not confirmed may have gone into the old one, whose end the host may not know yet.
+	unconfirmed := a.dispatches[id]
+	if event != "SessionStart" || compacted || client != web && client != mrSix {
+		unconfirmed = nil
+	}
+	if unconfirmed == nil {
+		delete(a.dispatches, id)
+	}
 	m, err := a.machineOf(input)
 	if err != nil {
 		return nil, nil, err
+	}
+	// The program is taken off its computer: the session does not come back.
+	leaves, _ := input["leaves"].(bool)
+	leaves = leaves && event == "SessionEnd"
+	if leaves {
+		if s, err := getSession(a.storage.db(), id); err != nil || s == nil {
+			return nil, nil, err // nothing to forget
+		}
 	}
 	cwd, _ := input["cwd"].(string)
 	cwd = oneLine(cwd)
@@ -323,8 +341,6 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 	// SessionEnd leaves them to endSession, which tells them the session went offline.
 	// Claude Code compacts an idle conversation on its own (SessionStart, source compact)
 	// with no Stop after it to start a new wait: that is not activity of the conversation.
-	source, _ := input["source"].(string)
-	compacted := event == "SessionStart" && source == "compact"
 	if event == "SessionStart" && !compacted {
 		if err := a.clearInterruption(id); err != nil {
 			return nil, nil, err
@@ -357,6 +373,12 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 	if event != "Stop" {
 		a.inEvent = id
 		defer func() { a.inEvent = "" }()
+	}
+	// The waits of the old link have ended above, so none of them takes it again.
+	if unconfirmed != nil {
+		if err := a.wakeResult(id, unconfirmed.id, false); err != nil {
+			return nil, nil, err
+		}
 	}
 	if err := a.expireAll(now); err != nil {
 		return nil, nil, err
@@ -438,6 +460,11 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		if err := a.storage.setStatus(id, "working"); err != nil {
 			return nil, nil, err
 		}
+		// The prompt of a web conversation is already sent: nothing can be added to it.
+		// What is unread stays unannounced and wakes the conversation after the turn.
+		if client == web {
+			return nil, nil, nil
+		}
 		// The turn a wake began got the announcement as its prompt: only what arrived since.
 		// A brief client's wake announced nothing: its messages come here and drive the turn.
 		var text string
@@ -467,8 +494,9 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 			return nil, nil, err
 		}
 		// A sub-agent's tool call: what is addressed to the conversation is not shown to it
-		// and stays new for the conversation's own next event.
-		if agentID != "" {
+		// and stays new for the conversation's own next event. The extension sends the event
+		// during a long answer only to keep the turn alive: nothing can be added to that either.
+		if agentID != "" || client == web {
 			return nil, nil, nil
 		}
 		// A client that does not name its sub-agents: the call can still be one's, whose
@@ -490,7 +518,11 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		out, err := a.stop(client, id, input)
 		return out, nil, err
 	case "SessionEnd":
-		return nil, nil, a.endSession(client, id, now)
+		if err := a.endSession(client, id, now); err != nil || !leaves {
+			return nil, nil, err
+		}
+		_, err := a.storage.db().ExecContext(bg, "UPDATE agent_sessions SET gone = 1 WHERE id = ?", id)
+		return nil, nil, err
 	}
 	return nil, nil, nil
 }

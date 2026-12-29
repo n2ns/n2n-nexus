@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/n2ns/n2n-nexus/host/internal/store"
+	"nexus/host/internal/store"
 )
 
 func (h *harness) startMeeting(topic, instance string) string {

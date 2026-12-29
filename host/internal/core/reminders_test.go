@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/n2ns/n2n-nexus/host/internal/store"
+	"nexus/host/internal/store"
 )
 
 // draftMeeting adds a meeting whose current draft is a message of author

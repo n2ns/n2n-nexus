@@ -8,8 +8,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/n2ns/n2n-nexus/host/internal/clock"
-	"github.com/n2ns/n2n-nexus/host/internal/protocol"
+	"nexus/host/internal/clock"
+	"nexus/host/internal/protocol"
 )
 
 // Hooks are limited per session and per address in buckets of their own: tool calls that used up their address budget do not block them.

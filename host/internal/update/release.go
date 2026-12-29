@@ -22,8 +22,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/n2ns/n2n-nexus/contract"
-	"github.com/n2ns/n2n-nexus/host/internal/store"
+	"nexus/contract"
+	"nexus/host/internal/store"
 )
 
 const repository = "n2ns/n2n-nexus"

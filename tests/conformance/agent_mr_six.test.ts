@@ -76,8 +76,8 @@ describe("Mr Six", () => {
         // The wait of its Stop hook makes it listening; a message wakes that wait, and the program's session gets none of it.
         const wait = openHook("mr-six", BACKGROUND_WAIT_EVENT, task);
         await until(async () => (await status(`mr-six:${task}`)) === "listening");
-        await send(one, `mr-six:${task}`, "second");
-        expect((await wait.response).payload.output?.wake).toContain("second");
+        const second = await send(one, `mr-six:${task}`, "second");
+        expect((await wait.response).payload.output).toMatchObject({ wake: expect.stringContaining("second"), messageIds: [second] });
         expect(await status(`mr-six:${task}`)).toBe("working");
         const read = await host.callTool<{ messages: unknown[] }>("read", {}, undefined, { client: "mr-six", sessionId: six });
         expect(read.payload.result!.messages).toEqual([]);

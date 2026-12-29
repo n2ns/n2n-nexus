@@ -9,7 +9,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/n2ns/n2n-nexus/host/internal/store"
+	"nexus/host/internal/store"
 )
 
 func manifest(id, name, description string, relations ...map[string]any) map[string]any {

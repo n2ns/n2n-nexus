@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/n2ns/n2n-nexus/host/internal/api"
-	"github.com/n2ns/n2n-nexus/host/internal/store"
+	"nexus/host/internal/api"
+	"nexus/host/internal/store"
 )
 
 func (h *harness) texts(args map[string]any, instance string) []string {

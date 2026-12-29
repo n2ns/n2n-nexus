@@ -8,9 +8,9 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/n2ns/n2n-nexus/host/internal/api"
-	"github.com/n2ns/n2n-nexus/host/internal/store"
-	"github.com/n2ns/n2n-nexus/host/internal/taskdispatch"
+	"nexus/host/internal/api"
+	"nexus/host/internal/store"
+	"nexus/host/internal/taskdispatch"
 )
 
 type session struct {
@@ -27,6 +27,8 @@ type session struct {
 	StaleFrom  string
 	HasRuntime bool
 	RetainedAt string
+	// Gone: it said that it does not come back (the leaves of its SessionEnd). Any later activity clears it.
+	Gone bool
 }
 
 // machine is where a conversation runs, as its hooks report it: Platform is
@@ -57,11 +59,11 @@ func knownPlatform(platform string) bool {
 	return ok
 }
 
-const sessionColumns = "id, client, name, note, cwd, status, created_at, last_active_at, title, title_source, hostname, platform, environment, utc_offset, label, stale_from, has_runtime, retained_at"
+const sessionColumns = "id, client, name, note, cwd, status, created_at, last_active_at, title, title_source, hostname, platform, environment, utc_offset, label, stale_from, has_runtime, retained_at, gone"
 
 func scanSession(row interface{ Scan(...any) error }) (*session, error) {
 	var s session
-	if err := row.Scan(&s.ID, &s.Client, &s.Name, &s.Note, &s.Cwd, &s.Status, &s.CreatedAt, &s.LastActiveAt, &s.Title, &s.TitleSource, &s.Hostname, &s.Platform, &s.Environment, &s.UTCOffset, &s.Label, &s.StaleFrom, &s.HasRuntime, &s.RetainedAt); err != nil {
+	if err := row.Scan(&s.ID, &s.Client, &s.Name, &s.Note, &s.Cwd, &s.Status, &s.CreatedAt, &s.LastActiveAt, &s.Title, &s.TitleSource, &s.Hostname, &s.Platform, &s.Environment, &s.UTCOffset, &s.Label, &s.StaleFrom, &s.HasRuntime, &s.RetainedAt, &s.Gone); err != nil {
 		return nil, err
 	}
 	return &s, nil
@@ -165,6 +167,11 @@ func retentionHour(now time.Time) string {
 }
 
 func refreshActivity(tx *sql.Tx, s *session, now time.Time) error {
+	if s.Gone {
+		if _, err := tx.ExecContext(bg, "UPDATE agent_sessions SET gone = 0 WHERE id = ?", s.ID); err != nil {
+			return err
+		}
+	}
 	if until := retentionHour(now); until > s.RetainedAt {
 		if _, err := tx.ExecContext(bg, "UPDATE agent_sessions SET retained_at = ? WHERE id = ?", until, s.ID); err != nil {
 			return err
@@ -295,9 +302,29 @@ func (a *conversationStore) updateProfile(id string, name, note, title, label *s
 	return out, err
 }
 
-// findRecipient: a session by exact id (any status), else a non-offline session by name.
+// knownSession is the session with this id in any status, or nil when there is
+// none or it said that it does not come back.
+func (a *conversationStore) knownSession(id string) (*session, error) {
+	s, err := getSession(a.db(), id)
+	if err != nil || s == nil || s.Gone {
+		return nil, err
+	}
+	return s, nil
+}
+
+// noRecipient is the refusal of a recipient that findRecipient did not find: 410
+// for a session id, which tells a program that the session was never here or does
+// not come back. A name (it has no colon) can belong to one that is only offline.
+func noRecipient(to, message string) error {
+	if strings.Contains(to, ":") {
+		return api.Gone(message)
+	}
+	return api.Errorf("%s", message)
+}
+
+// findRecipient: a known session by exact id (any status), else a non-offline session by name.
 func (a *conversationStore) findRecipient(to string) (*session, error) {
-	s, err := getSession(a.db(), to)
+	s, err := a.knownSession(to)
 	if err != nil || s != nil {
 		return s, err
 	}
@@ -320,7 +347,11 @@ func (a *Agents) sessionExpiry(now time.Time) store.SessionExpiry {
 	e := store.SessionExpiry{StaleBefore: store.ISO(now.Add(-ms(a.o.Contract.Hook.Timing.StaleSessionMs)))}
 	for id, deadline := range a.disconnected {
 		if !now.Before(deadline) {
-			e.Disconnected = append(e.Disconnected, id)
+			if strings.HasPrefix(id, web+":") {
+				e.Expired = append(e.Expired, id) // its link carried every event: it is gone in a turn too
+			} else {
+				e.Disconnected = append(e.Disconnected, id)
+			}
 		}
 	}
 	for id, m := range a.monitors {
