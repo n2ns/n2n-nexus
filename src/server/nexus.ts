@@ -13,6 +13,7 @@ import { pkg } from "../config/index.js";
 import { ANTIGRAVITY_CONVERSATION_META_KEY, ANTIGRAVITY_ROOT_CONVERSATION_META_KEY, CLAUDE_TOOL_USE_META_KEY, CLIENT_INFO_NAMES, CODEX_SESSION_META_KEY, CODEX_THREAD_META_KEY, MR_SIX_SESSION_META_KEY, noDaemonHint, type Caller } from "../contract.js";
 import { ancestorPids } from "../cli/client-process.js";
 import { machineInfo } from "../cli/machine.js";
+import { SessionResource } from "./session-resource.js";
 import { resolveInstanceId } from "./instance-id.js";
 
 const RETRY_INTERVAL_MS = 3000;
@@ -69,6 +70,7 @@ export class NexusServer {
     private server: Server | null = null;
     private handle: StdioServerHandle | null = null;
     private readonly client: NexusClient;
+    private readonly sessions: SessionResource;
     private readonly requestTimeoutMs: number;
     private cachedTools: Tool[] = [];
     private retryTimer: NodeJS.Timeout | null = null;
@@ -102,6 +104,7 @@ export class NexusServer {
         this.endpoint = this.discover ? LOCAL_ENDPOINT : configured;
         this.retryIntervalMs = options.retryIntervalMs ?? RETRY_INTERVAL_MS;
         this.requestTimeoutMs = options.requestTimeoutMs ?? 5000;
+        this.sessions = new SessionResource(this.requestTimeoutMs, this.retryIntervalMs);
         this.client = new NexusClient({ endpoint: this.endpoint, timeoutMs: this.requestTimeoutMs });
     }
 
@@ -109,8 +112,10 @@ export class NexusServer {
     private buildServer(): Server {
         const server = new Server(
             { name: SERVICE_NAME, version: pkg.version },
-            { capabilities: { tools: { listChanged: true } }, instructions: INSTRUCTIONS }
+            { capabilities: { tools: { listChanged: true }, resources: { subscribe: true } }, instructions: INSTRUCTIONS }
         );
+
+        this.sessions.register(server, () => this.initialFetch);
 
         // The IDE can still be validating against its previous list while
         // notifications/tools/list_changed is in flight.
@@ -261,6 +266,7 @@ export class NexusServer {
     private async daemonUnavailable(): Promise<void> {
         if (this.connected) {
             this.connected = false;
+            this.sessions.setEndpoint(undefined);
             this.cachedTools = [];
             await this.notifyToolsChanged();
         }
@@ -309,6 +315,7 @@ export class NexusServer {
         console.error(`[n2n-nexus] Using daemon at ${endpoint}`);
         this.endpoint = endpoint;
         this.client.useEndpoint(endpoint);
+        if (this.connected) this.sessions.setEndpoint(this.client.linkURL);
     }
 
     private async tryConnect(): Promise<boolean> {
@@ -318,6 +325,7 @@ export class NexusServer {
             // JSON Schema produced by the daemon; the SDK models it as JSON values.
             this.cachedTools = tools as unknown as Tool[];
             this.connected = true;
+            this.sessions.setEndpoint(this.client.linkURL);
             console.error(`[n2n-nexus] Connected to daemon. ${tools.length} tools loaded.`);
             await this.notifyToolsChanged();
             return true;
@@ -338,6 +346,7 @@ export class NexusServer {
     shutdown(): Promise<void> {
         if (this.shutdownPromise) return this.shutdownPromise;
         this.stopped = true;
+        this.sessions.setEndpoint(undefined);
         this.stopRetry();
         this.shutdownPromise = (async () => {
             await this.handle?.close().catch(() => { });
@@ -391,6 +400,7 @@ export class NexusServer {
             transport,
             onerror: (err) => console.error("[n2n-nexus] MCP transport error:", err.message)
         });
+        this.sessions.observeSubscriptions(transport);
         const onclose = transport.onclose;
         transport.onclose = () => {
             onclose?.();

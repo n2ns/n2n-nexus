@@ -1,10 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { PassThrough } from "node:stream";
 
 import { SKILLS } from "../src/cli/skills.js";
 import { NexusServer } from "../src/server/nexus.js";
 import { NexusClient, NexusToolError, NexusTransportError } from "../src/client/nexus-client.js";
+import { agentKit, type Profile } from "./conformance/agents.js";
 import { Host, until } from "./conformance/harness.js";
 import { closedPort, listen } from "./helpers/http.js";
 
@@ -53,17 +54,95 @@ describe.each(Object.entries(ERAS))("MCP proxy, %s client", (_era, versionNegoti
 
     const newClient = (name: string) => new Client({ name, version: "1.0" }, versionNegotiation ? { versionNegotiation } : {});
 
-    async function connectProxy() {
+    async function connectProxy(name = "test-ide", retryIntervalMs?: number) {
         process.env.NEXUS_ENDPOINT = `http://127.0.0.1:${daemon.port}`;
         process.env.NEXUS_INSTANCE_ID = "proxy-test";
         const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-        const proxy = new NexusServer();
+        const proxy = new NexusServer({ retryIntervalMs });
         proxies.push(proxy);
         await proxy.run({ transport: serverSide });
-        const client = newClient("test-ide");
+        const client = newClient(name);
         await client.connect(clientSide);
         return { proxy, client };
     }
+
+    it("reads the first session snapshot even before initial daemon discovery finishes", async () => {
+        process.env.NEXUS_ENDPOINT = `http://127.0.0.1:${daemon.port}`;
+        const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+        const proxy = new NexusServer();
+        proxies.push(proxy);
+        void proxy.run({ transport: serverSide });
+        const client = newClient("test-ide");
+        await client.connect(clientSide);
+        const { contents } = await client.readResource({ uri: "nexus://sessions" });
+        expect(JSON.parse(contents[0].text as string)).toEqual({ peers: [] });
+        await client.close();
+    });
+
+    it("shares one live session resource, refreshes after link loss and keeps peers caller-specific", async () => {
+        const links: WebSocket[] = [];
+        vi.stubGlobal("WebSocket", class extends WebSocket {
+            constructor(url: string | URL) {
+                super(url);
+                links.push(this);
+            }
+        });
+        try {
+            const { hook } = agentKit(daemon);
+            await hook("codex", "SessionStart", "first");
+            await hook("claude", "SessionStart", "second");
+            const { client } = await connectProxy("codex-mcp-client", 200);
+            const uri = "nexus://sessions";
+            expect((await client.listResources()).resources).toMatchObject([{ uri, mimeType: "application/json" }]);
+            expect(links).toHaveLength(0);
+            const read = async () => {
+                const { contents } = await client.readResource({ uri });
+                return (JSON.parse(contents[0].text as string) as { peers: Profile[] }).peers;
+            };
+            let changes = 0;
+            client.setNotificationHandler("notifications/resources/updated", ({ params }) => {
+                if (params.uri === uri) changes++;
+            });
+            const subscribe = async () => {
+                if (versionNegotiation) return client.listen({ resourceSubscriptions: [uri] });
+                await client.subscribeResource({ uri });
+                return { close: () => client.unsubscribeResource({ uri }) };
+            };
+            const sub = await subscribe();
+            await until(() => changes === 1);
+            expect((await read()).map((p) => p.id).sort()).toEqual(["claude:second", "codex:first"]);
+            const second = await subscribe();
+            if (versionNegotiation) await second.close();
+            await hook("claude", "UserPromptSubmit", "second");
+            await until(() => changes === 2);
+            expect((await read()).find((p) => p.id === "claude:second")).toMatchObject({ status: "working" });
+            expect(links).toHaveLength(1);
+            const result = await client.callTool({ name: "peers", arguments: {}, _meta: { sessionId: "first" } });
+            expect(result.structuredContent).toMatchObject({
+                self: { id: "codex:first" }, peers: [{ id: "claude:second", tasks: [], pendingApprovals: 0 }]
+            });
+            await hook("claude", "SessionEnd", "second");
+            await until(() => changes === 3);
+            expect(await read()).toMatchObject([{ id: "codex:first" }]);
+
+            links[0].close();
+            await until(() => changes === 4);
+            await expect(read()).rejects.toThrow(/unavailable/i);
+            await hook("codex", "SessionEnd", "first");
+            await hook("pi", "SessionStart", "third");
+            await until(() => changes === 5);
+            expect(await read()).toMatchObject([{ id: "pi:third" }]);
+            await sub.close();
+            await until(() => links[1].readyState === WebSocket.CLOSED);
+            await hook("antigravity", "SessionStart", "fourth");
+            expect((await read()).map((p) => p.id).sort()).toEqual(["antigravity:fourth", "pi:third"]);
+            await until(() => links[2].readyState === WebSocket.CLOSED);
+            expect(changes).toBe(5);
+            await client.close();
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
 
     it("keeps the tool list when a tool call fails", async () => {
         const { client } = await connectProxy();

@@ -62,6 +62,12 @@ export class NexusClient {
         this.endpoint = normalizeEndpoint(endpoint);
     }
 
+    get linkURL(): URL {
+        const url = new URL("/api/link", this.endpoint);
+        url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+        return url;
+    }
+
     private request<T>(method: string, path: string, body?: unknown, timeoutMs = this.timeoutMs): Promise<T> {
         const url = new URL(path, this.endpoint);
         const payload = body !== undefined ? JSON.stringify(body) : undefined;

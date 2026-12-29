@@ -8,6 +8,7 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- The MCP adapter exposes `nexus://sessions` for clients to read and subscribe to the online list. Conversations sharing the adapter share one subscription to the Host. Changes do not wake a model. The `peers` tool still returns caller-specific information, tasks and pending approvals.
 - Clients can subscribe to live session discovery on a link. They receive an online list and requested known profiles, then changes to presence, status and profiles. A new subscription after reconnect starts with a fresh list.
 - Mr Six, AI Worker and browser sessions can connect through the Host over WebSocket. The Host reconnects paired relays, stores module data and deduplicates retried task and message requests. Neither Mr Six nor AI Worker is required to run Nexus.
 - The npm adapter can check its version and show update status separately. Combined updates verify the Host identity first. The Chrome adapter builds separately in `adapters/chrome/`.
