@@ -9,6 +9,7 @@
 ### 新增
 
 - 老六、AI Worker 和网页会话可通过 WebSocket 接入 Host。Host 支持重连已配对的中枢、保存模块数据，并对重试的派单和发信请求去重。单独使用 Nexus 无需安装老六或 AI Worker。
+- npm 适配器可以单独检查版本和查看更新状态。联合升级会先核对 Host 身份。Chrome 适配器可在 `adapters/chrome/` 独立构建。
 
 ### 变更
 

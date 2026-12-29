@@ -9,6 +9,7 @@ All notable changes to this project will be documented in this file.
 ### Added
 
 - Mr Six, AI Worker and browser sessions can connect through the Host over WebSocket. The Host reconnects paired relays, stores module data and deduplicates retried task and message requests. Neither Mr Six nor AI Worker is required to run Nexus.
+- The npm adapter can check its version and show update status separately. Combined updates verify the Host identity first. The Chrome adapter builds separately in `adapters/chrome/`.
 
 ### Changed
 

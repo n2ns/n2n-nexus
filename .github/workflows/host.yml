@@ -39,8 +39,11 @@ jobs:
           node-version: '24'
 
       - run: npm ci
+      - run: npm ci --prefix adapters/chrome
+      - run: npm run build --prefix adapters/chrome
+      - run: npm test --prefix adapters/chrome
       - run: go vet ./...
-      - run: go test ./host/...
+      - run: go test ./...
       - run: npm run lint
       - run: npm run build
       # tests/session_launch.test.ts runs launch and end with a real tmux.
