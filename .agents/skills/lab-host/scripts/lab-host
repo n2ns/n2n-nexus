@@ -6,6 +6,7 @@ umask 077
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 repo=$(cd "$here/../../../.." && pwd -P)
 port=15940
+clean_lab=$repo/.agents/skills/nexus-clean-test/scripts/lab
 die() { echo "$*" >&2; exit 1; }
 
 action=${1-}
@@ -13,6 +14,17 @@ action=${1-}
 lab=$(realpath -e "${NEXUS_LAB:-$HOME/.local/state/nexus-lab}" 2>/dev/null) || die "There is no test Host here, see SKILL.md"
 db() { sqlite3 -readonly -separator $'\t' "$lab/data/nexus.db" '.timeout 2000' "$@"; }
 quoted() { printf "'%s'" "${1//\'/\'\'}"; }
+
+online() { curl -fsS "http://127.0.0.1:$port/api/sessions" | jq -c '[.sessions[].id]'; }
+# The session that is open in a window.
+session_id() {
+    local id
+    id=$(db "SELECT id FROM agent_sessions WHERE cwd = $(quoted "$lab/$1/work") AND id IN (SELECT value FROM json_each($(quoted "$(online)"))) ORDER BY created_at DESC LIMIT 1")
+    [ -n "$id" ] || return 1
+    echo "$id"
+}
+window() { [ -f "$lab/$1/program" ] || die "There is no window $1, see lab-host status"; }
+phone() { NEXUS_LAB_HOST=127.0.0.1:$port node "$here/link.mjs" "$@"; }
 
 # The pairing link of a phone. It has a token, so it goes only into files and pipes.
 link() { "$lab/host" pair --root "$lab/data" | grep -m1 '^nexus://'; }
@@ -30,7 +42,7 @@ status() {
     echo "a pairing code now leads to:"
     link | tr '?&' '\n' | sed -n -e 's/^address=/  LAN    /p' -e 's/^url=/  relay  /p' | sed -e 's/%3A/:/g' -e 's/%2F/\//g'
     echo "sessions (window, name, title, ID):"
-    ids=$(curl -fsS "http://127.0.0.1:$port/api/sessions" | jq -c '[.sessions[].id]')
+    ids=$(online)
     db "SELECT cwd, name, CASE title WHEN '' THEN '-' ELSE title END, id FROM agent_sessions
         WHERE id IN (SELECT value FROM json_each($(quoted "$ids"))) ORDER BY cwd" | awk -F'\t' -v lab="$lab/" '{ window = "-"; if (index($1, lab) == 1) { split(substr($1, length(lab) + 1), part, "/"); window = part[1] } printf "  %-8s %-24s %s  %s\n", window, $2, $3, $4 }'
 }
@@ -46,8 +58,209 @@ pair() {
     echo "The pairing code is in $file. Delete it when the phone has it."
 }
 
+start() {
+    ! curl -fsS --max-time 3 "http://127.0.0.1:$port/health" >/dev/null 2>&1 || return 0
+    tmux -S "$lab/host.sock" -f /dev/null new-session -d -s host \
+        "cd '$lab' && echo \$\$ >host.pid && exec ./host serve --host 0.0.0.0 --port $port --root '$lab/data' >host.log 2>&1"
+    for _ in $(seq 100); do
+        ! curl -fsS "http://127.0.0.1:$port/health" >/dev/null 2>&1 || return 0
+        sleep 0.1
+    done
+    die "The Host did not start, see $lab/host.log"
+}
+
+# The Host of a commit and its client for every window. Data, pairings and sign-ins stay.
+update() {
+    local rev pid dir name client
+    rev=$(git -C "$repo" rev-parse --verify "${1:-main}^{commit}")
+    export TMPDIR="$lab/tmp"
+    rm -rf "$lab/src.new"
+    mkdir "$lab/src.new"
+    git -C "$repo" archive "$rev" | tar -x -C "$lab/src.new"
+    (
+        cd "$lab/src.new"
+        go build -o ../host.new ./host/cmd/n2n-nexus-host
+        { npm ci --ignore-scripts --no-audit --no-fund; npm run build; npm pack --silent --ignore-scripts --pack-destination "$lab/tmp"; } >"$lab/build.log" 2>&1
+    ) || die "The build failed, the running Host was not touched. See $lab/build.log"
+    mv "$lab"/tmp/n2n-nexus-*.tgz "$lab/client.tgz"
+    rm -rf "$lab/src"
+    mv "$lab/src.new" "$lab/src"
+    pid=$(cat "$lab/host.pid")
+    if [ "$(readlink "/proc/$pid/exe" 2>/dev/null)" = "$lab/host" ]; then
+        kill "$pid"
+        for _ in $(seq 100); do [ -d "/proc/$pid" ] || break; sleep 0.1; done
+    fi
+    mv "$lab/host.new" "$lab/host"
+    start
+    echo "$rev" >"$lab/revision"
+    for dir in "$lab"/*/program; do
+        name=$(basename "$(dirname "$dir")")
+        client=$(cat "$dir")
+        [ "$client" != agy ] || client=antigravity
+        "$clean_lab" run "$lab" "$name" npm install --global --no-audit --no-fund "$lab/client.tgz" >"$lab/$name/npm.log" 2>&1
+        "$clean_lab" run "$lab" "$name" n2n-nexus install "$client" --node "$lab/$name/local/bin/node" --endpoint "http://127.0.0.1:$port" >"$lab/$name/install.log" 2>&1
+    done
+    echo "The Host and the clients are at ${rev:0:7}. An open session uses the new client after: lab-host reopen <window>"
+}
+
+# A new session in a window of its own, with the window's name as its title.
+session() {
+    local name=${1:?name of the window} client=${2:?claude or codex} home args=()
+    [[ $client == claude || $client == codex ]] || die "Only claude and codex: Antigravity asks for a sign-in in every new window, use the window ag"
+    [ ! -e "$lab/$name" ] || die "There is a window $name already"
+    "$clean_lab" add "$lab" "$name" "$client"
+    home=$lab/$name/home
+    case $client in
+    claude)
+        # What the first start asks, and the connectors of the account, which a test does not need.
+        jq -n --arg work "$lab/$name/work" '{hasCompletedOnboarding: true, projects: {($work): {hasTrustDialogAccepted: true}}}' >"$lab/$name/tmp/first.json"
+        [ -f "$home/.claude.json" ] || echo '{}' >"$home/.claude.json"
+        [ -f "$home/.claude/settings.json" ] || echo '{}' >"$home/.claude/settings.json"
+        merge "$home/.claude.json" "$(cat "$lab/$name/tmp/first.json")"
+        merge "$home/.claude/settings.json" '{"disableClaudeAiConnectors": true, "theme": "auto"}'
+        args=(--name "$name")
+        ;;
+    esac
+    "$clean_lab" start "$lab" "$name" "${args[@]}"
+    # Codex registers with its first prompt, Claude Code reports its title with it.
+    sleep 8
+    "$clean_lab" prompt "$lab" "$name" "你好"
+    named "$name"
+}
+merge() {
+    local all
+    all=$(jq --argjson more "$2" '. * $more' "$1")
+    printf '%s\n' "$all" >"$1"
+}
+named() {
+    local id
+    for _ in $(seq 60); do
+        if id=$(session_id "$1"); then
+            [[ $id == claude:* ]] || jq -n --arg id "$id" --arg title "$1" '{tool: "set_profile", args: {title: $title}, caller: {client: ($id | sub(":.*"; "")), sessionId: ($id | sub("^[^:]*:"; ""))}}' |
+                curl -fsS -H 'Content-Type: application/json' -d @- "http://127.0.0.1:$port/api/tools/call" >/dev/null
+            echo "$1 is open: $id"
+            return
+        fi
+        sleep 1
+    done
+    die "The session did not register within a minute, look at it: lab-host window $1"
+}
+
+# Closes the session of a window and opens the same conversation again.
+reopen() {
+    local name=${1:?window} args
+    window "$name"
+    case $(cat "$lab/$name/program") in
+    claude) args=(--continue) ;;
+    codex) args=(resume --last) ;;
+    agy) args=(--no-server --continue) ;;
+    esac
+    tmux -S "$lab/$name/tmux.sock" kill-session -t "$name" 2>/dev/null || true
+    sleep 2
+    "$clean_lab" start "$lab" "$name" "${args[@]}"
+    echo "$name is open again"
+}
+
+# Ends the session of a window and deletes its directory.
+close() {
+    local name=${1:?window} id p left
+    window "$name"
+    id=$(session_id "$name") || id=
+    tmux -S "$lab/$name/tmux.sock" kill-session -t "$name" 2>/dev/null || true
+    for _ in 1 2 3 4 5; do
+        sleep 1
+        left=()
+        for p in /proc/[0-9]*; do
+            case "$(readlink "$p/cwd" 2>/dev/null)/" in "$lab/$name"/*) left+=("${p#/proc/}") ;; esac
+        done
+        [ ${#left[@]} != 0 ] || break
+        kill "${left[@]}" 2>/dev/null || true
+    done
+    [ ${#left[@]} = 0 ] || die "Still running: ${left[*]}"
+    rm -rf "${lab:?}/$name"
+    # A session that was ended from outside does not say so itself, and phones would go on listing it.
+    [ -z "$id" ] || jq -n --arg id "$id" --arg host "$(hostname)" '{client: ($id | sub(":.*"; "")), input: {hook_event_name: "SessionEnd", session_id: ($id | sub("^[^:]*:"; "")), machine: {hostname: $host, platform: "linux", environment: "", utcOffset: 0}}}' |
+        curl -fsS -H 'Content-Type: application/json' -d @- "http://127.0.0.1:$port/api/hook" >/dev/null
+    echo "$name is closed and deleted"
+}
+
+say() {
+    local to id
+    if [ "${1-}" = --relay ]; then
+        export NEXUS_LAB_RELAY=${2:?address of the relay}
+        shift 2
+    fi
+    to=${1:?window or session ID}
+    id=$to
+    if [ -f "$lab/$to/program" ]; then id=$(session_id "$to") || die "The session of $to has not registered: give it a first prompt in its window"; fi
+    if [ -n "${NEXUS_LAB_RELAY-}" ]; then link | phone say "$id" "${2:?text}"; else phone say "$id" "${2:?text}"; fi
+}
+
+# Who sent what and whether it arrived. The texts only with --text.
+trace() {
+    local id messages text=0
+    if [ "${1-}" = --text ]; then text=1; shift; fi
+    id=${1-}
+    [[ $id =~ ^[A-Za-z0-9_-]*$ ]] || die "Not an ID: $id"
+    body() { echo "CASE WHEN $text = 1 THEN char(10) || '    ' || replace($1, char(10), char(10) || '    ') ELSE '' END"; }
+    at() { echo "strftime('%H:%M:%S', $1, 'localtime')"; }
+    messages="SELECT i.id || '  ' || $(at i.created_at) || '  ' || i.kind || '  ' || f.name || ' -> ' || t.name || '  '
+        || i.status || COALESCE(', shown ' || $(at i.notified_at), ', not shown') || COALESCE(', read ' || $(at i.read_at), '')
+        || COALESCE('  answers ' || i.reply_to, '') || $(body i.text)
+        FROM agent_inbox i JOIN agent_sessions f ON f.id = i.from_id JOIN agent_sessions t ON t.id = i.to_id"
+    case $id in
+    '') db "SELECT * FROM ($messages ORDER BY i.created_at DESC LIMIT 20)" ;;
+    task_*)
+        db "SELECT t.id || '  ' || t.status FROM tasks t WHERE t.id = '$id'" \
+            "SELECT '  ' || d.id || '  to ' || d.assignee_name || '  ' || d.status || '  ' || $(at d.updated_at) || $(body "d.brief || char(10) || '=> ' || d.report") FROM task_dispatches d WHERE d.task_id = '$id' ORDER BY d.seq" \
+            "$messages WHERE i.id IN (SELECT message_id FROM task_dispatches WHERE task_id = '$id')"
+        ;;
+    20????????????-*)
+        db "SELECT id || '  ' || status || '  user''s seat: ' || COALESCE(seat_member_id, 'none') FROM meetings WHERE id = '$id'" \
+            "SELECT '#' || m.seq || '  ' || $(at m.timestamp) || '  ' || COALESCE(m.category, '-') || '  ' || COALESCE(m.sender_name, m.sender) || $(body m.text)
+             || COALESCE((SELECT group_concat(char(10) || '    ' || s.stance || ' by ' || s.member_id || COALESCE(': ' || s.note, ''), '') FROM meeting_stances s WHERE s.meeting_id = m.meeting_id AND s.message_id = m.id AND s.withdrawn = 0), '')
+             FROM meeting_messages m WHERE m.meeting_id = '$id' ORDER BY m.seq"
+        ;;
+    *) db "$messages WHERE i.id LIKE '$id%' OR i.reply_to LIKE '$id%' ORDER BY i.created_at" | grep . || die "No message with this ID" ;;
+    esac
+}
+
+mac() {
+    local what=${1:?up, pair or down} host=${2:?ssh name of the Mac} rev
+    case $what in
+    up)
+        rev=$(git -C "$repo" rev-parse --verify "${3:-main}^{commit}")
+        ssh "$host" '[ ! -e ~/nexus-lab ]' || die "There is a test Host on that Mac already: lab-host mac down $host"
+        git -C "$repo" archive "$rev" | ssh "$host" 'umask 077; mkdir -p ~/nexus-lab/src && tar -x -C ~/nexus-lab/src'
+        ssh "$host" 'bash -s up' <"$here/mac.sh"
+        sleep 8
+        ssh "$host" 'PATH=/opt/homebrew/bin:$PATH; s=~/nexus-lab/tmux.sock; tmux -S $s send-keys -t cx -l 你好; sleep 0.5; tmux -S $s send-keys -t cx Enter; sleep 8; tmux -S $s capture-pane -p -t cx | grep -v "^ *$" | tail -8'
+        ;;
+    pair)
+        case ${3:?file for the pairing code} in "$repo"/*) die "Not into the repository" ;; esac
+        rm -f "$3"
+        # shellcheck disable=SC2029
+        ssh "$host" '$HOME/nexus-lab/host pair --root $HOME/nexus-lab/data' | grep -m1 '^nexus://' >"$3"
+        echo "The pairing code of the Mac is in $3. Delete it when the phone has it."
+        ;;
+    down) ssh "$host" 'bash -s down' <"$here/mac.sh" ;;
+    *) die "up, pair or down" ;;
+    esac
+}
+
 case $action in
 status) status ;;
 pair) pair "$@" ;;
+start) start ;;
+update) update "$@" ;;
+session) session "$@" ;;
+window) window "${1:?window}"; tmux -S "$lab/$1/tmux.sock" capture-pane -p -t "$1" -S "-${2:-0}" ;;
+reopen) reopen "$@" ;;
+close) close "$@" ;;
+say) say "$@" ;;
+approvals) phone approvals ;;
+approve) phone approve "${1:?ID or last}" "${2:?JSON}" ;;
+trace) trace "$@" ;;
+mac) mac "$@" ;;
 *) sed -n 's/^\.\/lab-host /lab-host /p' "$here/../SKILL.md" >&2; exit 2 ;;
 esac
