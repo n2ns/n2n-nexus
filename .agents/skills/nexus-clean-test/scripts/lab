@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# Linux/WSL. Only run on explicit request. Keep each run on disk.
+set -euo pipefail
+umask 077
+die() { echo "$*" >&2; exit 1; }
+repo=$(cd "$(dirname "$0")/../../../.." && pwd -P)
+action=${1:?build|host|add|run|start|prompt}
+shift
+if [[ $action == build ]]; then
+  rev=$(git -C "$repo" rev-parse --verify "${1:?commit}^{commit}")
+  root=$(mktemp -d "/var/tmp/nexus-lab.XXXXXXXX")
+  echo "$root"
+  cd "$root"
+  echo "$rev" > revision
+  mkdir src tmp
+  export TMPDIR="$root/tmp"
+  git -C "$repo" archive "$rev" | tar -x -C src
+  cd src
+  go build -o ../host ./host/cmd/n2n-nexus-host
+  npm ci --ignore-scripts --no-audit --no-fund > ../build.log 2>&1
+  npm run build >> ../build.log 2>&1
+  npm pack --silent --ignore-scripts --pack-destination .. >> ../build.log 2>&1
+  mv ../n2n-nexus-*.tgz ../client.tgz
+  exit
+fi
+root=$(realpath "${1:?run directory}")
+shift
+[[ $root == /var/tmp/nexus-lab.* && -f $root/revision && -f $root/client.tgz ]] || die "Not a built lab"
+if [[ $action == host ]]; then
+  cd "$root"
+  echo "$$" > host.pid
+  exec ./host serve --host 127.0.0.1 --port 0 --root "$root/data" > host.log 2>&1
+fi
+endpoint=$(sed -nE 's|.*listening on (http://127\.0\.0\.1:[0-9]+).*|\1|p' "$root/host.log" | head -1)
+[[ -n $endpoint && $endpoint != *:5688 ]] || die "Check the isolated host"
+name=${1:?session name}
+shift
+[[ $name =~ ^[a-z][a-z0-9_-]*$ ]] || die "Invalid session name"
+dir=$root/$name
+bin=$dir/local/bin
+sock=$dir/tmux.sock
+clean() {
+  env -i HOME="$dir/home" USER="$(id -un)" LANG=C.UTF-8 TERM=xterm-256color \
+    CODEX_HOME="$dir/home/.codex" XDG_RUNTIME_DIR="$dir/run" TMPDIR="$dir/tmp" \
+    PATH="$bin:/usr/local/bin:/usr/bin:/bin" npm_config_prefix="$dir/local" \
+    NEXUS_ENDPOINT="$endpoint" "$@"
+}
+if [[ $action == add ]]; then
+  client=${1:?codex|claude|antigravity|pi}
+  case "$client" in
+    codex) program=codex; login=.codex/auth.json ;;
+    claude) program=claude; login=.claude/.credentials.json ;;
+    antigravity) program=agy; login= ;;
+    pi) program=pi; login= ;;
+    *) die "Unknown client" ;;
+  esac
+  mkdir "$dir"
+  mkdir -p "$dir"/{home,work,tmp,run} "$bin"
+  cd "$dir/work"
+  echo "$program" > "$dir/program"
+  if [[ -n $login ]]; then
+    [[ -s $HOME/$login ]] || die "Login missing"
+    mkdir -p "$(dirname "$dir/home/$login")"
+    ln -s "$HOME/$login" "$dir/home/$login"
+  fi
+  ln -s "$(command -v "$program")" "$bin/$program"
+  ln -s "$(command -v node)" "$bin/node"
+  # The installer looks for npx next to node. Pin only its MCP invocation.
+  cat > "$bin/pin.js" <<'JS'
+const fs = require('node:fs');
+const path = require('node:path');
+if (process.argv.slice(2).join(' ') !== '-y n2n-nexus@latest mcp') process.exit(2);
+const entry = path.resolve(__dirname, '../lib/node_modules/n2n-nexus/build/index.js');
+fs.appendFileSync(path.resolve(__dirname, '../../mcp.starts'), 'mcp\n');
+process.argv = [process.execPath, entry, 'mcp'];
+import(entry);
+JS
+  ln -s pin.js "$bin/npx"
+  clean npm install --global --no-audit --no-fund "$root/client.tgz" > "$dir/npm.log" 2>&1
+  clean n2n-nexus install "$client" --node "$bin/node" --endpoint "$endpoint" > "$dir/install.log" 2>&1
+  cmp "$dir/local/lib/node_modules/n2n-nexus/build/index.js" "$root/src/build/index.js"
+  echo "$name $client $endpoint"
+  exit
+fi
+cd "$dir/work"
+case "$action" in
+  run) clean "$@" ;;
+  start) clean tmux -S "$sock" new-session -d -s "$name" -x 150 -y 45 "$(cat "$dir/program")" "$@" ;;
+  prompt) tmux -S "$sock" send-keys -l -- "${1:?prompt}"; sleep 0.3; tmux -S "$sock" send-keys Enter ;;
+  *) die "Unknown action" ;;
+esac
