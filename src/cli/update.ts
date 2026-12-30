@@ -37,9 +37,8 @@ export function localHostCommand(): Command | undefined {
             else dirs.push(current, legacy);
         }
         dirs.push(path.join(process.env.SCOOP || path.join(os.homedir(), "scoop"), "apps/n2n-nexus-host/current"));
-        if (process.env.LOCALAPPDATA) dirs.push(path.join(process.env.LOCALAPPDATA, "Programs", "Nexus Next"));
     } else if (process.platform === "darwin") {
-        dirs.push("/opt/homebrew/bin", "/usr/local/bin", path.join(os.homedir(), "Applications", "Nexus Next"));
+        dirs.push("/opt/homebrew/bin", "/usr/local/bin", path.join(os.homedir(), "Applications", "N2N Nexus"));
     }
     for (const dir of new Set(dirs)) {
         const file = path.join(dir, name);
@@ -49,7 +48,7 @@ export function localHostCommand(): Command | undefined {
         if (status.error) throw status.error;
         if (status.status === 2) continue;
         if (status.status !== 0) throw new Error(`host status exited with ${status.signal ?? status.status}`);
-        if (/^(?:N2N Nexus|Nexus Next) Host(?:\s|$)/.test(status.stdout)) return { exe: file, args: ["auto-update", "run"] };
+        if (/^N2N Nexus Host(?:\s|$)/.test(status.stdout)) return { exe: file, args: ["auto-update", "run"] };
     }
     return undefined;
 }

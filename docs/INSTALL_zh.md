@@ -168,7 +168,7 @@ Host 可以独立运行，无需启动 npm 适配器、老六或 AI Worker。先
 host 默认只监听 `127.0.0.1`。要让它成为可信网络里其他机器的 host：
 
 1. 在 host 所在的机器上打开局域网访问：
-   - 托盘：勾选 **允许局域网访问**。托盘把 `"host": "0.0.0.0"` 写进 `settings.json` 并重启 host。Windows 上会在 UAC 确认后添加 TCP 端口和 UDP 发现端口（默认都是 5688）的入站防火墙规则，只对专用和域网络生效，不含公用网络；macOS 和 Linux 上会提示需要在防火墙放行的端口。
+   - 托盘：勾选 **允许局域网访问**。托盘把 `"host": "0.0.0.0"` 写进 `settings.json` 并重启 host。Windows 上会在 UAC 确认后添加 TCP 端口和 UDP 发现端口（默认都是 5688）的入站防火墙规则，只对专用和域网络生效，不含公用网络；取消勾选时再经 UAC 确认删除这些规则；macOS 和 Linux 上会提示需要在防火墙放行的端口。
    - 服务：`n2n-nexus-host service install --host 0.0.0.0` 把地址写进 `settings.json`；防火墙里的 TCP 5688 和 UDP 5688 需要自己放行。
 2. 在其他机器上用 `--endpoint discover` 安装客户端（例如 `n2n-nexus install claude --endpoint discover`），或者直接写 host 的地址。
 
@@ -234,9 +234,17 @@ host 会识别原来的 Scoop、Homebrew 或压缩包安装。压缩包升级需
 首次从没有更新命令的版本升级，以及需要协调升级时，沿用原安装方式：
 
 - 客户端沿用原安装前缀，重新运行第 3 步的 npm 命令，按更新日志刷新相应客户端的注册。
-- host 使用 `scoop update n2n-nexus-host`、`brew upgrade n2n-nexus-host`，或在新版 Windows 发布包里运行 `n2n-nexus-host.exe install`。其他压缩包安装替换程序后，按原启动方式重启。
+- host：更新日志要求时，先停止 host 并备份数据目录，再按安装方式升级：
+  - Homebrew：运行 `brew update` 和 `brew upgrade n2n-nexus-host`，然后在托盘点**重启**，启动的就是新程序。后台服务在运行 host 时，托盘的**重启**会让服务的 host 换成新程序。
+  - Scoop：先退出托盘，因为 Scoop 会跳过正在运行的程序。运行 `scoop update` 和 `scoop update n2n-nexus-host`，再启动 `n2n-nexus-host`。如果 Scoop 仍提示程序正在运行，那是后台服务在用：在管理员终端运行 `n2n-nexus-host service uninstall`，升级后再运行 `n2n-nexus-host service install`。
+  - Windows 和 macOS 的发布包：在新版发布包里运行 `n2n-nexus-host.exe install` 或 `./n2n-nexus-host install`。
+  - 其他压缩包安装：替换程序后在托盘点**重启**，或按原启动方式重启。
+
+新版本因协议或数据库变化不能自动安装时，托盘会显示**有新版本 X，需手动升级**。
 
 ## 9. 卸载
+
+先退出托盘（菜单里的**退出**）：托盘还在运行时，host 和程序文件都在使用中。在 Windows 上开启过局域网访问的，退出前先取消勾选**允许局域网访问**，经 UAC 确认后会删除防火墙规则。
 
 `n2n-nexus uninstall <claude|codex|pi|antigravity>` 删除 `install` 写入的 hooks（pi 是它的扩展文件）、MCP 服务，以及 Claude Code、Codex、pi 用户级指令文件里的标记段落（文件里没有别的内容时连文件一起删）；Antigravity 先删除规则文件、命名 hook 和等待器的授权（授权列表、设置文件、`hooks.json` 或 `rules` 目录里没有别的内容时连同它们一起删）；配置里的其他内容不动。它复制的两个 skill 也会删除；`~/.agents/skills` 里的副本要到 Codex、pi、Antigravity 中最后一个卸载时才删除。如果其他已注册客户端（包括 Claude Code）通过链接共用同一份技能，卸载时会保留它。已打开的 Antigravity 对话会保留它们的消息等待器，直到对话关闭。 `n2n-nexus uninstall sixer` 清掉旧版（`install sixer` 或 `install mr-six`）写进老六 `hooks.json` 和 `mcp.json` 的内容；老六现在直接连 host。
 
@@ -254,3 +262,13 @@ HOMEBREW_NO_AUTOREMOVE=1 brew uninstall n2n-nexus-host
 ```
 
 从 Homebrew 4.3 起，`brew uninstall` 默认还会运行 `brew autoremove`，删除这台 Mac 上所有作为依赖安装、现在已不被需要的 formula，不限于被卸载的那个（例如别的 formula 当初带进来的 `python@3.13`）。加上 `HOMEBREW_NO_AUTOREMOVE=1` 只删除 `n2n-nexus-host`。Homebrew 为构建 host 安装的 `go` 会保留；运行 `brew autoremove --dry-run` 查看哪些已不被需要，由你自己决定是否删除。
+
+卸载会保留数据和日志。要一并删除，请在托盘和服务都停止后删除以下目录（用 `--root` 或 `NEXUS_ROOT` 指定过数据目录的，在你指定的位置）：
+
+| 平台 | 数据目录 | 日志目录 |
+| --- | --- | --- |
+| Windows | `%LOCALAPPDATA%\n2n-nexus` | `%LOCALAPPDATA%\n2n-nexus\logs` |
+| macOS | `~/Library/Application Support/n2n-nexus` | `~/Library/Logs/n2n-nexus` |
+| Linux | `~/.local/share/n2n-nexus` | `~/.local/state/n2n-nexus` |
+
+在 Linux 上，npm 客户端的升级状态也在日志目录里（`client-update`）。

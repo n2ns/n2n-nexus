@@ -22,7 +22,7 @@ import (
 
 // Run updates the installation from which it was invoked, preserving the host's
 // running/stopped state. Nothing remote is accepted as an installation path.
-func Run(ctx context.Context, v, root, method string, startup bool, out io.Writer) error {
+func Run(ctx context.Context, v, root string, startup bool, out io.Writer) error {
 	self, err := os.Executable()
 	if err != nil {
 		return err
@@ -30,24 +30,18 @@ func Run(ctx context.Context, v, root, method string, startup bool, out io.Write
 	if startup {
 		self, _ = program.Invoked(self, os.Args[0])
 	}
-	return run(ctx, self, v, root, method, startup, out)
+	return run(ctx, self, v, root, startup, out)
 }
 
-func run(ctx context.Context, self, v, root, method string, startup bool, out io.Writer) error {
+func run(ctx context.Context, self, v, root string, startup bool, out io.Writer) error {
 	if !StableVersion(v) {
 		return fmt.Errorf("only stable release installations can update (this build: %s)", v)
 	}
 	var err error
-	exe, detected := program.Stable(self)
+	exe, method := program.Stable(self)
 	exe = program.Console(exe)
-	if filepath.Base(exe) != binaries()[0] || detected == "" {
+	if filepath.Base(exe) != binaries()[0] || method == "" {
 		return fmt.Errorf("unsupported installation: %s", exe)
-	}
-	if method == "" {
-		method = detected
-	}
-	if method != detected {
-		return fmt.Errorf("--method %s does not match installation %s (%s)", method, exe, detected)
 	}
 	if root == "" {
 		root, err = service.UpdateRoot(exe)
@@ -116,6 +110,10 @@ func run(ctx context.Context, self, v, root, method string, startup bool, out io
 		return err
 	}
 	if err = current.compatible(target); err != nil {
+		// The tray shows it.
+		return errors.Join(err, noteManual(root, target.Version))
+	}
+	if err = noteManual(root, ""); err != nil {
 		return err
 	}
 	if err = checkRunning(before, target); err != nil {
@@ -129,7 +127,7 @@ func run(ctx context.Context, self, v, root, method string, startup bool, out io
 			return err
 		}
 		defer os.RemoveAll(stage)
-		file, err := downloadArchive(ctx, target.Version, stage)
+		file, err := downloadArchive(ctx, target.Version, filepath.Join(root, "updates"))
 		if err != nil {
 			return err
 		}
@@ -137,6 +135,7 @@ func run(ctx context.Context, self, v, root, method string, startup bool, out io
 		if err = extract(file, stage, names); err != nil {
 			return err
 		}
+		_ = os.Remove(file)
 		built, err := Inspect(ctx, filepath.Join(stage, names[0]))
 		if err != nil {
 			return err

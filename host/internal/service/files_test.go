@@ -264,3 +264,14 @@ func TestInteractiveUpdateTaskScope(t *testing.T) {
 	un := WindowsUninstallScript()
 	mustContain(t, un, `Get-ScheduledTask -TaskPath '\' -TaskName 'n2n-nexus-host-startup-update'`, `Unregister-ScheduledTask -TaskPath '\' -TaskName 'n2n-nexus-host-startup-update'`)
 }
+
+// Turning LAN off removes exactly the rules that turning it on added, and asks for administrator rights only when there are any.
+func TestWindowsRemoveFirewallScript(t *testing.T) {
+	script := WindowsRemoveFirewallScript(5688, 5689)
+	tcp, udp := FirewallRuleNames(5688, 5689)
+	names := "$rules = " + psQuote(tcp) + ", " + psQuote(udp)
+	ask := strings.Index(script, "-Verb RunAs")
+	if skip := strings.Index(script, "if (-not (Test-Rule)) { exit 0 }"); !strings.Contains(script, names) || skip < 0 || skip > ask {
+		t.Fatal(script)
+	}
+}

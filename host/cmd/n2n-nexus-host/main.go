@@ -33,9 +33,8 @@ const usage = `usage:
   n2n-nexus-host install [--dir <dir>]             Windows, macOS: install or upgrade from this release folder
   n2n-nexus-host install --if-absent [--dir <dir>] install unless this computer has a host; prints one line of JSON
   n2n-nexus-host control status|lan|autostart|update-check|update-install [--root <dir>]
-  n2n-nexus-host auto-update check|off|status [--root <dir>]
-  n2n-nexus-host auto-update run|on [--root <dir>] [--method archive|brew|scoop]
-  n2n-nexus-host auto-update info
+  n2n-nexus-host auto-update check|off|status
+  n2n-nexus-host auto-update run|on [--root <dir>]
   n2n-nexus-host version
 `
 
@@ -355,8 +354,11 @@ func install(args []string) int {
 
 func autostart(args []string) int {
 	pos, root, err := extractRootFlag(args)
-	if err != nil || len(pos) != 1 || (pos[0] != "on" && pos[0] != "off") {
-		fmt.Fprint(os.Stderr, usage)
+	if err == nil && (len(pos) != 1 || (pos[0] != "on" && pos[0] != "off")) {
+		err = errors.New("expected on or off")
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "autostart: %v\n", err)
 		return 2
 	}
 	if root != "" {

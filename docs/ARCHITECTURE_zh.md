@@ -167,7 +167,7 @@ Antigravity 没有能在后台等待的 hook，所以它的等待器是一条由
 
 启动时一次，之后每小时一次，host 按 `settings.json` 的两个保留期设置（[使用手册](USER_GUIDE_zh.md#settingsjson)）清理：`retentionDays`（默认 7）和 `meetingRetentionDays`（默认 30）：
 
-- 把超过 TTL 的待处理或运行中任务标为 `failed`，删除结束（`completed`、`failed`、`cancelled`）`retentionDays` 天后的任务及其派工历史，以及 `retentionDays` 天前的事件；
+- 把超过 TTL 的待处理或运行中任务标为 `failed`（每 15 秒的检查也会做这一步，并通知正在做它的会话），删除结束（`completed`、`failed`、`cancelled`）`retentionDays` 天后的任务及其派工历史，以及 `retentionDays` 天前的事件；
 - 让超过有效期的未读直接消息和广播送达记录过期，直接消息会通知发送方。有效期为 24 小时，派工任务有更早的截止时间时随之提前，删除 `retentionDays` 天前已读或已过期的直接消息、广播送达记录和已发出的通知，广播随最后一条送达记录删除；
 - 删除 `retentionDays` 天没有活动的会话，连同它的通知、空闲订阅、工具调用绑定和读取游标；保留仍被直接消息、广播或广播送达记录引用、拥有未完结派工、仍在参加进行中的会议或正挂着等待的会话；`retentionDays` 天没出现的适配器实例不再记录；
 - 连续 `meetingRetentionDays` 天没有发言（从最后一条消息、开始或重新开启算起）的进行中会议以 `endReason: expired` 关闭并通知成员，不产生决议；
@@ -198,9 +198,9 @@ Antigravity 没有能在后台等待的 hook，所以它的等待器是一条由
 | --- | --- | --- | --- |
 | 开机服务（`service install`，需管理员 / root） | 计划任务 `n2n-nexus-host`：开机触发，以安装用户 S4U 登录（不保存密码），无时限 | `/Library/LaunchDaemons/io.n2ns.n2n-nexus-host.plist`，含 `UserName`、`RunAtLoad`、`KeepAlive` | `/etc/systemd/system/n2n-nexus-host.service`，含 `User=`、`Restart=always`、`RestartSec=5` |
 | 托盘登录后自启（`autostart`、托盘菜单） | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下的 `n2n-nexus-host` 值 | `~/Library/LaunchAgents/io.n2ns.n2n-nexus-host.tray.plist` | `~/.config/autostart/n2n-nexus-host.desktop` |
-| 托盘开启局域网访问 | 经 UAC 确认用 `netsh advfirewall` 添加 TCP / UDP 入站规则 | 提示需要放行的端口 | 提示需要放行的端口 |
+| 托盘开启局域网访问 | 经 UAC 确认用 `netsh advfirewall` 添加 TCP / UDP 入站规则，关闭时删除 | 提示需要放行的端口 | 提示需要放行的端口 |
 
-所有服务都运行 `n2n-nexus-host serve --supervise --root <数据目录> --log-dir <日志目录>`，目录取自安装用户，服务自己的环境变量改不了它们：监督进程以子进程运行 `serve`，子进程退出 5 秒后重新启动，日志写到 `host.log`。托盘正在进程内为该数据目录运行 host 时，`service install` 拒绝执行（先退出托盘，再打开时它控制服务）；否则先停掉为该数据目录运行的 host（按 `host.lock` 里记录的 PID，不按命令行字符串匹配），把 `--host` / `--port` 写进 `settings.json`，注册并启动服务，最后报告端口上是谁在应答；用 `sudo` 执行时使用调用者的默认目录。`service uninstall` 删除服务，只停服务自己的 `serve`，不停托盘或前台 `serve`。托盘启动时先在配置的端口上探测 `GET /health`：已有 host 应答（例如服务）时只做控制界面——**重启**（以及改设置）会在数据目录写入 `restart-request`，服务的 `serve` 每秒检查一次，看到后退出，由监督进程用新设置重新启动（用文件是因为托盘无权结束计划任务 S4U 登录下的进程），再最多等 20 秒等它重新应答，自己从不另起 host——否则在进程内运行 host。在托盘里改设置会写 `settings.json` 并重启 host。菜单显示 host 实际绑定的地址和在线会话数（`GET /health` 的 `sessions.online`），每 5 秒刷新。IPv4 地址（含 `0.0.0.0`）只监听 IPv4，IPv6 地址只监听 IPv6。托盘文本在中文系统上为中文，其他为英文（macOS 上没有 `LANG` 时，例如作为登录项启动，读 `AppleLanguages`）。macOS 托盘依赖 cgo（Cocoa），所以 macOS 发布版本在 macOS 上用 `CGO_ENABLED=1` 构建；Windows 和 Linux 用 `CGO_ENABLED=0` 交叉编译，Windows 发布同一程序的两个构建：`n2n-nexus-host.exe`（控制台程序，用于命令；不带参数运行时启动同目录的托盘构建后立即返回）和 `n2n-nexus-host-tray.exe`（GUI 程序，`-H=windowsgui`，不开控制台窗口；登录后自启注册的是它）。
+所有服务都运行 `n2n-nexus-host serve --supervise --root <数据目录> --log-dir <日志目录>`，目录取自安装用户，服务自己的环境变量改不了它们：监督进程以子进程运行 `serve`，子进程退出 5 秒后重新启动，日志写到 `host.log`。托盘正在进程内为该数据目录运行 host 时，`service install` 拒绝执行（先退出托盘，再打开时它控制服务）；否则先停掉为该数据目录运行的 host（按 `host.lock` 里记录的 PID，不按命令行字符串匹配），把 `--host` / `--port` 写进 `settings.json`，注册并启动服务，最后报告端口上是谁在应答；用 `sudo` 执行时使用调用者的默认目录。`service uninstall` 删除服务，只停服务自己的 `serve`，不停托盘或前台 `serve`。托盘启动时先在配置的端口上探测 `GET /health`：应答的 host 持有本数据目录的 `host.lock` 时（例如服务）只做控制界面——**重启**（以及改设置）会在数据目录写入 `restart-request`，服务的 `serve` 每秒检查一次，看到后退出，由监督进程用新设置重新启动（用文件是因为托盘无权结束计划任务 S4U 登录下的进程），再最多等 20 秒等它重新应答，服务存在时自己从不另起 host——否则在进程内运行 host。端口上是别的数据目录的 host 时只提示，不控制它。没有 host 运行时，托盘每 5 秒尝试启动一次。**重启**进程内的 host 时，会以磁盘上的程序重新启动托盘。在托盘里改设置会写 `settings.json` 并重启 host。菜单显示 host 实际绑定的地址和在线会话数（`GET /health` 的 `sessions.online`），每 5 秒刷新。IPv4 地址（含 `0.0.0.0`）只监听 IPv4，IPv6 地址只监听 IPv6。托盘文本在中文系统上为中文，其他为英文（macOS 上没有 `LANG` 时，例如作为登录项启动，读 `AppleLanguages`）。macOS 托盘依赖 cgo（Cocoa），所以 macOS 发布版本在 macOS 上用 `CGO_ENABLED=1` 构建；Windows 和 Linux 用 `CGO_ENABLED=0` 交叉编译，Windows 发布同一程序的两个构建：`n2n-nexus-host.exe`（控制台程序，用于命令；不带参数运行时启动同目录的托盘构建后立即返回）和 `n2n-nexus-host-tray.exe`（GUI 程序，`-H=windowsgui`，不开控制台窗口；登录后自启注册的是它）。
 
 ### 单实例
 

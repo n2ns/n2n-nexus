@@ -80,6 +80,8 @@
     "assignedNotListening": "%s is %s, not listening, so it may not see this task until its user next prompts it. You are told if it has not accepted the task within %d minutes.",
     "assignmentNotAccepted": "%s (%s) has not accepted task %s (dispatch %s) %d minutes after you assigned it; it is %s. Wait, or reassign the task with assign_task(taskId, to, brief, expectedDispatchId).",
     "taskCancelled": "%s cancelled task %s (dispatch %s). Stop working on it; it needs no report.",
+    "taskReassigned": "%s reassigned task %s: your assignment (dispatch %s) went to %s. Stop working on it; it needs no report.",
+    "taskExpired": "Task %s (dispatch %s) from %s passed its deadline and is closed. Stop working on it; it takes no report.",
     "messageHeader": "--- Message %s from %s (%s) at %s ---",
     "messageEnd": "--- End of message %s ---",
     "messageReplyTo": "This answers your message %s.",
@@ -318,12 +320,14 @@
                 "type": "string"
               },
               "type": {
-                "description": "sessionDone: the session finished its turn, or went offline (notifyWhenIdle). taskNotAccepted: the session has not accepted the task in time. taskCancelled: the session, which assigned the task, cancelled it. messageExpired: the session did not read the message in time. meetingEnded. stanceNeeded: the draft waits for the stance of this session. stanceMissing: others have not endorsed this session's draft yet. stanceTaken: the session took the stance on this session's draft. \"\": a notice from a host before version 7 of the contract, only its text is known",
+                "description": "sessionDone: the session finished its turn, or went offline (notifyWhenIdle). taskNotAccepted: the session has not accepted the task in time. taskCancelled: the session, which assigned the task, cancelled it. taskReassigned: the session gave the task to another one; dispatchId is the assignment that ended. taskExpired: the task, which the session assigned, passed its deadline. messageExpired: the session did not read the message in time. meetingEnded. stanceNeeded: the draft waits for the stance of this session. stanceMissing: others have not endorsed this session's draft yet. stanceTaken: the session took the stance on this session's draft. \"\": a notice stored by a host of version 0.23.0 or older, only its text is known",
                 "type": "string",
                 "enum": [
                   "sessionDone",
                   "taskNotAccepted",
                   "taskCancelled",
+                  "taskReassigned",
+                  "taskExpired",
                   "messageExpired",
                   "meetingEnded",
                   "stanceNeeded",

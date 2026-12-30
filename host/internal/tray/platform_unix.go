@@ -26,5 +26,7 @@ func notice(title, msg string) {
 // allowLAN does not change the firewall outside Windows; the user is told the ports instead.
 func allowLAN(int, int) error { return nil }
 
+func removeLAN(int, int) error { return nil }
+
 // lanNeedsNotice reports whether turning LAN on should tell the user which ports to open.
 const lanNeedsNotice = true
