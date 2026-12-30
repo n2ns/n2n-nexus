@@ -4,6 +4,16 @@
 
 本项目的所有重大变更都将记录在此文件中。
 
+## [未发布]
+
+Host、npm 客户端、老六和 AI Worker 要一起升级：协议版本升到 7，新旧版本不能混用。
+
+### 变更
+
+- 客户端 `mr-six` 改名为 `sixer`，会话 ID（`sixer:worker`）、会话名和 `n2n-nexus install`、`uninstall`、`doctor` 命令都用新名字。Host 首次启动时会把已保存的会话、消息、任务和会议里的旧名一起改过来。
+- `n2n-nexus install sixer` 把 `hooks.json` 和 `mcp.json` 写到老六和 AI Worker 现在读取的设置文件旁边，即 `nexus` 目录。环境变量 `MR_SIX_CONFIG` 换成 `NEXUS_CONFIG`。
+- 桌面更新程序改名为 `sixer-update`，Mac 上的应用改名为 `Sixer.app`。
+
 ## [Host 0.23.0 / 客户端 0.23.0] - 2026-12-30
 
 独立 Host 需要手动升级。本次数据库结构有变，升级前请先停止 Host 并备份数据目录。回退时请先恢复对应的备份，再启动旧版 Host。要通过 MCP 实时订阅会话名单，请把 Host 和客户端都更新到 0.23.0。旧客户端仍可用 `peers` 主动查询。

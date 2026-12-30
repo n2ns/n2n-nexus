@@ -220,7 +220,7 @@ export async function runLaunch(argv: string[]): Promise<number> {
             throw new LaunchError(`${(error as Error).message}\n${LAUNCH_USAGE}`);
         }
         const { repo: repoArg, base, client, task: taskId, prompt } = options;
-        if (typeof repoArg !== "string" || typeof base !== "string" || typeof taskId !== "string" || typeof prompt !== "string" || !isHookClient(client) || client === "mr-six") throw new LaunchError(LAUNCH_USAGE);
+        if (typeof repoArg !== "string" || typeof base !== "string" || typeof taskId !== "string" || typeof prompt !== "string" || !isHookClient(client) || client === "sixer") throw new LaunchError(LAUNCH_USAGE);
 
         // 1. Checks.
         if (process.platform === "win32") throw new LaunchError("launch needs tmux, which native Windows does not have: run it in WSL");

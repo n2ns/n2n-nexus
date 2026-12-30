@@ -427,7 +427,7 @@ func (a *Agents) backgroundWait(ctx context.Context, sessionID string, turnWait 
 		}
 		a.wokenAt[sessionID] = wake
 		out := map[string]any{"wake": text, "dispatchId": d.id}
-		if s.Client == web || s.Client == mrSix {
+		if s.Client == web || s.Client == sixer {
 			// These store a wake before they confirm it: by the ids they know one they already have.
 			// Meeting news counts too, else its text is dropped when it comes with a message they have.
 			ids := slices.Clone(d.messageIDs)

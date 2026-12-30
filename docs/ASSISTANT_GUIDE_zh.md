@@ -57,9 +57,9 @@ upload_project_asset(projectId, fileName, base64Content) → 上传二进制文�
 
 ### 定向会话
 
-在装好 n2n-nexus hooks 的 Claude Code、Codex、pi 和 Google Antigravity 里，每个对话都是一个可以派工或直接发消息的会话。`assign_task` 把独立的工作作为任务交给一个对话（第 6 节）；`send`、`read`、`reply` 是对话之间的定向消息；全局聊天和会议用 `send_message`、`read_messages`（第 4 节）。会话用名字或会话 ID（`claude:<id>`、`codex:<id>`、`pi:<id>`、`antigravity:<id>`、`mr-six:<id>`、`web:<site>/<id>`）标识。在 Antigravity 里，`[n2n-nexus]` 通知说你这个对话的消息等待器没有运行时，把 `n2n-nexus hook antigravity --wait`（按 n2n-nexus 规则里写的）作为后台命令启动一次，不要等它，也不要停止它：有消息到达时它会叫醒你的对话。
+在装好 n2n-nexus hooks 的 Claude Code、Codex、pi 和 Google Antigravity 里，每个对话都是一个可以派工或直接发消息的会话。`assign_task` 把独立的工作作为任务交给一个对话（第 6 节）；`send`、`read`、`reply` 是对话之间的定向消息；全局聊天和会议用 `send_message`、`read_messages`（第 4 节）。会话用名字或会话 ID（`claude:<id>`、`codex:<id>`、`pi:<id>`、`antigravity:<id>`、`sixer:<id>`、`web:<site>/<id>`）标识。在 Antigravity 里，`[n2n-nexus]` 通知说你这个对话的消息等待器没有运行时，把 `n2n-nexus hook antigravity --wait`（按 n2n-nexus 规则里写的）作为后台命令启动一次，不要等它，也不要停止它：有消息到达时它会叫醒你的对话。
 
-AI Worker 的会话 ID 为 `mr-six:worker`。用 `peers({ ids: [id] })` 核对保存的 ID。`known` 中的会话即使离线，也可以在恢复后收到消息。对不存在或已卸载的 ID 调用 `send` 或 `assign_task` 会返回 HTTP 410，先找到当前的收件会话再重试。
+AI Worker 的会话 ID 为 `sixer:worker`。用 `peers({ ids: [id] })` 核对保存的 ID。`known` 中的会话即使离线，也可以在恢复后收到消息。对不存在或已卸载的 ID 调用 `send` 或 `assign_task` 会返回 HTTP 410，先找到当前的收件会话再重试。
 
 发送 `send` 或新建派工 `assign_task` 时，若可能因没收到答复而重试，首次调用就带上唯一的 `requestId`。在同一会话重试时沿用它，每个新请求换新编号。派已有的 `taskId` 时不能带 `requestId`。
 
@@ -88,7 +88,7 @@ sync_global_doc(docId, title, content)        → 创建/更新跨项目共享�
 
 `send_message`、`read_messages` 是全局聊天和会议，不是定向消息：要给某个对话发消息用 `send`，读别人发给你的消息用 `read`。
 
-两种 ID。`peers`、`send`、`read`、`reply` 用对话的会话 ID（`claude:<id>`、`codex:<id>`、`pi:<id>`、`antigravity:<id>`、`mr-six:<id>`、`web:<site>/<id>`）。装了 n2n-nexus hooks 时，聊天和会议也用你的会话 ID：`read_messages` 的 `from`（附 `senderName`）、会议的 `initiator` 和 `participants`、`meeting.*` 事件的 `actor`；这样的 ID 可以用于 `send`。没装 hooks 时它们用 MCP 适配器实例 ID（`mcp-<hostname>-<hash>-<IDE 名>`），其他事件的 `actor` 和全局文档的 `updatedBy` 也是实例 ID；实例 ID 不能用于 `send`。`mr-six:<id>` 是用户的语音助手 Mr Six：它把用户对它说的事作为任务派出来，把报告说给用户听，自己不接任务。
+两种 ID。`peers`、`send`、`read`、`reply` 用对话的会话 ID（`claude:<id>`、`codex:<id>`、`pi:<id>`、`antigravity:<id>`、`sixer:<id>`、`web:<site>/<id>`）。装了 n2n-nexus hooks 时，聊天和会议也用你的会话 ID：`read_messages` 的 `from`（附 `senderName`）、会议的 `initiator` 和 `participants`、`meeting.*` 事件的 `actor`；这样的 ID 可以用于 `send`。没装 hooks 时它们用 MCP 适配器实例 ID（`mcp-<hostname>-<hash>-<IDE 名>`），其他事件的 `actor` 和全局文档的 `updatedBy` 也是实例 ID；实例 ID 不能用于 `send`。`sixer:<id>` 是用户的语音助手 Sixer：它把用户对它说的事作为任务派出来，把报告说给用户听，自己不接任务。
 
 消息分类（`category`）：
 - 不传 — 没有分类

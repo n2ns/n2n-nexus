@@ -62,7 +62,7 @@ func TestDeviceSessionGoesOfflineAMinuteAfterItsLink(t *testing.T) {
 	eq(t, status(4*time.Minute+20*time.Second), "offline")
 }
 
-// device is one link of the session mr-six:p, as a phone has it.
+// device is one link of the session sixer:p, as a phone has it.
 type device struct {
 	t       *testing.T
 	link    *api.Link
@@ -77,7 +77,7 @@ func (d *device) ask(event string, extra map[string]any) int64 {
 	for k, v := range extra {
 		input[k] = v
 	}
-	raw, _ := json.Marshal(map[string]any{"id": d.last, "hook": map[string]any{"client": "mr-six", "input": input}})
+	raw, _ := json.Marshal(map[string]any{"id": d.last, "hook": map[string]any{"client": "sixer", "input": input}})
 	if err := d.link.Receive(raw); err != nil {
 		d.t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestWakeIntoADeadLinkIsDeliveredOnTheNextOne(t *testing.T) {
 	}
 	send := func(text string) string {
 		t.Helper()
-		return h.codex("pc", "send", map[string]any{"to": "mr-six:p", "text": text}).result["messageId"].(string)
+		return h.codex("pc", "send", map[string]any{"to": "sixer:p", "text": text}).result["messageId"].(string)
 	}
 	has := func(wake hookOutput, ids ...string) {
 		t.Helper()

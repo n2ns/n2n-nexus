@@ -145,14 +145,14 @@ describe("Antigravity Windows hooks", () => {
     }, 30_000);
 });
 
-it("accepts for Mr Six on Windows only a hook command that cmd.exe passes on as it is written", () => {
+it("accepts for Sixer on Windows only a hook command that cmd.exe passes on as it is written", () => {
     const node = String.raw`C:\Program Files\nodejs\node.exe`;
     const script = String.raw`C:\Users\O'Connor & Co (x86)\AppData\Roaming\npm\node_modules\n2n-nexus\build\index.js`;
     expect(cmdHookProblem(node, script, "http://127.0.0.1:5688")).toBeUndefined();
     expect(cmdHookProblem(node, script, "discover")).toBeUndefined();
     // Such a command is the same text for cmd.exe and for sh, and reads back to the same paths.
-    const command = hookCommand(node, script, "mr-six", "http://127.0.0.1:5688");
-    expect(command).toBe(`"${node}" "${script}" hook mr-six --endpoint http://127.0.0.1:5688`);
+    const command = hookCommand(node, script, "sixer", "http://127.0.0.1:5688");
+    expect(command).toBe(`"${node}" "${script}" hook sixer --endpoint http://127.0.0.1:5688`);
     expect(parseHookCommand(command)).toEqual({ node, entry: script });
 
     for (const bad of [String.raw`C:\Users\%USERNAME%\node.exe`, String.raw`\\server\share\node.exe`, String.raw`C:\a$b\node.exe`, "C:\\a`b\\node.exe", "C:\\nodejs\\"]) {

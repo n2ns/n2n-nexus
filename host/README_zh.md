@@ -24,7 +24,7 @@ host/
 
 ## 构建和运行
 
-老六的桌面构建给 `host/release/component.sh` 设置 `NEXUS_DESKTOP_UPDATER=1`，额外生成 `mr-six-update`，单独安装老六也能更新。独立 Host 默认不构建它。
+老六的桌面构建给 `host/release/component.sh` 设置 `NEXUS_DESKTOP_UPDATER=1`，额外生成 `sixer-update`，单独安装老六也能更新。独立 Host 默认不构建它。
 
 需要 `go.mod` 中指定的 Go 版本。
 

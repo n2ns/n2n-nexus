@@ -41,7 +41,7 @@ const AddressLimitFactor = 5
 const UnknownInstance = "unknown"
 
 // Caller is who calls a tool, as the MCP adapter read it from the request _meta;
-// Mr Six, which calls the host itself, names its own session.
+// Sixer, which calls the host itself, names its own session.
 type Caller struct {
 	Client    string `json:"client"`
 	ToolUseID string `json:"toolUseId,omitempty"`
@@ -522,8 +522,8 @@ func parseCaller(raw json.RawMessage) *Caller {
 		return &Caller{Client: "codex", SessionID: c.SessionID, ThreadID: c.ThreadID}
 	case c.Client == "antigravity" && c.SessionID != "":
 		return &Caller{Client: "antigravity", SessionID: c.SessionID, RootSessionID: c.RootSessionID}
-	case c.Client == "mr-six" && c.SessionID != "":
-		return &Caller{Client: "mr-six", SessionID: c.SessionID}
+	case c.Client == "sixer" && c.SessionID != "":
+		return &Caller{Client: "sixer", SessionID: c.SessionID}
 	case c.Client == "web" && c.SessionID != "":
 		return &Caller{Client: "web", SessionID: c.SessionID}
 	case c.Client == "pi" && len(c.ClientPIDs) > 0 && len(c.ClientPIDs) <= maxCallerPIDs && c.Machine != nil && c.Machine.Hostname != "":
@@ -563,8 +563,8 @@ func (s *Server) hookCall(ctx context.Context, body []byte) (map[string]any, *ht
 		Client string         `json:"client"`
 		Input  map[string]any `json:"input"`
 	}
-	if err := json.Unmarshal(body, &req); err != nil || req.Input == nil || (req.Client != "claude" && req.Client != "codex" && req.Client != "pi" && req.Client != "antigravity" && req.Client != "mr-six" && req.Client != "web") {
-		return nil, &httpError{status: 400, message: "Invalid hook request: expected {client: \"claude\" | \"codex\" | \"pi\" | \"antigravity\" | \"mr-six\" | \"web\", input: object}"}
+	if err := json.Unmarshal(body, &req); err != nil || req.Input == nil || (req.Client != "claude" && req.Client != "codex" && req.Client != "pi" && req.Client != "antigravity" && req.Client != "sixer" && req.Client != "web") {
+		return nil, &httpError{status: 400, message: "Invalid hook request: expected {client: \"claude\" | \"codex\" | \"pi\" | \"antigravity\" | \"sixer\" | \"web\", input: object}"}
 	}
 	if session, _ := req.Input["session_id"].(string); session != "" {
 		if wait := s.hooks.Take("session:" + req.Client + ":" + session); wait > 0 {

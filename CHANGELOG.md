@@ -4,6 +4,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+Upgrade Host, the npm client, Sixer and AI Worker together: the contract version is 7 and the older ones do not work with the new ones.
+
+### Changed
+
+- The client `mr-six` is called `sixer`, in session ids (`sixer:worker`), names and the commands `n2n-nexus install`, `uninstall` and `doctor`. The Host renames the saved sessions, messages, tasks and meetings when it first starts.
+- `n2n-nexus install sixer` writes `hooks.json` and `mcp.json` beside the settings file that Sixer and AI Worker read now, in the folder `nexus`. `NEXUS_CONFIG` replaces `MR_SIX_CONFIG`.
+- The desktop updater is called `sixer-update` and the Mac app `Sixer.app`.
+
 ## [Host 0.23.0 / Client 0.23.0] - 2026-12-30
 
 Upgrade the standalone Host manually. The database schema has changed. Stop the Host and back up its data directory before upgrading. To roll back, restore the matching backup before starting the older Host. Use both 0.23.0 components for live MCP session discovery. Existing clients can still query `peers`.

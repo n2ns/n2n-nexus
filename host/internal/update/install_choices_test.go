@@ -33,7 +33,7 @@ func TestMacChoicesKeepWhatIsInstalled(t *testing.T) {
 	if got := selected(); got != "host1 worker1 client0 " {
 		t.Fatalf("host and worker installed: %q", got)
 	}
-	if err := os.Mkdir(filepath.Join(dir, "Mr Six.app"), 0o755); err != nil {
+	if err := os.Mkdir(filepath.Join(dir, "Sixer.app"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if got := selected(); got != "host1 worker1 client1 " {
@@ -45,6 +45,12 @@ func TestMacChoicesKeepWhatIsInstalled(t *testing.T) {
 		}
 	}
 	if got := selected(); got != "host0 worker0 client1 " {
-		t.Fatalf("only Mr Six: %q", got)
+		t.Fatalf("only Sixer: %q", got)
+	}
+	if err := os.Rename(filepath.Join(dir, "Sixer.app"), filepath.Join(dir, "Mr Six.app")); err != nil {
+		t.Fatal(err)
+	}
+	if got := selected(); got != "host0 worker0 client1 " {
+		t.Fatalf("only Sixer under its earlier name: %q", got)
 	}
 }

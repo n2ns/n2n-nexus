@@ -4,7 +4,7 @@
  * `skills/` in its configuration directory; Codex, pi and Antigravity share
  * `~/.agents/skills`, so uninstalling one of them leaves the copies while another
  * is still installed. A skill of the same name that n2n-nexus did not write is
- * never changed. Mr Six gets none: its built-in worker has no command line for
+ * never changed. Sixer gets none: its built-in worker has no command line for
  * what they describe, and names every skill it has to its model with every task.
  */
 import { createHash } from "node:crypto";
@@ -52,7 +52,7 @@ function writeSkills(client: HookClient, replaceable: (name: string, text: strin
 }
 
 export function installSkills(client: HookClient): void {
-    if (client === "mr-six") return;
+    if (client === "sixer") return;
     writeSkills(client, (name, text) => {
         if (text === undefined || text.includes(SKILL_MARK)) return true;
         process.stdout.write(`Left the skill ${name} in ${skillsDir(client)} alone: it is not written by n2n-nexus.\n`);
@@ -65,13 +65,13 @@ export function installSkills(client: HookClient): void {
  * A missing one was removed by the user, unless the previous release did not have it.
  */
 export function refreshSkills(client: HookClient, previous: Record<string, string> | undefined): void {
-    if (client === "mr-six") return;
+    if (client === "sixer") return;
     writeSkills(client, (name, text) => text === undefined ? previous?.[name] === undefined : hash(text) === previous?.[name]);
 }
 
 /** Called after the client's hooks are removed. */
 export function uninstallSkills(client: HookClient): void {
-    if (client === "mr-six") return;
+    if (client === "sixer") return;
     if (client !== "claude" && SHARED_CLIENTS.some((other) => other !== client && hasRegistration(other))) return;
     const root = skillsDir(client);
     const otherRoot = client === "claude" ? skillsDir("codex") : skillsDir("claude");

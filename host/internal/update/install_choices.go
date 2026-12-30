@@ -16,9 +16,12 @@ func macChoices(dir string) string {
 <plist version="1.0">
 <array>
 `)
-	for _, choice := range [][2]string{{"host", "n2n-nexus-host"}, {"worker", "nexus-worker"}, {"client", "Mr Six.app"}} {
+	for _, choice := range [][2]string{{"host", "n2n-nexus-host"}, {"worker", "nexus-worker"}, {"client", "Sixer.app"}} {
 		selected := 0
 		if _, err := os.Stat(filepath.Join(dir, choice[1])); err == nil {
+			selected = 1
+		} else if _, err := os.Stat(filepath.Join(dir, "Mr Six.app")); err == nil && choice[0] == "client" {
+			// The name of the client in earlier bundles. The update installs it under the new one.
 			selected = 1
 		}
 		fmt.Fprintf(&b, `	<dict>

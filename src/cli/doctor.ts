@@ -1,12 +1,12 @@
 /**
- * `n2n-nexus doctor [claude|codex|pi|antigravity|mr-six]`: check that the Node path and the entry
+ * `n2n-nexus doctor [claude|codex|pi|antigravity|sixer]`: check that the Node path and the entry
  * script in the hook commands (for pi, in its extension file), and the Node path and npm's npx script in the
  * MCP server command (`"<node>" "<npx>" -y n2n-nexus@latest mcp`), that
  * `install` wrote still exist and run, that the host those commands talk to answers
  * GET /health as n2n-nexus-host with this client's contract version, that
  * Codex trusts the Codex hooks (asked through codex-trust.ts), that the instructions
  * files of Claude Code, Codex and pi hold the n2n-nexus block, that Antigravity has
- * the n2n-nexus rule, the waiter's grants and the waiter command on PATH, that Mr Six
+ * the n2n-nexus rule, the waiter's grants and the waiter command on PATH, that Sixer
  * has the hook that wakes a waiting task, and say
  * how to fix what does not. Without a client all are checked; a client with
  * nothing installed is only reported when it was named. Exit code 1 when a
@@ -75,8 +75,8 @@ export async function checkHost(endpoint: string): Promise<Check> {
 
 type ClaudeEntry = { command: string; asyncRewake?: boolean; timeout?: number };
 
-/** Only an unrestricted Nexus command covers every occurrence of the event. Mr Six's hooks.json has the form of Claude Code's hooks. */
-function claudeEntries(config: { hooks?: Record<string, unknown> }, event: string, client: "claude" | "mr-six" = "claude"): ClaudeEntry[] {
+/** Only an unrestricted Nexus command covers every occurrence of the event. Sixer's hooks.json has the form of Claude Code's hooks. */
+function claudeEntries(config: { hooks?: Record<string, unknown> }, event: string, client: "claude" | "sixer" = "claude"): ClaudeEntry[] {
     const groups = config.hooks?.[event];
     if (!Array.isArray(groups)) return [];
     const entries: ClaudeEntry[] = [];
@@ -259,14 +259,14 @@ function doctorAntigravity(endpoints: Set<string>, defaultEndpoint: string): boo
 
 function doctorClient(client: HookClient, endpoints: Set<string>, defaultEndpoint: string, named: boolean): boolean | undefined {
     if (client === "pi") return doctorPi(endpoints, defaultEndpoint);
-    if (client === "antigravity" || client === "mr-six") {
+    if (client === "antigravity" || client === "sixer") {
         try {
             return client === "antigravity" ? doctorAntigravity(endpoints, defaultEndpoint) : doctorHooks(client, endpoints, defaultEndpoint);
         } catch (error) {
-            // Antigravity writes these files itself, and Mr Six carries on without a hooks.json it cannot read:
-            // one that cannot be parsed fails only a check of that client, unless a file of Mr Six names n2n-nexus,
+            // Antigravity writes these files itself, and Sixer carries on without a hooks.json it cannot read:
+            // one that cannot be parsed fails only a check of that client, unless a file of Sixer names n2n-nexus,
             // which was installed there and no longer works.
-            if (named || (client === "mr-six" && [configFile(client), mcpConfigFile(client)].some(mentionsUs))) throw error;
+            if (named || (client === "sixer" && [configFile(client), mcpConfigFile(client)].some(mentionsUs))) throw error;
             process.stdout.write(`${client}\n  note: not checked: ${(error as Error).message}\n`);
             return true;
         }
@@ -274,7 +274,7 @@ function doctorClient(client: HookClient, endpoints: Set<string>, defaultEndpoin
     return doctorHooks(client, endpoints, defaultEndpoint);
 }
 
-/** A client whose hooks are entries in a hooks configuration: Claude Code, Codex and Mr Six. */
+/** A client whose hooks are entries in a hooks configuration: Claude Code, Codex and Sixer. */
 function doctorHooks(client: Exclude<HookClient, "pi" | "antigravity">, endpoints: Set<string>, defaultEndpoint: string): boolean | undefined {
     const hooksFile = configFile(client);
     const mcpFile = mcpConfigFile(client);
@@ -311,7 +311,7 @@ function doctorHooks(client: Exclude<HookClient, "pi" | "antigravity">, endpoint
             report(`${hook.label} in ${hooksFile}`, checkClaudeWake(claudeEntries(config, hook.event), hook));
         }
     }
-    if (client === "mr-six" && commands.size > 0) {
+    if (client === "sixer" && commands.size > 0) {
         // Without it a task that waits for another session's answer is never woken.
         const wake = CLAUDE_WAKE_HOOKS[0];
         report(`${wake.label} in ${hooksFile}`, checkClaudeWake(claudeEntries(config, wake.event, client), wake));
@@ -358,11 +358,11 @@ async function doctorCodexTrust(): Promise<boolean> {
     return false;
 }
 
-/** Parse `[claude|codex|pi|antigravity|mr-six]`, run the checks and return the exit code. */
+/** Parse `[claude|codex|pi|antigravity|sixer]`, run the checks and return the exit code. */
 export async function runDoctor(argv: string[]): Promise<number> {
     const client = argv[0];
     if (client !== undefined && !isHookClient(client)) {
-        process.stderr.write("Usage: n2n-nexus doctor [claude|codex|pi|antigravity|mr-six]\n");
+        process.stderr.write("Usage: n2n-nexus doctor [claude|codex|pi|antigravity|sixer]\n");
         return 1;
     }
     try {

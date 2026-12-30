@@ -44,8 +44,8 @@ function commands(client: HookClient): PiExtensionCommand[] {
     try {
         config = readConfig(file);
     } catch (error) {
-        // Mr Six carries on without a hooks.json it cannot read, so the user may not know of one: skip it unless it mentions n2n-nexus.
-        if (client === "mr-six" && !mentionsUs(file)) return [];
+        // Sixer carries on without a hooks.json it cannot read, so the user may not know of one: skip it unless it mentions n2n-nexus.
+        if (client === "sixer" && !mentionsUs(file)) return [];
         throw error;
     }
     return [...ourCommands(config, client)].map((command) => {

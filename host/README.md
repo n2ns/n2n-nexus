@@ -4,7 +4,7 @@
 
 The host of n2n-nexus: one Go executable that owns all coordination data and serves the HTTP protocol in [`contract/`](../contract/README.md) to the `n2n-nexus` npm client (MCP adapter and hooks). See the [User guide](../docs/USER_GUIDE.md) for using it and [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md) for the design.
 
-The host also serves `GET /api/sessions` and the `/api/link` WebSocket for direct clients. Mr Six, AI Worker and the Chrome extension are optional. The host stores module data and can connect to a separate [relay](../relay/deploy/README.md).
+The host also serves `GET /api/sessions` and the `/api/link` WebSocket for direct clients. Sixer, AI Worker and the Chrome extension are optional. The host stores module data and can connect to a separate [relay](../relay/deploy/README.md).
 
 ## Install
 
@@ -24,7 +24,7 @@ host/
 
 ## Build and run
 
-Desktop packaging sets `NEXUS_DESKTOP_UPDATER=1` for `host/release/component.sh` to also build `mr-six-update` for installations without Host. Standalone Host builds omit the helper.
+Desktop packaging sets `NEXUS_DESKTOP_UPDATER=1` for `host/release/component.sh` to also build `sixer-update` for installations without Host. Standalone Host builds omit the helper.
 
 Requires the Go version in `go.mod`.
 

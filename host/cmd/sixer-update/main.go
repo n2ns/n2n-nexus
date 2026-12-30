@@ -1,4 +1,4 @@
-// Command mr-six-update verifies desktop updates without starting a Host.
+// Command sixer-update verifies desktop updates without starting a Host.
 package main
 
 import (
@@ -76,7 +76,7 @@ func run(action, root string, zh bool) (result, error) {
 
 func main() {
 	if len(os.Args) != 4 || !filepath.IsAbs(os.Args[2]) || (os.Args[3] != "zh" && os.Args[3] != "en") {
-		fmt.Fprintln(os.Stderr, "usage: mr-six-update status|check|daily|install <absolute data directory> zh|en")
+		fmt.Fprintln(os.Stderr, "usage: sixer-update status|check|daily|install <absolute data directory> zh|en")
 		os.Exit(2)
 	}
 	zh := os.Args[3] == "zh"

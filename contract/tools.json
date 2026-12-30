@@ -1,5 +1,5 @@
 {
-  "contractVersion": 6,
+  "contractVersion": 7,
   "tools": [
     {
       "name": "sync_project_assets",
@@ -968,7 +968,7 @@
                   "codex",
                   "pi",
                   "antigravity",
-                  "mr-six",
+                  "sixer",
                   "web"
                 ]
               },
@@ -1087,7 +1087,7 @@
                     "codex",
                     "pi",
                     "antigravity",
-                    "mr-six",
+                    "sixer",
                     "web"
                   ]
                 },
@@ -1207,7 +1207,7 @@
                     "codex",
                     "pi",
                     "antigravity",
-                    "mr-six",
+                    "sixer",
                     "web"
                   ]
                 },
@@ -1712,7 +1712,7 @@
                   "codex",
                   "pi",
                   "antigravity",
-                  "mr-six",
+                  "sixer",
                   "web"
                 ]
               },

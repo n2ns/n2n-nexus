@@ -3,7 +3,7 @@
  * it is gone instead of keeping the session listening: Claude Code names its
  * own process in CLAUDE_PID; for Codex the Stop hook looks it up among its
  * ancestors and hands it to the detached wait (`--client-pid`); the wait that
- * Mr Six runs looks it up itself.
+ * Sixer runs looks it up itself.
  */
 import childProcess from "node:child_process";
 import fs from "node:fs";

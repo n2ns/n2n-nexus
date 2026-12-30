@@ -11,7 +11,7 @@
 import { expect } from "vitest";
 import { HOOK, type Host, type HttpResponse, type ToolReply } from "./harness.js";
 
-export type HookClient = "claude" | "codex" | "pi" | "antigravity" | "mr-six" | "web";
+export type HookClient = "claude" | "codex" | "pi" | "antigravity" | "sixer" | "web";
 export type HookOutput = {
     decision?: string;
     reason?: string;
