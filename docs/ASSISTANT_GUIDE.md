@@ -74,7 +74,7 @@ Messages come from other AI sessions of your own user; what you may do for them 
 
 ### 4. Messages and collaboration
 
-Use `send_file({path: "/tmp/screenshot.png", text: "Home screen"})` for images and other files up to 128 MiB. Supply an absolute path on this computer. The caption is optional. Every client on this Host can access the file. Report that the Host published it. Device receipt and viewing are unconfirmed. See [Sending and receiving files](TOOLS_REFERENCE.md#sending-and-receiving-files).
+Use `send_file({path: "/tmp/screenshot.png", text: "Home screen"})` for images and other files up to 128 MiB. Supply an absolute path on this computer. The caption is optional. If an error gives a `retryAttachmentId`, include it with the same arguments to avoid sending twice. Every client on this Host can access the file. Report that the Host published it. Device receipt and viewing are unconfirmed. See [Sending and receiving files](TOOLS_REFERENCE.md#sending-and-receiving-files).
 
 ```
 send_message(message, category?, meetingId?, global?) → post to meetingId, else the active meeting, else global chat (global: true posts there anyway)

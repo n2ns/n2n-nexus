@@ -39,7 +39,11 @@ function mcpTool(tool: Tool): Tool {
             type: "object",
             properties: {
                 path: { type: "string", description: "Absolute path of the file on this computer." },
-                text: tool.inputSchema.properties!.text
+                text: tool.inputSchema.properties!.text,
+                retryAttachmentId: {
+                    type: "string", format: "uuid",
+                    description: "Only for an unconfirmed send. Reuse the ID from the error to publish the same upload."
+                }
             },
             required: ["path"]
         }
@@ -206,24 +210,20 @@ export class NexusServer {
                     return current;
                 };
                 let result: unknown;
-                if (resendable) {
-                    const outcome = await this.callResendable(name, request.params.arguments, caller, ensureSchema);
+                if (resendable || name === "send_file") {
+                    const signal = name === "send_file" ? ctx.mcpReq.signal : undefined;
+                    let args: unknown = request.params.arguments;
+                    if (signal) {
+                        ensureSchema();
+                        args = await this.prepareFile(args, signal);
+                    }
+                    const outcome = await this.callResendable(name, args, caller, ensureSchema, signal);
                     if (!outcome.ok) return outcome.errorResponse;
                     result = outcome.result;
                 } else {
-                    const args = request.params.arguments;
-                    let uploaded: Record<string, unknown> | undefined;
-                    const call = async () => {
+                    const call = () => {
                         ensureSchema();
-                        if (name === "send_file" && !uploaded) {
-                            if (typeof args?.path !== "string" || !isAbsolute(args.path)) throw new Error("Provide an absolute file path.");
-                            if (args.text !== undefined && (typeof args.text !== "string" || [...args.text].length > 2000)) {
-                                throw new Error("The caption must be a string of at most 2000 characters.");
-                            }
-                            const attachmentId = await this.client.uploadAttachment(args.path);
-                            uploaded = { attachmentId, filename: basename(args.path), text: args.text };
-                        }
-                        return this.client.callTool(name, uploaded ?? args, this.instanceId, caller);
+                        return this.client.callTool(name, request.params.arguments, this.instanceId, caller);
                     };
                     let replayedBinding = false;
                     try {
@@ -337,6 +337,36 @@ export class NexusServer {
         await this.server?.sendToolListChanged().catch(() => { });
     }
 
+    /** Upload once. A retry of publication needs only the original receipt. */
+    private async prepareFile(args: unknown, signal: AbortSignal) {
+        if (!isPlainObject(args) || typeof args.path !== "string" || !isAbsolute(args.path)) throw new Error("Provide an absolute file path.");
+        if (args.text !== undefined && (typeof args.text !== "string" || [...args.text].length > 2000)) {
+            throw new Error("The caption must be a string of at most 2000 characters.");
+        }
+        // A timestamp in a Mac or Linux file name can include colons.
+        const filename = basename(args.path).replace(/[\\:]/g, "_");
+        if (!filename.trim() || filename === "." || filename === ".." || /\p{Cc}/u.test(filename) || [...filename].length > 255) {
+            throw new Error("Choose a file with a nonempty name of at most 255 characters and no control characters.");
+        }
+        if (args.retryAttachmentId !== undefined) {
+            if (typeof args.retryAttachmentId !== "string" || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(args.retryAttachmentId)) {
+                throw new Error("Use the retryAttachmentId returned by the unconfirmed send.");
+            }
+            return { attachmentId: args.retryAttachmentId, filename, text: args.text };
+        }
+        try {
+            const attachmentId = await this.client.uploadAttachment(args.path, signal);
+            return { attachmentId, filename, text: args.text };
+        } catch (error) {
+            signal.throwIfAborted();
+            if (error instanceof NexusTransportError) {
+                if (error.code !== REQUEST_TIMEOUT_CODE) await this.daemonUnavailable();
+                throw new Error(`Upload failed before publication. No file was published. ${error.message}`, { cause: error });
+            }
+            throw error;
+        }
+    }
+
     /** Attach a generated requestId when the model omitted one. */
     private prepareResendArgs(
         name: string,
@@ -347,6 +377,7 @@ export class NexusServer {
     ): { args: unknown; generatedRequestId: boolean; requestId: string | undefined; safeToRetryAfterConnect: boolean } {
         const asIs = { args: rawArgs, generatedRequestId: false, requestId: undefined };
         if (!isPlainObject(rawArgs)) return { ...asIs, safeToRetryAfterConnect: false };
+        if (name === "send_file") return { ...asIs, safeToRetryAfterConnect: true };
         if (typeof rawArgs.requestId === "string" && rawArgs.requestId.length > 0) {
             return { ...asIs, requestId: rawArgs.requestId, safeToRetryAfterConnect: true };
         }
@@ -382,7 +413,7 @@ export class NexusServer {
     }
 
     /**
-     * Execute one of RESEND_TOOLS with an adapter-generated requestId, retrying across host outages or
+     * Retry a publication by attachment ID or a message by requestId across outages or
      * slow answers up to `resendTimeoutMs` (default 50 s). Explicit host refusals are never retried; a call
      * the host could not recognise as a repeat is retried only when the connection never succeeded.
      */
@@ -390,7 +421,8 @@ export class NexusServer {
         name: string,
         rawArgs: unknown,
         caller: Caller | undefined,
-        ensureSchema: () => Tool
+        ensureSchema: () => Tool,
+        signal?: AbortSignal
     ): Promise<{ ok: true; result: unknown } | { ok: false; errorResponse: { content: Array<{ type: "text"; text: string }>; isError: true } }> {
         const deadline = Date.now() + this.resendTimeoutMs;
         const generatedId = randomUUID();
@@ -404,6 +436,7 @@ export class NexusServer {
         let lastUsedRequestId: string | undefined;
 
         while (!this.stopped) {
+            signal?.throwIfAborted();
             const remaining = deadline - Date.now();
             if (remaining <= 0) break;
             const attemptTimeout = Math.max(1, Math.min(this.requestTimeoutMs, remaining));
@@ -422,14 +455,16 @@ export class NexusServer {
                 needReconnect = false;
             }
 
+            signal?.throwIfAborted();
             ensureSchema();
             const prepared = this.prepareResendArgs(name, rawArgs, caller, generatedId, omitGeneratedForCreateTask);
             if (prepared.requestId) lastUsedRequestId = prepared.requestId;
 
             try {
-                const result = await this.client.callTool(name, prepared.args, this.instanceId, caller, attemptTimeout);
+                const result = await this.client.callTool(name, prepared.args, this.instanceId, caller, attemptTimeout, signal);
                 return { ok: true, result };
             } catch (e) {
+                signal?.throwIfAborted();
                 if (e instanceof ProtocolError) throw e;
                 let transportErr: NexusTransportError | undefined;
                 if (e instanceof NexusToolError) {
@@ -478,7 +513,9 @@ export class NexusServer {
             await this.daemonUnavailable();
         }
         const waitedSec = Math.max(1, Math.round(this.resendTimeoutMs / 1000));
-        const reqHint = lastUsedRequestId ? ` with requestId "${lastUsedRequestId}"` : "";
+        const reqHint = name === "send_file" && isPlainObject(rawArgs)
+            ? ` with the same path, caption and retryAttachmentId "${rawArgs.attachmentId}"`
+            : lastUsedRequestId ? ` with requestId "${lastUsedRequestId}"` : "";
         const hint = lastError?.code === "ECONNREFUSED" ? ` ${unavailableHint(this.endpoint)}` : "";
         const text = everConnected
             ? `This ${name} was not confirmed: n2n-nexus-host at ${this.endpoint} accepted the connection but did not answer within ${waitedSec} s, so it may already have been delivered. Your content is still here — once n2n-nexus-host is responsive, call ${name} again${reqHint} so it is not sent twice.${hint}`

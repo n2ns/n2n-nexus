@@ -13,6 +13,47 @@ import (
 	"nexus/host/internal/store"
 )
 
+func TestAbandonedUploadsDoNotBlockPublication(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	d := New(st, clock.System{})
+	var first, last Upload
+	for i := 0; i <= maxUploads; i++ {
+		last, err = d.Upload(strings.NewReader("file"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			first = last
+		}
+	}
+	if _, err := os.Stat(d.file(first.ID)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("old upload remains: %v", err)
+	}
+	if _, err := d.PublishAttachment(context.Background(), last.ID, "sender", "", "report.txt", ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWebMTracks(t *testing.T) {
+	// EBML Segment of unknown size, Tracks, then TrackEntry with TrackType.
+	const segment = "\x18\x53\x80\x67\xff\x16\x54\xae\x6b"
+	const audio = "\xae\x83\x83\x81\x02"
+	const video = "\xae\x83\x83\x81\x01"
+	for data, want := range map[string]string{
+		segment + "\x85" + audio:         "audio/webm",
+		segment + "\x8a" + audio + video: "video/webm",
+		segment + "\x8a" + audio:         "application/octet-stream",
+	} {
+		if got := webmType(strings.NewReader(data)); got != want {
+			t.Fatalf("%s, want %s", got, want)
+		}
+	}
+}
+
 func TestAttachmentRetention(t *testing.T) {
 	st, err := store.Open(t.TempDir())
 	if err != nil {

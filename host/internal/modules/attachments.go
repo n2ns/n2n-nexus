@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,6 +31,7 @@ const (
 	attachmentModule   = "nexus-attachments"
 	MaxAttachmentBytes = 128 << 20
 	chunkSize          = 1 << 20
+	maxUploads         = 8
 	maxFiles           = 64
 	maxStoredBytes     = 512 << 20
 )
@@ -62,8 +64,23 @@ type attachment struct {
 // Only metadata goes into the SQLite watch snapshot.
 type attachmentStore struct {
 	mu      sync.Mutex
-	pending map[string]Upload
+	pending []pendingUpload
 	active  int
+}
+
+type pendingUpload struct {
+	Upload
+	expiry *time.Timer
+}
+
+func (a *attachmentStore) index(id string) int {
+	return slices.IndexFunc(a.pending, func(p pendingUpload) bool { return p.ID == id })
+}
+
+// Caller holds a.mu. Publication keeps the file and drops only the timer.
+func (a *attachmentStore) forget(i int) {
+	a.pending[i].expiry.Stop()
+	a.pending = slices.Delete(a.pending, i, i+1)
 }
 
 func (d *Data) file(id string) string {
@@ -116,9 +133,9 @@ func (d *Data) reserve() error {
 		if err := d.prepareFiles(); err != nil {
 			return err
 		}
-		a.pending = make(map[string]Upload)
+		a.pending = make([]pendingUpload, 0, maxUploads)
 	}
-	if a.active+len(a.pending) >= 8 {
+	if a.active >= maxUploads {
 		return AttachmentError("Too many unfinished uploads")
 	}
 	a.active++
@@ -158,16 +175,22 @@ func (d *Data) Upload(body io.Reader) (Upload, error) {
 	}
 	u.SHA256 = hex.EncodeToString(h.Sum(nil))
 	a.mu.Lock()
-	a.pending[u.ID] = u
-	a.mu.Unlock()
-	time.AfterFunc(10*time.Minute, func() {
+	// A cancelled sender may never receive the receipt. Bound unclaimed
+	// files separately so abandoned uploads cannot block further transfers.
+	if len(a.pending) == maxUploads {
+		os.Remove(d.file(a.pending[0].ID))
+		a.forget(0)
+	}
+	expiry := time.AfterFunc(10*time.Minute, func() {
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		if _, ok := a.pending[u.ID]; ok {
-			delete(a.pending, u.ID)
+		if i := a.index(u.ID); i >= 0 {
+			a.forget(i)
 			os.Remove(path)
 		}
 	})
+	a.pending = append(a.pending, pendingUpload{u, expiry})
+	a.mu.Unlock()
 	return u, nil
 }
 
@@ -183,6 +206,10 @@ func (d *Data) inspect(item *attachment) error {
 		return err
 	}
 	item.MIME = http.DetectContentType(head[:n])
+	if item.MIME == "video/webm" {
+		item.MIME = webmType(file)
+		return nil
+	}
 	if item.MIME == "image/png" || item.MIME == "image/jpeg" {
 		cfg, _, err := image.DecodeConfig(file)
 		if err == nil && cfg.Height > 0 && cfg.Width > 0 && cfg.Width <= 24_000_000/cfg.Height {
@@ -212,8 +239,8 @@ func (d *Data) PublishAttachment(ctx context.Context, id, session, name, filenam
 	a := &d.attachments
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	u, ok := a.pending[id]
-	if !ok {
+	i := a.index(id)
+	if i < 0 {
 		var raw string
 		err := d.store.DB.QueryRowContext(ctx, "SELECT value FROM module_data WHERE module=? AND key=?", attachmentModule, "meta/"+id).Scan(&raw)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -225,7 +252,7 @@ func (d *Data) PublishAttachment(ctx context.Context, id, session, name, filenam
 		}
 		return nil, AttachmentError("Upload not found, expired or already sent with different details")
 	}
-	item := attachment{Upload: u, Session: session, Name: name, Text: text, Filename: filename, Chunk: chunkSize}
+	item := attachment{Upload: a.pending[i].Upload, Session: session, Name: name, Text: text, Filename: filename, Chunk: chunkSize}
 	if err := d.inspect(&item); err != nil {
 		return nil, err
 	}
@@ -261,7 +288,7 @@ func (d *Data) PublishAttachment(ctx context.Context, id, session, name, filenam
 	if err != nil {
 		return nil, err
 	}
-	delete(a.pending, id)
+	a.forget(i)
 	for _, key := range removed {
 		if old, ok := strings.CutPrefix(key, "meta/"); ok && validID(old) {
 			os.Remove(d.file(old))

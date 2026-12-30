@@ -127,9 +127,11 @@
 
 ### 发送和接收文件
 
-图片、音视频、文档和其他文件都用同一个 MCP 工具。例如 `send_file({path: "/tmp/screenshot.png", text: "首页"})` 会发送原图。`path` 是适配器所在机器上的绝对路径，指向 1 字节到 128 MiB 的普通文件。说明 `text` 可省略，最多 2,000 字符。适配器只上传文件名和内容，不发送目录。成功表示 Host 已发布，**连到这台 Host 的所有客户端都能读取**。没有设备接收回执。
+图片、音视频、文档和其他文件都用同一个 MCP 工具。例如 `send_file({path: "/tmp/screenshot.png", text: "首页"})` 会发送原图。`path` 是适配器所在机器上的绝对路径，指向 1 字节到 128 MiB 的普通文件。说明 `text` 可省略，最多 2,000 字符。适配器只取文件名，发送时把冒号和反斜杠替换成下划线。Claude Code 审批显示原文件名。成功表示 Host 已发布，**连到这台 Host 的所有客户端都能读取**。没有设备接收回执。
 
-**直接发送。** 用 `POST /api/attachments` 上传二进制原件，指定 `Content-Type: application/octet-stream`。核对返回的 `size` 和小写十六进制 `sha256`。在十分钟内且 Host 重启前，带上常规身份字段调用 `POST /api/tools/call`。附件仍在保留期内时，同一个发送者用相同的上传 ID、文件名和说明重试会得到原结果，不会重复发布。
+发布前取消可停止发送，已发布的文件无法通过取消撤回。若发布应答丢失，适配器会使用同一个上传 ID 自动重试，最长 50 秒。如果报错给出了 `retryAttachmentId`，用相同的路径和说明带上这个 ID 即可重试原上传，不会重新读取文件。不带 ID 再次调用会发一份新文件。
+
+**直接发送。** 用 `POST /api/attachments` 上传二进制原件，指定 `Content-Type: application/octet-stream`。核对返回的 `size` 和小写十六进制 `sha256`。请尽快发布。Host 最多暂存最近 8 个未发布的上传，最长十分钟，重启后失效。带上常规身份字段调用 `POST /api/tools/call`。附件仍在保留期内时，同一个发送者用相同的上传 ID、文件名和说明重试会得到原结果，不会重复发布。
 
 ```json
 {"tool":"send_file","instanceId":"sender","args":{"attachmentId":"<上传返回的 UUID>","filename":"screenshot.png","text":"首页"}}
@@ -143,7 +145,7 @@
 ```
 
 1. 订阅先返回 `body.items`，每项为 `{key:"meta/<attachmentId>",value:…}`。后续 `changed` 帧带 `module`、`key` 和 `value`。按 ID 去重，收到 `deleted:true` 时移除该项。Host 最多保留最近 64 个文件，总量不超过 512 MiB，超限先删最早发布的。
-2. 每个 `value` 就是 `send_file` 的返回值，含 `attachmentId`、`filename`、`mimeType`、`size`、`sha256`、`chunkSize`、`session`、`name`、`text`、`sentAt`。通过校验且不超过 2,400 万像素的 PNG、JPEG 另有 `width` 和 `height`。客户端决定何时下载和预览。文件名和类型仅供参考，切勿自动执行下载的内容。
+2. 每个 `value` 就是 `send_file` 的返回值，含 `attachmentId`、`filename`、`mimeType`、`size`、`sha256`、`chunkSize`、`session`、`name`、`text`、`sentAt`。通过校验且不超过 2,400 万像素的 PNG、JPEG 另有 `width` 和 `height`。WebM 按前 1 MiB 内的轨道表判断音视频，无法识别时可返回 `application/octet-stream`。客户端决定何时下载和预览。文件名和类型仅供参考，切勿自动执行下载的内容。
 3. 按编号从 0 取到 `ceil(size / chunkSize) - 1`。成功时 `body` 包含 `found:true` 和 Base64 字符串 `value`。每块独立解码，每块 1 MiB，最后一块可能更小。重连后从缺的第一块续传。遇到 `found:false` 则停止。核对总大小和 SHA-256 后再显示或保存原件。
 
 ### 对话之间的直接消息

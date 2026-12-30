@@ -36,9 +36,9 @@
       "200": "{ sessions: [{ id, name, client }] } of agent sessions not offline (read-only)"
     },
     "POST /api/attachments": {
-      "request": "application/octet-stream, 1 to 134217728 bytes. Pass the resulting attachmentId and filename to send_file to publish.",
+      "request": "application/octet-stream, 1 to 134217728 bytes. Pass the resulting attachmentId and filename to send_file to publish. The eight most recent unpublished uploads are held for up to ten minutes, until restart.",
       "200": "{ attachmentId: <UUID>, size: <bytes>, sha256: <lowercase hex> }",
-      "400": "empty or incomplete body, or eight uploads already in progress or awaiting publication",
+      "400": "empty or incomplete body, or eight uploads already in progress",
       "413": "file too large"
     },
     "POST /api/tools/call": {

@@ -280,7 +280,7 @@ Go 模块是仓库根目录的 `nexus`，所以 host 直接嵌入 `contract/`。
 
 **等用户答复的请求**。在连接上发 `{ id, watchApprovals: {} }` 订阅 Claude Code 和 Codex 的未答请求（`contract/errors.json` 的 `Approval`）。首次收到完整列表，随后收到 `{ approvalDelta: { upsert, removed } }`。`via: "approve"` 用 `{ id, approve }` 回答，先到的决定生效，之后再答得到 410。`via: "say"` 以消息回复。`host/internal/agents/approvals.go` 在内存里维护列表，并将 Codex 的未答问题保存到 `open_questions`，供 Host 重启后恢复。
 
-- Claude Code：`PermissionRequest` hook 用 `approval` 发送工具名、完整参数，`AskUserQuestion` 还带上问题（`src/cli/approval.ts`）。host 把请求留住 `listenWaitMs`，之后 hook 用同一个 `approval_id` 再问，最多一天（`waitHookTimeoutSec`）。host 重启后由新的 host 接着等。电脑上的框照样能用。用户在电脑上同意时，Claude Code 不通知 hook，所以 host 在 `PostToolUse` 或 `PostToolUseFailure` 报告这次调用时撤回请求，或者在 `PostToolBatch`、`Stop` 时撤回。用户在电脑上拒绝时，Claude Code 会结束 hook，连接随之断开。`claude -p` 没有人可问，hook 不等。
+- Claude Code：`PermissionRequest` hook 用 `approval` 发送工具名、工具参数（`send_file` 的路径仅保留文件名），`AskUserQuestion` 还带上问题（`src/cli/approval.ts`）。host 把请求留住 `listenWaitMs`，之后 hook 用同一个 `approval_id` 再问，最多一天（`waitHookTimeoutSec`）。host 重启后由新的 host 接着等。电脑上的框照样能用。用户在电脑上同意时，Claude Code 不通知 hook，所以 host 在 `PostToolUse` 或 `PostToolUseFailure` 报告这次调用时撤回请求，或者在 `PostToolBatch`、`Stop` 时撤回。用户在电脑上拒绝时，Claude Code 会结束 hook，连接随之断开。`claude -p` 没有人可问，hook 不等。
 - Codex：匹配 `request_user_input_async` 的 `PreToolUse` 带来问题。Codex 不等回答就接着干，所以用 `send` 回答（`via: "say"`）。AI 客户端以外的程序给这个会话发消息，就撤回这些问题。用户在电脑上回答时，会来一条带 `<send_user_message_question_reply>` 的 prompt，hook 从中取出调用和已回答的题号发给 host。终端只在这一轮结束前显示问题（Codex 0.180.0），所以这一轮结束后，用户说的下一句普通的话也会撤回这些问题。host 重启后没有 hook 会再带来它们，所以未答的存在 `open_questions` 里；重启后过了 `staleSessionMs` 仍没有动静的会话，它的问题会撤回。
 
 **发现**：`host` 不是回环地址的 host 在 UDP `discoveryPort` 上应答 `n2n-nexus/discover`，回复 `{"service":"n2n-nexus","version","host","port","hostId","name"}`。查询用空格补齐到 `discoveryQueryBytes`（512 字节），host 只应答正好这样的数据报，回复也从不比它长：源地址未经验证，回复更长就会让伪造的查询把更多字节引向另一台机器。`NEXUS_ENDPOINT=discover` 的客户端在 `NEXUS_DISCOVERY_PORT` 上广播查询，也逐个发给本网段的地址（最多是自己周围的 254 个），因为 WSL 这类防火墙会丢掉对广播的应答。客户端让用户从应答的 host 里选一台（`src/cli/discover.ts`），把编号、名字和地址记在 `~/.n2n-nexus/chosen-host.json`。只有在记下的地址连不上时才按编号重新查找，不用别的 host。每个请求用 `X-Nexus-Host` 带上编号：选定的 host 原来的地址换成了另一台时，那一台什么也不做，直接答 HTTP 421，客户端按连接被拒绝处理。
@@ -307,7 +307,7 @@ Go host 嵌入 `contract/` 里的公开工具定义、hook 设置、错误格式
 
 用 `{ id, data: { module, op, key, value } }` 操作模块数据。模块名匹配 `[a-z0-9-]{1,48}`，键最长 300 字节。对单个键用 `get`、`put`（附 JSON 值）或 `delete`。`list` 和 `watch` 用键作前缀，空前缀表示全部。`watch` 先返回快照，随后按顺序推送 `changed`，也包含本连接自己的写入。重连后要重新订阅。host 把数据存进 `module_data`，模块代码由客户端运行。
 
-调用 [`send_file`](TOOLS_REFERENCE_zh.md#发送和接收文件) 时，MCP 适配器先流式上传本地文件，再用上传 ID 调用工具。`internal/modules/attachments.go` 最多保留 8 个未完成的上传，未发布的 ID 十分钟后失效，重启后首次上传时清理遗留的原件。发布时在同一事务内写入 `meta/` 记录并淘汰最早的记录，最多保留 64 个文件、共 512 MiB。只读的 `nexus-attachments` 通过现有连接提供 `file/<id>/<index>` 分块下载，每块 1 MiB。中继原样转发这些帧。
+调用 [`send_file`](TOOLS_REFERENCE_zh.md#发送和接收文件) 时，MCP 适配器先流式上传本地文件，再用上传 ID 调用工具。`internal/modules/attachments.go` 允许 8 个并发上传，另行暂存最近 8 个未发布的上传，最长十分钟，重启后首次上传时清理遗留的原件。MCP 取消会中止上传和后续发布尝试。发布重试使用同一个上传 ID，最长 50 秒。发布时在同一事务内写入 `meta/` 记录并淘汰最早的记录，最多保留 64 个文件、共 512 MiB。只读的 `nexus-attachments` 通过现有连接提供 `file/<id>/<index>` 分块下载，每块 1 MiB。中继原样转发这些帧。
 
 ### Chrome 扩展
 

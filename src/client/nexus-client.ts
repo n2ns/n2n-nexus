@@ -55,6 +55,7 @@ class Upload {
     constructor(readonly path: string, readonly size: number) {}
 
     pipe(req: http.ClientRequest, reject: (e: Error) => void): void {
+        if (req.destroyed) return;
         const file = createReadStream(this.path, { end: this.size - 1 });
         const fail = (e: Error) => {
             reject(e);
@@ -91,7 +92,7 @@ export class NexusClient {
         return url;
     }
 
-    private request<T>(method: string, path: string, body?: unknown, timeoutMs = this.timeoutMs, connectTimeoutMs = timeoutMs): Promise<T> {
+    private request<T>(method: string, path: string, body?: unknown, timeoutMs = this.timeoutMs, connectTimeoutMs = timeoutMs, signal?: AbortSignal): Promise<T> {
         const url = new URL(path, this.endpoint);
         const payload = body instanceof Upload || body === undefined ? body : JSON.stringify(body);
         const hostId = expectedHost(this.endpoint);
@@ -101,7 +102,7 @@ export class NexusClient {
             const req = transport.request(
                 url,
                 {
-                    method,
+                    method, signal,
                     headers: {
                         "Content-Type": payload instanceof Upload ? "application/octet-stream" : "application/json",
                         ...(hostId ? { "X-Nexus-Host": hostId } : {}),
@@ -178,13 +179,14 @@ export class NexusClient {
         return this.request<HookResponse>("POST", "/api/hook", request, timeoutMs, connectTimeoutMs);
     }
 
-    async uploadAttachment(path: string): Promise<string> {
+    async uploadAttachment(path: string, signal: AbortSignal): Promise<string> {
         const file = await stat(path);
         if (!file.isFile() || !file.size || file.size > 128 * 1024 * 1024) {
             throw new Error("Choose a regular file between 1 byte and 128 MiB.");
         }
+        signal.throwIfAborted();
         const upload = new Upload(path, file.size);
-        const receipt = await this.request<{ attachmentId: string; size: number; sha256: string }>("POST", "/api/attachments", upload);
+        const receipt = await this.request<{ attachmentId: string; size: number; sha256: string }>("POST", "/api/attachments", upload, undefined, undefined, signal);
         if (typeof receipt?.attachmentId !== "string" || receipt.attachmentId.length !== 36 ||
             receipt.size !== file.size || receipt.sha256 !== upload.hash.digest("hex")) {
             throw new Error("Could not verify the uploaded attachment. Nothing was published.");
@@ -192,11 +194,11 @@ export class NexusClient {
         return receipt.attachmentId;
     }
 
-    async callTool(name: string, args: unknown, instanceId?: string, caller?: Caller, timeoutMs?: number): Promise<unknown> {
+    async callTool(name: string, args: unknown, instanceId?: string, caller?: Caller, timeoutMs?: number, signal?: AbortSignal): Promise<unknown> {
         const res = await this.request<{ ok: boolean; result: unknown; error?: string }>(
             "POST", "/api/tools/call",
             { tool: name, args: args || {}, ...(instanceId ? { instanceId } : {}), ...(caller ? { caller } : {}) },
-            timeoutMs
+            timeoutMs, undefined, signal
         );
         if (!res || typeof res !== "object") throw new NexusTransportError("Invalid tool call response from n2n-nexus-host");
         if (!res.ok) throw new NexusToolError(res.error || "Tool call failed", 200);

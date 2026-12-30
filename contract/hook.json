@@ -761,7 +761,7 @@
         },
         "input": {
           "type": "object",
-          "description": "Full tool input, including long plans and file contents."
+          "description": "Tool input, including long plans and file contents. The send_file approval shows only the source file name."
         },
         "truncated": {
           "type": "boolean"

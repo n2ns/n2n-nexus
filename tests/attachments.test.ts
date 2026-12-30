@@ -16,6 +16,9 @@ it("streams local files, publishes verified uploads once and keeps paths out of 
     const bytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=", "base64");
     const uploads: { data: Buffer; type?: string; size?: string }[] = [];
     const calls: unknown[] = [];
+    const cancel = new AbortController();
+    let cancelOnUpload = false;
+    let loseReplies = false;
     const attachmentId = randomUUID();
     let digest = createHash("sha256").update(bytes).digest("hex");
     const result = {
@@ -30,19 +33,25 @@ it("streams local files, publishes verified uploads once and keeps paths out of 
         req.on("end", () => {
             const data = Buffer.concat(chunks);
             if (req.url === "/api/attachments") {
+                if (cancelOnUpload) {
+                    cancel.abort();
+                    res.on("close", () => { cancelOnUpload = false; });
+                    return;
+                }
                 uploads.push({ data, type: req.headers["content-type"], size: req.headers["content-length"] });
                 res.end(JSON.stringify({ attachmentId, size: data.length, sha256: digest }));
             } else {
                 calls.push(JSON.parse(data.toString()));
                 // Refresh the tool list and retry the call with the same upload.
                 if (calls.length === 1) res.writeHead(412);
+                if (calls.length === 2 || loseReplies) return res.destroy(); // lost publication response
                 res.end(JSON.stringify({ ok: true, result }));
             }
         });
     });
     vi.stubEnv("NEXUS_ENDPOINT", host.endpoint);
     vi.stubEnv("NEXUS_INSTANCE_ID", "attachment-test");
-    const proxy = new NexusServer();
+    const proxy = new NexusServer({ resendDelayMs: 10, resendTimeoutMs: 1500 });
     const client = new Client({ name: "codex-mcp-client", version: "1" });
     try {
         await writeFile(path, bytes);
@@ -52,7 +61,7 @@ it("streams local files, publishes verified uploads once and keeps paths out of 
         const listed = (await client.listTools()).tools;
         expect(listed.map(t => t.name)).toEqual(["send_file"]);
         const [tool] = listed;
-        expect(Object.keys(tool.inputSchema.properties!).sort()).toEqual(["path", "text"]);
+        expect(Object.keys(tool.inputSchema.properties!).sort()).toEqual(["path", "retryAttachmentId", "text"]);
         expect(tool.inputSchema.required).toEqual(["path"]);
         const sent = await client.callTool({
             name: tool.name, arguments: { path, text: "预览" }, _meta: { sessionId: "a" }
@@ -62,6 +71,9 @@ it("streams local files, publishes verified uploads once and keeps paths out of 
             tool: tool.name, caller: { client: "codex", sessionId: "a" }, args: { attachmentId, filename, text: "预览" }
         });
         expect(calls[0]).toEqual(calls[1]);
+        expect(calls[1]).toEqual(calls[2]);
+        await client.callTool({ name: tool.name, arguments: { path, text: "预览", retryAttachmentId: attachmentId }, _meta: { sessionId: "a" } });
+        expect(calls[3]).toEqual(calls[2]);
         expect(JSON.stringify(calls)).not.toContain("path");
         expect(uploads).toEqual([{ data: bytes, type: "application/octet-stream", size: String(bytes.length) }]);
 
@@ -72,7 +84,17 @@ it("streams local files, publishes verified uploads once and keeps paths out of 
         digest = "0".repeat(64);
         expect((await client.callTool({ name: "send_file", arguments: { path } })).isError).toBe(true);
         expect(uploads).toHaveLength(2);
-        expect(calls).toHaveLength(2);
+        expect(calls).toHaveLength(4);
+        cancelOnUpload = true;
+        await expect(client.callTool({ name: tool.name, arguments: { path } }, { signal: cancel.signal })).rejects.toThrow();
+        await vi.waitFor(() => expect(cancelOnUpload).toBe(false));
+        expect(calls).toHaveLength(4);
+
+        loseReplies = true;
+        const uncertain = await client.callTool({ name: tool.name, arguments: { path, retryAttachmentId: attachmentId, text: "预览" } });
+        expect(uncertain.isError).toBe(true);
+        expect(uncertain.content[0]).toMatchObject({ text: expect.stringContaining(`retryAttachmentId "${attachmentId}"`) });
+        expect(uploads).toHaveLength(2);
     } finally {
         await client.close();
         await proxy.shutdown();

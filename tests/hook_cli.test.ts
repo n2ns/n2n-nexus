@@ -258,6 +258,10 @@ describe("n2n-nexus hook, forwarding", () => {
         const plan = await ask("ExitPlanMode", { plan: "p" }, { approval: { allow: false, message: "smaller" } });
         expect(plan.approval).toMatchObject({ kind: "plan", input: { plan: "p" } });
         expect(plan.decision).toEqual(decided({ behavior: "deny", message: "smaller" }));
+        const file = await ask("mcp__n2n-nexus__send_file", { path: "/private/draft.png", text: "draft" }, { approval: { allow: true } });
+        expect(file.approval).toMatchObject({ input: { path: "draft.png", text: "draft" } });
+        expect(file.decision).toEqual(decided({ behavior: "allow" }));
+        expect(JSON.stringify(fake.requests)).not.toContain("/private/");
         const agreed = await ask("ExitPlanMode", { plan: "p" }, { approval: { allow: true } });
         expect(agreed.decision).toEqual(decided({ behavior: "allow", updatedInput: { plan: "p" } }));
         const input = { content: "界".repeat(30_000) };

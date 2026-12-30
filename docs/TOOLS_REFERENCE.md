@@ -127,9 +127,11 @@ Behavior:
 
 ### Sending and receiving files
 
-Use one MCP tool for images, audio, video, documents and other files. For example, `send_file({path: "/tmp/screenshot.png", text: "Home screen"})` sends the original. Supply an absolute path on the adapter machine to a regular file of 1 byte to 128 MiB. The optional caption takes up to 2,000 characters. Only the base name is sent with the bytes. Success means the Host published the file for **all clients on this Host**. It gives no receipt from a device.
+Use one MCP tool for images, audio, video, documents and other files. For example, `send_file({path: "/tmp/screenshot.png", text: "Home screen"})` sends the original. Supply an absolute path on the adapter machine to a regular file of 1 byte to 128 MiB. The optional caption takes up to 2,000 characters. The adapter uses the base name and replaces colons and backslashes with underscores for delivery. Claude Code approvals show the original base name. Success means the Host published the file for **all clients on this Host**. It gives no receipt from a device.
 
-**Direct senders.** Upload the bytes to `POST /api/attachments` with `Content-Type: application/octet-stream`. Check the returned `size` and lowercase hex `sha256`. Within ten minutes and before the Host restarts, call `POST /api/tools/call` with the usual identity fields. A retry with the same sender, upload ID, name and caption returns the retained result without posting twice.
+Cancellation before publication stops the send. It cannot recall a published file. If the reply gets lost, the adapter retries publication with the same upload ID for up to 50 seconds. If the error gives a `retryAttachmentId`, pass it with the same path and caption to retry that upload without rereading the file. A fresh call without this ID starts a new send.
+
+**Direct senders.** Upload the bytes to `POST /api/attachments` with `Content-Type: application/octet-stream`. Check the returned `size` and lowercase hex `sha256`. Publish promptly. The Host keeps up to eight unpublished uploads for at most ten minutes and clears them on restart. Call `POST /api/tools/call` with the usual identity fields. A retry with the same sender, upload ID, name and caption returns the retained result without posting twice.
 
 ```json
 {"tool":"send_file","instanceId":"sender","args":{"attachmentId":"<UUID from upload>","filename":"screenshot.png","text":"Home screen"}}
@@ -143,7 +145,7 @@ Use one MCP tool for images, audio, video, documents and other files. For exampl
 ```
 
 1. The watch returns `body.items` with `{key:"meta/<attachmentId>",value:…}` entries. Later `changed` frames carry `module`, `key` and `value`. Deduplicate by ID. A change with `deleted:true` removes the entry. The Host retains the newest 64 files within 512 MiB total, dropping the oldest first.
-2. Each value is the `send_file` result with `attachmentId`, `filename`, `mimeType`, `size`, `sha256`, `chunkSize`, `session`, `name`, `text` and `sentAt`. Valid PNG and JPEG images up to 24 megapixels also have `width` and `height`. The client decides when to download and preview. Treat the name and type as hints and never execute a download automatically.
+2. Each value is the `send_file` result with `attachmentId`, `filename`, `mimeType`, `size`, `sha256`, `chunkSize`, `session`, `name`, `text` and `sentAt`. Valid PNG and JPEG images up to 24 megapixels also have `width` and `height`. For WebM, the Host checks the track table in the first MiB. An unknown track layout may return `application/octet-stream`. The client decides when to download and preview. Treat the name and type as hints and never execute a download automatically.
 3. Fetch indexes from zero through `ceil(size / chunkSize) - 1`. Each successful `body` has `found:true` and a base64 string in `value`. Decode each chunk separately (1 MiB except possibly the last). Resume at the first missing chunk after reconnecting. Stop on `found:false`. Verify size and SHA-256 before displaying or saving the original.
 
 ### Direct messages between conversations

@@ -65,7 +65,7 @@ After [pairing](INSTALL.md#connect-a-phone-and-a-relay), tap the name at the top
 
 **Sessions** keeps each session’s messages with its final paragraph. Your selected chat model decides what to read. For a question, completion or blocker, the phone names the session and reads one or two sentences. When the model is unavailable, it only announces which session stopped. Answers go back to that session. Another reading waits for a reply, cancellation or ten seconds of silence.
 
-Claude Code permissions, plans and questions can be answered from either device. The first decision counts. Speak, tap, select or type on the phone. Long requests include the full input. You can also stop work assigned on the computer from your phone. Codex’s `request_user_input_async` receives a message and Codex can continue working. If requests are missing, update the npm client and reinstall the hooks for that client.
+Claude Code permissions, plans and questions can be answered from either device. The first decision counts. Speak, tap, select or type on the phone. Long requests include the full input. For `send_file`, the approval shows only the file name in the path field. You can also stop work assigned on the computer from your phone. Codex’s `request_user_input_async` receives a message and Codex can continue working. If requests are missing, update the npm client and reinstall the hooks for that client.
 
 Desktop Sixer and Worker can use a LAN Host chosen during installation. The npm adapter has its own selection, `n2n-nexus discover`, for clients configured with `--endpoint discover`. Run it again to switch Hosts.
 

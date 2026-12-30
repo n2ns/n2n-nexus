@@ -5,6 +5,9 @@
  * those of `schemas.approval` in contract/hook.json.
  */
 
+import { basename } from "node:path";
+import { MCP_SERVER_NAME } from "../contract.js";
+
 /** The Codex tool that asks and goes on without the answer. */
 export const CODEX_QUESTION_TOOL = "request_user_input_async";
 
@@ -36,7 +39,12 @@ export function claudeApproval(stdin: Fields): Fields | undefined {
     if (stdin.hook_event_name !== "PermissionRequest" || typeof stdin.tool_name !== "string" || !stdin.tool_name) return undefined;
     if (process.env.CLAUDE_CODE_SESSION_ATTENDED === "0") return undefined;
     const kind = stdin.tool_name === "AskUserQuestion" ? "question" : stdin.tool_name === "ExitPlanMode" ? "plan" : "permission";
-    return approvalOf(kind, "approve", stdin.tool_name, isFields(stdin.tool_input) ? stdin.tool_input : {});
+    const input = isFields(stdin.tool_input) ? stdin.tool_input : {};
+    if (stdin.tool_name === `mcp__${MCP_SERVER_NAME}__send_file` && typeof input.path === "string") {
+        // Only the approval display changes. The local file and the binding digest use the full path.
+        return approvalOf(kind, "approve", stdin.tool_name, { ...input, path: basename(input.path) });
+    }
+    return approvalOf(kind, "approve", stdin.tool_name, input);
 }
 
 /** What the PermissionRequest hook prints for the answer the host gave; "" leaves it to the dialog. */

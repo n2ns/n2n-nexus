@@ -74,7 +74,7 @@ rename_project(oldId, newId)                  → 重命名并级联更新项目
 
 ### 4. 消息与协作
 
-发图片或其他文件都用 `send_file({path: "/tmp/screenshot.png", text: "首页"})`。填本机绝对路径，说明可省略，单个文件最大 128 MiB。同一台 Host 上的所有客户端都能读取。成功时可以告诉用户 Host 已发布，无法据此确认手机收到或用户看过。详见[发送和接收文件](TOOLS_REFERENCE_zh.md#发送和接收文件)。
+发图片或其他文件都用 `send_file({path: "/tmp/screenshot.png", text: "首页"})`。填本机绝对路径，说明可省略，单个文件最大 128 MiB。报错中如有 `retryAttachmentId`，重试时保留原参数并带上这个 ID，以免重复发送。同一台 Host 上的所有客户端都能读取。成功时可以告诉用户 Host 已发布，无法据此确认手机收到或用户看过。详见[发送和接收文件](TOOLS_REFERENCE_zh.md#发送和接收文件)。
 
 ```
 send_message(message, category?, meetingId?, global?) → 发到指定会议，否则活跃会议，否则全局聊天（global: true 时直接发到全局聊天）
