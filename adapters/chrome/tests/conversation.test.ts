@@ -35,6 +35,8 @@ let page: Page;
 let conversation: Conversation;
 let saved: Map<string, Saved>;
 let asked: [string, unknown][];
+/** What was confirmed or given back, by dispatch. */
+let reports: Record<string, unknown>;
 let states: [State, string][];
 let wake: ((o: HookOutput) => void) | undefined;
 let calls: (tool: string, args: unknown) => Answer;
@@ -43,9 +45,10 @@ function open() {
     const link: Link = {
         async ask(ask) {
             if ("tools" in ask) return { status: 200, body: { tools: [{ name: "peers", description: "Lists. More.", inputSchema: {} }] } };
-            if ("call" in ask) { asked.push([ask.call.tool, ask.call.args]); return calls(ask.call.tool, ask.call.args); }
+            if ("call" in ask) { asked.push([ask.call.tool, ask.call.args]); if (ask.call.confirm) asked.push(["confirm", ask.call.tool]); return calls(ask.call.tool, ask.call.args); }
             const event = ask.hook.input.hook_event_name;
             asked.push([event, event === "WakeResult" ? ask.hook.input.ok : event === "SessionStart" ? ask.hook.input.source : ask.hook.input.session_id]);
+            if (event === "WakeResult") reports[String(ask.hook.input.dispatch_id)] = ask.hook.input.ok;
             if (event === "SessionStart") return output({ hookSpecificOutput: { additionalContext: "[n2n-nexus] hello" } });
             if (event === "BackgroundWait") return new Promise((resolve) => { wake = (o) => resolve(output(o)); });
             return output(null);
@@ -86,6 +89,7 @@ beforeEach(() => {
     page = new Page();
     saved = new Map();
     asked = [];
+    reports = {};
     states = [];
     wake = undefined;
     calls = () => ({ status: 200, body: { result: {} } });
@@ -152,6 +156,41 @@ describe("a connected conversation", () => {
         page.answer("<p>done</p>");
         await pass();
         expect(events().slice(-2)).toEqual(["Stop", "BackgroundWait"]);
+    });
+
+    it("confirms the messages it has read once they are typed, and types them only once", async () => {
+        await connected();
+        calls = () => ({ status: 200, body: { result: { messages: [{ messageId: "m1", text: "news" }], remaining: 0, dispatchId: "r1" } } });
+        page.take("read them");
+        await pass(500);
+        page.answer(nexus({ tool: "read" }));
+        page.input()!.value = "my draft";
+        await pass();
+        expect(asked).toContainEqual(["confirm", "read"]);
+        expect(reports).toEqual({});
+        // The link ends before they are typed: the host brings them again.
+        await conversation.linkChanged(false);
+        void conversation.linkChanged(true);
+        page.input()!.value = "";
+        await pass();
+        expect(page.prompts.at(-1)).toBe('[n2n-nexus] Tool results\n\nread:\n{"messages":[{"messageId":"m1","text":"news"}],"remaining":0}');
+        expect(reports).toEqual({ r1: true });
+        page.answer("<p>ok</p>");
+        await pass();
+        wake!({ wake: "news", dispatchId: "d1", messageIds: ["m1"] });
+        await pass();
+        expect(reports).toEqual({ r1: true, d1: true });
+        expect(page.prompts.at(-1)).not.toBe("news");
+    });
+
+    it("gives back a wake that comes after a turn has begun", async () => {
+        await connected();
+        page.take("mine");
+        await pass(500);
+        wake!({ wake: "message", dispatchId: "d1", messageIds: ["m1"] });
+        await pass();
+        expect(reports).toEqual({ d1: false });
+        expect(page.prompts.at(-1)).toBe("mine");
     });
 
     it("needs no new turn for a message that was sent", async () => {

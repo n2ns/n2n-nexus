@@ -4,7 +4,7 @@
 /** One request to the host (host/internal/api/link.go). */
 export type Ask =
     | { hook: { client: "web"; input: HookInput } }
-    | { call: { tool: string; args: unknown; caller: { client: "web"; sessionId: string } } }
+    | { call: { tool: string; args: unknown; caller: { client: "web"; sessionId: string }; confirm?: true } }
     | { tools: true };
 export type HookInput = { hook_event_name: string; session_id: string } & Record<string, unknown>;
 

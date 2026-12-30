@@ -1,6 +1,7 @@
 // The background worker: one link to the host for every connected page. It holds no
 // state of a conversation, so Chrome may end it at any time: the pages open their
 // ports again and say what they speak for.
+import { contractVersion } from "../../../contract/hook.json";
 import { DEFAULT_SETTINGS, type Answer, type FromPage, type Settings, type State, type ToPage } from "./protocol";
 
 const BEAT_MS = 15_000;
@@ -8,7 +9,7 @@ const SILENCE_MS = 45_000;
 /** A page that reloads speaks for its session again within this time. */
 const RELOAD_GRACE_MS = 10_000;
 
-type Page = { port: chrome.runtime.Port; tab: number; session: string | null };
+type Page = { port: chrome.runtime.Port; tab: number; session: string | null; shown?: [State, string] };
 const pages = new Set<Page>();
 const post = (page: Page, message: ToPage) => { try { page.port.postMessage(message); } catch { /* the page is gone */ } };
 
@@ -19,6 +20,8 @@ let ready = false;
 let heardAt = 0;
 let hostname = "";
 let platform = "";
+/** What to update when the host speaks another version of the protocol, "" when it is the same. */
+let outdated = "";
 let lastId = 0;
 const waiting = new Map<number, (answer: Answer) => void>();
 
@@ -37,8 +40,13 @@ async function open() {
     hostname = computer || "browser";
     ws.onmessage = (event) => {
         heardAt = Date.now();
-        const frame = JSON.parse(String(event.data)) as Partial<Answer> & { id?: number; hostname?: string };
+        const frame = JSON.parse(String(event.data)) as Partial<Answer> & { id?: number; hostname?: string; contractVersion?: number };
         if (frame.hostname && !computer) hostname = frame.hostname;
+        if (frame.contractVersion !== undefined) {
+            outdated = frame.contractVersion === contractVersion ? ""
+                : `扩展和 Nexus Host 的协议版本不同（扩展 ${contractVersion}，Host ${frame.contractVersion}），请更新${frame.contractVersion < contractVersion ? " Nexus Host" : "扩展"}`;
+            for (const page of pages) if (page.shown) void show(page.tab, ...page.shown);
+        }
         if (frame.id === undefined) return;
         const done = waiting.get(frame.id);
         waiting.delete(frame.id);
@@ -113,6 +121,7 @@ chrome.runtime.onConnect.addListener((port) => {
         } else if ("own" in message) {
             own(page, message.own, message.ended === true);
         } else if ("state" in message) {
+            page.shown = [message.state, message.note];
             void show(page.tab, message.state, message.note);
         } else {
             setTimeout(() => post(page, { timer: message.timer }), message.ms);
@@ -151,6 +160,7 @@ const BADGES: Record<State, [text: string, color: string, title: string]> = {
     stuck: ["!", "#cf222e", "需要你看一下"],
 };
 async function show(tabId: number, state: State, note: string) {
+    if (state === "on" && outdated) [state, note] = ["stuck", outdated];
     const [text, color, title] = BADGES[state];
     try {
         await chrome.action.setBadgeText({ tabId, text });

@@ -44,7 +44,9 @@ const DELIVERED_KEPT = 100;
 const RAN_KEPT = 20;
 const LOAD_MS = 10_000;         // until a page that was opened again shows its answers
 
-type Wake = { text: string; dispatchId: string; keys: string[] };
+/** What the host has delivered once it is confirmed, and what it brings. */
+type Receipt = { dispatchId: string; keys: string[] };
+type Wake = Receipt & { text: string };
 
 export class Conversation {
     private conversation: string | null = null;
@@ -69,6 +71,8 @@ export class Conversation {
 
     /** Text for the page that did not come from a background wait: the introduction, tool results. */
     private outbox = "";
+    /** The messages that the tool results in the outbox bring. */
+    private receipts: Receipt[] = [];
     private wake: Wake | null = null;
     /** Counts the background waits; the answer to an earlier one is not acted on. */
     private waits = 0;
@@ -115,6 +119,7 @@ export class Conversation {
         this.waits++;
         this.turn = this.linked = this.ours = this.finishing = false;
         this.outbox = this.stuck = "";
+        this.receipts = [];
         this.wake = null;
         this.link.own(null, ended);
         this.show();
@@ -247,7 +252,7 @@ export class Conversation {
             // The user went first: the host keeps the message for the end of this turn.
             this.rounds = this.malformed = 0;
             this.wake = null;
-            if (wake && !this.sending) await this.report(wake, false);
+            if (wake && !this.sending) await this.report(wake.dispatchId, false);
         }
         this.show();
         await this.hook("UserPromptSubmit");
@@ -283,6 +288,7 @@ export class Conversation {
         this.saved.ran = [...this.saved.ran, key].slice(-RAN_KEPT);
         await this.save();
         const results: string[] = [];
+        const receipts: Receipt[] = [];
         let failed = false;
         for (const call of calls) {
             if ("error" in call) {
@@ -291,7 +297,7 @@ export class Conversation {
                 continue;
             }
             const text = call.answer ? toMarkdown(answer, (el) => this.site.readCode(el), (code) => code.language !== "nexus") : "";
-            const out = call.tool === "help" ? await this.help(call.args.tool) : await this.link.ask({ call: { tool: call.tool, args: withAnswer(call, text), caller: { client: "web", sessionId: this.session! } } });
+            const out = call.tool === "help" ? await this.help(call.args.tool) : await this.link.ask({ call: { tool: call.tool, args: withAnswer(call, text), caller: { client: "web", sessionId: this.session! }, ...(call.tool === "read" ? { confirm: true as const } : {}) } });
             if (this.session !== session) return;
             if (out.status !== 200) {
                 failed = true;
@@ -299,15 +305,26 @@ export class Conversation {
             } else if (call.tool === "go_offline") {
                 return this.disconnect();
             } else if (!QUIET.has(call.tool)) {
+                if (call.tool === "read") {
+                    const { dispatchId, ...result } = out.body.result as { dispatchId?: string; messages: { messageId: string }[] };
+                    if (dispatchId) receipts.push({ dispatchId, keys: result.messages.map((m) => m.messageId) });
+                    out.body.result = result;
+                }
                 results.push(`${call.tool}:\n${typeof out.body.result === "string" ? out.body.result : JSON.stringify(out.body.result)}`);
             }
         }
         this.malformed = failed ? this.malformed + 1 : 0;
         if (!results.length) return;
-        if (this.malformed >= MAX_MALFORMED) return this.halt("工具调用连续 3 次出错，已停下。你发一条消息就继续。");
-        if (++this.rounds > MAX_ROUNDS) return this.halt(`连续调用工具 ${MAX_ROUNDS} 轮，已停下。你发一条消息就继续。`);
+        const why = this.malformed >= MAX_MALFORMED ? "工具调用连续 3 次出错，已停下。你发一条消息就继续。"
+            : ++this.rounds > MAX_ROUNDS ? `连续调用工具 ${MAX_ROUNDS} 轮，已停下。你发一条消息就继续。` : "";
+        if (why) {
+            await this.settleAll(receipts, false);
+            return this.halt(why);
+        }
         const text = results.join("\n\n");
-        this.outbox = `[n2n-nexus] Tool results\n\n${text.length > MAX_RESULT_CHARS ? `${text.slice(0, MAX_RESULT_CHARS)}\n[Cut at ${MAX_RESULT_CHARS} of ${text.length} characters.]` : text}`;
+        // What the user kept from being typed goes first.
+        this.receipts.push(...receipts);
+        this.outbox = `${this.outbox && `${this.outbox}\n\n`}[n2n-nexus] Tool results\n\n${text.length > MAX_RESULT_CHARS ? `${text.slice(0, MAX_RESULT_CHARS)}\n[Cut at ${MAX_RESULT_CHARS} of ${text.length} characters.]` : text}`;
     }
 
     private async help(tool: unknown): Promise<Answer> {
@@ -330,10 +347,15 @@ export class Conversation {
 
     private async wait(): Promise<void> {
         const wait = ++this.waits;
+        const session = this.session!;
         for (;;) {
-            const answer = await this.link.ask({ hook: { client: "web", input: { hook_event_name: "BackgroundWait", session_id: this.session! } } });
-            if (wait !== this.waits || answer.status === 0) return;
+            const answer = await this.link.ask({ hook: { client: "web", input: { hook_event_name: "BackgroundWait", session_id: session } } });
             const out: HookOutput = answer.body.output ?? null;
+            if (wait !== this.waits || answer.status === 0) {
+                // A turn began while the wake was on its way: it comes again after that.
+                if (out?.wake) await this.report(out.dispatchId!, false, session);
+                return;
+            }
             if (out?.wake) return this.woken({ text: out.wake, dispatchId: out.dispatchId!, keys: [...(out.messageIds ?? []), ...(out.noticeIds ?? []).map((n) => `notice ${n}`)] });
             if (out?.offline) return this.disconnect();
             if (!out?.timeout) {
@@ -347,15 +369,19 @@ export class Conversation {
 
     private async woken(wake: Wake): Promise<void> {
         if (wake.keys.length && wake.keys.every((k) => this.saved.delivered.includes(k))) {
-            await this.report(wake, true);
+            await this.report(wake.dispatchId, true);
             return this.rest();
         }
         this.wake = wake;
         await this.flush();
     }
 
-    private report(wake: Wake, ok: boolean): Promise<unknown> {
-        return this.link.ask({ hook: { client: "web", input: { hook_event_name: "WakeResult", session_id: this.session!, dispatch_id: wake.dispatchId, ok } } });
+    private async settleAll(receipts: Receipt[], ok: boolean): Promise<void> {
+        for (const { dispatchId } of receipts) await this.report(dispatchId, ok);
+    }
+
+    private report(dispatchId: string, ok: boolean, session = this.session!): Promise<unknown> {
+        return this.link.ask({ hook: { client: "web", input: { hook_event_name: "WakeResult", session_id: session, dispatch_id: dispatchId, ok } } });
     }
 
     // ------------------------------------------------------------ typing
@@ -370,9 +396,9 @@ export class Conversation {
         this.sending = true;
         try {
             const introduction = !this.saved.introduced;
-            const typed = this.outbox ? null : wake;
+            const typed: Receipt[] = this.outbox ? this.receipts : [wake!];
             const before = this.saved;
-            this.saved = { ...before, introduced: true, delivered: [...before.delivered, ...(typed?.keys ?? [])].slice(-DELIVERED_KEPT) };
+            this.saved = { ...before, introduced: true, delivered: [...before.delivered, ...typed.flatMap((r) => r.keys)].slice(-DELIVERED_KEPT) };
             await this.save();
             const session = this.session;
             const sent = await this.submit(box, text);
@@ -380,14 +406,16 @@ export class Conversation {
             if (!sent) {
                 this.saved = before;
                 await this.save();
-                if (typed) await this.report(typed, false);
+                this.receipts = [];
+                await this.settleAll(typed, false);
                 this.wake = null;
                 if (!introduction) this.outbox = "";
                 return this.halt("消息没有发出去，请看一下页面（登录、用量限制或人机验证）。你发一条消息就继续。");
             }
             this.outbox = "";
+            this.receipts = [];
             this.wake = null;
-            if (typed) await this.report(typed, true);
+            await this.settleAll(typed, true);
             this.show();
         } finally {
             this.sending = false;
