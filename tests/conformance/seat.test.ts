@@ -72,7 +72,8 @@ describe("meetings with the user's seat", () => {
         await ok(s("b"), "send_message", { meetingId, message: "as the user" });
         const seatName = fmt(HOOK.texts.seatSender, nameOf("codex", "proj", s("b")));
         expect((await host.callTool<{ messages: { senderName: string }[] }>("read_messages", { meetingId, latest: true, count: 1 }, "observer")).payload.result!.messages[0].senderName).toBe(seatName);
-        await ok(s("b"), "end_meeting", { meetingId, summary: "decided: nothing; open: none; next: nobody" });
+        const { confirmationId } = await ok(s("b"), "end_meeting", { meetingId });
+        await ok(s("b"), "end_meeting", { meetingId, confirmationId, summary: "decided: nothing; open: none; next: nobody" });
     });
 
     it("tells the AI consensus only when it changes; grounds, the change limit, withdraw and the seat's veto", async () => {
@@ -120,14 +121,15 @@ describe("meetings with the user's seat", () => {
         expect((await last(meetingId)).text).toBe(fmt(HOOK.texts.seatVeto, draft, label(s("a")), "not now"));
         expect((await listed(meetingId)).proposal).toBeNull();
         await catchUp(s("a"), meetingId);
-        await ok(s("a"), "end_meeting", { meetingId, summary: "decided: none; open: point 1; next: b redrafts" });
+        const { confirmationId } = await ok(s("a"), "end_meeting", { meetingId });
+        await ok(s("a"), "end_meeting", { meetingId, confirmationId, summary: "decided: none; open: point 1; next: b redrafts" });
     });
 
     it("meeting notifications carry the texts, cut at notifyTextChars; PostToolUse does not count as reading, Stop does", async () => {
         const s = ids();
         const [chair, reader, writer] = [s("chair"), s("reader"), s("writer")];
         for (const id of [chair, reader, writer]) await kit.hook("claude", "SessionStart", id);
-        const meetingId = (await kit.claudeTool<{ meetingId: string }>(chair, "start_meeting", { topic: "Texts" })).payload.result!.meetingId;
+        const meetingId = (await kit.claudeTool<{ meetingId: string }>(chair, "start_meeting", { topic: "Texts", seat: "none" })).payload.result!.meetingId;
         await kit.hook("claude", "Stop", chair, { stop_hook_active: false });
         const waiting = kit.openHook("claude", BACKGROUND_WAIT_EVENT, chair);
         await until(async () => (await kit.status(`claude:${chair}`)) === "listening");
@@ -161,7 +163,8 @@ describe("meetings with the user's seat", () => {
         expect(stop?.reason).toContain("\nthird\n--- End of meeting message #3 ---");
         const afterStop = await kit.claudeTool<{ messages: Message[] }>(reader, "read_messages", { meetingId });
         expect(afterStop.payload.result!.messages).toEqual([]);
-        await kit.claudeTool(chair, "end_meeting", { meetingId, summary: "done" });
+        const { confirmationId } = (await kit.claudeTool<{ confirmationId: string }>(chair, "end_meeting", { meetingId })).payload.result!;
+        await kit.claudeTool(chair, "end_meeting", { meetingId, confirmationId, summary: "done" });
     });
 
     it("keeps the seat and its session while it is away for longer than retention; another session takes it", async () => {
@@ -189,6 +192,7 @@ describe("meetings with the user's seat", () => {
         expect(typeof decided.decisionId).toBe("number");
         expect((await last(meetingId)).category).toBe("DECISION");
         await catchUp(s("d"), meetingId);
-        await ok(s("d"), "end_meeting", { meetingId, summary: "decided: point 1; open: none; next: nobody" });
+        const { confirmationId } = await ok(s("d"), "end_meeting", { meetingId });
+        await ok(s("d"), "end_meeting", { meetingId, confirmationId, summary: "decided: point 1; open: none; next: nobody" });
     });
 });

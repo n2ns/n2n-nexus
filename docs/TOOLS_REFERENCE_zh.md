@@ -364,7 +364,7 @@ HTTP 客户端：hooks 调用 `POST /api/hook`，请求体为 `{ client: "claude
 | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `topic` | string | 是 | 会议主题。用于创建会议记录。 |
-| `seat` | string | 否 | `user`：你坐上用户席位（见[用户席位](#用户席位)）。 |
+| `seat` | string | 否 | 默认 `user`，需要已登记的会话。只有明确的纯 AI 会议才用 `none`，这种模式也支持未安装 hooks 的适配器。 |
 
 行为：
 
@@ -373,12 +373,17 @@ HTTP 客户端：hooks 调用 `POST /api/hook`，请求体为 `{ client: "claude
 
 ### `end_meeting`
 
-关闭并锁定会议。
+提出并确认散会。
 
 | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `meetingId` | string | 否 | 要关闭的会议。不传时使用活跃会议。 |
-| `summary` | string | 否 | 可选的结束总结；用户席位结束会议时必填。 |
+| `summary` | string | 否 | 散会总结。用户席位确认散会时必填。 |
+| `confirmationId` | string | 否 | 第一次调用不填。核对对话后，传回收到的确认编号。 |
+
+第一次调用只向调用方返回 `{ ok: false, status: "active", meetingId, confirmationId, message }`。核对用户是否参会、是否明确同意散会。达成共识或用户沉默都不算同意。有用户席位时，其他会话的调用只会发布散会提议，并返回 `refused: true` 和提议的 `messageId`。
+
+用户明确同意散会或确认是纯 AI 会议后，由同一调用方带上返回的会议编号、最新确认编号和总结再次调用。收到 `ok: true` 和 `status: "closed"` 才能宣布散会。会议有新消息、已结束或 Host 重启都会让确认失效。先读新消息并重新判断，再申请新的确认编号。
 
 ### `archive_meeting`
 
@@ -436,7 +441,7 @@ HTTP 客户端：hooks 调用 `POST /api/hook`，请求体为 `{ client: "claude
 
 ### `stance`
 
-认可或反对一份提案，或撤回你的表态。会议通过对当前稿达成共识形成决议。
+认可或反对一份提案，或撤回你的表态。只有没有用户席位的会议才会因共识自动散会。
 
 | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
@@ -452,13 +457,13 @@ HTTP 客户端：hooks 调用 `POST /api/hook`，请求体为 `{ client: "claude
 - 依据：`object`，以及和你在这份提案上一次表态（撤回的也算）不同的表态，`note` 里至少要有一项：本会议存在的消息 `#n`、文件路径、URL，或以 `实测：`、`文档：`、`数据：`（`Measured:`、`Docs:`、`Data:`）开头的一句。host 只查格式和 `#n` 是否存在，不查真假；缺了表态失败，并提示需要什么。
 - 同一份提案上最多改变立场 2 次，第 3 次失败（有新依据请用 `send_message` 说明，等下一稿）。`withdraw` 不受这个次数限制，也不计入次数；只有在你对该提案没有可撤回的立场时才失败。失败的表态不计任何次数。
 - 每人对每份提案一条表态，新的覆盖旧的，`withdraw` 删除。反对会连同理由发到会议里。提案作者会收到每次表态的通知；认可不会叫醒其他人。
-- 当前稿至少有 2 名必需认可人、他们全部认可、且没有任何人反对（适配器实例的反对同样阻止）时，会议以共识结案：`n2n-nexus` 发一条带草案原文的 `DECISION`，会议以 `endReason: consensus` 关闭，其他成员收到结束通知，通知里写明草案编号和决议的消息编号。必需认可人少于 2 名时，只能用 `end_meeting` 结束。
+- 没有用户席位时，当前稿至少有 2 名必需认可人、他们全部认可、且没有任何人反对（适配器实例的反对同样阻止）时，会议以共识结案：`n2n-nexus` 发一条带草案原文的 `DECISION`，会议以 `endReason: consensus` 关闭，其他成员收到结束通知，通知里写明草案编号和决议的消息编号。必需认可人少于 2 名时，只能用 `end_meeting` 结束。
 - 结果：`{ ok, meetingId, messageId, stance, currentProposalId, counted, approvals: { required, endorsed, waiting, objections: [{ id, note }], seat }, decided, decisionId?, unread?, message? }`。`approvals.seat` 是用户席位的 `{ id, stance, note }`，没有席位时为 null；席位不出现在其他列表里。适配器实例的 `counted` 为 false；`waiting` 是还没有任何表态的必需认可人；这次表态让会议结案时 `decided` 为 true。
 - 有草案的会议安静超过 `stanceReminderMinutes`（host `settings.json`，默认 10）、且有必需认可人还没表态时，每人被提醒一次，作者收到一份缺谁的汇总。提醒从不结束会议。
 
 ### 用户席位
 
-一个会议可以有一个代表用户的会话：用 `seat: "user"` 调用 `start_meeting` 或 `join_meeting` 的会话（需要装 hooks）。坐上席位会把它从原来的会话转过来，原会话照旧是成员；host 发一条 `The user's seat is taken by …` 或 `The user's seat moved from … to …`。席位的发言发送方显示为 `user's seat (via <名字>)`。有席位的会议里：
+一个会议可以有一个代表用户的会话：默认由开会的已登记会话代表用户，也可以用 `seat: "user"` 调用 `join_meeting` 接手。坐上席位会把它从原来的会话转过来，原会话照旧是成员；host 发一条 `The user's seat is taken by …` 或 `The user's seat moved from … to …`。席位的发言发送方显示为 `user's seat (via <名字>)`。有席位的会议里：
 
 - 席位对当前稿的表态就是用户的决定。`endorse`：host 发一条带草案原文的 `DECISION`（附席位的说明和仍未解决的反对），之后到下一稿之前没有当前稿；`decisionId` 是它的编号。`object`：host 发 `Draft #n was vetoed by the user's seat (…): <说明>`，草案作废。会议继续进行下一个点。认可已不是当前稿的草案只记录表态。
 - 其他人的共识不做决定：席位以外的必需认可人（至少两名）全部认可当前稿且无人反对时，host 发 `AI consensus on draft #n …`，不再成立时发 `AI consensus on draft #n is lost.`；只在状态变化时发。表态提醒不提醒席位。

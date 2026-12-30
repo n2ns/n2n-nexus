@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"nexus/host/internal/api"
 	"nexus/host/internal/store"
 )
@@ -86,7 +88,7 @@ func loadMeeting(tx *sql.Tx, id string) (meetingRow, error) {
 
 type startMeetingArgs struct {
 	Topic string `json:"topic"`
-	// Seat "user": the caller takes the user's seat.
+	// Only an explicitly AI-only meeting can close by consensus.
 	Seat string `json:"seat"`
 }
 
@@ -117,7 +119,7 @@ func (c *Core) startMeeting(call api.Call, a startMeetingArgs) (any, error) {
 		if err := c.recordEvent(tx, who.ID, "meeting.start", id, map[string]any{"topic": a.Topic}); err != nil {
 			return err
 		}
-		if a.Seat == "" {
+		if a.Seat == "none" {
 			return nil
 		}
 		_, err := c.takeSeat(tx, id, who)
@@ -133,8 +135,9 @@ func (c *Core) startMeeting(call api.Call, a startMeetingArgs) (any, error) {
 // end_meeting
 
 type endMeetingArgs struct {
-	MeetingID string  `json:"meetingId"`
-	Summary   *string `json:"summary"`
+	MeetingID      string  `json:"meetingId"`
+	Summary        *string `json:"summary"`
+	ConfirmationID string  `json:"confirmationId"`
 }
 
 func (c *Core) endMeeting(call api.Call, a endMeetingArgs) (any, error) {
@@ -149,6 +152,7 @@ func (c *Core) endMeeting(call api.Call, a endMeetingArgs) (any, error) {
 	}
 	// proposal is the message an end_meeting by another than the seat posted.
 	var proposal int64
+	var pending string
 	err = c.tx(call, func(tx *sql.Tx) error {
 		if id == "" {
 			var err error
@@ -182,6 +186,23 @@ func (c *Core) endMeeting(call api.Call, a endMeetingArgs) (any, error) {
 			}
 			return nil
 		}
+		if a.ConfirmationID != "" {
+			valid, err := store.Exists(tx.QueryRow(`SELECT 1 FROM meeting_end_confirmations
+				WHERE meeting_id = ? AND identity_kind = ? AND caller_id = ? AND confirmation_id = ?`,
+				id, who.Kind, who.ID, a.ConfirmationID))
+			if err != nil {
+				return err
+			}
+			if !valid {
+				return api.Errorf("End confirmation is no longer valid for this meeting and caller. Read the latest discussion with read_messages and start again without confirmationId.")
+			}
+		} else {
+			pending = uuid.NewString()
+			_, err := tx.Exec(`INSERT OR REPLACE INTO meeting_end_confirmations
+				(meeting_id, identity_kind, caller_id, confirmation_id) VALUES (?, ?, ?, ?)`,
+				id, who.Kind, who.ID, pending)
+			return err
+		}
 		if seat != "" && strings.TrimSpace(summary) == "" {
 			return api.Errorf("The user's seat ends a meeting with a summary: what was decided, what was not (\"open: point k\"), and who does what next.")
 		}
@@ -201,6 +222,12 @@ func (c *Core) endMeeting(call api.Call, a endMeetingArgs) (any, error) {
 		c.afterMeetingChange(id, who.ID, true, false)
 		return map[string]any{"ok": false, "refused": true, "meetingId": id, "status": "active", "messageId": proposal,
 			"message": fmt.Sprintf("Only the user's seat ends meeting %s; your end_meeting was posted as message #%d proposing it.", id, proposal)}, nil
+	}
+	if pending != "" {
+		return map[string]any{"ok": false, "meetingId": id, "status": "active", "confirmationId": pending,
+			"message": "The meeting is still open. Review the conversation. Did the user participate? If so, did they explicitly agree to end the meeting? " +
+				"Agreement on a point, AI consensus, everyone having spoken or user silence does not mean consent to end. A missing seat alone does not establish an AI-only meeting. " +
+				"Only if the user explicitly agreed to end or this is an AI-only meeting, call end_meeting again with this meetingId, summary and confirmationId. Otherwise leave it open."}, nil
 	}
 	c.d.Meetings.MeetingClosed(id, who.ID)
 	result := map[string]any{"ok": true, "meetingId": id, "status": "closed"}

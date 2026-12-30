@@ -54,7 +54,7 @@ describe("POST /api/hook: automatic turn limit", () => {
         const r = `claude:${s("r")}`;
         await hook("codex", "SessionStart", s("s"));
         await hook("claude", "SessionStart", s("r"));
-        const meetingId = (await claudeTool<{ meetingId: string }>(s("r"), "start_meeting", { topic: "Turns" })).payload.result!.meetingId;
+        const meetingId = (await claudeTool<{ meetingId: string }>(s("r"), "start_meeting", { topic: "Turns", seat: "none" })).payload.result!.meetingId;
         expect((await codexTool(s("s"), "join_meeting", { meetingId })).status).toBe(200);
         await hook("claude", "Stop", s("r"), { stop_hook_active: false });
 
@@ -92,6 +92,7 @@ describe("POST /api/hook: automatic turn limit", () => {
         expect(past).toContain("\nanother point\n");
         expect(past).not.toContain("ping 3");
         expect(past).not.toContain("Automatic turn");
-        expect((await claudeTool(s("r"), "end_meeting", { meetingId, summary: "done" })).status).toBe(200);
+        const { confirmationId } = (await claudeTool<{ confirmationId: string }>(s("r"), "end_meeting", { meetingId })).payload.result!;
+        expect((await claudeTool(s("r"), "end_meeting", { meetingId, confirmationId, summary: "done" })).status).toBe(200);
     });
 });

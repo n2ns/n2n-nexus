@@ -71,7 +71,7 @@ describe("tool results", () => {
         await call("reply", { messageId: inbox.messages[0].messageId, text: "direct reply" }, "peer");
         await call("broadcast", { text: "to everyone online" });
         await call("read", {});
-        const meeting = await call("start_meeting", { topic: "Plan" });
+        const meeting = await call("start_meeting", { topic: "Plan", seat: "none" });
         await call("send_message", { message: "global while a meeting is active", global: true });
         await call("send_message", { message: "in meeting", category: "DECISION" });
         await call("read_messages", { meetingId: meeting.meetingId, count: 5 });
@@ -97,9 +97,13 @@ describe("tool results", () => {
         await call("stance", { meetingId: seated.meetingId, messageId: seatDraft.currentProposalId, stance: "endorse" });
         await call("list_meetings", {});
         await refused("end_meeting", { meetingId: seated.meetingId, summary: "done" }, "peer");
-        await call("end_meeting", { meetingId: seated.meetingId, summary: "done" });
+        const seatedEnd = await call("end_meeting", { meetingId: seated.meetingId });
+        expect(seatedEnd).toMatchObject({ ok: false, status: "active", confirmationId: expect.any(String) });
+        await call("end_meeting", { meetingId: seated.meetingId, summary: "done", confirmationId: seatedEnd.confirmationId });
         await call("leave_meeting", { meetingId: meeting.meetingId }, "peer");
-        await call("end_meeting", { meetingId: meeting.meetingId, summary: "done" });
+        const meetingEnd = await call("end_meeting", { meetingId: meeting.meetingId });
+        expect(meetingEnd).toMatchObject({ ok: false, status: "active", confirmationId: expect.any(String) });
+        await call("end_meeting", { meetingId: meeting.meetingId, summary: "done", confirmationId: meetingEnd.confirmationId });
         await call("archive_meeting", { meetingId: meeting.meetingId });
         await call("reopen_meeting", { meetingId: meeting.meetingId });
         await call("update_global_strategy", { content: "# S" });

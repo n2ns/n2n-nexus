@@ -19,9 +19,9 @@ const get = async (taskId: string) => (await host.callTool<Task>("get_task", { t
 
 describe("task tools", () => {
     it("creates pending tasks with metadata and lists them", async () => {
-        const meetingId = (await host.callTool<{ meetingId: string }>("start_meeting", { topic: "Tasks" }, "ide-a")).payload.result!.meetingId;
+        const meetingId = (await host.callTool<{ meetingId: string }>("start_meeting", { topic: "Tasks", seat: "none" }, "ide-a")).payload.result!.meetingId;
         const created = await create({ metadata: { kind: "demo" }, source_meeting_id: meetingId, ttl: 60_000 });
-        await host.callTool("end_meeting", { meetingId }, "ide-a");
+        await host.endMeeting({ meetingId }, "ide-a");
         expect(created).toMatchObject({ status: "pending", message: "Task created." });
         expect(created.task).toMatchObject({
             id: created.task_id, status: "pending", progress: 0, source_meeting_id: meetingId, metadata: { kind: "demo" },

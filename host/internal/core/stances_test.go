@@ -73,7 +73,7 @@ func (h *harness) failsAs(session, want, tool string, args map[string]any) {
 func TestDraftSetsTheCurrentProposalAndItsApprovers(t *testing.T) {
 	h := newHarnessWith(t, fakeIdentities{})
 	h.fails(400, "A draft is published to a meeting", "send_message", map[string]any{"message": "x", "draft": true}, "mcp-0")
-	id := h.as("a", "start_meeting", map[string]any{"topic": "t"})["meetingId"].(string)
+	id := h.as("a", "start_meeting", map[string]any{"topic": "t", "seat": "none"})["meetingId"].(string)
 	h.as("b", "join_meeting", map[string]any{"meetingId": id})
 	h.as("c", "join_meeting", map[string]any{"meetingId": id, "mode": "async"})                // optional
 	h.ok("join_meeting", map[string]any{"meetingId": id, "approver": "required"}, "mcp-plain") // an instance
@@ -131,7 +131,7 @@ func TestDraftSetsTheCurrentProposalAndItsApprovers(t *testing.T) {
 func TestStances(t *testing.T) {
 	h, n := newNotedHarness(t)
 	texts := h.core.d.Contract.Hook.Texts
-	id := h.as("a", "start_meeting", map[string]any{"topic": "Plan"})["meetingId"].(string)
+	id := h.as("a", "start_meeting", map[string]any{"topic": "Plan", "seat": "none"})["meetingId"].(string)
 	h.as("b", "join_meeting", map[string]any{"meetingId": id})
 	h.as("a", "send_message", map[string]any{"meetingId": id, "message": "ship friday", "draft": true}) // #1
 	h.as("a", "send_message", map[string]any{"meetingId": id, "message": "plain"})                      // #2
@@ -232,7 +232,7 @@ func TestStances(t *testing.T) {
 	if m := h.listing(id); m.EndReason != nil || m.Proposal != nil {
 		t.Fatalf("reopened %+v", m)
 	}
-	h.as("a", "end_meeting", map[string]any{"meetingId": id})
+	h.endMeetingAs("a", id)
 	if m := h.listing(id); m.EndReason == nil || *m.EndReason != "manual" {
 		t.Fatalf("ended %+v", m)
 	}
@@ -240,7 +240,7 @@ func TestStances(t *testing.T) {
 
 func TestConsensusNeedsTwoRequiredApprovers(t *testing.T) {
 	h := newHarnessWith(t, fakeIdentities{})
-	id := h.as("a", "start_meeting", map[string]any{"topic": "t"})["meetingId"].(string)
+	id := h.as("a", "start_meeting", map[string]any{"topic": "t", "seat": "none"})["meetingId"].(string)
 	h.as("b", "join_meeting", map[string]any{"meetingId": id, "mode": "async"}) // optional
 	h.as("a", "send_message", map[string]any{"meetingId": id, "message": "p", "draft": true})
 	h.stanceAs("b", id, 1, "endorse", "")
@@ -254,7 +254,7 @@ func TestConsensusNeedsTwoRequiredApprovers(t *testing.T) {
 
 func TestInstanceStancesAreNotCounted(t *testing.T) {
 	h := newHarnessWith(t, fakeIdentities{})
-	id := h.as("a", "start_meeting", map[string]any{"topic": "t"})["meetingId"].(string)
+	id := h.as("a", "start_meeting", map[string]any{"topic": "t", "seat": "none"})["meetingId"].(string)
 	h.as("b", "join_meeting", map[string]any{"meetingId": id})
 	h.ok("join_meeting", map[string]any{"meetingId": id}, "mcp-plain")
 	h.as("a", "send_message", map[string]any{"meetingId": id, "message": "p", "draft": true})
@@ -276,7 +276,7 @@ func TestInstanceStancesAreNotCounted(t *testing.T) {
 func TestLeavingApproverChangesTheListAndCanDecide(t *testing.T) {
 	h, n := newNotedHarness(t)
 	texts := h.core.d.Contract.Hook.Texts
-	id := h.as("a", "start_meeting", map[string]any{"topic": "t"})["meetingId"].(string)
+	id := h.as("a", "start_meeting", map[string]any{"topic": "t", "seat": "none"})["meetingId"].(string)
 	h.as("b", "join_meeting", map[string]any{"meetingId": id})
 	h.as("c", "join_meeting", map[string]any{"meetingId": id})
 	h.as("a", "send_message", map[string]any{"meetingId": id, "message": "p", "draft": true}) // #1
@@ -313,7 +313,7 @@ func TestLeavingApproverChangesTheListAndCanDecide(t *testing.T) {
 func TestApproverChangesOfMembers(t *testing.T) {
 	h, n := newNotedHarness(t)
 	texts := h.core.d.Contract.Hook.Texts
-	id := h.as("a", "start_meeting", map[string]any{"topic": "t"})["meetingId"].(string)
+	id := h.as("a", "start_meeting", map[string]any{"topic": "t", "seat": "none"})["meetingId"].(string)
 	h.as("b", "join_meeting", map[string]any{"meetingId": id})
 	h.as("f", "join_meeting", map[string]any{"meetingId": id, "mode": "async"}) // optional before the draft
 	h.clock.Set(start.Add(time.Second))
@@ -365,7 +365,7 @@ func TestApproverChangesOfMembers(t *testing.T) {
 
 func TestConsensusSummarySaysHowItEnded(t *testing.T) {
 	h := newHarnessWith(t, fakeIdentities{})
-	id := h.as("a", "start_meeting", map[string]any{"topic": "t"})["meetingId"].(string)
+	id := h.as("a", "start_meeting", map[string]any{"topic": "t", "seat": "none"})["meetingId"].(string)
 	h.as("b", "join_meeting", map[string]any{"meetingId": id})
 	h.as("a", "send_message", map[string]any{"meetingId": id, "message": "p", "draft": true})
 	h.stanceAs("a", id, 1, "endorse", "")
@@ -382,7 +382,7 @@ func TestConsensusSummarySaysHowItEnded(t *testing.T) {
 // The host's own messages (a consensus DECISION) do not make it a participant.
 func TestHostIsNotAParticipant(t *testing.T) {
 	h := newHarnessWith(t, fakeIdentities{})
-	id := h.as("a", "start_meeting", map[string]any{"topic": "t"})["meetingId"].(string)
+	id := h.as("a", "start_meeting", map[string]any{"topic": "t", "seat": "none"})["meetingId"].(string)
 	h.as("b", "join_meeting", map[string]any{"meetingId": id})
 	h.as("a", "send_message", map[string]any{"meetingId": id, "message": "p", "draft": true})
 	h.stanceAs("a", id, 1, "endorse", "")
@@ -406,7 +406,7 @@ func TestHostIsNotAParticipant(t *testing.T) {
 
 func TestReopenedMeetingNeedsANewDraft(t *testing.T) {
 	h := newHarnessWith(t, fakeIdentities{})
-	id := h.as("a", "start_meeting", map[string]any{"topic": "t"})["meetingId"].(string)
+	id := h.as("a", "start_meeting", map[string]any{"topic": "t", "seat": "none"})["meetingId"].(string)
 	h.as("b", "join_meeting", map[string]any{"meetingId": id})
 	h.as("c", "join_meeting", map[string]any{"meetingId": id})
 	h.as("a", "send_message", map[string]any{"meetingId": id, "message": "p", "draft": true})
@@ -427,7 +427,7 @@ func TestReopenedMeetingNeedsANewDraft(t *testing.T) {
 
 func TestRejoinedMemberStaysOffTheList(t *testing.T) {
 	h := newHarnessWith(t, fakeIdentities{})
-	id := h.as("a", "start_meeting", map[string]any{"topic": "t"})["meetingId"].(string)
+	id := h.as("a", "start_meeting", map[string]any{"topic": "t", "seat": "none"})["meetingId"].(string)
 	h.as("b", "join_meeting", map[string]any{"meetingId": id})
 	h.as("d", "join_meeting", map[string]any{"meetingId": id})
 	h.as("d", "leave_meeting", map[string]any{"meetingId": id})
@@ -445,7 +445,7 @@ func TestSessionLikeInstanceIDsDoNotApprove(t *testing.T) {
 	for _, instance := range []string{"codex:buildbot", "claude:buildbot"} {
 		t.Run(instance, func(t *testing.T) {
 			h := newHarnessWith(t, fakeIdentities{})
-			id := h.as("a", "start_meeting", map[string]any{"topic": "t"})["meetingId"].(string)
+			id := h.as("a", "start_meeting", map[string]any{"topic": "t", "seat": "none"})["meetingId"].(string)
 			joined := h.ok("join_meeting", map[string]any{"meetingId": id}, instance)
 			if joined["identity"] != "instance" || joined["delivery"] != "unavailable" {
 				t.Fatalf("instance identity %v", joined)
@@ -468,7 +468,7 @@ func TestSessionLikeInstanceIDsDoNotApprove(t *testing.T) {
 
 func TestInstanceCannotEndorseAsSameNamedSession(t *testing.T) {
 	h := newHarnessWith(t, fakeIdentities{})
-	id := h.as("a", "start_meeting", map[string]any{"topic": "t"})["meetingId"].(string)
+	id := h.as("a", "start_meeting", map[string]any{"topic": "t", "seat": "none"})["meetingId"].(string)
 	h.as("b", "join_meeting", map[string]any{"meetingId": id})
 	h.as("a", "send_message", map[string]any{"meetingId": id, "message": "p", "draft": true})
 	h.stanceAs("a", id, 1, "endorse", "")
@@ -485,7 +485,7 @@ func TestInstanceCannotEndorseAsSameNamedSession(t *testing.T) {
 
 func TestDraftEligibilityUsesMembershipSnapshot(t *testing.T) {
 	h := newHarnessWith(t, fakeIdentities{})
-	id := h.as("a", "start_meeting", map[string]any{"topic": "t"})["meetingId"].(string)
+	id := h.as("a", "start_meeting", map[string]any{"topic": "t", "seat": "none"})["meetingId"].(string)
 	h.as("before", "join_meeting", map[string]any{"meetingId": id, "approver": "optional"})
 	h.as("rejoined", "join_meeting", map[string]any{"meetingId": id})
 	h.as("a", "send_message", map[string]any{"meetingId": id, "message": "p", "draft": true})

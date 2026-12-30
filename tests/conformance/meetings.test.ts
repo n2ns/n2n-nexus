@@ -10,17 +10,17 @@ type Listed = {
 
 const host = useHost();
 const start = async (topic: string, instanceId: string) =>
-    (await host.callTool<{ meetingId: string }>("start_meeting", { topic }, instanceId)).payload.result!.meetingId;
+    (await host.callTool<{ meetingId: string }>("start_meeting", { topic, seat: "none" }, instanceId)).payload.result!.meetingId;
 const listed = async (args: Record<string, unknown> = {}) => (await host.callTool<Listed>("list_meetings", args)).payload.result!;
 
 describe("meeting tools", () => {
     it("start -> end -> archive -> reopen, by any adapter instance", async () => {
-        const started = await host.callTool<{ meetingId: string; topic: string; status: string }>("start_meeting", { topic: "Release plan" }, "ide-a");
+        const started = await host.callTool<{ meetingId: string; topic: string; status: string }>("start_meeting", { topic: "Release plan", seat: "none" }, "ide-a");
         expect(started.status).toBe(200);
         expect(started.payload.result).toMatchObject({ ok: true, topic: "Release plan", status: "active" });
         const meetingId = started.payload.result!.meetingId;
 
-        const ended = await host.callTool<{ status: string; summary: string }>("end_meeting", { meetingId, summary: "shipped" }, "ide-b");
+        const ended = await host.endMeeting({ meetingId, summary: "shipped" }, "ide-b");
         expect(ended.payload.result).toMatchObject({ status: "closed", summary: "shipped" });
 
         const archived = await host.callTool<{ status: string }>("archive_meeting", { meetingId }, "ide-b");
@@ -30,7 +30,7 @@ describe("meeting tools", () => {
         expect(reopened.payload.result?.status).toBe("active");
         expect((await listed()).meetings.find((m) => m.id === meetingId)?.status).toBe("active");
 
-        await host.callTool("end_meeting", { meetingId }, "ide-a");
+        await host.endMeeting({ meetingId }, "ide-a");
         expect((await host.callTool("archive_meeting", { meetingId: "no-such-meeting" }, "ide-a")).status).toBe(400);
         const noActive = await host.callTool("end_meeting", {}, "ide-a");
         expect(noActive.status).toBe(400);
@@ -48,7 +48,7 @@ describe("meeting tools", () => {
         expect((await host.callTool("leave_meeting", { meetingId }, "ide-k")).status).toBe(200);
         expect((await host.callTool("leave_meeting", { meetingId }, "ide-k")).status).toBe(400);
         expect((await members()).map((m) => m.id)).toEqual(["ide-j"]);
-        await host.callTool("end_meeting", { meetingId }, "ide-j");
+        await host.endMeeting({ meetingId }, "ide-j");
     });
 
     it("numbers each meeting's messages from 1", async () => {
@@ -59,7 +59,7 @@ describe("meeting tools", () => {
         expect([await send(first, "a"), await send(second, "b"), await send(first, "c")]).toEqual([1, 1, 2]);
         const read = await host.callTool<{ messages: { id: number; text: string }[] }>("read_messages", { meetingId: first, afterId: 1 }, "ide-n");
         expect(read.payload.result!.messages.map((m) => [m.id, m.text])).toEqual([[2, "c"]]);
-        for (const meetingId of [first, second]) await host.callTool("end_meeting", { meetingId }, "ide-n");
+        for (const meetingId of [first, second]) await host.endMeeting({ meetingId }, "ide-n");
     });
 
     it("routes send_message to the active meeting, an explicit meeting, or global chat", async () => {
@@ -69,7 +69,7 @@ describe("meeting tools", () => {
         const toActive = await host.callTool<{ sentTo: string; meetingId: string }>("send_message", { message: "hello" }, "ide-b");
         expect(toActive.payload.result).toMatchObject({ sentTo: "meeting", meetingId });
 
-        await host.callTool("end_meeting", { meetingId }, "ide-a");
+        await host.endMeeting({ meetingId }, "ide-a");
 
         const toGlobal = await host.callTool<{ sentTo: string }>("send_message", { message: "after" }, "ide-b");
         expect(toGlobal.payload.result?.sentTo).toBe("global");
@@ -87,7 +87,7 @@ describe("meeting tools", () => {
         await host.callTool("send_message", { message: "p", category: "PROPOSAL" }, "ide-b");
         await host.callTool("read_messages", { meetingId: a }, "ide-a");
         await host.callTool("send_message", { message: "d", category: "DECISION" }, "ide-a");
-        await host.callTool("end_meeting", { meetingId: a, summary: "agreed" }, "ide-a");
+        await host.endMeeting({ meetingId: a, summary: "agreed" }, "ide-a");
         const b = await start("Second", "ide-b");
 
         const all = await listed();
@@ -100,7 +100,7 @@ describe("meeting tools", () => {
         expect(active.meetings.map((m) => m.id)).toEqual([b]);
         expect(active.count).toBe(1);
 
-        await host.callTool("end_meeting", { meetingId: b }, "ide-b");
+        await host.endMeeting({ meetingId: b }, "ide-b");
         expect((await listed()).activeMeetingId).toBeNull();
     });
 });
@@ -134,7 +134,7 @@ describe("meetings per conversation", () => {
 
         const meeting = (await listed()).meetings.find((m) => m.id === meetingId)!;
         expect(meeting.participants).toEqual(["ide-a", `claude:${a}`]);
-        await host.callTool("end_meeting", { meetingId }, "ide-a");
+        await host.endMeeting({ meetingId }, "ide-a");
     });
 
     it("wakes the active members of a meeting with its news, and tells them when it ends", async () => {
@@ -142,7 +142,7 @@ describe("meetings per conversation", () => {
         const [a, b] = [s("a"), s("b")];
         for (const id of [a, b]) await kit.hook("claude", "SessionStart", id);
         // a starts the meeting (joining it as an active member) and ends its turn.
-        const meetingId = (await kit.claudeTool<{ meetingId: string }>(a, "start_meeting", { topic: "Wake test" })).payload.result!.meetingId;
+        const meetingId = (await kit.claudeTool<{ meetingId: string }>(a, "start_meeting", { topic: "Wake test", seat: "none" })).payload.result!.meetingId;
         await kit.hook("claude", "Stop", a, { stop_hook_active: false });
         const waiting = kit.openHook("claude", BACKGROUND_WAIT_EVENT, a);
         await until(async () => (await kit.status(`claude:${a}`)) === "listening");
@@ -154,7 +154,8 @@ describe("meetings per conversation", () => {
         expect(wake).toContain(`Meeting "Wake test" (${meetingId}): 1 new message(s), #1–#1:\n--- Meeting message #1 from `);
         expect(wake).toContain("\na point\n--- End of meeting message #1 ---");
 
-        await kit.claudeTool(a, "end_meeting", { meetingId, summary: "settled" });
+        const { confirmationId } = (await kit.claudeTool<{ confirmationId: string }>(a, "end_meeting", { meetingId })).payload.result!;
+        await kit.claudeTool(a, "end_meeting", { meetingId, confirmationId, summary: "settled" });
         expect(await kit.hook("claude", "Stop", a, { stop_hook_active: false })).toBeNull(); // who ended it is not told
         expect(context(await kit.hook("claude", "UserPromptSubmit", b))).toContain(`Meeting "Wake test" (${meetingId}) has ended: settled. No reply needed.`);
     });
@@ -163,7 +164,7 @@ describe("meetings per conversation", () => {
         const s = ids();
         const [a, b] = [s("a"), s("b")];
         for (const id of [a, b]) await kit.hook("claude", "SessionStart", id);
-        const meetingId = (await kit.claudeTool<{ meetingId: string }>(a, "start_meeting", { topic: "Consensus" })).payload.result!.meetingId;
+        const meetingId = (await kit.claudeTool<{ meetingId: string }>(a, "start_meeting", { topic: "Consensus", seat: "none" })).payload.result!.meetingId;
         await kit.claudeTool(b, "join_meeting", { meetingId });
 
         const draft = await kit.claudeTool<{ currentProposalId: number }>(a, "send_message", { meetingId, message: "ship it", draft: true });
@@ -193,7 +194,7 @@ describe("meetings per conversation", () => {
         const s = ids();
         const [a, b] = [s("a"), s("b")];
         for (const id of [a, b]) await kit.hook("claude", "SessionStart", id);
-        const meetingId = (await kit.claudeTool<{ meetingId: string }>(a, "start_meeting", { topic: "Seat", seat: "user" })).payload.result!.meetingId;
+        const meetingId = (await kit.claudeTool<{ meetingId: string }>(a, "start_meeting", { topic: "Seat" })).payload.result!.meetingId;
         await kit.claudeTool(b, "join_meeting", { meetingId, since: "beginning" });
         await kit.claudeTool(b, "read_messages", { meetingId });
         const draft = (await kit.claudeTool<{ currentProposalId: number }>(b, "send_message", { meetingId, message: "Decision point 1/1: plan", draft: true })).payload.result!.currentProposalId;
@@ -209,8 +210,11 @@ describe("meetings per conversation", () => {
 
         const proposed = await kit.claudeTool<{ ok: boolean; refused: boolean; status: string; messageId: number }>(b, "end_meeting", { meetingId, summary: "done" });
         expect(proposed.payload.result).toMatchObject({ ok: false, refused: true, status: "active", messageId: expect.any(Number) });
-        expect((await kit.claudeTool(a, "end_meeting", { meetingId })).status).toBe(400);
-        expect((await kit.claudeTool(a, "end_meeting", { meetingId, summary: "decided point 1" })).payload.result).toMatchObject({ ok: true, status: "closed" });
+        const first = await kit.claudeTool<{ confirmationId: string }>(a, "end_meeting", { meetingId });
+        expect(first.payload.result).toMatchObject({ ok: false, status: "active", message: expect.stringContaining("explicitly agree") });
+        const confirmationId = first.payload.result!.confirmationId;
+        expect((await kit.claudeTool(a, "end_meeting", { meetingId, confirmationId })).status).toBe(400);
+        expect((await kit.claudeTool(a, "end_meeting", { meetingId, confirmationId, summary: "decided point 1" })).payload.result).toMatchObject({ ok: true, status: "closed" });
         meeting = (await listed()).meetings.find((m) => m.id === meetingId) as unknown as Meeting;
         expect(meeting.status).toBe("closed");
     });

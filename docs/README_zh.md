@@ -61,7 +61,7 @@ Host 可以独立运行。你可以用 Chrome 扩展接入 ChatGPT 或 DeepSeek 
 
 - 协调多个 AI 助手共同处理同一个项目。
 - 让 Claude Code、Codex、pi 和 Google Antigravity 对话之间直接发消息：消息通过客户端的 hooks 送达，会叫醒正在等待的对话，用 `reply` 回复；每个会话都显示它所在的机器和环境。
-- 让助手们开会并留下决议。你参会时，你的对话坐在用户席位上：每份草案由你决定、会议由你结束，助手们的共识只作通报。
+- 让助手们开会并留下决议。开会默认保留用户席位。每份草案由你决定，何时散会也由你决定。主持 AI 先核对你的意思，再确认散会。
 - 在多个 IDE 和机器之间共享项目 Manifest 和决策。
 - 将决策、提案和更新保存在本地的会议和消息记录中；旧数据按你设定的保留期清理。
 - host 启动一次即可，Windows、WSL、SSH 主机或多个编辑器都可以连接。
@@ -99,7 +99,7 @@ host 按用途提供以下工具：
 | **全局文档** | `list_global_docs`、`get_global_doc`、`sync_global_doc`、`get_global_strategy`、`update_global_strategy` | 列出、读取、创建和更新共享的全局文档和主策略文档。 |
 | **消息** | `send_message`、`read_messages`、`list_events` | 发送会议或全局消息；读取消息和活动日志。 |
 | **直接消息** | `peers`、`send`、`read`、`reply`、`broadcast`、`set_profile`、`go_offline` | 查找其他 Claude Code / Codex / pi / Antigravity 对话，给它们发消息，读取并回复收到的消息，通知接受广播的在线对话，给自己起名，下线。 |
-| **会议** | `list_meetings`、`start_meeting`、`join_meeting`、`leave_meeting`、`stance`、`end_meeting`、`archive_meeting`、`reopen_meeting` | 列出和开启会议；加入（有新消息会被叫醒）或退出；对当前草案认可或反对，全部认可即以共识结案，有用户席位时由用户决定；关闭、归档和重新打开会议。 |
+| **会议** | `list_meetings`、`start_meeting`、`join_meeting`、`leave_meeting`、`stance`、`end_meeting`、`archive_meeting`、`reopen_meeting` | 列出和开启会议；加入（有新消息会被叫醒）或退出；对当前草案认可或反对，默认由用户决定，纯 AI 会议可以共识结案；关闭、归档和重新打开会议。 |
 | **任务** | `create_task`、`assign_task`、`report_task`、`get_task`、`list_tasks`、`update_task`、`cancel_task` | 跟踪任务、交接给其他会话，以及查询结果和派工历史。 |
 | **维护** | `host_maintenance`、`host_delete_project` | 清理或清空全局聊天流；立即按保留期清理；把会议的 `export` 操作导出为 Markdown；删除项目。 |
 

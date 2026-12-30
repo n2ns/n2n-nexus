@@ -101,19 +101,21 @@ sync_global_doc(docId, title, content)        → 创建/更新跨项目共享�
 
 ```
 list_meetings(status?, limit?)    → 列出会议：状态、参与者、消息/决策数、摘要
-start_meeting(topic)              → 开启新会议（你以 active 成员加入），返回 meetingId
+start_meeting(topic, seat?)       → 默认坐在用户席位上开会，返回 meetingId
 join_meeting(meetingId, mode?)    → 参加会议：active（新消息会叫醒你）或 async（下次输入时看到）
 leave_meeting(meetingId)          → 退出会议
 send_message("...", "PROPOSAL")   → 在会议中发布提案
 send_message("...", "PROPOSAL", meetingId, draft: true) → 发布待认可的当前稿
 stance(meetingId, messageId, "endorse" | "object" | "withdraw", note?) → 对草案表态
 send_message("...", "DECISION")   → 记录决策
-end_meeting(meetingId?, summary?) → 关闭并锁定会议
+end_meeting(meetingId?, summary?, confirmationId?) → 提出或确认散会
 archive_meeting(meetingId)        → 存档（只读）
 reopen_meeting(meetingId)         → 重新开启已关闭或已存档的会议
 ```
 
-开启（或重新开启）会议后，它成为所有人的默认会议：不传 `meetingId` 的 `send_message` 和 `end_meeting` 都作用于它，直到它结束。任何会话都能结束、存档或重新开启会议，不只是开启它的那个。
+开启（或重新开启）会议后，它成为所有人的默认会议：不传 `meetingId` 的 `send_message` 和 `end_meeting` 都作用于它，直到它结束。只有明确由 AI 自主讨论的会议才用 `seat: "none"`。默认情况下，AI 达成共识只作通报，会议继续。
+
+有用户席位时，只有席位能散会，其他人只能提议。收到 `end_meeting` 返回的 `confirmationId` 后，回看对话，核对用户是否参会、是否明确同意散会。同意某个议题或暂时沉默都不算。只有用户明确同意散会，或确属纯 AI 会议时，才带上返回的会议编号、确认编号和总结再次调用。期间有新消息就要先读，再重新确认。
 
 怎么参会、形成决议、写草案和坐用户席位，见 [`nexus-meeting` skill](../skills/nexus-meeting/SKILL.md)（英文），`n2n-nexus install` 会为每个客户端复制一份。开始或加入会议前先读它。
 
@@ -167,8 +169,8 @@ host_delete_project(projectId)    → 永久删除项目（不可逆）
 2. send_message("我的提案...", "PROPOSAL")
 3. read_messages(meetingId)        ← 收到有人发言的提醒时读取
 4. send_message("共识文本...", "PROPOSAL", meetingId, draft: true)
-5. stance(meetingId, n, "endorse") ← 每个必需成员表态；会议自动以共识结案
-   （或者：send_message("...", "DECISION")，再 end_meeting(meetingId, "summary")）
+5. stance(meetingId, n, "endorse") ← 每个必需的 AI 成员认可草案
+6. 报告共识，等用户拍板。会议继续。
 ```
 
 ---

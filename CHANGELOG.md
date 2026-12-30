@@ -6,6 +6,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- The Host and npm client use contract version 8. Update the Chrome extension, Sixer and AI Worker to match. Older clients that end a meeting in a single call leave it open.
+- Meetings now start with the user’s seat by default. Choose `seat: "none"` for AI-only meetings. Manual closure requires a second `end_meeting` call after reviewing consent. New meeting messages invalidate the confirmation.
+
 ### Fixed
 
 - Host, Windows: after `install`, the folder of the extracted release can be deleted while the tray runs. A tray started with `n2n-nexus-host` in a terminal no longer holds that terminal's folder either.

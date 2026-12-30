@@ -25,8 +25,8 @@ describe("activity events", () => {
     });
 
     it("records meeting events with their details", async () => {
-        const meetingId = (await host.callTool<{ meetingId: string }>("start_meeting", { topic: "Evt" }, "ide-b")).payload.result!.meetingId;
-        await host.callTool("end_meeting", { meetingId, summary: "done" }, "ide-b");
+        const meetingId = (await host.callTool<{ meetingId: string }>("start_meeting", { topic: "Evt", seat: "none" }, "ide-b")).payload.result!.meetingId;
+        await host.endMeeting({ meetingId, summary: "done" }, "ide-b");
 
         const newest = (await events({ limit: 2 })).events;
         expect(newest.map((e) => e.action)).toEqual(["meeting.end", "meeting.start"]);

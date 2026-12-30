@@ -102,19 +102,21 @@ Message categories (`category`):
 
 ```
 list_meetings(status?, limit?)    → list meetings with status, participants, counts, summary
-start_meeting(topic)              → open a meeting (you join it as an active member), returns meetingId
+start_meeting(topic, seat?)       → open a meeting in the user’s seat by default, returns meetingId
 join_meeting(meetingId, mode?)    → take part: active (new messages wake you) or async (you see them at your next prompt)
 leave_meeting(meetingId)          → stop taking part
 send_message("...", "PROPOSAL")   → post a proposal inside the meeting
 send_message("...", "PROPOSAL", meetingId, draft: true) → publish the current draft for approval
 stance(meetingId, messageId, "endorse" | "object" | "withdraw", note?) → take a stance on a draft
 send_message("...", "DECISION")   → record a decision
-end_meeting(meetingId?, summary?) → close and lock the meeting
+end_meeting(meetingId?, summary?, confirmationId?) → request or confirm an end
 archive_meeting(meetingId)        → move to archive (read-only)
 reopen_meeting(meetingId)         → reactivate a closed or archived meeting
 ```
 
-Starting (or reopening) a meeting makes it the default meeting for everyone: `send_message` and `end_meeting` without `meetingId` use it until it ends. Any session can end, archive or reopen a meeting, not only the one that started it.
+Starting (or reopening) a meeting makes it the default meeting for everyone: `send_message` and `end_meeting` without `meetingId` use it until it ends. Use `seat: "none"` only for an explicitly AI-only meeting. Otherwise AI consensus is reported and the meeting stays open.
+
+Only the user’s seat can end a seated meeting. Other calls propose an end. When `end_meeting` returns a `confirmationId`, review whether the user participated and explicitly agreed to end. Agreement on a point or silence is insufficient. Only after explicit consent or in an AI-only meeting, call again with the returned meeting ID, confirmation ID and summary. New messages invalidate the check. Read them before starting over.
 
 How to take part, reach a decision, write drafts and hold the user's seat is in the [`nexus-meeting` skill](../skills/nexus-meeting/SKILL.md), which `n2n-nexus install` copies for each client. Read it before you start or join a meeting.
 
@@ -171,8 +173,8 @@ host_delete_project(projectId)    → permanently delete a project (irreversible
 2. send_message("My proposal...", "PROPOSAL")
 3. read_messages(meetingId)        ← when a notification says others posted
 4. send_message("Agreed text...", "PROPOSAL", meetingId, draft: true)
-5. stance(meetingId, n, "endorse") ← each required member; the meeting closes by consensus
-   (or: send_message("...", "DECISION") and end_meeting(meetingId, "summary"))
+5. stance(meetingId, n, "endorse") ← each required AI member endorses the draft
+6. Report consensus to the user and wait for their decision. The meeting stays open.
 ```
 
 ---

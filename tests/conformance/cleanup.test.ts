@@ -32,7 +32,7 @@ describe("cleanup", () => {
         const t0 = Date.now() + 100 * DAY;
         await host.setClock(t0);
         await hook("codex", "SessionStart", s("w"));
-        const started = await codexTool<{ meetingId: string }>(s("w"), "start_meeting", { topic: "Silent" });
+        const started = await codexTool<{ meetingId: string }>(s("w"), "start_meeting", { topic: "Silent", seat: "none" });
         expect(started.status, started.body).toBe(200);
         const id = started.payload.result!.meetingId;
         expect((await codexTool(s("w"), "send_message", { meetingId: id, message: "only words" })).status).toBe(200);

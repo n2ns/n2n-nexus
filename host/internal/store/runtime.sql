@@ -71,3 +71,22 @@ BEGIN
     DELETE FROM tool_use_bindings WHERE session_id = OLD.id;
     DELETE FROM pi_client_pids WHERE session_id = OLD.id;
 END;
+
+-- The caller must review the same discussion it is about to close.
+CREATE TEMP TABLE meeting_end_confirmations (
+    meeting_id TEXT NOT NULL,
+    identity_kind TEXT NOT NULL,
+    caller_id TEXT NOT NULL,
+    confirmation_id TEXT NOT NULL,
+    PRIMARY KEY (meeting_id, identity_kind, caller_id)
+);
+
+CREATE TEMP TRIGGER invalidate_meeting_end AFTER INSERT ON main.meeting_messages
+BEGIN
+    DELETE FROM meeting_end_confirmations WHERE meeting_id = NEW.meeting_id;
+END;
+
+CREATE TEMP TRIGGER clear_meeting_end AFTER UPDATE OF status ON main.meetings
+BEGIN
+    DELETE FROM meeting_end_confirmations WHERE meeting_id = NEW.id;
+END;

@@ -61,7 +61,7 @@ Sixer on a phone can connect directly to several Hosts. Run `n2n-nexus-host pair
 
 - Coordinate multiple AI assistants working on the same project.
 - Let Claude Code, Codex, pi and Google Antigravity conversations message each other directly: a message arrives through the client's hooks, wakes a waiting conversation, and is answered with `reply`; each session shows the machine and environment it runs on.
-- Hold meetings among assistants and keep their decisions. When you take part, your conversation holds the user's seat: you decide each draft and end the meeting, and the assistants' consensus is only reported.
+- Hold meetings among assistants and keep their decisions. By default your conversation holds the user’s seat. You decide each draft and when to end the meeting. The chair checks your instructions before confirming the end.
 - Share project manifests and decisions across IDEs and machines.
 - Keep decisions, proposals, and updates in a local meeting and message log; old data is cleaned up after the retention you set.
 - Run the host once; connect adapters from Windows, WSL, SSH hosts, or multiple editors.
@@ -99,7 +99,7 @@ The host exposes the following tools:
 | **Global docs** | `list_global_docs`, `get_global_doc`, `sync_global_doc`, `get_global_strategy`, `update_global_strategy` | List, read, create and update shared global documents and the master strategy document. |
 | **Messaging** | `send_message`, `read_messages`, `list_events` | Post meeting or global messages; read them and the activity log. |
 | **Direct messages** | `peers`, `send`, `read`, `reply`, `broadcast`, `set_profile`, `go_offline` | Find other Claude Code / Codex / pi / Antigravity conversations, message them, read and answer what arrives, notify online conversations that accept broadcasts, name yourself, and go offline. |
-| **Meetings** | `list_meetings`, `start_meeting`, `join_meeting`, `leave_meeting`, `stance`, `end_meeting`, `archive_meeting`, `reopen_meeting` | List and open meetings; join (woken by new messages) or leave them; endorse or object to the current draft, which closes the meeting by consensus or, with the user's seat, is decided by the user; close, archive, and reopen them. |
+| **Meetings** | `list_meetings`, `start_meeting`, `join_meeting`, `leave_meeting`, `stance`, `end_meeting`, `archive_meeting`, `reopen_meeting` | List and open meetings; join (woken by new messages) or leave them; endorse or object to a draft for the user to decide (AI-only meetings can close by consensus); close, archive, and reopen them. |
 | **Tasks** | `create_task`, `assign_task`, `report_task`, `get_task`, `list_tasks`, `update_task`, `cancel_task` | Track tasks, hand them off to other conversations, and inspect results and assignment history. |
 | **Maintenance** | `host_maintenance`, `host_delete_project` | Prune or clear the global chat stream; run the retention cleanup now; export a meeting as markdown; delete a project. |
 

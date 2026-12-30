@@ -145,7 +145,7 @@ func TestReassignmentTellsOnlyWhoLosesTheTask(t *testing.T) {
 // read of the meeting, however long it is away.
 func TestCleanupKeepsMembersOfActiveMeetings(t *testing.T) {
 	h := startMeetingDelivery(t)
-	id := h.meetingTool("a", "start_meeting", map[string]any{"topic": "Long one"})["meetingId"].(string)
+	id := h.meetingTool("a", "start_meeting", map[string]any{"topic": "Long one", "seat": "none"})["meetingId"].(string)
 	h.meetingTool("b", "join_meeting", map[string]any{"meetingId": id, "mode": "async"})
 	h.meetingTool("b", "read_messages", map[string]any{"meetingId": id})
 	h.hook("codex", "SessionStart", "outsider")
@@ -161,7 +161,8 @@ func TestCleanupKeepsMembersOfActiveMeetings(t *testing.T) {
 
 	// Leaving, or the end of the meeting, releases it.
 	h.meetingTool("b", "leave_meeting", map[string]any{"meetingId": id})
-	h.meetingTool("a", "end_meeting", map[string]any{"meetingId": id})
+	token := h.meetingTool("a", "end_meeting", map[string]any{"meetingId": id})["confirmationId"]
+	h.meetingTool("a", "end_meeting", map[string]any{"meetingId": id, "confirmationId": token})
 	h.at(17 * 24 * time.Hour)
 	if r, err = h.ag.Cleanup(t.Context(), false); err != nil || len(r.Sessions) != 2 {
 		t.Fatalf("cleaned %v, %v, want both members", r.Sessions, err)

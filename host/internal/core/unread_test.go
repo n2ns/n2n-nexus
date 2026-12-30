@@ -37,7 +37,7 @@ func (h *harness) seqRow(meetingID string, seq int) int {
 
 func TestSendNeedsWhatOthersSaidReadFirst(t *testing.T) {
 	h, n := newNotedHarness(t)
-	id := h.as("a", "start_meeting", map[string]any{"topic": "Plan"})["meetingId"].(string)
+	id := h.as("a", "start_meeting", map[string]any{"topic": "Plan", "seat": "none"})["meetingId"].(string)
 	h.as("b", "join_meeting", map[string]any{"meetingId": id})
 	send := func(text string) map[string]any { return map[string]any{"meetingId": id, "message": text} }
 	h.as("a", "send_message", send("one")) // #1
@@ -82,7 +82,7 @@ func TestSendNeedsWhatOthersSaidReadFirst(t *testing.T) {
 func TestRefusalCutsAttachedTexts(t *testing.T) {
 	h := newHarnessWith(t, fakeIdentities{})
 	limit := h.core.d.Contract.Hook.Limits.NotifyTextChars
-	id := h.as("a", "start_meeting", map[string]any{"topic": "Long"})["meetingId"].(string)
+	id := h.as("a", "start_meeting", map[string]any{"topic": "Long", "seat": "none"})["meetingId"].(string)
 	for _, text := range []string{strings.Repeat("x", limit-10), strings.Repeat("y", 20), "short"} {
 		h.as("a", "send_message", map[string]any{"meetingId": id, "message": text})
 	}
@@ -104,7 +104,7 @@ func TestRefusalCutsAttachedTexts(t *testing.T) {
 	}
 
 	// One message past the limit alone: attached cut, nothing read.
-	other := h.as("a", "start_meeting", map[string]any{"topic": "Longer"})["meetingId"].(string)
+	other := h.as("a", "start_meeting", map[string]any{"topic": "Longer", "seat": "none"})["meetingId"].(string)
 	h.as("a", "send_message", map[string]any{"meetingId": other, "message": strings.Repeat("z", limit+1)})
 	if res := h.refusedAs("b", "send_message", map[string]any{"meetingId": other, "message": "mine"}); unreadIDs(res) != "1 cut" {
 		t.Fatalf("refused %v", res)
@@ -116,7 +116,7 @@ func TestRefusalCutsAttachedTexts(t *testing.T) {
 
 func TestStanceNeedsWhatOthersSaidReadFirst(t *testing.T) {
 	h := newHarnessWith(t, fakeIdentities{})
-	id := h.as("a", "start_meeting", map[string]any{"topic": "Plan"})["meetingId"].(string)
+	id := h.as("a", "start_meeting", map[string]any{"topic": "Plan", "seat": "none"})["meetingId"].(string)
 	h.as("b", "join_meeting", map[string]any{"meetingId": id})
 	h.as("c", "join_meeting", map[string]any{"meetingId": id})
 	h.as("a", "send_message", map[string]any{"meetingId": id, "message": "plan", "draft": true}) // #1
@@ -165,7 +165,7 @@ func TestStanceNeedsWhatOthersSaidReadFirst(t *testing.T) {
 func TestRefusalStopsAtTheLimit(t *testing.T) {
 	h := newHarnessWith(t, fakeIdentities{})
 	limit := h.core.d.Contract.Hook.Limits.NotifyTextChars
-	id := h.as("a", "start_meeting", map[string]any{"topic": "Exact"})["meetingId"].(string)
+	id := h.as("a", "start_meeting", map[string]any{"topic": "Exact", "seat": "none"})["meetingId"].(string)
 	h.as("a", "send_message", map[string]any{"meetingId": id, "message": strings.Repeat("x", limit)})
 	h.as("a", "send_message", map[string]any{"meetingId": id, "message": "next"})
 	res := h.refusedAs("b", "send_message", map[string]any{"meetingId": id, "message": "mine"})
@@ -177,7 +177,7 @@ func TestRefusalStopsAtTheLimit(t *testing.T) {
 // A draft or a DECISION becomes a decision's text: it is never let through unread.
 func TestDraftAndDecisionNeedEverythingRead(t *testing.T) {
 	h := newHarnessWith(t, fakeIdentities{})
-	id := h.as("a", "start_meeting", map[string]any{"topic": "Drafts"})["meetingId"].(string)
+	id := h.as("a", "start_meeting", map[string]any{"topic": "Drafts", "seat": "none"})["meetingId"].(string)
 	h.as("a", "send_message", map[string]any{"meetingId": id, "message": "one"})
 	h.refusedAs("b", "send_message", map[string]any{"meetingId": id, "message": "x"})
 	h.as("a", "send_message", map[string]any{"meetingId": id, "message": "two"})

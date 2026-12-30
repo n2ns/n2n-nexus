@@ -16,7 +16,22 @@ import (
 
 func (h *harness) startMeeting(topic, instance string) string {
 	h.t.Helper()
-	return h.ok("start_meeting", map[string]any{"topic": topic}, instance)["meetingId"].(string)
+	return h.ok("start_meeting", map[string]any{"topic": topic, "seat": "none"}, instance)["meetingId"].(string)
+}
+
+func (h *harness) endMeeting(args map[string]any, instance string) map[string]any {
+	h.t.Helper()
+	args["confirmationId"] = h.ok("end_meeting", args, instance)["confirmationId"]
+	return h.ok("end_meeting", args, instance)
+}
+
+func (h *harness) endMeetingAs(session, id string) {
+	h.t.Helper()
+	args := map[string]any{"meetingId": id}
+	args["confirmationId"] = h.as(session, "end_meeting", args)["confirmationId"]
+	if got := h.as(session, "end_meeting", args); got["status"] != "closed" {
+		h.t.Fatalf("end meeting: %v", got)
+	}
 }
 
 func (h *harness) activeMeeting() any {
@@ -51,7 +66,7 @@ func TestMeetingLifecycle(t *testing.T) {
 	h.fails(400, "is already active.", "reopen_meeting", map[string]any{"meetingId": id}, "ide-a")
 
 	// Any instance may end, archive and reopen a meeting, not only the one that started it
-	res := h.ok("end_meeting", map[string]any{"summary": "shipped"}, "ide-b")
+	res := h.endMeeting(map[string]any{"summary": "shipped"}, "ide-b")
 	if res["meetingId"] != id || res["status"] != "closed" || res["summary"] != "shipped" {
 		t.Fatalf("end %v", res)
 	}
@@ -75,7 +90,7 @@ func TestMeetingLifecycle(t *testing.T) {
 
 	// Another instance starts one; an instance ends it.
 	anon := h.startMeeting("anon", "ide-b")
-	h.ok("end_meeting", map[string]any{"meetingId": anon}, "ide-a")
+	h.endMeeting(map[string]any{"meetingId": anon}, "ide-a")
 
 	got := h.eventActions("meeting")
 	want := []string{"meeting.end", "meeting.start", "meeting.reopen", "meeting.archive", "meeting.end", "meeting.start"}
@@ -98,11 +113,11 @@ func TestDefaultMeetingFollowsActivation(t *testing.T) {
 	b := h.startMeeting("b", "x")
 	c := h.startMeeting("c", "x")
 	// Ending a meeting that is not the default hands the role to the latest activated one.
-	h.ok("end_meeting", map[string]any{"meetingId": a}, "x")
+	h.endMeeting(map[string]any{"meetingId": a}, "x")
 	if h.activeMeeting() != c {
 		t.Fatal("want c")
 	}
-	h.ok("end_meeting", map[string]any{}, "x") // ends c
+	h.endMeeting(map[string]any{}, "x") // ends c
 	if h.activeMeeting() != b {
 		t.Fatal("want b after ending c")
 	}
@@ -110,7 +125,7 @@ func TestDefaultMeetingFollowsActivation(t *testing.T) {
 	if h.activeMeeting() != a {
 		t.Fatal("want reopened a")
 	}
-	h.ok("end_meeting", map[string]any{}, "x") // ends a
+	h.endMeeting(map[string]any{}, "x") // ends a
 	if h.activeMeeting() != b {
 		t.Fatal("want b again")
 	}
@@ -162,7 +177,7 @@ func TestMeetingMessagesAndList(t *testing.T) {
 	h.fails(400, "Meeting 'nope' not found.", "read_messages", map[string]any{"meetingId": "nope"}, "reader")
 	h.fails(400, "Meeting 'nope' not found.", "send_message", map[string]any{"message": "x", "meetingId": "nope"}, "reader")
 
-	h.ok("end_meeting", map[string]any{"meetingId": a, "summary": "agreed"}, "ide-a")
+	h.endMeeting(map[string]any{"meetingId": a, "summary": "agreed"}, "ide-a")
 	if res := h.ok("send_message", map[string]any{"message": "after"}, "ide-b"); res["sentTo"] != "global" {
 		t.Fatalf("after end %v", res)
 	}
@@ -211,7 +226,7 @@ func TestMeetingMessagesAndList(t *testing.T) {
 
 func TestMeetingsPerSession(t *testing.T) {
 	h := newHarnessWith(t, fakeIdentities{})
-	id := h.as("a", "start_meeting", map[string]any{"topic": "Plan"})["meetingId"].(string)
+	id := h.as("a", "start_meeting", map[string]any{"topic": "Plan", "seat": "none"})["meetingId"].(string)
 	h.ok("send_message", map[string]any{"message": "m1"}, "mcp-0")
 	h.catchUpAs("c", id)
 	sent := h.as("c", "send_message", map[string]any{"message": "m2"})
@@ -247,7 +262,7 @@ func TestMeetingsPerSession(t *testing.T) {
 	}
 
 	// Meeting events name the acting identity.
-	h.as("a", "end_meeting", map[string]any{"meetingId": id})
+	h.endMeetingAs("a", id)
 	h.as("b", "archive_meeting", map[string]any{"meetingId": id})
 	h.ok("reopen_meeting", map[string]any{"meetingId": id}, "mcp-0")
 	var actors []string
@@ -312,7 +327,7 @@ func (h *harness) members(meetingID string) []map[string]any {
 
 func TestJoinAndLeaveMeeting(t *testing.T) {
 	h, n := newNotedHarness(t)
-	id := h.as("a", "start_meeting", map[string]any{"topic": "t"})["meetingId"].(string)
+	id := h.as("a", "start_meeting", map[string]any{"topic": "t", "seat": "none"})["meetingId"].(string)
 	if got := h.members(id); len(got) != 1 || got[0]["id"] != "codex:a" || got[0]["mode"] != "active" || got[0]["approver"] != "required" {
 		t.Fatalf("initiator %v", got)
 	}
@@ -371,7 +386,7 @@ func TestJoinAndLeaveMeeting(t *testing.T) {
 	if got := ids(); slices.Contains(got, "codex:b") {
 		t.Fatalf("left member listed %v", got)
 	}
-	h.as("a", "end_meeting", map[string]any{"meetingId": id})
+	h.endMeetingAs("a", id)
 	h.fails(400, "cannot join", "join_meeting", map[string]any{"meetingId": id}, "mcp-1")
 	h.as("a", "reopen_meeting", map[string]any{"meetingId": id})
 	if got := ids(); slices.Contains(got, "codex:b") {
@@ -404,7 +419,7 @@ func TestJoinAndLeaveMeeting(t *testing.T) {
 // message, unless it says where to start.
 func TestRejoinAfterLeaveStartsFromLatest(t *testing.T) {
 	h := newHarnessWith(t, fakeIdentities{})
-	id := h.as("a", "start_meeting", map[string]any{"topic": "t"})["meetingId"].(string)
+	id := h.as("a", "start_meeting", map[string]any{"topic": "t", "seat": "none"})["meetingId"].(string)
 	h.as("b", "join_meeting", map[string]any{"meetingId": id})
 	h.as("b", "leave_meeting", map[string]any{"meetingId": id})
 	h.as("a", "send_message", map[string]any{"meetingId": id, "message": "m1"})
@@ -426,7 +441,7 @@ func TestListMeetingsMembers(t *testing.T) {
 	h := newHarnessWith(t, fakeIdentities{})
 	h.exec(`INSERT INTO agent_sessions (id, client, name, title, cwd, created_at, retained_at, hostname, platform, utc_offset) VALUES ('codex:a', 'codex', 'alice', 'Fix login', '/w', 'x', 'x', 'box', 'linux', 0)`)
 	h.exec(`INSERT INTO session_runtime (id, status, last_active_at) VALUES ('codex:a', 'listening', 'x')`)
-	id := h.as("a", "start_meeting", map[string]any{"topic": "t"})["meetingId"].(string)
+	id := h.as("a", "start_meeting", map[string]any{"topic": "t", "seat": "none"})["meetingId"].(string)
 	h.ok("join_meeting", map[string]any{"meetingId": id, "mode": "async"}, "mcp-plain")
 	h.exec(`UPDATE meeting_members SET wakes = 3, last_woken_at = 'w' WHERE member_id = 'codex:a'`)
 	got := h.members(id)
@@ -464,7 +479,7 @@ func TestListMeetingsMemberStatusGoesStale(t *testing.T) {
 			"codex:"+s[0], s[0], fresh)
 		h.exec(`INSERT INTO session_runtime (id, status, last_active_at) VALUES (?, ?, ?)`, "codex:"+s[0], s[1], s[2])
 	}
-	id := h.as("a", "start_meeting", map[string]any{"topic": "t"})["meetingId"].(string)
+	id := h.as("a", "start_meeting", map[string]any{"topic": "t", "seat": "none"})["meetingId"].(string)
 	for _, s := range []string{"b", "c", "d", "e"} {
 		h.as(s, "join_meeting", map[string]any{"meetingId": id})
 	}
@@ -480,7 +495,7 @@ func TestListMeetingsMemberStatusGoesStale(t *testing.T) {
 
 func TestJoinSinceZeroIsTheBeginning(t *testing.T) {
 	h := newHarnessWith(t, fakeIdentities{})
-	id := h.as("a", "start_meeting", map[string]any{"topic": "t"})["meetingId"].(string)
+	id := h.as("a", "start_meeting", map[string]any{"topic": "t", "seat": "none"})["meetingId"].(string)
 	h.as("a", "send_message", map[string]any{"meetingId": id, "message": "m1"})
 	h.as("b", "join_meeting", map[string]any{"meetingId": id, "since": 0})
 	if got := messageTexts(h.as("b", "read_messages", map[string]any{"meetingId": id})); !slices.Equal(got, []string{"m1"}) {
@@ -510,4 +525,54 @@ func TestSendMessageGlobalWhileAMeetingIsActive(t *testing.T) {
 	}
 	h.fails(400, "global posts to the global chat: leave out meetingId and draft, or global.", "send_message", map[string]any{"message": "x", "global": true, "meetingId": a}, "ide-c")
 	h.fails(400, "global posts to the global chat: leave out meetingId and draft, or global.", "send_message", map[string]any{"message": "x", "global": true, "draft": true}, "ide-c")
+}
+
+func TestMeetingDefaultsToUserSeat(t *testing.T) {
+	h := newHarnessWith(t, fakeIdentities{})
+	id := h.as("a", "start_meeting", map[string]any{"topic": "User asked me to chair"})["meetingId"].(string)
+	if m := h.listing(id); m.Seat == nil || *m.Seat != "codex:a" {
+		t.Fatalf("missing user seat: %+v", m)
+	}
+}
+
+func TestEndingRequiresConfirmation(t *testing.T) {
+	h, id := seatMeeting(t)
+	args := map[string]any{"meetingId": id, "summary": "discussion complete"}
+	before := h.count("SELECT count(*) FROM meeting_messages")
+	first := h.as("a", "end_meeting", args)
+	token, _ := first["confirmationId"].(string)
+	if first["ok"] != false || first["status"] != "active" || token == "" || h.activeMeeting() != id {
+		t.Fatalf("first call should only prompt the chair: %v", first)
+	}
+	if h.count("SELECT count(*) FROM meeting_messages") != before || len(h.eventActions("meeting.end")) != 0 {
+		t.Fatal("confirmation reached other participants or recorded a closure")
+	}
+	h.post("b", id, "One more point", false)
+	args["confirmationId"] = token
+	h.failsAs("a", "read_messages", "end_meeting", args)
+	h.catchUpAs("a", id)
+	delete(args, "confirmationId")
+	args["confirmationId"] = h.as("a", "end_meeting", args)["confirmationId"]
+	if got := h.as("a", "end_meeting", args); got["status"] != "closed" {
+		t.Fatalf("confirmed end: %v", got)
+	}
+}
+
+func TestEndConfirmationScope(t *testing.T) {
+	h := newHarnessWith(t, fakeIdentities{})
+	startAI := func() string {
+		return h.as("a", "start_meeting", map[string]any{"topic": "AI discussion", "seat": "none"})["meetingId"].(string)
+	}
+	id := startAI()
+	token := h.as("a", "end_meeting", map[string]any{})["confirmationId"]
+	other := startAI()
+	args := map[string]any{"confirmationId": token}
+	h.failsAs("a", "no longer valid", "end_meeting", args)
+	args["meetingId"] = id
+	h.failsAs("b", "no longer valid", "end_meeting", args)
+	if got := h.as("a", "end_meeting", args); got["status"] != "closed" || h.activeMeeting() != other {
+		t.Fatalf("end: %v", got)
+	}
+	h.as("a", "reopen_meeting", map[string]any{"meetingId": id})
+	h.failsAs("a", "no longer valid", "end_meeting", args)
 }

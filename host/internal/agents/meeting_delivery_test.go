@@ -31,7 +31,7 @@ func (h *harness) meetingTool(session, tool string, args map[string]any) map[str
 
 func TestClaudeInterruptedMeetingDeliversOnlyNewRows(t *testing.T) {
 	h := startMeetingDelivery(t)
-	id := h.meetingTool("a", "start_meeting", map[string]any{"topic": "Interrupted meeting"})["meetingId"].(string)
+	id := h.meetingTool("a", "start_meeting", map[string]any{"topic": "Interrupted meeting", "seat": "none"})["meetingId"].(string)
 	h.hook("claude", "UserPromptSubmit", "r")
 	if r := h.claude("r", "join_meeting", map[string]any{"meetingId": id, "mode": "active"}); r.status != 200 {
 		t.Fatal(r.error)
@@ -54,7 +54,7 @@ func TestClaudeInterruptedMeetingDeliversOnlyNewRows(t *testing.T) {
 
 func TestFailedWakeRestoresAsyncMeetingNews(t *testing.T) {
 	h := startMeetingDelivery(t)
-	id := h.meetingTool("a", "start_meeting", map[string]any{"topic": "Async news"})["meetingId"].(string)
+	id := h.meetingTool("a", "start_meeting", map[string]any{"topic": "Async news", "seat": "none"})["meetingId"].(string)
 	h.meetingTool("b", "join_meeting", map[string]any{"meetingId": id, "mode": "async"})
 	h.meetingTool("a", "send_message", map[string]any{"meetingId": id, "message": "news"})
 	h.hook("codex", "Stop", "b", stopActive)
@@ -75,7 +75,7 @@ func TestLeftAuthorReceivesStanceWithoutWaking(t *testing.T) {
 	for _, event := range []string{"Stop", texts0BackgroundWait()} {
 		t.Run(event, func(t *testing.T) {
 			h := startMeetingDelivery(t)
-			id := h.meetingTool("a", "start_meeting", map[string]any{"topic": "Left meeting"})["meetingId"].(string)
+			id := h.meetingTool("a", "start_meeting", map[string]any{"topic": "Left meeting", "seat": "none"})["meetingId"].(string)
 			h.meetingTool("b", "join_meeting", map[string]any{"meetingId": id})
 			proposal := h.meetingTool("a", "send_message", map[string]any{
 				"meetingId": id, "message": "proposal", "category": "PROPOSAL",
@@ -104,7 +104,7 @@ func TestLeftAuthorReceivesStanceWithoutWaking(t *testing.T) {
 // What a refused send attached is announced: the tool call's own hook does not repeat it.
 func TestRefusedSendIsNotAnnouncedAgain(t *testing.T) {
 	h := startMeetingDelivery(t)
-	id := h.meetingTool("a", "start_meeting", map[string]any{"topic": "Refused"})["meetingId"].(string)
+	id := h.meetingTool("a", "start_meeting", map[string]any{"topic": "Refused", "seat": "none"})["meetingId"].(string)
 	h.meetingTool("b", "join_meeting", map[string]any{"meetingId": id})
 	h.meetingTool("a", "send_message", map[string]any{"meetingId": id, "message": "news"})
 	r := h.codex("b", "send_message", map[string]any{"meetingId": id, "message": "mine"})
@@ -122,7 +122,7 @@ func TestRefusedSendIsNotAnnouncedAgain(t *testing.T) {
 
 func TestInterruptedMeetingKeepsOldRowsOutOfTools(t *testing.T) {
 	h := startMeetingDelivery(t)
-	id := h.meetingTool("a", "start_meeting", map[string]any{"topic": "Interrupted"})["meetingId"].(string)
+	id := h.meetingTool("a", "start_meeting", map[string]any{"topic": "Interrupted", "seat": "none"})["meetingId"].(string)
 	offer := map[string]any{"monitor_id": "m"}
 	h.hook("claude", "SessionStart", "r", offer)
 	h.hook("claude", "SessionPulse", "r", offer)

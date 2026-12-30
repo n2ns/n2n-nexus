@@ -33,7 +33,7 @@ func TestCleanupMeetings(t *testing.T) {
 	h, n := newNotedHarness(t)
 	at := func(d time.Duration) { h.clock.Set(start.Add(d)) }
 	meeting := func(topic string) string {
-		return h.ok("start_meeting", map[string]any{"topic": topic}, "a")["meetingId"].(string)
+		return h.ok("start_meeting", map[string]any{"topic": topic, "seat": "none"}, "a")["meetingId"].(string)
 	}
 	stale := meeting("stale")
 	h.ok("send_message", map[string]any{"meetingId": stale, "message": "hello"}, "a")
@@ -42,11 +42,11 @@ func TestCleanupMeetings(t *testing.T) {
 	h.exec(`INSERT INTO read_cursors (instance_id, context_type, context_id, last_read_id, updated_at) VALUES ('a', 'meeting', ?, 0, '')`, done)
 	archived := meeting("archived")
 	reopened := meeting("reopened")
-	h.ok("end_meeting", map[string]any{"meetingId": reopened}, "a")
+	h.endMeeting(map[string]any{"meetingId": reopened}, "a")
 	at(1 * day)
-	h.ok("end_meeting", map[string]any{"meetingId": done, "summary": "ok"}, "a")
+	h.endMeeting(map[string]any{"meetingId": done, "summary": "ok"}, "a")
 	at(2 * day)
-	h.ok("end_meeting", map[string]any{"meetingId": archived}, "a")
+	h.endMeeting(map[string]any{"meetingId": archived}, "a")
 	h.ok("archive_meeting", map[string]any{"meetingId": archived}, "a")
 	at(20 * day)
 	h.ok("send_message", map[string]any{"meetingId": busy, "message": "still here"}, "a")
@@ -111,10 +111,10 @@ func TestCleanupMeetings(t *testing.T) {
 
 func TestExportMeeting(t *testing.T) {
 	h := newHarness(t)
-	id := h.ok("start_meeting", map[string]any{"topic": "Plan"}, "a")["meetingId"].(string)
+	id := h.ok("start_meeting", map[string]any{"topic": "Plan", "seat": "none"}, "a")["meetingId"].(string)
 	h.ok("send_message", map[string]any{"meetingId": id, "message": "first point", "category": "UPDATE"}, "a")
 	h.exec(`UPDATE meeting_messages SET sender_name = 'claude@x#1', sender_machine = 'Box · Linux', snapshot_backfilled = 1 WHERE meeting_id = ? AND seq = 1`, id)
-	h.ok("end_meeting", map[string]any{"meetingId": id, "summary": "done"}, "a")
+	h.endMeeting(map[string]any{"meetingId": id, "summary": "done"}, "a")
 	md := h.ok("host_maintenance", map[string]any{"action": "export", "meetingId": id}, "admin")["markdown"].(string)
 	for _, want := range []string{"# Plan\n", "- Status: closed (manual)", "- Summary: done", "## Members\n\n- a, joined ",
 		"### #1 claude@x#1 (Box · Linux)\\* · ", " · UPDATE\n\nfirst point\n", "recorded when the database was upgraded"} {
@@ -131,7 +131,7 @@ func TestExportMeeting(t *testing.T) {
 func TestMemberSnapshotIsFromTheJoin(t *testing.T) {
 	h := newHarnessWith(t, fakeIdentities{})
 	h.exec(`INSERT INTO agent_sessions (id, client, name, cwd, created_at, retained_at, hostname, platform, utc_offset) VALUES ('codex:a', 'codex', 'alice', '/w', 'x', 'x', 'box', 'linux', 0)`)
-	id := h.ok("start_meeting", map[string]any{"topic": "T"}, "admin")["meetingId"].(string)
+	id := h.ok("start_meeting", map[string]any{"topic": "T", "seat": "none"}, "admin")["meetingId"].(string)
 	name := func() string {
 		var n string
 		if err := h.store.DB.QueryRow(`SELECT name FROM meeting_members WHERE meeting_id = ? AND member_id = 'codex:a'`, id).Scan(&n); err != nil {
@@ -166,14 +166,14 @@ func TestReopenKeepsTheSummaryUnlessTheHostWroteIt(t *testing.T) {
 		t.Fatalf("meeting %s not listed", id)
 		return nil
 	}
-	ended := h.ok("start_meeting", map[string]any{"topic": "ended"}, "a")["meetingId"].(string)
-	h.ok("end_meeting", map[string]any{"meetingId": ended, "summary": "where we got to"}, "a")
+	ended := h.ok("start_meeting", map[string]any{"topic": "ended", "seat": "none"}, "a")["meetingId"].(string)
+	h.endMeeting(map[string]any{"meetingId": ended, "summary": "where we got to"}, "a")
 	h.ok("reopen_meeting", map[string]any{"meetingId": ended}, "a")
 	if got := summary(ended); got != "where we got to" {
 		t.Fatalf("summary of a meeting ended by hand, reopened: %v", got)
 	}
 
-	expired := h.ok("start_meeting", map[string]any{"topic": "expired"}, "a")["meetingId"].(string)
+	expired := h.ok("start_meeting", map[string]any{"topic": "expired", "seat": "none"}, "a")["meetingId"].(string)
 	h.clock.Set(start.Add(31 * day))
 	if r := h.cleanup(false); !slices.Contains(meetingActions(r), "expired expire") {
 		t.Fatalf("cleanup: %v", meetingActions(r))

@@ -72,7 +72,7 @@ func TestGlobalChatCursorsPerInstance(t *testing.T) {
 // identity shared by every such caller: the tools that act as someone refuse it.
 func TestIdentityToolsNeedAnInstance(t *testing.T) {
 	h := newHarness(t)
-	id := h.ok("start_meeting", map[string]any{"topic": "t"}, "A")["meetingId"]
+	id := h.ok("start_meeting", map[string]any{"topic": "t", "seat": "none"}, "A")["meetingId"]
 	msg := "%s needs the instanceId field of the POST /api/tools/call body (the n2n-nexus MCP adapter sends it automatically) to tell who calls."
 	for _, c := range []struct {
 		tool string
@@ -101,7 +101,7 @@ func TestReadMessagesNeedsAnInstance(t *testing.T) {
 	h := newHarness(t)
 	h.ok("send_message", map[string]any{"message": "x"}, "A")
 	h.fails(400, "read_messages needs the instanceId field of the POST /api/tools/call body (the n2n-nexus MCP adapter sends it automatically) to tell who calls; history reads (latest or afterId) need none.", "read_messages", map[string]any{}, "")
-	id := h.ok("start_meeting", map[string]any{"topic": "t"}, "A")["meetingId"]
+	id := h.ok("start_meeting", map[string]any{"topic": "t", "seat": "none"}, "A")["meetingId"]
 	h.fails(400, "read_messages needs the instanceId field of the POST /api/tools/call body (the n2n-nexus MCP adapter sends it automatically) to tell who calls; history reads (latest or afterId) need none.", "read_messages", map[string]any{"meetingId": id}, "")
 	if n := h.count(`SELECT COUNT(*) FROM read_cursors`); n != 0 {
 		t.Fatalf("%d cursors", n)
@@ -268,8 +268,8 @@ func (fakeIdentities) Identity(c api.Call) (api.Identity, error) {
 func TestSubagentIsKeptOutOfChatAndMeetings(t *testing.T) {
 	h := newHarnessWith(t, fakeIdentities{})
 	sub := &api.Caller{Client: "codex", SessionID: "a", ThreadID: "thread-child"}
-	id := h.as("a", "start_meeting", map[string]any{"topic": "t"})["meetingId"].(string)
-	other := h.as("b", "start_meeting", map[string]any{"topic": "u"})["meetingId"].(string)
+	id := h.as("a", "start_meeting", map[string]any{"topic": "t", "seat": "none"})["meetingId"].(string)
+	other := h.as("b", "start_meeting", map[string]any{"topic": "u", "seat": "none"})["meetingId"].(string)
 	h.as("b", "join_meeting", map[string]any{"meetingId": id})
 	h.as("b", "send_message", map[string]any{"meetingId": id, "message": "plan", "draft": true})
 	h.as("b", "send_message", map[string]any{"message": "hello all"})
@@ -471,8 +471,8 @@ func TestUnresolvedIdentity(t *testing.T) {
 
 func TestMeetingMessageNumbers(t *testing.T) {
 	h := newHarnessWith(t, fakeIdentities{})
-	m1 := h.as("a", "start_meeting", map[string]any{"topic": "one"})["meetingId"].(string)
-	m2 := h.as("a", "start_meeting", map[string]any{"topic": "two"})["meetingId"].(string)
+	m1 := h.as("a", "start_meeting", map[string]any{"topic": "one", "seat": "none"})["meetingId"].(string)
+	m2 := h.as("a", "start_meeting", map[string]any{"topic": "two", "seat": "none"})["meetingId"].(string)
 	// Interleaved: each meeting numbers its own messages from 1.
 	for i, m := range []string{m1, m2, m1, m2, m1} {
 		sent := h.as("b", "send_message", map[string]any{"message": fmt.Sprintf("%s-%d", m, i), "meetingId": m})

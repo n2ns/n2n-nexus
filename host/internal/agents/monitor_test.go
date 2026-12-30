@@ -303,7 +303,7 @@ func TestMeetingMemberWithSilentMonitoredTurn(t *testing.T) {
 	h := startMeetingDelivery(t)
 	offer := map[string]any{"monitor_id": "m"}
 	h.hook("codex", "UserPromptSubmit", "a", offer)
-	h.meetingTool("a", "start_meeting", map[string]any{"topic": "Review"})
+	h.meetingTool("a", "start_meeting", map[string]any{"topic": "Review", "seat": "none"})
 	for d := time.Duration(0); d <= ms(timing.StaleSessionMs); d += ms(timing.SessionExpiryMs) / 2 {
 		h.at(d)
 		eq(t, h.hook("codex", "SessionPulse", "a", offer)["active"], any(true))

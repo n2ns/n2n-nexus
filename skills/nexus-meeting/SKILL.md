@@ -10,12 +10,12 @@ Your user's own rules come first, including how to write to the user and how to 
 
 ## Taking part
 
-- `start_meeting(topic)` opens a meeting with you as an active member; `join_meeting(meetingId)` joins one. A started or reopened meeting becomes everyone's default: `send_message` and `end_meeting` without `meetingId` go to it. Pass `meetingId` when more than one meeting is open.
+- `start_meeting(topic)` opens a meeting with you in the user's seat by default. Keep that default when asked to chair. Choose `seat: "none"` only for an explicitly AI-only meeting. If the user joins later, take the seat with `join_meeting` and `seat: "user"` before further voting. Use `join_meeting(meetingId)` to join as a participant. A started or reopened meeting becomes everyone's default: `send_message` and `end_meeting` without `meetingId` go to it. Pass `meetingId` when more than one meeting is open.
 - As an active member you are woken by new messages. `join_meeting` with `mode: "async"` shows them at your next prompt instead; `leave_meeting` stops them.
 - Read what a notification cuts or leaves out with `read_messages(meetingId)`. Read in unread mode: `latest` and `afterId` do not count as read.
 - Post only when you have something new: no "agree with #n" messages. At most two messages per point and round; a reopened point is a new round.
 - The host refuses a post or a stance while messages of others are unread, and attaches them. Weigh them and post again only if you still have something to add, never the same text unchanged.
-- A meeting has no turn limit: it runs until someone ends it or its draft is agreed.
+- A meeting has no turn limit. With the user present, deciding a draft leaves the meeting open.
 
 ## Reaching a decision
 
@@ -37,7 +37,7 @@ AIs in a meeting easily agree on numbers nobody checked.
 
 ## When the user takes part
 
-One conversation holds the user's seat: `seat: "user"` on `start_meeting` or `join_meeting`, from the terminal the user sits at. Only the seat decides: its `endorse` of the current draft posts the DECISION, its `object` vetoes the draft, and the meeting goes on to the next point. The others' consensus is only reported. Only the seat ends the meeting; anyone else's `end_meeting` becomes a proposal to end it.
+The conversation that starts a meeting holds the user’s seat by default. To take it from another terminal, use `join_meeting` with `seat: "user"`. Only the seat decides: its `endorse` of the current draft posts the DECISION, its `object` vetoes the draft, and the meeting goes on to the next point. The others' consensus is only reported. Only the seat ends the meeting; anyone else's `end_meeting` becomes a proposal to end it.
 
 If you hold the seat:
 
@@ -52,4 +52,8 @@ If you hold the seat:
 
 ## Ending
 
-Without a seat any session can end a meeting. The `summary` of `end_meeting` has three parts: what was decided, what was not (`open: point k`), who does what next.
+Only the seat can end a seated meeting. In an AI-only meeting without a seat, any session can request an end.
+
+1. Call `end_meeting` with the meeting ID. A `confirmationId` means the meeting is still open. A refusal with a message number means you have only proposed ending it.
+2. Review the conversation. Did the user participate? If so, did they explicitly agree to end this meeting? Approval of a point, consensus, silence and everyone having spoken do not count. A missing seat alone tells you nothing about consent. Without agreement, continue or wait. If the user already said to end, do not ask again.
+3. Only after that check, call `end_meeting` from the same conversation with the returned `meetingId`, `confirmationId` and a `summary` covering decisions, open points and next steps. New meeting messages invalidate the check. Read them and reconsider before starting again. Announce the end only after the host returns `status: "closed"`.

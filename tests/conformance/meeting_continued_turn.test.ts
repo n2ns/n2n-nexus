@@ -11,7 +11,7 @@ it.each([false, true])("redelivers meeting news shown only to a tool in a contin
     const receiver = s("receiver");
     await kit.hook("claude", "SessionStart", receiver);
     await kit.hook("claude", "UserPromptSubmit", receiver);
-    const created = await host.callTool<{ meetingId: string }>("start_meeting", { topic: "continued turn" }, "sender");
+    const created = await host.callTool<{ meetingId: string }>("start_meeting", { topic: "continued turn", seat: "none" }, "sender");
     const meetingId = created.payload.result!.meetingId;
     try {
         expect((await kit.claudeTool(receiver, "join_meeting", { meetingId })).status).toBe(200);
@@ -31,6 +31,6 @@ it.each([false, true])("redelivers meeting news shown only to a tool in a contin
             expect(result?.wake).not.toContain("initial message");
         }
     } finally {
-        await host.callTool("end_meeting", { meetingId }, "sender");
+        await host.endMeeting({ meetingId }, "sender");
     }
 });

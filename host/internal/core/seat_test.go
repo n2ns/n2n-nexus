@@ -72,8 +72,9 @@ func TestOnlyTheSeatEndsTheMeeting(t *testing.T) {
 		res["messageId"] != float64(h.count(`SELECT MAX(seq) FROM meeting_messages WHERE meeting_id = ?`, id)) {
 		t.Fatalf("proposal %s %q %v", from, text, res)
 	}
-	h.failsAs("a", "with a summary", "end_meeting", map[string]any{"meetingId": id})
-	if res := h.as("a", "end_meeting", map[string]any{"meetingId": id, "summary": "decided 1; open: point 2; b writes it"}); res["status"] != "closed" {
+	token := h.as("a", "end_meeting", map[string]any{"meetingId": id})["confirmationId"]
+	h.failsAs("a", "with a summary", "end_meeting", map[string]any{"meetingId": id, "confirmationId": token})
+	if res := h.as("a", "end_meeting", map[string]any{"meetingId": id, "confirmationId": token, "summary": "decided 1; open: point 2; b writes it"}); res["status"] != "closed" {
 		t.Fatalf("end %v", res)
 	}
 }

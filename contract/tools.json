@@ -1,5 +1,5 @@
 {
-  "contractVersion": 7,
+  "contractVersion": 8,
   "tools": [
     {
       "name": "sync_project_assets",
@@ -2780,7 +2780,7 @@
     {
       "name": "start_meeting",
       "title": "Start Meeting",
-      "description": "Start a meeting and return its id. It becomes the active meeting that send_message and end_meeting use when no meetingId is given. The initiator (this conversation's session id when the n2n-nexus hooks are installed, else the MCP adapter instance) joins it as an active, required member. seat \"user\": you take the user's seat (see stance).",
+      "description": "Start a meeting and return its id. It becomes the active meeting that send_message and end_meeting use when no meetingId is given. The initiator (this conversation's session id when the n2n-nexus hooks are installed, else the MCP adapter instance) joins it as an active, required member. By default you hold the user’s seat and AI consensus leaves the meeting open. Choose seat \"none\" only for an explicitly AI-only meeting.",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": false,
@@ -2798,9 +2798,11 @@
           "seat": {
             "type": "string",
             "enum": [
-              "user"
+              "user",
+              "none"
             ],
-            "description": "Take the user's seat: this conversation acts for the user (one seat per meeting; taking it moves it from whoever held it). Needs the n2n-nexus hooks."
+            "description": "Use \"user\" when asked to chair or when the user participates (requires a registered conversation). Choose \"none\" only for AI-only discussion that may close automatically by consensus.",
+            "default": "user"
           }
         },
         "required": [
@@ -2842,7 +2844,7 @@
     {
       "name": "end_meeting",
       "title": "End Meeting",
-      "description": "End a meeting (default: the active one) with an optional summary; its history is then read-only. In a meeting with the user's seat only the seat ends it, with a summary (required: what was decided, what was not, who does what next); an end_meeting by anyone else is posted to the meeting as a proposal to end it, ok false, refused true, messageId its number.",
+      "description": "Request an end to a meeting. The first call leaves it active. Review the conversation and the returned instructions before calling again with meetingId, summary and confirmationId. Never retry automatically. If the user participates, end only on their explicit instruction. Only the user’s seat can close a seated meeting, with a summary. Other callers only post a proposal (refused true, messageId).",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": true,
@@ -2860,6 +2862,11 @@
           "summary": {
             "type": "string",
             "description": "Outcome of the meeting, kept with it."
+          },
+          "confirmationId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Omit on the first call. After review, return the latest confirmationId for this meeting and caller. A new meeting message invalidates it."
           }
         }
       },
@@ -2893,6 +2900,10 @@
           },
           "message": {
             "type": "string"
+          },
+          "confirmationId": {
+            "type": "string",
+            "minLength": 1
           }
         },
         "required": [
@@ -3155,7 +3166,7 @@
     {
       "name": "stance",
       "title": "Take Stance",
-      "description": "Endorse or object to a PROPOSAL of an active meeting (messageId: its number in the meeting), or withdraw your stance on it. You have one stance per proposal; a new one replaces it. object needs a note with the reason and also posts it to the meeting; the proposal's author is told of every stance. When the proposal is the meeting's current draft (published with send_message draft) and it has at least 2 required approvers, every one of them endorsed it and nobody objects to it, the meeting closes by consensus: a DECISION with the draft is posted and decided is true. An MCP adapter instance (no n2n-nexus hooks) cannot approve (counted: false), but its objection blocks like any other. approvals are the proposal's: required (its required approvers, empty unless it is the current draft), endorsed, waiting (required approvers without a stance) and objections. Read first: when messages of others came after you last read the meeting, an endorse or object is refused (ok false, refused true, unread has those messages, which now count as read); take the stance again once you have weighed them. A withdraw goes through and carries them in unread. With the user's seat (start_meeting or join_meeting with seat \"user\"), the seat decides: its endorse of the current draft makes the host post a DECISION with the draft (listing objections still open) and clears the draft; its object voids the draft; the meeting stays open for the next point. Consensus of the others then decides nothing; the host only posts when it is reached or lost. Only the seat ends such a meeting. An object, and a stance that changes your last one on the proposal, need grounds in the note: #n of a message of this meeting, a file path, a URL, or a sentence starting with 实测：/文档：/数据： (Measured:/Docs:/Data:); only the form is checked. You may change your stance on a proposal at most twice; withdraw always works. The seat is held to neither, and its object is not refused for unread messages. decisionId is the DECISION the seat's endorsement posted.",
+      "description": "Endorse or object to a PROPOSAL of an active meeting (messageId: its number in the meeting), or withdraw your stance on it. You have one stance per proposal; a new one replaces it. object needs a note with the reason and also posts it to the meeting; the proposal's author is told of every stance. In a meeting without a user seat, when the proposal is the meeting's current draft (published with send_message draft) and it has at least 2 required approvers, every one of them endorsed it and nobody objects to it, the meeting closes by consensus: a DECISION with the draft is posted and decided is true. An MCP adapter instance (no n2n-nexus hooks) cannot approve (counted: false), but its objection blocks like any other. approvals are the proposal's: required (its required approvers, empty unless it is the current draft), endorsed, waiting (required approvers without a stance) and objections. Read first: when messages of others came after you last read the meeting, an endorse or object is refused (ok false, refused true, unread has those messages, which now count as read); take the stance again once you have weighed them. A withdraw goes through and carries them in unread. With the user's seat (default at start, or join_meeting with seat \"user\"), the seat decides: its endorse of the current draft makes the host post a DECISION with the draft (listing objections still open) and clears the draft; its object voids the draft; the meeting stays open for the next point. Consensus of the others then decides nothing; the host only posts when it is reached or lost. Only the seat ends such a meeting. An object, and a stance that changes your last one on the proposal, need grounds in the note: #n of a message of this meeting, a file path, a URL, or a sentence starting with 实测：/文档：/数据： (Measured:/Docs:/Data:); only the form is checked. You may change your stance on a proposal at most twice; withdraw always works. The seat is held to neither, and its object is not refused for unread messages. decisionId is the DECISION the seat's endorsement posted.",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": true,

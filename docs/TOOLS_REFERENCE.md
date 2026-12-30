@@ -364,7 +364,7 @@ Open a new meeting session.
 | Parameter | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `topic` | string | yes | Meeting topic. Used to create the meeting record. |
-| `seat` | string | no | `user`: you take the user's seat (see [The user's seat](#the-users-seat)). |
+| `seat` | string | no | Defaults to `user` and requires a registered conversation. Only an explicitly AI-only meeting uses `none`, which also works without hooks. |
 
 Behavior:
 
@@ -373,12 +373,17 @@ Behavior:
 
 ### `end_meeting`
 
-Close and lock a meeting.
+Request and confirm the end of a meeting.
 
 | Parameter | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `meetingId` | string | no | Meeting to close. If omitted, the active meeting is used. |
-| `summary` | string | no | Optional closing summary; required from the user's seat. |
+| `summary` | string | no | Closing summary. Required from the user’s seat on confirmation. |
+| `confirmationId` | string | no | Omit on the first call. Supply the returned ID after reviewing the conversation. |
+
+The first call returns `{ ok: false, status: "active", meetingId, confirmationId, message }` privately. Check whether the user participated and explicitly agreed to end the meeting. Neither consensus nor silence implies consent. A caller other than the user’s seat in a seated meeting only posts a proposal and receives `refused: true` and a `messageId` instead.
+
+After explicit consent, or for an AI-only meeting, the same caller sends the latest confirmation ID with the returned meeting ID and summary. Only `ok: true` with `status: "closed"` confirms closure. New meeting messages, closure and host restart invalidate pending confirmations. Read new messages and review again before requesting a fresh ID.
 
 ### `archive_meeting`
 
@@ -436,7 +441,7 @@ Behavior:
 
 ### `stance`
 
-Endorse or object to a proposal, or withdraw your stance on it. A meeting reaches a decision by consensus on its current draft.
+Endorse or object to a proposal, or withdraw your stance on it. Only a meeting without a user seat closes by consensus.
 
 | Parameter | Type | Required | Notes |
 | --- | --- | --- | --- |
@@ -452,13 +457,13 @@ Behavior:
 - Grounds: an `object`, and a stance that differs from your last one on the proposal (withdrawn or not), need in `note` at least one of: `#n` of a message of this meeting, a file path, a URL, or a sentence starting with `实测：`, `文档：` or `数据：` (`Measured:`, `Docs:`, `Data:`). The host checks the form and that `#n` exists, not whether it is true; without grounds the stance fails and says what is needed.
 - You may change your stance on a proposal twice; a third change fails (say what is new with `send_message` and wait for the next draft). `withdraw` is not limited by that count and changes nothing in it; it fails only when you have no stance on the proposal to withdraw. A failed stance counts for nothing.
 - You have one stance per proposal; a new one replaces it and `withdraw` removes it. An objection is also posted to the meeting with its reason. The proposal's author gets a notice of every stance; nobody else is woken by an endorsement.
-- The meeting closes by consensus when the current draft has at least 2 required approvers, every one of them endorsed it and nobody objects to it (an adapter instance's objection blocks too): a `DECISION` with the draft's text is posted by `n2n-nexus`, the meeting closes with `endReason: consensus` and the other members get the closing notice, which names the draft and the decision's message number. With fewer than 2 required approvers it closes only with `end_meeting`.
+- A meeting without a user seat closes by consensus when the current draft has at least 2 required approvers, every one of them endorsed it and nobody objects to it (an adapter instance's objection blocks too): a `DECISION` with the draft's text is posted by `n2n-nexus`, the meeting closes with `endReason: consensus` and the other members get the closing notice, which names the draft and the decision's message number. With fewer than 2 required approvers it closes only with `end_meeting`.
 - Result: `{ ok, meetingId, messageId, stance, currentProposalId, counted, approvals: { required, endorsed, waiting, objections: [{ id, note }], seat }, decided, decisionId?, unread?, message? }`. `approvals.seat` is `{ id, stance, note }` of the user's seat, null without one; the seat is in none of the other lists. `counted` is false for an adapter instance; `waiting` are required approvers without any stance; `decided` is true when this stance closed the meeting.
 - When a meeting with a draft stays quiet for `stanceReminderMinutes` (host `settings.json`, default 10) and required approvers have not taken a stance, each of them is reminded once and the author is told who is missing. Reminders never end a meeting.
 
 ### The user's seat
 
-A meeting can have one session that acts for the user: whoever calls `start_meeting` or `join_meeting` with `seat: "user"` (it needs the hooks). Taking the seat moves it from the session that held it, which stays a member as it was; the host posts `The user's seat is taken by …` or `The user's seat moved from … to …`. The seat's messages show `user's seat (via <name>)` as their sender. In a meeting with a seat:
+A meeting can have one session that acts for the user: the registered conversation that starts the meeting by default, or one that calls `join_meeting` with `seat: "user"`. Taking the seat moves it from the session that held it, which stays a member as it was; the host posts `The user's seat is taken by …` or `The user's seat moved from … to …`. The seat's messages show `user's seat (via <name>)` as their sender. In a meeting with a seat:
 
 - The seat's stance on the current draft is the user's decision. `endorse`: the host posts a `DECISION` with the draft's text (with the seat's note and the objections still open) and the meeting has no current draft until the next one; `decisionId` is its number. `object`: the host posts `Draft #n was vetoed by the user's seat (…): <note>` and the draft is void. The meeting stays open for the next point. Endorsing a draft that is no longer current records the stance only.
 - The others' consensus decides nothing: when every required approver besides the seat endorses the current draft (at least two, nobody objecting), the host posts `AI consensus on draft #n …`, and `AI consensus on draft #n is lost.` when that stops holding; it says so again only when the state changes. Stance reminders skip the seat.

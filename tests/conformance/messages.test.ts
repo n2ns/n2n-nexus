@@ -20,7 +20,7 @@ const sendGlobal = async (instanceId: string, message: string, category?: string
 
 describe("meeting messages", () => {
     it("keeps an unread cursor per instance and meeting", async () => {
-        const meetingId = (await host.callTool<{ meetingId: string }>("start_meeting", { topic: "Daemon Cursor" }, "IDE-A")).payload.result!.meetingId;
+        const meetingId = (await host.callTool<{ meetingId: string }>("start_meeting", { topic: "Daemon Cursor", seat: "none" }, "IDE-A")).payload.result!.meetingId;
 
         const firstSend = await host.callTool<{ ok: boolean; sentTo: string; meetingId?: string }>("send_message", { message: "first", meetingId }, "IDE-C");
         expect(firstSend.status).toBe(200);
@@ -40,11 +40,11 @@ describe("meeting messages", () => {
         const history = await host.callTool<Read>("read_messages", { meetingId, latest: true, count: 1 }, "IDE-B");
         expect(history.payload.result).toMatchObject({ mode: "history", messages: [{ text: "own", from: "IDE-B", senderName: null }] });
 
-        await host.callTool("end_meeting", { meetingId }, "IDE-A");
+        await host.endMeeting({ meetingId }, "IDE-A");
     });
 
     it("gives every instance its own cursor: one reader's reads do not hide messages from another", async () => {
-        const meetingId = (await host.callTool<{ meetingId: string }>("start_meeting", { topic: "Cursor Meeting" }, "IDE-A")).payload.result!.meetingId;
+        const meetingId = (await host.callTool<{ meetingId: string }>("start_meeting", { topic: "Cursor Meeting", seat: "none" }, "IDE-A")).payload.result!.meetingId;
         await host.callTool("send_message", { message: "A: hello", category: "UPDATE", meetingId }, "IDE-A");
         expect(await texts("IDE-B", 10, meetingId)).toHaveLength(1);
 
@@ -54,11 +54,11 @@ describe("meeting messages", () => {
         expect(await texts("IDE-B", 10, meetingId)).toHaveLength(0);
         expect(await texts("IDE-D", 10, meetingId)).toEqual(["A: hello", "B: update"]);
 
-        await host.callTool("end_meeting", { meetingId }, "IDE-A");
+        await host.endMeeting({ meetingId }, "IDE-A");
     });
 
     it("refuses a post while messages of others are unread, attaching them, and lets the next one through with a note", async () => {
-        const meetingId = (await host.callTool<{ meetingId: string }>("start_meeting", { topic: "Read First" }, "IDE-A")).payload.result!.meetingId;
+        const meetingId = (await host.callTool<{ meetingId: string }>("start_meeting", { topic: "Read First", seat: "none" }, "IDE-A")).payload.result!.meetingId;
         await host.callTool("send_message", { message: "A says", meetingId }, "IDE-A");
         type Sent = { ok: boolean; refused?: boolean; messageId?: number; unread?: { id: number; text: string; cut: boolean }[] };
         const refused = await host.callTool<Sent>("send_message", { message: "B says", meetingId }, "IDE-B");
@@ -76,7 +76,7 @@ describe("meeting messages", () => {
         const last = await host.callTool<Read>("read_messages", { meetingId, latest: true, count: 1 }, "IDE-A");
         expect(last.payload.result!.messages[0].text).toBe(`A again\n\n${HOOK.texts.sentWithUnread.replace("%s", "#3")}`);
 
-        await host.callTool("end_meeting", { meetingId }, "IDE-A");
+        await host.endMeeting({ meetingId }, "IDE-A");
     });
 });
 

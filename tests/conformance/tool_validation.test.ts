@@ -136,11 +136,11 @@ describe("POST /api/tools/call: arguments", () => {
 
         // list_meetings lists 20 without limit.
         const meetings: string[] = [];
-        for (let i = 0; i < 21; i++) meetings.push((await host.callTool<{ meetingId: string }>("start_meeting", { topic: `default ${i}` })).payload.result!.meetingId);
+        for (let i = 0; i < 21; i++) meetings.push((await host.callTool<{ meetingId: string }>("start_meeting", { topic: `default ${i}`, seat: "none" })).payload.result!.meetingId);
         const listed = (limit?: number) => host.callTool<{ meetings: unknown[] }>("list_meetings", limit ? { limit } : {});
         expect((await listed()).payload.result?.meetings).toHaveLength(20);
         expect((await listed(21)).payload.result?.meetings).toHaveLength(21);
-        for (const meetingId of meetings) expect((await host.callTool("end_meeting", { meetingId })).status).toBe(200);
+        for (const meetingId of meetings) expect((await host.endMeeting({ meetingId }, "conformance")).status).toBe(200);
     });
 
     it("refuses tools that advance a read cursor without an instanceId", async () => {

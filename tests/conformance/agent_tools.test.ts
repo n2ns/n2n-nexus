@@ -215,7 +215,7 @@ describe("direct-message tools: broadcast", () => {
         await hook("codex", "SessionStart", s("off"), "/work/bc");
         await hook("codex", "SessionEnd", s("off"));
         // An active meeting changes nothing for a broadcast.
-        const meeting = (await codex<{ meetingId: string }>(s("s"), "start_meeting", { topic: "busy" })).payload.result!.meetingId;
+        const meeting = (await codex<{ meetingId: string }>(s("s"), "start_meeting", { topic: "busy", seat: "none" })).payload.result!.meetingId;
 
         const sent = await codex<Broadcast>(s("s"), "broadcast", { text: "only /work/bc", project: "/work/bc" });
         expect(sent.status).toBe(200);
@@ -238,7 +238,8 @@ describe("direct-message tools: broadcast", () => {
 
         // Nobody online in the project: still sent, to nobody.
         expect((await codex<Broadcast>(s("s"), "broadcast", { text: "x", project: "/nowhere" })).payload.result).toEqual({ broadcastId: expect.any(String), recipients: [] });
-        expect((await codex(s("s"), "end_meeting", { meetingId: meeting })).status).toBe(200);
+        const { confirmationId } = (await codex<{ confirmationId: string }>(s("s"), "end_meeting", { meetingId: meeting })).payload.result!;
+        expect((await codex(s("s"), "end_meeting", { meetingId: meeting, confirmationId })).status).toBe(200);
     });
 
     it("does not interrupt a working session: its Stop is not held, and it sees the broadcast at its next prompt or tool call", async () => {
@@ -335,7 +336,7 @@ describe("direct-message tools: sub-agents", () => {
     it("refuses a sub-agent's chat and meeting calls, except reading the history", async () => {
         const s = ids();
         await hook("codex", "SessionStart", s("chair"));
-        const meetingId = (await codex<{ meetingId: string }>(s("chair"), "start_meeting", { topic: `sub-agents ${s("t")}` })).payload.result!.meetingId;
+        const meetingId = (await codex<{ meetingId: string }>(s("chair"), "start_meeting", { topic: `sub-agents ${s("t")}`, seat: "none" })).payload.result!.meetingId;
         expect((await codex(s("chair"), "send_message", { meetingId, message: "plan", draft: true })).status).toBe(200);
         for (const client of ["claude", "codex"] as const) {
             const r = s(`m-${client}`);
@@ -369,6 +370,7 @@ describe("direct-message tools: sub-agents", () => {
             expect(unread.status, client).toBe(200);
             expect(unread.payload.result?.messages.map((m) => m.text), client).toContain(`news for ${client}`);
         }
-        expect((await codex(s("chair"), "end_meeting", { meetingId })).status).toBe(200);
+        const { confirmationId } = (await codex<{ confirmationId: string }>(s("chair"), "end_meeting", { meetingId })).payload.result!;
+        expect((await codex(s("chair"), "end_meeting", { meetingId, confirmationId })).status).toBe(200);
     });
 });

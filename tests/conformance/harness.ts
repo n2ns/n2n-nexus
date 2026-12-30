@@ -254,6 +254,16 @@ export class Host {
         });
     }
 
+    /** Request and confirm a manual end as the same adapter instance. */
+    async endMeeting(args: { meetingId: string; summary?: string }, instanceId: string) {
+        const first = await this.callTool<{ confirmationId: string }>("end_meeting", args, instanceId);
+        const confirmationId = first.payload.result?.confirmationId;
+        if (!confirmationId) throw new Error(first.body);
+        const end = await this.callTool<{ status: string; summary?: string }>("end_meeting", { ...args, confirmationId }, instanceId);
+        if (end.payload.result?.status !== "closed") throw new Error(end.body);
+        return end;
+    }
+
     /** Pin the host clock (ms since the epoch) or release it with null. Test build only. */
     async setClock(now: number | null): Promise<void> {
         const res = await this.request("POST", "/test/clock", { now });
