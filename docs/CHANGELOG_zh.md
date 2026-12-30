@@ -30,7 +30,7 @@ Host、npm 客户端、Chrome 扩展、老六和 AI Worker 要一起升级，先
 - 直接调用 Host 的程序在后台等待的应答里还会得到结构化内容：`messages`、`notices` 和 `meetings`，正文完整，任务汇报带任务、状态和正文。`wake` 里的文字不变。
 - 直接调用 Host 的程序可以确认 `read` 和事件输出带来的消息（`confirm`）。确认之前，连接断开或 Host 重启时，Host 会重新送达这些消息。
 - `create_task`、`reply`、`broadcast` 和 `report_task` 现在都和 `send`、`assign_task` 一样支持可选的 `requestId`：同一会话因没收到答复而用同一个编号重试时，直接返回第一次的结果，不再重复发送、重复建任务或再次叫醒对方。
-- 长连接的第一帧带有 Host 的协议版本 `contractVersion`，手机经中枢连接时也有。Chrome 扩展发现两边版本不同时，会在图标上提示该更新哪一边。
+- 长连接的第一帧带有 Host 的协议版本 `contractVersion`，手机经中枢连接时也有。
 - 托盘显示版本号，并写明 Host 在哪里运行：本托盘、后台服务、前台或另一个托盘。
 - 有新版本需要手动升级时，托盘会显示一行提示。
 - `n2n-nexus-host auto-update on|off` 执行后会确认结果。命令遇到不认识的选项或参数时会写明是哪一个。
@@ -65,9 +65,6 @@ Host、npm 客户端、Chrome 扩展、老六和 AI Worker 要一起升级，先
 - 上报一轮结束的 hook 太慢、被 Claude Code 结束后，对话不再半小时一直显示为工作中、消息也送不进去。需要新 Host。
 - n2n-nexus 的 hook 变慢时，Claude Code 不再因此拒绝工具调用（在 Code Mode 里会发生）。
 - pi 在按 Esc、`/reload` 之后，以及第一次输入之前，都能被消息叫醒。按 Esc 时正在等待的消息留到你下次输入时送达。
-- 网页对话在约 25 条消息都用到工具调用之后，仍能继续接收消息。
-- Host 重启、页面刷新或页面没有接受输入时，Chrome 扩展会保留正在等待送入的消息，之后只送入一次。
-- 网页对话用 `read` 读取消息时连接断开，Chrome 扩展不再丢失这些消息。
 - 老六、AI Worker 或网页对话已经收到但还没确认的消息，在 Host 被强制结束后会重新送达，不再丢失。Windows 上安装新版本时就是这样结束正在运行的 Host 的。
 - Host 忙碌时老六、AI Worker 或网页对话的连接断开又马上连上，发给它们的消息不再一直扣到下次断线才送达。
 - 网页对话读取的会议和全局聊天消息，或发言、表态被拒时附带的未读消息，如果在送达前连接断开，会重新算作未读。使用 `/api/link` 的程序加上 `confirm` 也一样。
@@ -89,6 +86,7 @@ Host、npm 客户端、Chrome 扩展、老六和 AI Worker 要一起升级，先
 
 - 去掉工具 `upload_project_asset`：它只能存文件，从来取不出来。已存的文件在数据库 `nexus.db` 的 `project_assets` 表里，升级时会一并删除。还需要的话，请在升级前备份数据目录，再从备份中取出。
 - 托盘菜单去掉“设置…”，它打开的程序早已不再附带。
+- 网页对话用的 Chrome 扩展从 `adapters/chrome/` 移到独立的项目 `chrome-n2n-nexus`。
 - 桌面更新程序 `sixer-update` 和老六整包专用的 Host 构建移到老六项目。Host 只剩一种：端口 5688，数据目录 `n2n-nexus`。
 - `n2n-nexus install mr-six` 和 `doctor mr-six`：老六和 AI Worker 都直接连 Host。
 - 去掉 `n2n-nexus uninstall sixer`（或 `mr-six`），也不再接管装在 `%LOCALAPPDATA%\Programs\n2n-nexus-host`（改用 `N2N Nexus` 之前的默认目录）里的 Host。

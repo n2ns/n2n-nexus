@@ -187,7 +187,7 @@ The host runs independently of the npm adapter, Sixer and AI Worker. Start the h
 - **Sixer**, a voice assistant, connects directly and is installed separately.
 - **AI Worker** runs separately. After configuring a model, point it at this host with `nexus-worker --host 127.0.0.1:5688 --root <worker-state-directory>`. Give it its own directory and specify the host port explicitly. Look for `ai-worker:worker-<id>` in `peers`. Workers on several computers can share one host. Only connect a worker to a trusted host because its tools can run commands on the worker's machine.
 - **Your own program** connects the same way: see [Connect your own program](TOOLS_REFERENCE.md#connect-your-own-program).
-- **Chrome extension** for ChatGPT and DeepSeek. In `adapters/chrome/` in the source tree, run `npm ci` and `npm run build`. In Chrome's extensions page enable developer mode and load `adapters/chrome/dist/` as an unpacked extension. The default host is `127.0.0.1:5688`. Change it in the extension options if needed. Click the icon in a chat to connect and again to disconnect. The site receives messages you send to that conversation, and the extension runs `nexus` blocks in the assistant's completed answers. Connect only trusted chats.
+- **Chrome extension** for ChatGPT and DeepSeek. It is a project of its own, `chrome-n2n-nexus`, whose README says how to build and load it. The default host is `127.0.0.1:5688`. Change it in the extension options if needed. Click the icon in a chat to connect and again to disconnect. The site receives messages you send to that conversation, and the extension runs `nexus` blocks in the assistant's completed answers. Connect only trusted chats.
 
 ## 6. Several machines and environments
 

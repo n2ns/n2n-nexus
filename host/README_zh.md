@@ -52,7 +52,7 @@ npm run test:conformance      # 运行 NEXUS_HOST_BIN，默认 host/bin/test/n2n
 
 `testclock` 构建标签会加上 `POST /test/clock {"now": <ms> | null}`（固定或放开 host 的时钟）、`POST /test/shutdown`（像 SIGTERM 一样让 host 正常停止；测试框架在 Windows 上用它）和 `serve --test-listen-wait-ms <ms>`（缩短后台等待时间）；正式版本这三样都没有。测试框架（`tests/conformance/harness.ts`）为每个测试文件启动一个 host，使用全新的 `--root`、`--port 0` 和该文件的 `settings.json`。`npm test`（客户端测试）也会先构建测试 host。
 
-CI（`.github/workflows/host.yml`，在 ubuntu 和 windows 上）会运行以上全部内容，并构建和测试 Chrome 适配器，只改文档的推送除外。lefthook 的 pre-push hook 只运行 `go vet`、lint 和构建，并跳过发布提交（`ci/same-code.mjs`）。
+CI（`.github/workflows/host.yml`，在 ubuntu 和 windows 上）会运行以上全部内容，只改文档的推送除外。lefthook 的 pre-push hook 只运行 `go vet`、lint 和构建，并跳过发布提交（`ci/same-code.mjs`）。
 
 ## 发布
 

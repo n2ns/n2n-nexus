@@ -52,7 +52,7 @@ npm run test:conformance      # runs NEXUS_HOST_BIN, default host/bin/test/n2n-n
 
 The `testclock` build tag adds `POST /test/clock {"now": <ms> | null}` (pin or release the host's clock), `POST /test/shutdown` (stop the host gracefully, as SIGTERM does; the harness uses it on Windows) and `serve --test-listen-wait-ms <ms>` (shorter background wait); release builds have none of them. The harness (`tests/conformance/harness.ts`) starts one host per test file with a fresh `--root`, `--port 0` and the file's `settings.json`. `npm test` (client tests) also builds the test host first.
 
-CI (`.github/workflows/host.yml`, on ubuntu and windows) runs all of the above and builds and tests the Chrome adapter, except for a push that changes only documents. The lefthook pre-push hook runs only `go vet`, lint and the build, and skips a release commit (`ci/same-code.mjs`).
+CI (`.github/workflows/host.yml`, on ubuntu and windows) runs all of the above, except for a push that changes only documents. The lefthook pre-push hook runs only `go vet`, lint and the build, and skips a release commit (`ci/same-code.mjs`).
 
 ## Release
 

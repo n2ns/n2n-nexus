@@ -30,7 +30,7 @@ Upgrade the standalone Host manually; it does not upgrade to this release by its
 - A background wait gives a program that calls the Host itself the news as data, too: `messages`, `notices` and `meetings`, with whole texts and the task, status and text of a report. The text in `wake` is unchanged.
 - A program that calls the Host itself can confirm the messages it gets with `read` and with the output of an event (`confirm`). Until then the Host delivers them again when the connection breaks or the Host restarts.
 - `create_task`, `reply`, `broadcast` and `report_task` now take an optional `requestId`, like `send` and `assign_task`: repeating a call with the same ID from the same conversation returns the original result without sending a duplicate or waking the recipient again.
-- The first frame of a link has the `contractVersion` of the Host, also for a phone behind a relay. The Chrome extension shows on its icon when the two do not match and which one to update.
+- The first frame of a link has the `contractVersion` of the Host, also for a phone behind a relay.
 - The tray shows the version and where the Host runs: in this tray, in the background service, in a terminal or in another tray.
 - The tray shows when a new version needs a manual upgrade.
 - `n2n-nexus-host auto-update on|off` confirms what it did. Commands name the option or argument they do not know.
@@ -65,9 +65,6 @@ Upgrade the standalone Host manually; it does not upgrade to this release by its
 - When the hook that reports the end of a turn takes too long and Claude Code ends it, the conversation no longer shows as working for half an hour with messages waiting. This needs the new Host.
 - A slow n2n-nexus hook no longer makes Claude Code refuse a tool call, which happened in Code Mode.
 - pi is woken by messages after Esc, after `/reload` and before its first prompt. Messages that waited when you pressed Esc stay for your next prompt.
-- A web conversation goes on receiving messages after about 25 of them were answered with tool calls.
-- The Chrome extension keeps a message that waits to be typed when the Host restarts, the page is reloaded or the page does not take it, and types it once.
-- The Chrome extension no longer loses a message when the connection breaks while the model reads it with `read`.
 - A message that Sixer, AI Worker or a web conversation had received but not yet confirmed is delivered again after the Host was killed, instead of being lost. On Windows, installing another version ends the running Host that way.
 - A message to Sixer, AI Worker or a web conversation is no longer held back until the next disconnect when their connection broke and came back while the Host was busy.
 - Meeting and global chat messages that a web conversation reads, or gets with a message or stance that was refused, are unread again when the connection breaks before they arrive. A program that uses `/api/link` gets the same with `confirm`.
@@ -89,6 +86,7 @@ Upgrade the standalone Host manually; it does not upgrade to this release by its
 
 - `upload_project_asset`: files could be stored with it but never read back. The files are in the database `nexus.db` (table `project_assets`) and the upgrade deletes them. If you still need one, back up the data directory before you upgrade and take the file from the backup.
 - The tray no longer has **Settings…**, which opened a program that is not shipped any more.
+- The Chrome extension for web chats moved from `adapters/chrome/` to a project of its own, `chrome-n2n-nexus`.
 - The desktop updater `sixer-update` and the Host build for the Sixer desktop bundle moved to Sixer. There is one Host: port 5688 and the data directory `n2n-nexus`.
 - `n2n-nexus install mr-six` and `doctor mr-six`: Sixer and AI Worker connect directly.
 - `n2n-nexus uninstall sixer` (or `mr-six`), and the takeover of a Host installed in `%LOCALAPPDATA%\Programs\n2n-nexus-host`, the default folder before `N2N Nexus`.

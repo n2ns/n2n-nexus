@@ -22,9 +22,6 @@ function report(sha, state, description) {
 
 const steps = [
     ["npm", "ci"],
-    ["npm", "ci", "--prefix", "adapters/chrome"],
-    ["npm", "run", "build", "--prefix", "adapters/chrome"],
-    ["npm", "test", "--prefix", "adapters/chrome"],
     ["go", "vet", "./..."],
     ["go", "test", "./..."],
     ["npm", "run", "lint"],

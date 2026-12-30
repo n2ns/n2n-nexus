@@ -72,7 +72,7 @@ func (s *Server) guard(r *http.Request) *httpError {
 	return nil
 }
 
-// fromExtension: the request comes from this project's Chrome extension. A web
+// fromExtension: the request comes from the Chrome extension for web chats. A web
 // page cannot send this origin; the extension's ID is fixed by its manifest key.
 func (s *Server) fromExtension(r *http.Request) bool {
 	origins := r.Header["Origin"]

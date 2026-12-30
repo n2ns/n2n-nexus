@@ -20,9 +20,6 @@ go build -o "$T/nexus-relay" ./relay/cmd/nexus-relay
 
 ```bash
 npm install
-npm ci --prefix adapters/chrome
-npm run build --prefix adapters/chrome
-npm test --prefix adapters/chrome
 npm run build
 npm test
 go vet ./...
@@ -30,7 +27,7 @@ go test ./...
 npm run host:build-test && npm run test:conformance
 ```
 
-pre-commit 运行 lint。pre-push 通过 lefthook 运行 `go vet`、lint 和构建，只要几秒；Chrome 扩展构建与测试、`go test ./...`、`npm test`、测试 host 构建和一致性测试在推送之后由 CI 在 Linux 和 Windows 上运行。只改文档（所有 Markdown 文件、`docs/`、`assets/`、`skills/`、`.agents/` 和 `llms.txt`）的推送会跳过 pre-push 检查和 CI。发布提交还会改 npm 包的版本号，它也跳过 pre-push 检查；由 `ci/same-code.mjs` 判断。
+pre-commit 运行 lint。pre-push 通过 lefthook 运行 `go vet`、lint 和构建，只要几秒；`go test ./...`、`npm test`、测试 host 构建和一致性测试在推送之后由 CI 在 Linux 和 Windows 上运行。只改文档（所有 Markdown 文件、`docs/`、`assets/`、`skills/`、`.agents/` 和 `llms.txt`）的推送会跳过 pre-push 检查和 CI。发布提交还会改 npm 包的版本号，它也跳过 pre-push 检查；由 `ci/same-code.mjs` 判断。
 
 完整的本地运行：
 
@@ -45,7 +42,7 @@ NEXUS_ENDPOINT=http://127.0.0.1:5799 node build/index.js mcp
 ## Pull Request 规范
 
 - 改动保持集中，便于评审。
-- 行为改动要新增或更新测试：Go 测试放在对应包旁边，客户端能通过 HTTP 或 WebSocket 观察到的行为在 `tests/conformance/` 里写一致性测试，npm 客户端测试放在 `tests/`，Chrome 扩展测试放在 `adapters/chrome/tests/`。
+- 行为改动要新增或更新测试：Go 测试放在对应包旁边，客户端能通过 HTTP 或 WebSocket 观察到的行为在 `tests/conformance/` 里写一致性测试，npm 客户端测试放在 `tests/`。
 - 修改 HTTP API、数据库 schema 或 `contract/` 中的协议之前，先更新 `docs/ARCHITECTURE.md`。
 - AI 助手能看到的工具行为发生变化时，更新 `docs/ASSISTANT_GUIDE.md` 和 `docs/ASSISTANT_GUIDE_zh.md`；影响会议或启动工作会话时，也更新 `skills/` 里的 skill。
 - 提交 PR 前运行 `npm run build && npm test`、`go test ./...` 和 `npm run test:conformance`。

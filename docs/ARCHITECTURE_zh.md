@@ -35,7 +35,7 @@ Host 独立运行，各客户端共用同一份协议。
 
 - **`n2n-nexus-host`**（Go，`host/`）：保存全部数据、工具定义和业务逻辑。从 GitHub Releases、Homebrew 或 Scoop 安装。
 - **`n2n-nexus`**（TypeScript，npm，`src/`）：只有客户端——MCP 适配器（`mcp`）、hook 命令（`hook`）、为 Claude Code、Codex、pi 和 Google Antigravity 执行的 `install` / `uninstall`，以及 `doctor`。`skills/` 存放 `install` 为每个客户端复制的 skill（`src/cli/skills.ts`）。本地维护命令为 `update` 和 `auto-update`，npm 更新器按全局安装位置保存升级锁和待刷新的 hook 配置。
-- **直连客户端**是自己调用 host 的程序，走 `/api/link` 或 HTTP，client 名可以是四种钩子客户端以外的任何名字（`Hook.DirectClient`）。它们用 `SessionStart` 登记，用 `BackgroundWait` 收消息（同时给出结构化数据，见 `internal/agents/wake_items.go`），用 `WakeResult` 确认收到。host 不按名字认识它们，只有 `adapters/chrome/` 里的 Chrome 扩展 `web` 有自己的规则。老六和 AI Worker 是这一类的两个独立程序。无需启动这些客户端即可运行 host。见[接入你自己的程序](TOOLS_REFERENCE_zh.md#接入你自己的程序)。
+- **直连客户端**是自己调用 host 的程序，走 `/api/link` 或 HTTP，client 名可以是四种钩子客户端以外的任何名字（`Hook.DirectClient`）。它们用 `SessionStart` 登记，用 `BackgroundWait` 收消息（同时给出结构化数据，见 `internal/agents/wake_items.go`），用 `WakeResult` 确认收到。host 不按名字认识它们，只有 Chrome 扩展 `web` 有自己的规则。这个扩展、老六和 AI Worker 各是独立的项目。无需启动这些客户端即可运行 host。见[接入你自己的程序](TOOLS_REFERENCE_zh.md#接入你自己的程序)。
 - **`contract/`** 是host 协议的唯一来源：`tools.json`（从 `tool-source/` 生成，包含每个工具的名称、标题、说明、annotations、输入和输出 JSON Schema）、`hook.json`（hook 字段、`_meta` 键名、局域网发现查询串、时限、上限、通知文本）、`errors.json`（接口、错误格式、状态码）。host 嵌入这些文件，客户端运行时读取 `hook.json`，`tests/conformance/` 里的一致性测试用它们检验 host。`GET /health` 返回 host 的 `contractVersion`，`n2n-nexus doctor` 拿它和客户端的版本比较。
 
 ### 核心原则
@@ -307,9 +307,9 @@ Go host 嵌入 `contract/` 里的公开工具定义、hook 设置、错误格式
 
 用 `{ id, data: { module, op, key, value } }` 操作模块数据。模块名匹配 `[a-z0-9-]{1,48}`，键最长 300 字节。对单个键用 `get`、`put`（附 JSON 值）或 `delete`。`list` 和 `watch` 用键作前缀，空前缀表示全部。`watch` 先返回快照，随后按顺序推送 `changed`，也包含本连接自己的写入。重连后要重新订阅。host 把数据存进 `module_data`，模块代码由客户端运行。
 
-### Chrome 扩展（`adapters/chrome/`）
+### Chrome 扩展
 
-用户点扩展图标接入的聊天页面是一个会话 `web:<站点>/<对话编号>`。`adapters/chrome/src/conversation.ts` 在页面里运行，判断都在这里：一轮什么时候开始和结束（hook 事件 `UserPromptSubmit` 和 `Stop`），后台等待拿到的文字什么时候可以填进输入框，答完的回答里哪些 `nexus` 代码块作为工具调用执行。`adapters/chrome/src/background.ts` 为所有页面保持一个到 host 的连接，不存状态，因为 Chrome 随时可能结束它。一个网站是 `adapters/chrome/src/sites/` 里的一个文件（`site.ts` 写明要提供什么），再加上 `adapters/chrome/src/sites/index.ts` 和 `manifest.json` 里的网址。host 从不把消息放进网页会话的 hook 输出（`internal/agents/web.go` 和 `hooks.go` 里的 `web` 分支）：页面的提问已经发出，消息只经后台等待送达。`manifest.json` 的 `key` 决定扩展 ID，即 `contract/hook.json` 的 `webExtensionId`，两处要一起改。
+扩展是独立的项目 `chrome-n2n-nexus`。用户点扩展图标接入的聊天页面是一个会话 `web:<站点>/<对话编号>`，所有页面共用一个到 host 的连接。host 从不把消息放进网页会话的 hook 输出（`internal/agents/web.go` 和 `hooks.go` 里的 `web` 分支）：页面的提问已经发出，消息只经后台等待送达。扩展 `manifest.json` 的 `key` 决定扩展 ID，即 `contract/hook.json` 的 `webExtensionId`，两处要一起改。
 
 ### SDK 的几个关键用法
 
@@ -347,7 +347,7 @@ GET  /api/link               常驻程序用的 WebSocket：hook 事件、工具
 
 ### 请求防护
 
-host 没有身份认证，所以要挡住网页：拒绝浏览器发起的请求（带 `Origin` 头或跨站 `Sec-Fetch-Site`：403；只有 `/api/link` 接受一个来源，即本项目的 Chrome 扩展）、既不是 IP 也不是 `localhost`、`host.docker.internal` 或 `allowedHosts` 中名称的 `Host`（403，防 DNS rebinding）、不是 `application/json` 的 POST（415）和超过 16 MB 的请求体（413）。
+host 没有身份认证，所以要挡住网页：拒绝浏览器发起的请求（带 `Origin` 头或跨站 `Sec-Fetch-Site`：403；只有 `/api/link` 接受一个来源，即网页对话用的 Chrome 扩展）、既不是 IP 也不是 `localhost`、`host.docker.internal` 或 `allowedHosts` 中名称的 `Host`（403，防 DNS rebinding）、不是 `application/json` 的 POST（415）和超过 16 MB 的请求体（413）。
 
 限流使用令牌桶（每秒 `rateLimit`，可突发 `rateBurst`；`rateLimit: 0` 关闭），超限返回 429 和 `Retry-After`：
 

@@ -24,13 +24,10 @@ npm run build
 npm test
 go vet ./...
 go test ./...
-npm ci --prefix adapters/chrome
-npm run build --prefix adapters/chrome
-npm test --prefix adapters/chrome
 npm run host:build-test && npm run test:conformance
 ```
 
-Pre-commit runs lint. Pre-push runs `go vet`, lint and the build via lefthook, which takes seconds; CI runs `go test ./...`, `npm test`, the Chrome adapter build and tests, the test-host build and the conformance tests on Linux and Windows after the push. A push that changes only documents (every Markdown file, `docs/`, `assets/`, `skills/`, `.agents/` and `llms.txt`) skips the pre-push checks and CI. A release commit, which also changes the version number of the npm package, skips the pre-push checks; `ci/same-code.mjs` decides.
+Pre-commit runs lint. Pre-push runs `go vet`, lint and the build via lefthook, which takes seconds; CI runs `go test ./...`, `npm test`, the test-host build and the conformance tests on Linux and Windows after the push. A push that changes only documents (every Markdown file, `docs/`, `assets/`, `skills/`, `.agents/` and `llms.txt`) skips the pre-push checks and CI. A release commit, which also changes the version number of the npm package, skips the pre-push checks; `ci/same-code.mjs` decides.
 
 For a full local run:
 

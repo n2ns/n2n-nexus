@@ -25,9 +25,6 @@ npm run check            # lint, test, build, audit, pack dry run (prepublishOnl
 
 go vet ./...
 go test ./...
-npm ci --prefix adapters/chrome
-npm run build --prefix adapters/chrome
-npm test --prefix adapters/chrome
 
 # Run a single client test file
 npx vitest run tests/mcp_proxy.test.ts
@@ -43,7 +40,7 @@ Never run the whole test suites, except for a release. Otherwise it has to compi
 
 Hooks (lefthook): pre-commit runs `npm run lint`; pre-push runs `go vet ./... && npm run lint && npm run build`, which takes seconds. The tests run in CI after the push.
 
-CI (`.github/workflows/host.yml`) runs `go vet`, `go test ./...`, lint, build, `npm test`, the Chrome adapter build and tests, the test-host build and the conformance tests on Ubuntu and Windows for main pushes and pull requests. After every push to main that changes code, start the macOS check for it (see ci/README.md): a release goes by these results and runs no tests of its own. Releases: `v*` tags publish the npm client (`publish.yml`, only when the tag is `v` + the `package.json` version); `host-v*` tags build and release the host (`host-release.yml`, see `host/README.md`).
+CI (`.github/workflows/host.yml`) runs `go vet`, `go test ./...`, lint, build, `npm test`, the test-host build and the conformance tests on Ubuntu and Windows for main pushes and pull requests. After every push to main that changes code, start the macOS check for it (see ci/README.md): a release goes by these results and runs no tests of its own. Releases: `v*` tags publish the npm client (`publish.yml`, only when the tag is `v` + the `package.json` version); `host-v*` tags build and release the host (`host-release.yml`, see `host/README.md`).
 
 ## Architecture
 

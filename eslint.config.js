@@ -19,7 +19,7 @@ export default tseslint.config(
         }
     },
     {
-        files: ["tests/**/*.ts", "adapters/chrome/**/*.ts"],
+        files: ["tests/**/*.ts"],
         rules: {
             "@typescript-eslint/no-explicit-any": "error",
             "@typescript-eslint/no-unused-vars": ["error", { "argsIgnorePattern": "^_", "varsIgnorePattern": "^_" }],
