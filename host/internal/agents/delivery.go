@@ -2,6 +2,7 @@ package agents
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"slices"
 
@@ -27,26 +28,27 @@ type batch struct {
 
 // A cancelled turn's pending items stay unread until a manual prompt,
 // including during any intervening automatic turns. Keep IDs, not bodies.
+// The database has it as JSON for the next host (keepInterruption).
 type interruption struct {
-	armed    bool
-	messages map[string]bool
-	notices  map[int64]bool
-	meetings map[string]int64
+	Armed    bool
+	Messages map[string]bool
+	Notices  map[int64]bool
+	Meetings map[string]int64
 }
 
 func (b batch) interrupt() *interruption {
 	p := &interruption{true, map[string]bool{}, map[int64]bool{}, map[string]int64{}}
 	for _, m := range append(b.messages, b.earlier...) {
-		p.messages[m.ID] = true
+		p.Messages[m.ID] = true
 	}
 	for _, n := range b.notices {
-		p.notices[n.ID] = true
+		p.Notices[n.ID] = true
 	}
 	for _, n := range b.earlierNews {
-		p.meetings[n.meetingID] = n.notified
+		p.Meetings[n.meetingID] = n.notified
 	}
 	for _, n := range b.news {
-		p.meetings[n.meetingID] = n.upTo()
+		p.Meetings[n.meetingID] = n.upTo()
 	}
 	return p
 }
@@ -55,26 +57,70 @@ func (b batch) interrupt() *interruption {
 // interrupted turn's pending rows. The durable cursor stays where it was.
 func (a *Agents) interrupt(sessionID string, b batch) error {
 	p := b.interrupt()
-	if len(p.meetings) > 0 {
-		err := a.storage.tx(func(tx *sql.Tx) error {
-			for meetingID, through := range p.meetings {
-				if _, err := tx.Exec("INSERT INTO interrupted_reads (instance_id, context_id, after_id, last_read_id) VALUES (?, ?, ?3, ?3)", sessionID, meetingID, through); err != nil {
-					return err
-				}
-			}
-			return nil
-		})
-		if err != nil {
-			return err
-		}
+	if err := a.suspendReads(sessionID, p); err != nil {
+		return err
 	}
 	a.interrupted[sessionID] = p
+	return a.keepInterruption(sessionID, p)
+}
+
+// suspendReads gives the meetings of p their temporary cursors. After a restart
+// they go on where the session has read since (meeting_read_ranges).
+func (a *Agents) suspendReads(sessionID string, p *interruption) error {
+	if len(p.Meetings) == 0 {
+		return nil
+	}
+	return a.storage.tx(func(tx *sql.Tx) error {
+		for meetingID, through := range p.Meetings {
+			if _, err := tx.Exec(`INSERT INTO interrupted_reads (instance_id, context_id, after_id, last_read_id)
+				VALUES (?1, ?2, ?3, COALESCE((SELECT last_read_id FROM meeting_read_ranges WHERE instance_id = ?1 AND context_id = ?2 AND after_id = ?3), ?3))`,
+				sessionID, meetingID, through); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (a *Agents) keepInterruption(sessionID string, p *interruption) error {
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	_, err = a.storage.db().Exec("INSERT OR REPLACE INTO interruptions (session_id, held) VALUES (?, ?)", sessionID, string(raw))
+	return err
+}
+
+// restoreInterruptions takes over the interruptions that the last host kept.
+func (a *Agents) restoreInterruptions() error {
+	type row struct{ session, held string }
+	rows, err := a.storage.db().Query("SELECT session_id, held FROM interruptions")
+	list, err := store.Append(nil, rows, err, func(rows *sql.Rows) (row, error) {
+		var r row
+		return r, rows.Scan(&r.session, &r.held)
+	})
+	if err != nil {
+		return err
+	}
+	for _, r := range list {
+		p := new(interruption)
+		if err := json.Unmarshal([]byte(r.held), p); err != nil {
+			return err
+		}
+		if err := a.suspendReads(r.session, p); err != nil {
+			return err
+		}
+		a.interrupted[r.session] = p
+	}
 	return nil
 }
 
 func (a *Agents) clearInterruption(sessionID string) error {
-	if prior := a.interrupted[sessionID]; prior != nil && len(prior.meetings) > 0 {
-		if _, err := a.storage.db().Exec("DELETE FROM interrupted_reads WHERE instance_id = ?", sessionID); err != nil {
+	if a.interrupted[sessionID] == nil {
+		return nil
+	}
+	for _, table := range []string{"interrupted_reads WHERE instance_id", "interruptions WHERE session_id"} {
+		if _, err := a.storage.db().Exec("DELETE FROM "+table+" = ?", sessionID); err != nil {
 			return err
 		}
 	}
@@ -83,14 +129,14 @@ func (a *Agents) clearInterruption(sessionID string) error {
 }
 
 func (b *batch) excludePrior(p *interruption) {
-	old := func(m *message) bool { return p.messages[m.ID] }
+	old := func(m *message) bool { return p.Messages[m.ID] }
 	b.messages = slices.DeleteFunc(b.messages, old)
 	b.earlier = slices.DeleteFunc(b.earlier, old)
-	b.notices = slices.DeleteFunc(b.notices, func(n notice) bool { return p.notices[n.ID] })
+	b.notices = slices.DeleteFunc(b.notices, func(n notice) bool { return p.Notices[n.ID] })
 	for i := range b.news {
 		n := &b.news[i]
 		// Rows are ordered. Keep any later messages in this same meeting.
-		for len(n.messages) > 0 && n.messages[0].row <= p.meetings[n.meetingID] {
+		for len(n.messages) > 0 && n.messages[0].row <= p.Meetings[n.meetingID] {
 			n.messages = n.messages[1:]
 		}
 	}
@@ -205,12 +251,13 @@ const (
 )
 
 // announce builds the notification text of a batch and marks it notified.
+// d is what the client confirms, nil when it confirms nothing.
 // Each listed message is shown with its text, all texts together cut to the
 // contract's notifyTextChars; mark says which of those shown whole are also
 // marked read. The others, and a message cut or not listed, stay unread until
 // read returns them or reply answers them, so Stop holds the turn for them.
 // closing ends the direct-message part when a message expects a reply.
-func (a *Agents) announce(sessionID string, b batch, label, closing string, mark readMark) (string, error) {
+func (a *Agents) announce(sessionID string, b batch, label, closing string, mark readMark, d *dispatch) (string, error) {
 	var client string
 	wantsReply := b.wantsReply()
 	if wantsReply {
@@ -223,7 +270,12 @@ func (a *Agents) announce(sessionID string, b batch, label, closing string, mark
 		}
 	}
 	rendered := renderAnnouncement(&a.o.Contract.Hook, b, client, label, closing, mark, wantsReply)
-	if err := a.markAnnounced(sessionID, b, rendered.readMessages, rendered.readMeetings, mark); err != nil {
+	if d != nil && d.kept {
+		if err := a.addWakeItems(d, b, rendered); err != nil {
+			return "", err
+		}
+	}
+	if err := a.markAnnounced(sessionID, b, rendered.readMessages, rendered.readMeetings, mark, d); err != nil {
 		return "", err
 	}
 	return rendered.text, nil
@@ -231,9 +283,18 @@ func (a *Agents) announce(sessionID string, b batch, label, closing string, mark
 
 // markAnnounced marks a batch notified, the messages in shown and, up to the
 // message named per meeting in read, its meeting news read.
-func (a *Agents) markAnnounced(sessionID string, b batch, shown []string, read map[string]int64, mark readMark) error {
+func (a *Agents) markAnnounced(sessionID string, b batch, shown []string, read map[string]int64, mark readMark, d *dispatch) error {
 	now := store.ISO(a.o.Clock.Now())
+	if d != nil && d.members == nil {
+		var err error
+		if d.members, err = a.memberStates(sessionID, b.news); err != nil {
+			return err
+		}
+	}
 	err := a.storage.tx(func(tx *sql.Tx) error {
+		if d != nil {
+			d.takes(b)
+		}
 		for _, m := range b.messages {
 			if err := updateItem(tx, sessionID, m.ID, "notified_at = ?", "notified_at IS NULL", now); err != nil {
 				return err
@@ -249,7 +310,15 @@ func (a *Agents) markAnnounced(sessionID string, b batch, shown []string, read m
 				return err
 			}
 		}
-		return a.markMeetingsNotified(tx, sessionID, b.news, read)
+		if err := a.markMeetingsNotified(tx, sessionID, b.news, read); err != nil || d == nil {
+			return err
+		}
+		for i := range d.members {
+			if err := d.members[i].End(tx, sessionID); err != nil {
+				return err
+			}
+		}
+		return a.keep(tx, sessionID, d)
 	})
 	if err != nil {
 		return err
@@ -285,21 +354,21 @@ func briefClient(client string) bool { return client == "codex" }
 // announceBriefly is announce for a Stop of a brief client: one line says what
 // is new, read and read_messages return the texts. Only notices, which no tool
 // returns, are shown.
-func (a *Agents) announceBriefly(sessionID string, b batch) (string, error) {
-	return renderBriefAnnouncement(&a.o.Contract.Hook, b), a.markAnnounced(sessionID, b, nil, nil, markNone)
+func (a *Agents) announceBriefly(sessionID string, b batch, d *dispatch) (string, error) {
+	return renderBriefAnnouncement(&a.o.Contract.Hook, b), a.markAnnounced(sessionID, b, nil, nil, markNone, d)
 }
 
 // notifyAll: for a prompt, every unread message (the earlier ones counted), pending notices and meeting news; "" when there are none.
-func (a *Agents) notifyAll(sessionID, closing string) (string, error) {
+func (a *Agents) notifyAll(sessionID, closing string, mark readMark, d *dispatch) (string, error) {
 	b, err := a.gather(sessionID, true, false)
 	if err != nil || b.empty() {
 		return "", err
 	}
-	return a.announce(sessionID, b, "unread", closing, markNoReply)
+	return a.announce(sessionID, b, "unread", closing, mark, d)
 }
 
 // notifyFresh: for a tool call, or the prompt of a woken turn, what was not announced yet, or "" when nothing is new.
-func (a *Agents) notifyFresh(sessionID string, wake wakeMark, closing string, mark readMark) (string, error) {
+func (a *Agents) notifyFresh(sessionID string, wake wakeMark, closing string, mark readMark, d *dispatch) (string, error) {
 	b, err := a.gather(sessionID, false, false)
 	if !a.autoTurnAllowed(sessionID) {
 		b.messages = slices.DeleteFunc(b.messages, func(m *message) bool { return !slices.Contains(wake.messageIDs, m.ID) })
@@ -308,56 +377,56 @@ func (a *Agents) notifyFresh(sessionID string, wake wakeMark, closing string, ma
 	if err != nil || b.empty() {
 		return "", err
 	}
-	return a.announce(sessionID, b, "new", closing, mark)
+	return a.announce(sessionID, b, "new", closing, mark, d)
 }
 
 // continueWith announces a batch that wakes the session or holds its Stop: it
 // counts the meeting wakes and, for direct messages, the automatic turn. It
-// returns the text and the meeting states before (mu held).
-func (a *Agents) continueWith(sessionID string, b batch, label, closing string) (string, []memberState, error) {
-	return a.continueTurn(sessionID, b, func() (string, error) { return a.announce(sessionID, b, label, closing, markShown) })
+// returns the text (mu held).
+func (a *Agents) continueWith(sessionID string, b batch, label, closing string, d *dispatch) (string, error) {
+	return a.continueTurn(sessionID, b, d, func() (string, error) { return a.announce(sessionID, b, label, closing, markShown, d) })
 }
 
 // holdWith is continueWith for a Stop, brief for a brief client.
-func (a *Agents) holdWith(client, sessionID string, b batch, label string) (string, error) {
-	var text string
-	var err error
+func (a *Agents) holdWith(client, sessionID string, b batch, label string, d *dispatch) (string, error) {
 	if briefClient(client) {
-		text, _, err = a.continueTurn(sessionID, b, func() (string, error) { return a.announceBriefly(sessionID, b) })
-	} else {
-		text, _, err = a.continueWith(sessionID, b, label, a.o.Contract.Hook.Texts.StopClosing)
+		return a.continueTurn(sessionID, b, d, func() (string, error) { return a.announceBriefly(sessionID, b, d) })
 	}
-	return text, err
+	return a.continueWith(sessionID, b, label, a.o.Contract.Hook.Texts.StopClosing, d)
 }
 
 // wakeWith is continueWith for a background wait. The wake of a brief client
 // says what is new and marks nothing: the prompt it becomes brings the texts
 // (UserPromptSubmit).
-func (a *Agents) wakeWith(client, sessionID string, b batch) (string, []memberState, error) {
+func (a *Agents) wakeWith(client, sessionID string, b batch, d *dispatch) (string, error) {
 	h := a.o.Contract.Hook
 	if !briefClient(client) {
-		return a.continueWith(sessionID, b, "new", h.Texts.NotifyClosing)
+		return a.continueWith(sessionID, b, "new", h.Texts.NotifyClosing, d)
 	}
-	return a.continueTurn(sessionID, b, func() (string, error) {
+	d.takes(b)
+	return a.continueTurn(sessionID, b, d, func() (string, error) {
 		return h.Texts.NoticePrefix + " " + fmt.Sprintf(h.Texts.BriefWake, briefNews(&a.o.Contract.Hook, b, true)), nil
 	})
 }
 
 // continueTurn counts what continueWith says around the announcement build makes (mu held).
-func (a *Agents) continueTurn(sessionID string, b batch, build func() (string, error)) (string, []memberState, error) {
+func (a *Agents) continueTurn(sessionID string, b batch, d *dispatch, build func() (string, error)) (string, error) {
 	before, err := a.countMeetingWakes(sessionID, b.news)
 	if err != nil {
-		return "", nil, err
+		return "", err
+	}
+	if d != nil {
+		d.members = before
 	}
 	if err := a.countEarlierWakes(sessionID, b); err != nil {
-		return "", nil, err
+		return "", err
 	}
 	text, err := build()
 	if err != nil {
-		return "", nil, err
+		return "", err
 	}
 	if b.counts() {
 		text = a.autoTurn(sessionID, text)
 	}
-	return text, before, nil
+	return text, nil
 }

@@ -73,21 +73,23 @@ func (c *Core) sendMessage(call api.Call, a sendMessageArgs) (any, error) {
 		a.Category = "PROPOSAL"
 	}
 	var result map[string]any
-	err = c.tx(call, func(tx *sql.Tx) (err error) {
-		if a.MeetingID == "" && !a.Global {
-			if a.MeetingID, err = defaultMeetingID(tx); err != nil {
-				return err
+	dispatch, err := c.d.Confirms.Confirming(call, id, func(read api.MarkRead) error {
+		return c.tx(call, func(tx *sql.Tx) (err error) {
+			if a.MeetingID == "" && !a.Global {
+				if a.MeetingID, err = defaultMeetingID(tx); err != nil {
+					return err
+				}
 			}
-		}
-		switch {
-		case a.MeetingID != "":
-			result, err = c.postToMeeting(tx, id, a)
-		case a.Draft:
-			err = api.Errorf("A draft is published to a meeting: give meetingId, or start one; no meeting is active.")
-		default:
-			result, err = c.postToGlobalChat(tx, id, a)
-		}
-		return err
+			switch {
+			case a.MeetingID != "":
+				result, err = c.postToMeeting(tx, id, a, read)
+			case a.Draft:
+				err = api.Errorf("A draft is published to a meeting: give meetingId, or start one; no meeting is active.")
+			default:
+				result, err = c.postToGlobalChat(tx, id, a)
+			}
+			return err
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -95,12 +97,20 @@ func (c *Core) sendMessage(call api.Call, a sendMessageArgs) (any, error) {
 	if a.MeetingID != "" && result["ok"] == true {
 		c.d.Meetings.MeetingUpdated(a.MeetingID)
 	}
-	return result, nil
+	return confirmable(result, dispatch), nil
+}
+
+// confirmable adds what the calling program confirms (api.Confirmer) to a result, unless it is "".
+func confirmable(result map[string]any, dispatch string) map[string]any {
+	if dispatch != "" {
+		result["dispatchId"] = dispatch
+	}
+	return result
 }
 
 // postToMeeting adds the message to the active meeting a.MeetingID, as its draft
 // when a.Draft, or refuses it when id has not read what others wrote there.
-func (c *Core) postToMeeting(tx *sql.Tx, id api.Identity, a sendMessageArgs) (map[string]any, error) {
+func (c *Core) postToMeeting(tx *sql.Tx, id api.Identity, a sendMessageArgs, read api.MarkRead) (map[string]any, error) {
 	m, err := loadMeeting(tx, a.MeetingID)
 	if err != nil {
 		return nil, err
@@ -117,7 +127,7 @@ func (c *Core) postToMeeting(tx *sql.Tx, id api.Identity, a sendMessageArgs) (ma
 		// A draft or a DECISION becomes a decision's text: it is never let through unread.
 		final := a.Draft || a.Category == "DECISION"
 		if !u.refused || final {
-			return c.refusePost(tx, id, u, final)
+			return c.refusePost(tx, id, u, final, read)
 		}
 		text += "\n\n" + fmt.Sprintf(c.d.Contract.Hook.Texts.SentWithUnread, u.span())
 	}
@@ -145,8 +155,8 @@ func (c *Core) postToMeeting(tx *sql.Tx, id api.Identity, a sendMessageArgs) (ma
 
 // refusePost is the result of a message refused for the unread messages u, which
 // it attaches; final: a draft or a DECISION, which needs everything read.
-func (c *Core) refusePost(tx *sql.Tx, id api.Identity, u unread, final bool) (map[string]any, error) {
-	attached, note, err := c.attach(tx, u)
+func (c *Core) refusePost(tx *sql.Tx, id api.Identity, u unread, final bool, read api.MarkRead) (map[string]any, error) {
+	attached, note, err := c.attach(tx, u, read)
 	if err != nil {
 		return nil, err
 	}
@@ -353,7 +363,7 @@ func (c *Core) readMessages(call api.Call, a readMessagesArgs) (any, error) {
 	}
 	var messages []chatMessage
 	note := ""
-	err := c.tx(call, func(tx *sql.Tx) error {
+	read := func(tx *sql.Tx, mark api.MarkRead) error {
 		if a.MeetingID != "" {
 			if ok, err := meetingExists(tx, a.MeetingID); err != nil {
 				return err
@@ -403,11 +413,20 @@ func (c *Core) readMessages(call api.Call, a readMessagesArgs) (any, error) {
 				return nil
 			}
 		}
-		if err := cursors.Read(tx, id.ID, src.contextType, src.contextID, cursor, c.now()); err != nil || src.contextType != "meeting" {
-			return err
+		move := func() error {
+			if src.contextType == "meeting" {
+				// What a member read is announced: its next notification does not repeat it.
+				return c.markRead(tx, src.contextID, id.ID, cursor)
+			}
+			return cursors.Read(tx, id.ID, src.contextType, src.contextID, cursor, c.now())
 		}
-		// What a member read is announced: its next notification does not repeat it.
-		return cursors.Announced(tx, src.contextID, id.ID, cursor)
+		if len(messages) == 0 {
+			return move()
+		}
+		return mark(tx, src.contextType, src.contextID, move)
+	}
+	dispatch, err := c.d.Confirms.Confirming(call, id, func(mark api.MarkRead) error {
+		return c.tx(call, func(tx *sql.Tx) error { return read(tx, mark) })
 	})
 	if err != nil {
 		return nil, err
@@ -428,7 +447,7 @@ func (c *Core) readMessages(call api.Call, a readMessagesArgs) (any, error) {
 	if a.MeetingID != "" {
 		result["source"], result["meetingId"] = "meeting", a.MeetingID
 	}
-	return result, nil
+	return confirmable(result, dispatch), nil
 }
 
 // ---------------------------------------------------------------------------

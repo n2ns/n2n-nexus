@@ -6,7 +6,7 @@
 
 ## [未发布]
 
-Host、npm 客户端、老六和 AI Worker 要一起升级：协议版本升到 7，新旧版本不能混用。
+老六和 AI Worker 要和 Host 一起换新版。旧 Host 会拒绝新版的它们；新 Host 只让旧版以旧名 `mr-six` 接入，看不到已经转到新名下的消息和任务。0.23.0 的 Claude Code、Codex、pi、Antigravity hooks、MCP 服务器和 Chrome 扩展可以继续配合新 Host（调用已删除的工具 `upload_project_asset` 会得到 "Unknown tool"），npm 客户端照常自动更新。请尽快升级：在 Codex 和 pi 里按 Esc 的修复需要新 Host 和新客户端都到位。
 
 独立 Host 需要手动升级，不会自动升到这一版。本次数据库结构有变，升级前请先停止 Host 并备份数据目录。旧版 Host 打不开升级后的数据库，回退时请先恢复对应的备份，再启动旧版 Host。
 
@@ -17,6 +17,9 @@ Host、npm 客户端、老六和 AI Worker 要一起升级：协议版本升到 
 - 别的安装器可以用 `n2n-nexus-host install --if-absent` 装好 Host：电脑上没有时才安装并启动，全程不提问，用一行 JSON 回答结果。
 - 任何程序都可以用自己的 client 名接入，Host 不再有固定的客户端名单。接法见 `docs/TOOLS_REFERENCE_zh.md` 的“接入你自己的程序”。
 - 直接调用 Host 的程序在后台等待的应答里还会得到结构化内容：`messages`、`notices` 和 `meetings`，正文完整，任务汇报带任务、状态和正文。`wake` 里的文字不变。
+- 直接调用 Host 的程序可以确认 `read` 和事件输出带来的消息（`confirm`）。确认之前，连接断开或 Host 重启时，Host 会重新送达这些消息。
+- `create_task` 和 `assign_task` 一样可以带 `requestId`：没收到应答而重复调用时，不会建出第二个任务。
+- 长连接的第一帧带有 Host 的协议版本 `contractVersion`。Chrome 扩展发现两边版本不同时，会在图标上提示该更新哪一边。
 - 托盘显示版本号，并写明 Host 在哪里运行：本托盘、后台服务、前台或另一个托盘。
 - 有新版本需要手动升级时，托盘会显示一行提示。
 - `n2n-nexus-host auto-update on|off` 执行后会确认结果。命令遇到不认识的选项或参数时会写明是哪一个。
@@ -42,6 +45,18 @@ Host、npm 客户端、老六和 AI Worker 要一起升级：协议版本升到 
 - Windows：用 `autostart on --root` 指定了数据目录时，`install` 启动的新托盘仍用这个目录，不再打开默认目录。
 - macOS：发布的压缩包可以在 macOS 13.3 及以上运行，以前要 macOS 26。
 - macOS：`service install` 等 launchd 结束原来的服务后再注册新的。
+- 在 Codex 里按 Esc 停止一轮后，对话不再半小时一直显示为工作中。按 Esc 之后，Codex 自己可能会扣住由别人发起的轮次，直到你继续对话，这时新消息随你的下一条输入送达。hooks 会自动更新；缺少新的 hook 时 `n2n-nexus doctor` 会提示，运行 `n2n-nexus install codex` 即可补上。
+- pi 在按 Esc、`/reload` 之后，以及第一次输入之前，都能被消息叫醒。按 Esc 时正在等待的消息留到你下次输入时送达。
+- 网页对话在约 25 条消息都用到工具调用之后，仍能继续接收消息。
+- Host 重启、页面刷新或页面没有接受输入时，Chrome 扩展会保留正在等待送入的消息，之后只送入一次。
+- 网页对话用 `read` 读取消息时连接断开，Chrome 扩展不再丢失这些消息。
+- 老六、AI Worker 或网页对话已经收到但还没确认的消息，在 Host 被强制结束后会重新送达，不再丢失。Windows 上安装新版本时就是这样结束正在运行的 Host 的。
+- Host 忙碌时老六、AI Worker 或网页对话的连接断开又马上连上，发给它们的消息不再一直扣到下次断线才送达。
+- 网页对话读取的会议和全局聊天消息，或发言、表态被拒时附带的未读消息，如果在送达前连接断开，会重新算作未读。使用 `/api/link` 的程序加上 `confirm` 也一样。
+- Host 所在的电脑关机时，每次工具调用不再都卡约 15 秒。地址没有回应后，工具调用一分钟内不再尝试它，你下次发消息或调用 n2n-nexus 的工具时会重试。
+- 更新或重装 hooks 时，不再移动你自己的 Codex hooks，Codex 不会要求你重新信任它们。
+- Host 恢复后，空闲对话最多 30 秒就重新上线，不再要等最多 5 分钟。
+- 对话换了工作目录后会显示新目录，按 `project` 的 `broadcast` 能发给正确的会话。
 - 会议草案的作者是网页对话等直连客户端的会话时，现在也会收到别人的表决通知。
 - 再启动一个托盘时会弹出提示并退出，后台服务运行 Host 时也一样，不再留下一个一直没有 Host 的图标。
 - 端口空出来或 `settings.json` 改正后，托盘会自动启动 Host；在此之前会写明问题所在。

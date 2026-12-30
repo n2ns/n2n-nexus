@@ -11,6 +11,7 @@ import { entryScript } from "./entry.js";
 import type { HookClient } from "../contract.js";
 
 export const CLAUDE_EVENTS = ["SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "PostToolUseFailure", "PostToolBatch", "Stop", "Interrupt", "StopFailure", "CwdChanged"];
+export const CODEX_EVENTS = ["SessionStart", "SessionEnd", "UserPromptSubmit", "PostToolUse", "Stop", "Interrupt"];
 
 const SAFE_BARE_ENDPOINT = /^[A-Za-z0-9._:/@+-]+$/;
 const escapeShDouble = (s: string) => s.replace(/\\(?=[\\"$`])|["$`]/g, "\\$&").replace(/\\$/, "\\\\");

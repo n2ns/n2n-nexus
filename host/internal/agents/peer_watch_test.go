@@ -3,6 +3,9 @@ package agents
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"maps"
+	"sync"
 	"testing"
 	"time"
 
@@ -240,5 +243,73 @@ func TestPeerWatchClientLifetimes(t *testing.T) {
 				eq(t, got[0].Status, "working")
 			})
 		}
+	}
+}
+
+// Links begin to watch while sessions come, work and go: each view ends equal to what peers returns.
+func TestWatchPeersWhileSessionsChange(t *testing.T) {
+	h := start(t)
+	srv := h.srv.Config.Handler.(*api.Server)
+	type view struct {
+		mu    sync.Mutex
+		peers map[string]profile
+	}
+	var sessions sync.WaitGroup
+	for n := range 4 {
+		sessions.Go(func() {
+			id := fmt.Sprint("s", n)
+			for range 10 {
+				for _, event := range []string{"SessionStart", "UserPromptSubmit", "Stop", "SessionEnd"} {
+					if _, err := h.ag.Hook(t.Context(), "codex", hookInput(event, id, nil)); err != nil {
+						t.Error(err)
+					}
+				}
+			}
+			if _, err := h.ag.Hook(t.Context(), "codex", hookInput([]string{"SessionStart", "UserPromptSubmit"}[n%2], id, nil)); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	var views []*view
+	for range 8 {
+		v := &view{}
+		views = append(views, v)
+		l := srv.OpenLink("device:watch", func(_ context.Context, frame any) error {
+			raw, _ := json.Marshal(frame)
+			var f peerFrame
+			if err := json.Unmarshal(raw, &f); err != nil {
+				return err
+			}
+			v.mu.Lock()
+			defer v.mu.Unlock()
+			if f.ID == 1 {
+				v.peers = map[string]profile{}
+				f.PeerDelta.Upsert = f.Body.Peers
+			}
+			for _, p := range f.PeerDelta.Upsert {
+				v.peers[p.ID] = p
+			}
+			for _, id := range f.PeerDelta.Removed {
+				delete(v.peers, id)
+			}
+			return nil
+		})
+		defer l.Close()
+		if err := l.Receive([]byte(`{"id":1,"watchPeers":{}}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sessions.Wait()
+	want := map[string]profile{}
+	for n := range 4 {
+		p := profileOf(h.session(fmt.Sprint("codex:s", n)))
+		want[p.ID] = p
+	}
+	for _, v := range views {
+		h.until("the same sessions", func() bool {
+			v.mu.Lock()
+			defer v.mu.Unlock()
+			return maps.EqualFunc(v.peers, want, samePeer)
+		})
 	}
 }

@@ -105,8 +105,8 @@ MCP 服务器会自己更新：它通过 npm 的 npx 运行 `n2n-nexus@latest`�
 - macOS 上用 Claude 桌面版：Code 标签页只需要 `n2n-nexus install claude`，它和 `claude` 命令行读同一份 `~/.claude.json` 和 hooks。不要再把 n2n-nexus 加进桌面版的 `claude_desktop_config.json`：桌面版会把那个服务器桥接进每个 Code 标签页、顶替 Claude Code 自己启动的那份，桥接会丢掉对话身份，直接消息全部报 "This call carries no agent session"。如果已经加了，删掉这一项、重启桌面版、再新开 Code 标签页对话（[用户手册第 2 节](USER_GUIDE_zh.md#2-claude-桌面版)）。
 - 用 `--node <path>` 手动指定 Node 路径。路径必须存在、可执行，且版本满足 package.json 的 `engines`（`^22.14.0 || >=23.6.0`），否则 `install` 以退出码 1 退出，不写任何配置。
 - 升级 Node 后：如果 `install` 提示 Node 路径位于带版本号的目录（Homebrew `Cellar`、nvm、fnm、Volta、asdf、`node-v<版本>`），每次升级 Node 后都要重新运行 `n2n-nexus install <claude|codex|pi|antigravity>`，或用 `--node` 指定稳定路径。
-- 支持 Linux、WSL 和 macOS；Codex、pi 和 Antigravity 也支持 Windows。
-- pi 没有 hook 配置：`install pi` 把扩展 `n2n-nexus.ts` 写进 pi 的全局扩展目录（`~/.pi/agent/extensions`，或 `$PI_CODING_AGENT_DIR/extensions`）。它在 pi 的会话开始、提交提示、工具结果（模型自己发起的调用；`codemode` 脚本里的调用由脚本自己的结果覆盖）、一轮运行结束和退出时运行 hook 命令，每轮运行结束后启动后台等待；叫醒时把通知作为下一条用户消息发给 pi。pi 调用 MCP 工具时不附带元数据，所以 pi 启动的 MCP 服务器报上它上面的各级进程（pi 经 npx 和 shell 启动它）和所在机器，host 从中找到最近的 pi 进程，取它最近报告的会话。装完后重新启动 pi（或执行 `/reload`）。用户中断的一轮不会被接着跑，`/reload` 不会结束会话。同名的扩展文件如果不是 n2n-nexus 写的，不会被改动：`install pi` 拒绝执行，`uninstall pi` 跳过它。
+- Claude Code、Codex、pi 和 Antigravity 都支持 Windows、Linux、WSL 和 macOS。
+- pi 没有 hook 配置：`install pi` 把扩展 `n2n-nexus.ts` 写进 pi 的全局扩展目录（`~/.pi/agent/extensions`，或 `$PI_CODING_AGENT_DIR/extensions`）。它在 pi 的会话开始、提交提示、工具结果（模型自己发起的调用；`codemode` 脚本里的调用由脚本自己的结果覆盖）、一轮运行结束和退出时运行 hook 命令，pi 每次回到输入状态（启动、一轮结束、按 Esc、`/reload` 之后）都会启动后台等待；叫醒时把通知作为下一条用户消息发给 pi。pi 调用 MCP 工具时不附带元数据，所以 pi 启动的 MCP 服务器报上它上面的各级进程（pi 经 npx 和 shell 启动它）和所在机器，host 从中找到最近的 pi 进程，取它最近报告的会话。装完后重新启动 pi（或执行 `/reload`）。用户中断的一轮不会被接着跑，`/reload` 不会结束会话。同名的扩展文件如果不是 n2n-nexus 写的，不会被改动：`install pi` 拒绝执行，`uninstall pi` 跳过它。
 - Google Antigravity（IDE 和 `agy` CLI）：`install antigravity` 需要 `PATH` 上有 `agy`。它把名为 `n2n-nexus` 的命名 hook 写进 `~/.gemini/config/hooks.json`（SessionStart、PreInvocation 和 Stop；其他命名 hook 保留），写入规则文件 `~/.gemini/config/rules/n2n-nexus.md`（`trigger: always_on`），并把权限授权 `command(n2n-nexus hook antigravity --wait)`（指定了 `--endpoint` 时带上 ` --endpoint <url>`）加进 IDE 的 `~/.gemini/config/config.json`（`userSettings.globalPermissionGrants.allow`）和 CLI 的 `~/.gemini/antigravity-cli/settings.json`（`permissions.allow`），其他授权和设置都保留；然后用 `agy mcp add` 注册 MCP 服务器。它不改沙箱、模型或权限模式，也不为 n2n-nexus 的 MCP 工具授权：权限策略要求审核时，在交互式 CLI 或 IDE 里 Antigravity 会在第一次调用时请你确认；在 print 模式（`agy -p`、`stream-json`）下它会拒绝这次调用，这一轮也无法结束。Antigravity 没有能在后台等待的 hook，所以由模型按规则启动消息等待器 `n2n-nexus hook antigravity --wait`：`[n2n-nexus]` 通知说等待器没有运行时，模型把它作为后台命令启动；等待器通过 `agy agentapi send-message` 叫醒空闲的对话。这条命令必须能在 `PATH` 上找到（全局 npm 安装）。空闲叫醒取决于模型是否遵守规则，以及权限策略是否允许这条授权运行该命令；没有运行中的等待器时，对话仍会在下一次提示、模型调用之间和一轮结束时收到消息。恢复的对话在下一次提示时重新启动等待器。Windows 上每条 hook 命令是 `powershell -NoProfile -NonInteractive -EncodedCommand …`，因为 Antigravity 通过 `cmd /c` 运行 hook。同名但不是 n2n-nexus 写的规则文件不会被动：`install antigravity` 拒绝执行，`uninstall antigravity` 跳过它。安装后新开一个 Antigravity 对话。
 
 如果编辑器通过同一条 ACP 连接启动多个 Antigravity 会话，且本机命令行支持该参数，请用 `agy acp --process-per-session` 启动。这样每个会话都有独立进程，Nexus 能分别监测退出。共用进程时，关闭的会话可能在过期前仍留在名单里。刷新只能重新读取 host 已知的状态。对方回复或接单后，才能确认它能响应。
@@ -177,10 +177,14 @@ host 默认只监听 `127.0.0.1`。要让它成为可信网络里其他机器的
 | 场景 | `--endpoint` / `NEXUS_ENDPOINT` |
 | --- | --- |
 | 同一台机器 | `http://127.0.0.1:5688` |
-| WSL IDE 连接 Windows host | `http://host.docker.internal:5688` |
+| WSL 连接 Windows 上的 host | `wslinfo --networking-mode` 显示 `mirrored` 时用 `http://127.0.0.1:5688`；显示 `nat` 时见下文 |
 | Windows IDE 连接 WSL host | `http://<WSL-IP>:5688` |
 | 远程机器 | `http://<Server-IP>:5688` |
 | 在局域网里自动查找 host | `discover` |
+
+WSL 的 NAT 模式下，`127.0.0.1` 指的是发行版自己。先按上文在 Windows 的 host 上开启局域网访问，再使用 Windows 的地址，在 WSL 里运行 `ip route show default | awk '{print $3}'` 就能看到。Windows 重启后这个地址可能会变，变了就用新地址重新运行 `install`；也可以改用镜像模式（在 `%UserProfile%\.wslconfig` 的 `[wsl2]` 下写 `networkingMode=mirrored`，需要 Windows 11 22H2 或更高版本），这时 `127.0.0.1` 一直可用。
+
+地址完全没有回应时（比如那台电脑关机了），工具调用只会被拖慢一次：之后一分钟内，工具调用的 hooks 不再尝试它。打开对话、发送消息和一轮结束时仍会用一秒试一次，所以 host 恢复后马上就能用上。
 
 macOS 上第一次连接时，系统可能会为运行客户端的应用（Claude、终端、VS Code）弹出**本地网络**权限提示。请允许；否则客户端连不上 host（**系统设置 → 隐私与安全性 → 本地网络**）。
 

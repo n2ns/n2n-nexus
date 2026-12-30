@@ -124,6 +124,94 @@ describe("n2n-nexus hook, forwarding", () => {
         }]);
     });
 
+    it("names the turn of a Codex event as its prompt, and sends an Interrupt once within the limit Codex sets", async () => {
+        const stdin = { hook_event_name: "Interrupt", session_id: "s1", cwd: "/work", turn_id: "turn-1", permission_mode: "default" };
+        await runHook(["codex", "--endpoint", fake.endpoint], JSON.stringify(stdin), { WSL_DISTRO_NAME: "Test_Distro" });
+        expect(fake.requests.map((r) => r.body)).toEqual([
+            { client: "codex", input: { hook_event_name: "Interrupt", session_id: "s1", cwd: "/work", prompt_id: "turn-1", machine: expectedMachine("Test_Distro") } }
+        ]);
+        fake.respond = () => ({ delayMs: 5000, raw: JSON.stringify({ output: null }) });
+        const slow = await runHook(["codex", "--endpoint", fake.endpoint], JSON.stringify(stdin));
+        expect(slow.ms).toBeLessThan(3000);
+        expect(fake.requests).toHaveLength(2);
+    });
+
+    it("leaves an address that did not answer alone for a minute, except when a turn begins or ends", async () => {
+        const mark = path.join(HOME, ".n2n-nexus", "unreachable-endpoint");
+        const send = (event: string, endpoint = fake.endpoint) => runHook(["claude", "--endpoint", endpoint], JSON.stringify({ hook_event_name: event, session_id: "s1", cwd: "/work", tool_name: "Bash", tool_use_id: "t1" }));
+        const events = () => fake.requests.map((r) => ((r.body as { input: { hook_event_name: string } }).input.hook_event_name));
+        const silent = () => { fs.mkdirSync(path.dirname(mark), { recursive: true }); fs.writeFileSync(mark, fake.endpoint + "\n"); };
+        for (const event of ["SessionStart", "UserPromptSubmit", "Stop"]) {
+            silent();
+            for (const tool of ["PreToolUse", "PostToolUse", "PostToolBatch"]) {
+                const skipped = await send(tool);
+                expect(skipped).toMatchObject({ code: 0, stdout: "" });
+                expect(skipped.stderr).toContain("did not answer");
+            }
+            expect(events()).toEqual([]);
+            await send(event);
+            expect(fs.existsSync(mark)).toBe(false);
+            await send("PostToolUse");
+            expect(events()).toEqual([event, "PostToolUse"]);
+            fake.requests.length = 0;
+        }
+        // Another address is not concerned, and after a minute a tool call tries again.
+        fs.writeFileSync(mark, "http://192.0.2.1:5688\n");
+        await send("PostToolUse");
+        expect(events()).toEqual(["PostToolUse"]);
+        silent();
+        fs.utimesSync(mark, new Date(Date.now() - 61_000), new Date(Date.now() - 61_000));
+        await send("PostToolUse");
+        expect(events()).toEqual(["PostToolUse", "PostToolUse"]);
+        expect(fs.existsSync(mark)).toBe(false);
+    });
+
+    it("tries a silent address again for our own tools, whose calls need their PreToolUse", async () => {
+        const mark = path.join(HOME, ".n2n-nexus", "unreachable-endpoint");
+        fs.mkdirSync(path.dirname(mark), { recursive: true });
+        fs.writeFileSync(mark, fake.endpoint + "\n");
+        const event = { hook_event_name: "PreToolUse", session_id: "s1", cwd: "/work", tool_use_id: "t1" };
+        await runHook(["claude", "--endpoint", fake.endpoint], JSON.stringify({ ...event, tool_name: "mcp__other__peers" }));
+        expect(fake.requests).toEqual([]);
+        await runHook(["claude", "--endpoint", fake.endpoint], JSON.stringify({ ...event, tool_name: "mcp__n2n-nexus__peers" }));
+        expect(fake.requests).toHaveLength(1);
+        expect(fs.existsSync(mark)).toBe(false);
+    });
+
+    it("sends the hooks of tool calls again once anything has reached the address: a wait, a heartbeat, the MCP adapter", async () => {
+        const mark = path.join(HOME, ".n2n-nexus", "unreachable-endpoint");
+        // The mark holds the address as it was configured, with or without a scheme.
+        const silent = (address = fake.endpoint) => { fs.mkdirSync(path.dirname(mark), { recursive: true }); fs.writeFileSync(mark, address + "\n"); };
+        const env = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+        Object.assign(process.env, { HOME, USERPROFILE: HOME });
+        try {
+            const client = new NexusClient({ endpoint: fake.endpoint });
+            silent();
+            fake.respond = () => ({ raw: JSON.stringify({ tools: [] }) });
+            await client.callTool("peers", {}).catch(() => { });
+            expect(fs.existsSync(mark)).toBe(false);
+            silent(new URL(fake.endpoint).host);
+            await client.hook({ client: "claude", input: { hook_event_name: "SessionPulse" } });
+            expect(fs.existsSync(mark)).toBe(false);
+            // A wait is answered only when a message comes: the connection counts.
+            silent();
+            fake.respond = () => ({ delayMs: 60_000, raw: "{}" });
+            const wait = client.hook({ client: "claude", input: { hook_event_name: "BackgroundWait" } }, 5000).catch(() => { });
+            await vi.waitFor(() => expect(fs.existsSync(mark)).toBe(false), 2000);
+            await wait;
+        } finally {
+            for (const [key, value] of Object.entries(env)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
+        }
+    }, 15_000);
+
+    it("waits once, not at every tool call, for a computer that is off", async () => {
+        // TEST-NET-1: nobody answers there. A network that refuses it at once leaves nothing to wait for.
+        const send = (event: string) => runHook(["claude", "--endpoint", "http://192.0.2.1:5688"], JSON.stringify({ hook_event_name: event, session_id: "s1", cwd: "/work", tool_name: "Bash", tool_use_id: "t1" }));
+        await send("PreToolUse");
+        for (const event of ["PostToolUse", "PostToolBatch", "UserPromptSubmit"]) expect((await send(event)).ms).toBeLessThan(3000);
+        fs.rmSync(path.join(HOME, ".n2n-nexus", "unreachable-endpoint"), { force: true });
+    }, 30_000);
+
     it("matches reordered Claude inputs locally and never forwards the original arguments or a supplied digest", async () => {
         const base = { session_id: "s1", cwd: "/work", tool_name: "Bash" };
         const pre = { ...base, hook_event_name: "PreToolUse", tool_use_id: "tool-1" };
@@ -660,6 +748,17 @@ describe("waitForWake recovery", () => {
         const result = expect(waitForWake("codex", "s", endpoint, 600_000)).resolves.toMatchObject({ text: "hello after restart", dispatchId: "d1", endpoint });
         await Promise.all([result, vi.advanceTimersByTimeAsync(1000)]);
         expect(hook).toHaveBeenCalledTimes(2);
+    });
+
+    it("asks a host that was away for long again within 30 seconds", async () => {
+        const hook = vi.spyOn(NexusClient.prototype, "hook").mockRejectedValue(new NexusTransportError("offline", "ECONNREFUSED"));
+        const result = waitForWake("codex", "s", endpoint, 24 * 3600_000);
+        await vi.advanceTimersByTimeAsync(3 * 3600_000);
+        hook.mockResolvedValue({ output: { wake: "back", dispatchId: "d1" } });
+        const calls = hook.mock.calls.length;
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(hook).toHaveBeenCalledTimes(calls + 1);
+        await expect(result).resolves.toMatchObject({ text: "back" });
     });
 
     it("ends retries at the original deadline", async () => {

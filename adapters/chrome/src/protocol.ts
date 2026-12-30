@@ -4,7 +4,7 @@
 /** One request to the host (host/internal/api/link.go). */
 export type Ask =
     | { hook: { client: "web"; input: HookInput } }
-    | { call: { tool: string; args: unknown; caller: { client: "web"; sessionId: string } } }
+    | { call: { tool: string; args: unknown; caller: { client: "web"; sessionId: string }; confirm?: true } }
     | { tools: true };
 export type HookInput = { hook_event_name: string; session_id: string } & Record<string, unknown>;
 
@@ -12,6 +12,9 @@ export type Answer = { status: number; body: { output?: HookOutput; result?: unk
 export type HookOutput = {
     hookSpecificOutput?: { additionalContext: string };
     wake?: string; dispatchId?: string; messageIds?: string[] | null; noticeIds?: number[] | null;
+    /** The messages of the wake; cut: `wake` does not show it whole. A host up to 0.23.0 gives none. */
+    messages?: { id: string; cut: boolean }[] | null;
+    meetings?: { messages: { id: string; cut: boolean }[] }[] | null;
     timeout?: boolean; offline?: boolean;
 } | null;
 export type ToolDefinition = { name: string; description: string; inputSchema: unknown };

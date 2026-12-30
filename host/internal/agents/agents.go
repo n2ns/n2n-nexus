@@ -15,12 +15,14 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"nexus/host/internal/api"
 	"nexus/host/internal/clock"
+	"nexus/host/internal/cursors"
 	"nexus/host/internal/protocol"
 	"nexus/host/internal/store"
 )
@@ -54,7 +56,7 @@ type Agents struct {
 	waiters map[string][]*waiter
 	// Before a Claude interrupt or failure: old inbox items alone must not restart the turn.
 	interrupted map[string]*interruption
-	// The current prompt of each Claude session, when provided.
+	// The current prompt or turn of each session whose client names it.
 	prompts map[string]string
 	// Pending Claude approvals and their tool calls in the current batch.
 	approvals map[string]approvalBatch
@@ -69,9 +71,9 @@ type Agents struct {
 	autoTurns map[string]int
 	// wokenAt: when a background wait last woke each session, to tell the woken turn's prompt from the user's.
 	wokenAt map[string]wakeMark
-	// dispatches: the last wake per session whose delivery the client has not reported yet
-	// (WakeResult) and that no real hook event of the session has followed.
-	dispatches map[string]*dispatch
+	// dispatches: per session, oldest first, what it was handed and has not confirmed yet (WakeResult).
+	// Of a hook client that is only its last wake, until a real hook event of the session follows.
+	dispatches map[string][]*dispatch
 	// toolAnnounced: per session, the unread messages that may wake it and that only tool
 	// calls or a brief held Stop announced (markNone) since its last prompt or Stop; see stop.
 	toolAnnounced map[string][]string
@@ -83,21 +85,34 @@ type Agents struct {
 	// which an Antigravity event leaves open, deliver nothing meanwhile.
 	inEvent string
 	peers   peerWatches
+	// frames: for each session with a link, the frame of its last SessionStart there, or the link alone (late).
+	frames map[string]api.Frame
 }
 
-// dispatch is one wake handed to a client (backgroundWait), kept so that a
-// failed delivery can be undone: what the wake marked notified, and the wake
-// time it replaced.
+// dispatch is one wake handed to a client (backgroundWait), or one answer that a
+// direct client confirms as it does a wake (newAnswer), kept so that a failed
+// delivery can be undone: what it marked notified or read and, for a wake, the
+// wake time it replaced.
 type dispatch struct {
 	id         string
 	messageIDs []string
 	noticeIDs  []int64
-	// members are the session's meeting notification states before this wake.
+	// members are the session's meeting notification states before it.
 	members []memberState
 	// counted: the wake counted an automatic turn.
 	counted bool
 	// prevWokenAt is the session's wokenAt before this wake (zero: none).
 	prevWokenAt wakeMark
+	// turn: the session works because of this wake; false for an answer and once an event followed.
+	turn bool
+	// kept: of a direct client. The database has it too, for the next host (keep).
+	kept bool
+	// chat: what an answer of a chat or meeting tool made read (Confirming).
+	chat []cursors.Step
+	// link is where it went, 0 for an answer over HTTP.
+	link int64
+	// items: what it brings, as data for a direct client (addWakeItems), until it is handed over.
+	items map[string]any
 }
 
 // A brief wake consuming the last automatic turn still owes its prompt
@@ -122,6 +137,7 @@ type waiter struct {
 }
 
 // New starts with offline profiles. Only fresh client activity establishes presence.
+// It undoes first what the last host could not (undoKept) and knows which turns the user stopped.
 func New(o Options) (*Agents, error) {
 	if o.Clock == nil {
 		o.Clock = clock.System{}
@@ -129,13 +145,14 @@ func New(o Options) (*Agents, error) {
 	if o.Logger == nil {
 		o.Logger = log.Default()
 	}
-	return &Agents{
+	a := &Agents{
 		o:             o,
 		started:       o.Clock.Now(),
 		storage:       conversationStore{store: o.Store, hook: &o.Contract.Hook},
 		closing:       make(chan struct{}),
 		waiters:       map[string][]*waiter{},
 		interrupted:   map[string]*interruption{},
+		frames:        map[string]api.Frame{},
 		prompts:       map[string]string{},
 		approvals:     map[string]approvalBatch{},
 		disconnected:  map[string]time.Time{},
@@ -143,11 +160,15 @@ func New(o Options) (*Agents, error) {
 		monitorOwners: map[string]*sessionMonitor{},
 		autoTurns:     map[string]int{},
 		wokenAt:       map[string]wakeMark{},
-		dispatches:    map[string]*dispatch{},
+		dispatches:    map[string][]*dispatch{},
 		toolAnnounced: map[string][]string{},
 		toolMeetings:  map[string]map[string]int64{},
 		goingOffline:  map[string]bool{},
-	}, nil
+	}
+	if err := a.undoKept(); err != nil {
+		return nil, err
+	}
+	return a, a.restoreInterruptions()
 }
 
 // Register adds the direct-message tools and the hook handler to srv.
@@ -239,7 +260,7 @@ func (a *Agents) backgroundWaits(sessionID string) []*waiter {
 func (a *Agents) hasActiveWait(id string) bool {
 	prior := a.interrupted[id]
 	for _, w := range a.waiters[id] {
-		if !w.turnWait || (prior != nil && prior.armed) {
+		if !w.turnWait || (prior != nil && prior.Armed) {
 			return true
 		}
 	}
@@ -353,7 +374,7 @@ func (a *Agents) backgroundWait(ctx context.Context, sessionID string, turnWait 
 	stopWaiting := func() { finish(nil) }
 	w.onAbort = stopWaiting
 	w.onTimeout = func() {
-		if prior := a.interrupted[sessionID]; turnWait && (prior == nil || !prior.armed) {
+		if prior := a.interrupted[sessionID]; turnWait && (prior == nil || !prior.Armed) {
 			s, err := getSession(a.storage.db(), sessionID)
 			if err == nil && (s == nil || (s.HasRuntime && s.Status != "working" && s.StaleFrom != "working")) {
 				stopWaiting()
@@ -389,7 +410,7 @@ func (a *Agents) backgroundWait(ctx context.Context, sessionID string, turnWait 
 			return
 		}
 		before := a.interrupted[sessionID]
-		if turnWait && (before == nil || !before.armed) {
+		if turnWait && (before == nil || !before.Armed) {
 			return
 		}
 		if s.Status == "working" || a.inEvent == sessionID {
@@ -405,34 +426,20 @@ func (a *Agents) backgroundWait(ctx context.Context, sessionID string, turnWait 
 			a.logErr("background wait", err)
 			return
 		}
-		out := map[string]any{}
-		if a.isDirect(s.Client) {
-			if err := a.addWakeItems(out, b); err != nil {
-				a.logErr("background wait", err)
-				return
-			}
-		}
-		d := &dispatch{id: newDispatchID(), prevWokenAt: a.wokenAt[sessionID], counted: b.counts()}
-		text, members, err := a.wakeWith(s.Client, sessionID, b)
+		d := &dispatch{id: newDispatchID(), prevWokenAt: a.wokenAt[sessionID], counted: b.counts(), turn: true, kept: a.isDirect(s.Client), link: api.FrameOf(ctx).Link}
+		text, err := a.wakeWith(s.Client, sessionID, b, d)
 		if err != nil {
 			a.logErr("background wait", err)
 			return
 		}
-		d.members = members
-		for _, m := range b.messages {
-			d.messageIDs = append(d.messageIDs, m.ID)
-		}
-		for _, n := range b.notices {
-			d.noticeIDs = append(d.noticeIDs, n.ID)
-		}
-		a.dispatches[sessionID] = d
+		out := map[string]any{"wake": text}
+		a.handOver(sessionID, d, out)
 		a.logErr("background wait", a.storage.setStatus(sessionID, "working"))
 		wake := wakeMark{at: a.o.Clock.Now()}
 		if briefClient(s.Client) && d.counted && !a.autoTurnAllowed(sessionID) {
 			wake.messageIDs, wake.noticeIDs = d.messageIDs, d.noticeIDs
 		}
 		a.wokenAt[sessionID] = wake
-		out["wake"], out["dispatchId"] = text, d.id
 		finish(out)
 	}
 	a.startWait(ctx, w)
@@ -446,29 +453,62 @@ func newDispatchID() string {
 }
 
 // wakeResult (the WakeResult pseudo event): the client reports whether it
-// delivered the wake dispatchID. A failed delivery of the session's pending
-// wake is undone: its messages and notices count as not notified again, the
-// session leaves working (listening while another wait holds it, else idle),
+// delivered the wake dispatchID, or whether it has the answer dispatchID. A
+// failed delivery that is still pending is undone: its messages and notices
+// count as not notified again; for a wake that no event of the session followed
+// the session leaves working (listening while another wait holds it, else idle),
 // and the automatic turn and wake time it counted are taken back; any wait
 // still held is woken to deliver it again; the failure is logged (host.log).
-// A success, an unknown id or a wake that a real hook event of the session
-// already followed changes nothing (mu held).
+// A success (but one after an interrupt of Codex, see below) or an unknown id,
+// such as a hook client's wake that a real hook event of the session already
+// followed, changes nothing (mu held).
 func (a *Agents) wakeResult(sessionID, dispatchID string, ok bool) error {
-	d := a.dispatches[sessionID]
-	if d == nil || dispatchID == "" || d.id != dispatchID {
+	at := slices.IndexFunc(a.dispatches[sessionID], func(d *dispatch) bool { return d.id == dispatchID })
+	if at < 0 {
 		return nil
 	}
-	delete(a.dispatches, sessionID)
+	d := a.dispatches[sessionID][at]
+	if a.dispatches[sessionID] = slices.Delete(a.dispatches[sessionID], at, at+1); len(a.dispatches[sessionID]) == 0 {
+		delete(a.dispatches, sessionID)
+	}
 	if ok {
-		return nil
+		if prior := a.interrupted[sessionID]; prior != nil && prior.Armed && strings.HasPrefix(sessionID, "codex:") {
+			// After an interrupt Codex can hold the queued turn back until the user goes on: its
+			// UserPromptSubmit says when it begins.
+			return a.storage.setStatusIf(sessionID, "working", "idle")
+		}
+		return a.forget(d)
 	}
-	a.o.Logger.Printf("agents: wake %s of %s was not delivered (the client reported the wake failed): its %d message(s) and %d notice(s) count as not announced and are delivered again", dispatchID, sessionID, len(d.messageIDs), len(d.noticeIDs))
+	a.o.Logger.Printf("agents: wake %s of %s was not delivered (the client reported it failed or did not confirm it): its %d message(s) and %d notice(s) count as not announced and are delivered again", dispatchID, sessionID, len(d.messageIDs), len(d.noticeIDs))
 	if err := a.storage.unmarkNotified(sessionID, d.messageIDs, d.noticeIDs); err != nil {
 		return err
 	}
 	if err := a.restoreMembers(sessionID, d.members); err != nil {
 		return err
 	}
+	if err := a.undoChat(sessionID, d.chat); err != nil {
+		return err
+	}
+	if err := a.forget(d); err != nil {
+		return err
+	}
+	if d.turn {
+		if err := a.undoTurn(sessionID, d); err != nil {
+			return err
+		}
+	}
+	// A restored unread message may have expired while the client was trying
+	// to deliver it. A waiter already on this session can run immediately.
+	senders, _, err := a.storage.expireMessages(a.o.Clock.Now())
+	if err != nil {
+		return err
+	}
+	a.wake(append(senders, sessionID)...)
+	return nil
+}
+
+// undoTurn takes back the turn that the undelivered wake d counted as begun (mu held).
+func (a *Agents) undoTurn(sessionID string, d *dispatch) error {
 	if d.counted {
 		if n := a.autoTurns[sessionID] - 1; n > 0 {
 			a.autoTurns[sessionID] = n
@@ -485,17 +525,7 @@ func (a *Agents) wakeResult(sessionID, dispatchID string, ok bool) error {
 	if a.hasActiveWait(sessionID) {
 		status = "listening"
 	}
-	if err := a.storage.setStatusIf(sessionID, "working", status); err != nil {
-		return err
-	}
-	// A restored unread message may have expired while the client was trying
-	// to deliver it. A waiter already on this session can run immediately.
-	senders, _, err := a.storage.expireMessages(a.o.Clock.Now())
-	if err != nil {
-		return err
-	}
-	a.wake(append(senders, sessionID)...)
-	return nil
+	return a.storage.setStatusIf(sessionID, "working", status)
 }
 
 func (a *Agents) endTurnWait(id string) {

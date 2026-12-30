@@ -42,14 +42,14 @@ func (c *Core) stance(call api.Call, a stanceArgs) (any, error) {
 		return nil, api.Errorf("An objection needs a note: the reason for it.")
 	}
 	var out stanceOutcome
-	err = c.tx(call, func(tx *sql.Tx) error {
-		return c.takeStance(tx, a, who, note, &out)
+	dispatch, err := c.d.Confirms.Confirming(call, who, func(read api.MarkRead) error {
+		return c.tx(call, func(tx *sql.Tx) error { return c.takeStance(tx, a, who, note, read, &out) })
 	})
 	if err != nil {
 		return nil, err
 	}
 	if out.refused != nil {
-		return out.refused, nil
+		return confirmable(out.refused, dispatch), nil
 	}
 	if c.isSession(out.author) && out.author != who.ID {
 		name := who.Name
@@ -77,10 +77,10 @@ func (c *Core) stance(call api.Call, a stanceArgs) (any, error) {
 		}
 		result["unread"], result["message"] = out.unreadAttached, done+out.unreadMessage
 	}
-	return result, nil
+	return confirmable(result, dispatch), nil
 }
 
-func (c *Core) takeStance(tx *sql.Tx, a stanceArgs, who api.Identity, note string, out *stanceOutcome) error {
+func (c *Core) takeStance(tx *sql.Tx, a stanceArgs, who api.Identity, note string, read api.MarkRead, out *stanceOutcome) error {
 	m, err := loadMeeting(tx, a.MeetingID)
 	if err != nil {
 		return err
@@ -134,7 +134,7 @@ func (c *Core) takeStance(tx *sql.Tx, a stanceArgs, who api.Identity, note strin
 		return err
 	}
 	if len(u.messages) > 0 {
-		attached, unreadNoteText, err := c.attach(tx, u)
+		attached, unreadNoteText, err := c.attach(tx, u, read)
 		if err != nil {
 			return err
 		}

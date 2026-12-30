@@ -1,5 +1,5 @@
 {
-  "contractVersion": 7,
+  "contractVersion": 6,
   "clients": [
     "claude",
     "codex",
@@ -37,12 +37,6 @@
   ],
   "backgroundWaitEvent": "BackgroundWait",
   "wakeResultEvent": "WakeResult",
-  "agentStatuses": [
-    "working",
-    "idle",
-    "listening",
-    "offline"
-  ],
   "timing": {
     "listenWaitMs": 590000,
     "waitRequestTimeoutMs": 595000,
@@ -63,11 +57,9 @@
     "assignmentAcceptMs": 120000
   },
   "limits": {
-    "defaultMaxAutoTurns": 0,
     "maxMessageChars": 32000,
     "maxNoteChars": 200,
     "maxTitleChars": 80,
-    "sessionNamePattern": "^[A-Za-z0-9._@#-]{1,48}$",
     "previewChars": 100,
     "notifyListLimit": 5,
     "notifyTextChars": 5000,
@@ -148,7 +140,13 @@
           "$ref": "#/schemas/clientName"
         },
         "input": {
-          "type": "object"
+          "type": "object",
+          "properties": {
+            "confirm": {
+              "description": "A direct client confirms the output of this event with WakeResult when the output has a dispatchId. Then the output also has the fields of wakeOutput except wake. Until it is confirmed it counts as not delivered: its news comes again when the link ends or the host starts anew. Without it the news of an output that is lost on the way does not come again",
+              "type": "boolean"
+            }
+          }
         }
       },
       "required": [
@@ -171,7 +169,7 @@
       ]
     },
     "wakeOutput": {
-      "description": "output of a BackgroundWait of a direct client that has news. A message, notice or meeting message is in it once, until WakeResult says that the wake was not delivered. The Host marks a message read only when wake shows it whole; read returns the others",
+      "description": "output of a BackgroundWait of a direct client that has news. A message, notice or meeting message is in it once, unless WakeResult says that the wake was not delivered or nothing has confirmed it when the link ends, the session sends SessionStart or SessionEnd or the host starts anew. The Host marks a message read only when wake shows it whole; read returns the others",
       "type": "object",
       "properties": {
         "wake": {
@@ -300,6 +298,10 @@
                   "revision",
                   "brief"
                 ]
+              },
+              "cut": {
+                "description": "wake does not show it whole",
+                "type": "boolean"
               }
             },
             "required": [
@@ -311,7 +313,8 @@
               "text",
               "answers",
               "expectsReply",
-              "broadcast"
+              "broadcast",
+              "cut"
             ]
           }
         },
@@ -328,7 +331,7 @@
                 "type": "string"
               },
               "type": {
-                "description": "sessionDone: the session finished its turn, or went offline (notifyWhenIdle). taskNotAccepted: the session has not accepted the task in time. taskCancelled: the session, which assigned the task, cancelled it. taskReassigned: the session gave the task to another one; dispatchId is the assignment that ended. taskExpired: the task, which the session assigned, passed its deadline. messageExpired: the session did not read the message in time. meetingEnded. stanceNeeded: the draft waits for the stance of this session. stanceMissing: others have not endorsed this session's draft yet. stanceTaken: the session took the stance on this session's draft. \"\": a notice from a host before version 7 of the contract, only its text is known",
+                "description": "sessionDone: the session finished its turn, or went offline (notifyWhenIdle). taskNotAccepted: the session has not accepted the task in time. taskCancelled: the session, which assigned the task, cancelled it. taskReassigned: the session gave the task to another one; dispatchId is the assignment that ended. taskExpired: the task, which the session assigned, passed its deadline. messageExpired: the session did not read the message in time. meetingEnded. stanceNeeded: the draft waits for the stance of this session. stanceMissing: others have not endorsed this session's draft yet. stanceTaken: the session took the stance on this session's draft. \"\": a notice stored by a host of version 0.23.0 or older, only its text is known",
                 "type": "string",
                 "enum": [
                   "sessionDone",
@@ -433,6 +436,10 @@
                     "text": {
                       "description": "The whole message",
                       "type": "string"
+                    },
+                    "cut": {
+                      "description": "wake does not show it whole",
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -442,7 +449,8 @@
                     "name",
                     "machine",
                     "category",
-                    "text"
+                    "text",
+                    "cut"
                   ]
                 }
               }
@@ -616,6 +624,10 @@
         },
         "caller": {
           "$ref": "#/schemas/caller"
+        },
+        "confirm": {
+          "description": "With read, read_messages (unread mode), send_message or stance, a direct client confirms the messages that the result brings with WakeResult and the dispatchId of the result, as it confirms a wake. Until then they come again, or are unread again, when the link ends or the host starts anew",
+          "type": "boolean"
         }
       },
       "required": [

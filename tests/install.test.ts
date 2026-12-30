@@ -5,7 +5,7 @@ import path from "node:path";
 import { ENTRY, REPO, runCliSync } from "./helpers/cli.js";
 import { cleanupExecutables, executablePath, writeExecutable } from "./helpers/executable.js";
 
-import { INSTRUCTIONS, instructionsFor, runInstall } from "../src/cli/install.js";
+import { INSTRUCTIONS, instructionsFor, refreshHooks, runInstall } from "../src/cli/install.js";
 import { npxFor, satisfiesEngines } from "../src/cli/node-runtime.js";
 import { antigravityHookCommand, isOurCodexHook, parseAntigravityHookCommand } from "../src/cli/hook-command.js";
 import { RULE_MARK } from "../src/cli/antigravity.js";
@@ -445,7 +445,9 @@ describe("install codex", () => {
                 SessionEnd: [{ hooks: [entry(3)] }],
                 UserPromptSubmit: [{ hooks: [entry(10)] }],
                 PostToolUse: [{ hooks: [entry(10)] }],
-                Stop: [{ hooks: [entry(10)] }, { hooks: [{ ...entry(10), command: `${command("codex", "http://127.0.0.1:5799")} --wait`, commandWindows: `${codexWindowsCommand("http://127.0.0.1:5799")} '--wait'` }] }]
+                Stop: [{ hooks: [entry(10)] }, { hooks: [{ ...entry(10), command: `${command("codex", "http://127.0.0.1:5799")} --wait`, commandWindows: `${codexWindowsCommand("http://127.0.0.1:5799")} '--wait'` }] }],
+                // Codex stops these after 3 s, and an interrupted turn shows as running until those that are not async end.
+                Interrupt: [{ hooks: [entry(3)] }, { hooks: [{ ...entry(10), command: `${command("codex", "http://127.0.0.1:5799")} --wait`, commandWindows: `${codexWindowsCommand("http://127.0.0.1:5799")} '--wait'`, async: true, timeout: 3 }] }]
             }
         });
         expect(calls()).toEqual([
@@ -455,9 +457,9 @@ describe("install codex", () => {
             ["codex", "app-server"]
         ]);
         expect(result.stdout).toContain(codexHooks());
-        expect(result.stdout).toContain("Trusted the 6 n2n-nexus hooks in Codex (codex)");
+        expect(result.stdout).toContain("Trusted the 8 n2n-nexus hooks in Codex (codex)");
         const trusted = readJson(path.join(codexHome, "trust.json"));
-        expect(Object.keys(trusted)).toHaveLength(6);
+        expect(Object.keys(trusted)).toHaveLength(8);
     });
 
     it("trusts only its own hooks, again after they change", () => {
@@ -466,12 +468,12 @@ describe("install codex", () => {
         expect(run(["install", "codex"]).code).toBe(0);
         const first = readJson(path.join(codexHome, "trust.json"));
         expect(Object.keys(first).some((key) => key.endsWith(":Stop:0:0"))).toBe(false); // "say done" is not ours
-        expect(Object.keys(first)).toHaveLength(6);
+        expect(Object.keys(first)).toHaveLength(8);
         // A new endpoint changes our commands: Codex sees them as modified, and install trusts them again.
         const again = run(["install", "codex", "--endpoint", "http://127.0.0.1:5799"]);
-        expect(again.stdout).toContain("Trusted the 6 n2n-nexus hooks");
+        expect(again.stdout).toContain("Trusted the 8 n2n-nexus hooks");
         const hashes = Object.values(readJson(path.join(codexHome, "trust.json")) as Record<string, { trusted_hash: string }>).map((v) => v.trusted_hash);
-        expect(hashes.filter((h) => h.includes("http://127.0.0.1:5799"))).toHaveLength(6);
+        expect(hashes.filter((h) => h.includes("http://127.0.0.1:5799"))).toHaveLength(8);
     });
 
     it("recognizes its hooks as Codex lists them, in both command forms", () => {
@@ -518,6 +520,40 @@ describe("install codex", () => {
         expect(run(["uninstall", "codex"]).code).toBe(0);
         expect(readJson(codexHooks())).toEqual(original);
         expect(calls()).toEqual([["codex", "mcp", "remove", "n2n-nexus"]]);
+    });
+
+    it("installs and refreshes in place: Codex trusts a hook by its position, so the user's own keep theirs", () => {
+        expect(run(["install", "codex", "--endpoint", "http://127.0.0.1:5799"]).code).toBe(0);
+        const hooks = readJson(codexHooks()).hooks as Record<string, Array<{ hooks: object[] }>>;
+        const own = (name: string) => ({ type: "command", command: name });
+        // After ours, between ours and in the same group as ours; the wait of an older release is missing.
+        hooks.PostToolUse.push({ hooks: [own("after")] });
+        hooks.Stop.splice(1, 0, { hooks: [own("between")] });
+        hooks.UserPromptSubmit[0].hooks.push(own("same group"));
+        hooks.Interrupt = [hooks.Interrupt[0], { hooks: [own("before the new one")] }];
+        fs.writeFileSync(codexHooks(), JSON.stringify({ hooks }));
+        const positions = () => Object.entries(readJson(codexHooks()).hooks as typeof hooks).flatMap(([event, groups]) =>
+            groups.flatMap((group, g) => group.hooks.map((hook, h) => [event, g, h, (hook as { command: string }).command] as const)));
+        const users = () => positions().filter(([, , , c]) => !c.includes(" hook codex"));
+        const before = users();
+        expect(before).toHaveLength(4);
+
+        expect(run(["install", "codex", "--endpoint", "http://127.0.0.1:5800"]).code).toBe(0);
+        expect(users()).toEqual(before);
+        const home = process.env.CODEX_HOME;
+        process.env.CODEX_HOME = codexHome;
+        try {
+            expect(refreshHooks("codex", { node: NODE, entry: ENTRY, endpoint: "http://127.0.0.1:5801" })).toBe(true);
+            expect(refreshHooks("codex", { node: NODE, entry: ENTRY, endpoint: "http://127.0.0.1:5801" })).toBe(false);
+        } finally {
+            if (home === undefined) delete process.env.CODEX_HOME;
+            else process.env.CODEX_HOME = home;
+        }
+        expect(users()).toEqual(before);
+        const ours = positions().filter(([, , , c]) => c.includes(" hook codex"));
+        expect(ours.every(([, , , c]) => c.includes("http://127.0.0.1:5801"))).toBe(true);
+        expect(ours.map(([event, g]) => [event, g])).toEqual(expect.arrayContaining([["PostToolUse", 0], ["Stop", 0], ["Stop", 2], ["Interrupt", 0], ["Interrupt", 2]]));
+        expect(ours).toHaveLength(8);
     });
 
     it("uninstall without codex on PATH removes the hooks and says how to remove the MCP server", () => {
@@ -1009,7 +1045,7 @@ describe("node path", () => {
         const link = linkNode("stable/node");
         const result = run(["install", "codex"], { PATH: [bin, other, path.dirname(link)].join(path.delimiter) });
         expect(result.code).toBe(0);
-        expect(ourCommands(codexHooks(), "codex")).toEqual(Array(6).fill(command("codex", undefined, link)));
+        expect(ourCommands(codexHooks(), "codex")).toEqual(Array(8).fill(command("codex", undefined, link)));
         expect(calls().filter((call) => call[1] !== "app-server").at(-1)).toEqual(mcpAdd("codex", link));
     });
 
@@ -1046,7 +1082,7 @@ describe("node path", () => {
         expect(calls().at(-1)).toEqual(mcpAdd("claude", link, "http://127.0.0.1:5799"));
 
         expect(run(["install", "codex", "--node", link]).code).toBe(0);
-        expect(ourCommands(codexHooks(), "codex")).toEqual(Array(6).fill(command("codex", undefined, link)));
+        expect(ourCommands(codexHooks(), "codex")).toEqual(Array(8).fill(command("codex", undefined, link)));
         expect(calls().filter((call) => call[1] !== "app-server").at(-1)).toEqual(mcpAdd("codex", link));
     });
 

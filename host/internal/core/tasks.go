@@ -164,6 +164,7 @@ type createTaskArgs struct {
 	Metadata        json.RawMessage `json:"metadata"`
 	TTL             int64           `json:"ttl"`
 	Project         string          `json:"project"`
+	RequestID       string          `json:"requestId"`
 }
 
 func (c *Core) createTask(call api.Call, a createTaskArgs) (any, error) {
@@ -175,6 +176,19 @@ func (c *Core) createTask(call api.Call, a createTaskArgs) (any, error) {
 	id := taskdispatch.NewTaskID(now)
 	var t task
 	err := c.tx(call, func(tx *sql.Tx) error {
+		if a.RequestID != "" {
+			if call.Session == "" {
+				return api.Errorf("requestId needs a conversation that is registered with the host: omit it.")
+			}
+			// Transactions run one after the other, so of two calls that arrive together the second finds the task.
+			err := tx.QueryRow("SELECT id FROM tasks WHERE creator_id = ? AND request_id = ?", call.Session, a.RequestID).Scan(&id)
+			if err == nil {
+				t, err = loadTask(tx, id, now)
+			}
+			if err != sql.ErrNoRows {
+				return err
+			}
+		}
 		if a.SourceMeetingID != "" {
 			if ok, err := meetingExists(tx, a.SourceMeetingID); err != nil {
 				return err
@@ -190,9 +204,9 @@ func (c *Core) createTask(call api.Call, a createTaskArgs) (any, error) {
 			ttl = a.TTL
 		}
 		if _, err := tx.Exec(`
-			INSERT INTO tasks (id, status, progress, source_meeting_id, metadata, created_at, updated_at, ttl, project, creator_id)
-			VALUES (?, 'pending', 0.0, ?, ?, ?, ?, ?, ?, COALESCE((SELECT id FROM agent_sessions WHERE id = ?), ''))`,
-			id, nullString(a.SourceMeetingID), metadata, store.ISO(now), store.ISO(now), ttl, project, call.Session); err != nil {
+			INSERT INTO tasks (id, status, progress, source_meeting_id, metadata, created_at, updated_at, ttl, project, creator_id, request_id)
+			VALUES (?, 'pending', 0.0, ?, ?, ?, ?, ?, ?, COALESCE((SELECT id FROM agent_sessions WHERE id = ?), ''), ?)`,
+			id, nullString(a.SourceMeetingID), metadata, store.ISO(now), store.ISO(now), ttl, project, call.Session, a.RequestID); err != nil {
 			return err
 		}
 		var err error

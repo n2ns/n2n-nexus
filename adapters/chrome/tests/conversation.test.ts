@@ -35,6 +35,8 @@ let page: Page;
 let conversation: Conversation;
 let saved: Map<string, Saved>;
 let asked: [string, unknown][];
+/** What was confirmed or given back, by dispatch. */
+let reports: Record<string, unknown>;
 let states: [State, string][];
 let wake: ((o: HookOutput) => void) | undefined;
 let calls: (tool: string, args: unknown) => Answer;
@@ -43,9 +45,10 @@ function open() {
     const link: Link = {
         async ask(ask) {
             if ("tools" in ask) return { status: 200, body: { tools: [{ name: "peers", description: "Lists. More.", inputSchema: {} }] } };
-            if ("call" in ask) { asked.push([ask.call.tool, ask.call.args]); return calls(ask.call.tool, ask.call.args); }
+            if ("call" in ask) { asked.push([ask.call.tool, ask.call.args]); if (ask.call.confirm) asked.push(["confirm", ask.call.tool]); return calls(ask.call.tool, ask.call.args); }
             const event = ask.hook.input.hook_event_name;
             asked.push([event, event === "WakeResult" ? ask.hook.input.ok : event === "SessionStart" ? ask.hook.input.source : ask.hook.input.session_id]);
+            if (event === "WakeResult") reports[String(ask.hook.input.dispatch_id)] = ask.hook.input.ok;
             if (event === "SessionStart") return output({ hookSpecificOutput: { additionalContext: "[n2n-nexus] hello" } });
             if (event === "BackgroundWait") return new Promise((resolve) => { wake = (o) => resolve(output(o)); });
             return output(null);
@@ -86,6 +89,7 @@ beforeEach(() => {
     page = new Page();
     saved = new Map();
     asked = [];
+    reports = {};
     states = [];
     wake = undefined;
     calls = () => ({ status: 200, body: { result: {} } });
@@ -152,6 +156,31 @@ describe("a connected conversation", () => {
         page.answer("<p>done</p>");
         await pass();
         expect(events().slice(-2)).toEqual(["Stop", "BackgroundWait"]);
+    });
+
+    it("confirms the messages it has read once they are typed, and types them only once", async () => {
+        await connected();
+        calls = () => ({ status: 200, body: { result: { messages: [{ messageId: "m1", text: "news" }], remaining: 0, dispatchId: "r1" } } });
+        page.take("read them");
+        await pass(500);
+        page.answer(nexus({ tool: "read" }));
+        page.input()!.value = "my draft";
+        await pass();
+        expect(asked).toContainEqual(["confirm", "read"]);
+        expect(reports).toEqual({});
+        // The link ends before they are typed: the host brings them again.
+        await conversation.linkChanged(false);
+        void conversation.linkChanged(true);
+        page.input()!.value = "";
+        await pass();
+        expect(page.prompts.at(-1)).toBe('[n2n-nexus] Tool results\n\nread:\n{"messages":[{"messageId":"m1","text":"news"}],"remaining":0}');
+        expect(reports).toEqual({ r1: true });
+        page.answer("<p>ok</p>");
+        await pass();
+        wake!({ wake: "news", dispatchId: "d1", messageIds: ["m1"] });
+        await pass();
+        expect(reports).toEqual({ r1: true, d1: true });
+        expect(page.prompts.at(-1)).not.toBe("news");
     });
 
     it("needs no new turn for a message that was sent", async () => {
@@ -262,6 +291,228 @@ describe("a connected conversation", () => {
         expect(page.prompts).toHaveLength(4);
         expect(page.prompts.at(-1)).toContain("not valid JSON");
         expect(states.at(-1)![0]).toBe("stuck");
+    });
+
+    it("goes on after many messages whose answers use tool results", async () => {
+        await connected();
+        for (let i = 0; i < 30; i++) {
+            wake!({ wake: `message ${i}`, dispatchId: `d${i}`, messageIds: [`m${i}`] });
+            await pass();
+            page.answer(nexus({ tool: "peers" }));
+            await pass();
+            page.answer("<p>done</p>");
+            await pass();
+            expect(states.at(-1)).toEqual(["on", ""]);
+        }
+        expect(page.prompts.filter((p) => p.startsWith("message "))).toHaveLength(30);
+        // One message is still not answered in rounds without end.
+        wake!({ wake: "last", dispatchId: "d", messageIds: ["m"] });
+        for (let i = 0; i < 27; i++) {
+            await pass();
+            page.answer(nexus({ tool: "peers" }));
+        }
+        await pass();
+        expect(states.at(-1)![0]).toBe("stuck");
+    });
+
+    /** The host goes and comes back while the message `m1` waits for the user to stop typing. */
+    async function restarted() {
+        await connected();
+        page.input()!.value = "my dra";
+        wake!({ wake: "message", dispatchId: "d1", messageIds: ["m1"] });
+        await pass();
+        await conversation.linkChanged(false);
+        await pass();
+        void conversation.linkChanged(true);
+        await pass();
+    }
+
+    it("keeps the message that waits to be typed when the host restarts and no longer has it", async () => {
+        await restarted();
+        expect(states.at(-1)![0]).toBe("waiting");
+        page.input()!.value = "";
+        await pass();
+        expect(page.prompts.at(-1)).toBe("message");
+        page.answer("<p>ok</p>");
+        await pass();
+        // The host has it after all.
+        wake!({ wake: "message", dispatchId: "d2", messageIds: ["m1"] });
+        await pass();
+        expect(page.prompts.filter((p) => p === "message")).toHaveLength(1);
+        wake!({ wake: "another", dispatchId: "d3", messageIds: ["m2"] });
+        await pass();
+        expect(page.prompts.at(-1)).toBe("another");
+    });
+
+    it("types it once when the host delivers it again, with one that came meanwhile", async () => {
+        await restarted();
+        wake!({ wake: "message and another", dispatchId: "d2", messageIds: ["m1", "m2"] });
+        await pass();
+        page.input()!.value = "";
+        await pass();
+        page.answer("<p>ok</p>");
+        await pass(9000);
+        expect(page.prompts).toEqual(["[n2n-nexus] hello", "message and another"]);
+    });
+
+    it("types it after the turn of a user who sends first", async () => {
+        await restarted();
+        page.take("mine");
+        await pass();
+        page.answer("<p>ok</p>");
+        await pass(6000);
+        expect(page.prompts).toEqual(["[n2n-nexus] hello", "mine", "message"]);
+    });
+
+    it("types it together with a message that comes while it still waits", async () => {
+        await restarted();
+        wake!({ wake: "another", dispatchId: "d2", messageIds: ["m2"] });
+        await pass();
+        page.input()!.value = "";
+        await pass();
+        expect(page.prompts.slice(1)).toEqual(["message\n\nanother"]);
+        expect(asked).toContainEqual(["WakeResult", true]);
+    });
+
+    it("keeps it when the page does not take it, and gives back only what came on the present link", async () => {
+        await restarted();
+        wake!({ wake: "another", dispatchId: "d2", messageIds: ["m2"] });
+        await pass();
+        page.accepts = false;
+        page.input()!.value = "";
+        await pass(15_000);
+        expect(states.at(-1)![0]).toBe("stuck");
+        // The host does not know the earlier dispatch any more: it would not bring that message again.
+        expect(reports).toEqual({ d2: false });
+        page.accepts = true;
+        page.take("solved it");
+        await pass(500);
+        page.answer("<p>good</p>");
+        await pass(2500);
+        wake!({ wake: "another", dispatchId: "d3", messageIds: ["m2"] });
+        await pass(6000);
+        page.answer("<p>done</p>");
+        await pass(6000);
+        const typed = page.prompts.slice(2).join("\n");
+        expect(typed.split("message")).toHaveLength(2);
+        expect(typed.split("another")).toHaveLength(2);
+    });
+
+    it("keeps it across a reload of the page", async () => {
+        await restarted();
+        page.input()!.value = "";
+        open();
+        await pass(500);
+        void conversation.linkChanged(true);
+        await pass(6000);
+        expect(page.prompts.slice(1)).toEqual(["message"]);
+        expect(saved.get("test/one")!.kept).toEqual([]);
+    });
+
+    it("goes on from what an earlier version of the extension saved", async () => {
+        await restarted();
+        const { kept: _, ...earlier } = saved.get("test/one")!;
+        saved.set("test/one", earlier as Saved);
+        open();
+        await pass(500);
+        void conversation.linkChanged(true);
+        page.input()!.value = "";
+        await pass(6000);
+        wake!({ wake: "message", dispatchId: "d2", messageIds: ["m1"] });
+        await pass();
+        expect(page.prompts.slice(1)).toEqual(["message"]);
+    });
+
+    /** A wake that shows the message `m1` cut, as the host says. */
+    const cut = (dispatchId: string) => ({ wake: "beginning [cut]", dispatchId, messageIds: ["m1"], messages: [{ id: "m1", cut: true }] });
+    const whole = (dispatchId: string) => ({ wake: "beginning and end", dispatchId, messageIds: ["m1"], messages: [{ id: "m1", cut: false }] });
+
+    it("types a message whole that a wake showed cut, when the link ends while the model reads it", async () => {
+        await connected();
+        wake!(cut("d1"));
+        await pass();
+        calls = () => ({ status: 0, body: { error: "The link to the Nexus host ended." } });
+        page.answer(nexus({ tool: "read" }));
+        await pass();
+        await conversation.linkChanged(false);
+        void conversation.linkChanged(true);
+        await pass();
+        page.answer("<p>I will wait.</p>");
+        await pass();
+        wake!(whole("d2"));
+        await pass();
+        expect(page.prompts.at(-1)).toBe("beginning and end");
+        page.answer("<p>ok</p>");
+        await pass();
+        // Now it has been typed whole: neither form comes again.
+        wake!(cut("d3"));
+        await pass();
+        expect(page.prompts.at(-1)).toBe("beginning and end");
+        expect(reports).toEqual({ d1: true, d2: true, d3: true });
+    });
+
+    it("does not type a cut message twice either when the host did not hear that it arrived", async () => {
+        await connected();
+        wake!(cut("d1"));
+        await pass();
+        page.answer("<p>ok</p>");
+        await pass();
+        wake!(cut("d2"));
+        await pass();
+        expect(page.prompts.filter((p) => p === "beginning [cut]")).toHaveLength(1);
+    });
+
+    it("types a meeting message whole that a wake showed cut", async () => {
+        await connected();
+        const news = (wake: string, dispatchId: string, cut: boolean) => ({ wake, dispatchId, messageIds: ["m/1"], messages: [], meetings: [{ messages: [{ id: "m/1", cut }] }] });
+        wake!(news("beginning [cut]", "d1", true));
+        await pass();
+        page.answer("<p>ok</p>");
+        await pass();
+        wake!(news("beginning and end", "d2", false));
+        await pass();
+        expect(page.prompts.at(-1)).toBe("beginning and end");
+    });
+
+    it("confirms what the chat and meeting tools bring once it is typed", async () => {
+        await connected();
+        const answers: Record<string, unknown> = {
+            read_messages: { source: "meeting", meetingId: "m", messages: [{ id: 1, text: "one" }], dispatchId: "r1" },
+            send_message: { ok: false, refused: true, meetingId: "m", unread: [{ id: 2, text: "two", cut: false }, { id: 3, text: "thr", cut: true }], dispatchId: "r2" },
+            stance: { ok: false, refused: true, meetingId: "m", unread: [{ id: 4, text: "four", cut: false }], dispatchId: "r3" },
+        };
+        page.take("go on");
+        await pass(500);
+        for (const [tool, result] of Object.entries(answers)) {
+            calls = () => ({ status: 200, body: { result } });
+            page.answer(nexus({ tool }));
+            await pass();
+            expect(asked).toContainEqual(["confirm", tool]);
+            expect(page.prompts.at(-1)).toContain(`${tool}:`);
+            expect(page.prompts.at(-1)).not.toContain("dispatchId");
+        }
+        expect(reports).toEqual({ r1: true, r2: true, r3: true });
+        page.answer("<p>ok</p>");
+        await pass();
+        const news = (wake: string, dispatchId: string, ids: number[]) => ({ wake, dispatchId, messageIds: ids.map((n) => `m/${n}`), messages: [], meetings: [{ messages: ids.map((n) => ({ id: `m/${n}`, cut: false })) }] });
+        wake!(news("again", "d1", [1, 2, 4]));
+        await pass();
+        expect(page.prompts.at(-1)).not.toBe("again");
+        wake!(news("three", "d2", [3]));
+        await pass();
+        expect(page.prompts.at(-1)).toBe("three");
+    });
+
+    it("does not lose a message that arrives as the user sends", async () => {
+        await connected();
+        const deliver = wake!;
+        page.take("mine");
+        conversation.look();
+        deliver({ wake: "message", dispatchId: "d1", messageIds: ["m1"] });
+        await pass();
+        page.answer("<p>ok</p>");
+        await pass(6000);
+        expect(page.prompts).toEqual(["[n2n-nexus] hello", "mine", "message"]);
     });
 
     it("goes offline at another click", async () => {

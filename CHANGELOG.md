@@ -6,7 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-Upgrade Host, the npm client, Sixer and AI Worker together: the contract version is 7 and the older ones do not work with the new ones.
+Replace Sixer and AI Worker together with the Host. An older Host refuses the new ones. The new Host lets the older ones connect only under their old name `mr-six`, without the messages and tasks it moved to the new names. The hooks of Claude Code, Codex, pi and Antigravity, the MCP server and the Chrome extension of 0.23.0 go on working with the new Host (a call of the removed tool `upload_project_asset` is answered with "Unknown tool"), and the npm client updates itself as usual. Upgrade soon: the fixes for pressing Esc in Codex and pi need the new Host and the new client.
 
 Upgrade the standalone Host manually; it does not upgrade to this release by itself. The database schema has changed. Stop the Host and back up its data directory before upgrading. To roll back, restore the matching backup before starting the older Host, which cannot open the upgraded database.
 
@@ -17,6 +17,9 @@ Upgrade the standalone Host manually; it does not upgrade to this release by its
 - `n2n-nexus-host install --if-absent` lets another installer set up the Host. It installs and starts it only when the computer has none, asks nothing and answers with one line of JSON.
 - Any program can connect under a client name of its own: the Host no longer has a list of clients. `docs/TOOLS_REFERENCE.md` has a short guide, "Connect your own program".
 - A background wait gives a program that calls the Host itself the news as data, too: `messages`, `notices` and `meetings`, with whole texts and the task, status and text of a report. The text in `wake` is unchanged.
+- A program that calls the Host itself can confirm the messages it gets with `read` and with the output of an event (`confirm`). Until then the Host delivers them again when the connection breaks or the Host restarts.
+- `create_task` takes a `requestId`, like `assign_task`: repeating a call whose answer was lost creates no second task.
+- The first frame of a link has the `contractVersion` of the Host. The Chrome extension shows on its icon when the two do not match and which one to update.
 - The tray shows the version and where the Host runs: in this tray, in the background service, in a terminal or in another tray.
 - The tray shows when a new version needs a manual upgrade.
 - `n2n-nexus-host auto-update on|off` confirms what it did. Commands name the option or argument they do not know.
@@ -42,6 +45,18 @@ Upgrade the standalone Host manually; it does not upgrade to this release by its
 - Windows: `install` starts the new tray with the data directory given with `autostart on --root`, not with the default one.
 - macOS: the release archives run on macOS 13.3 and later. They needed macOS 26.
 - macOS: `service install` waits until launchd has ended the previous service before it registers the new one.
+- A Codex conversation whose turn you stop with Esc no longer shows as working for half an hour. Codex itself may hold back turns that others start after Esc until you go on; new messages then come with your next prompt. The hooks update themselves; `n2n-nexus doctor` tells when the new one is missing, and `n2n-nexus install codex` adds it.
+- pi is woken by messages after Esc, after `/reload` and before its first prompt. Messages that waited when you pressed Esc stay for your next prompt.
+- A web conversation goes on receiving messages after about 25 of them were answered with tool calls.
+- The Chrome extension keeps a message that waits to be typed when the Host restarts, the page is reloaded or the page does not take it, and types it once.
+- The Chrome extension no longer loses a message when the connection breaks while the model reads it with `read`.
+- A message that Sixer, AI Worker or a web conversation had received but not yet confirmed is delivered again after the Host was killed, instead of being lost. On Windows, installing another version ends the running Host that way.
+- A message to Sixer, AI Worker or a web conversation is no longer held back until the next disconnect when their connection broke and came back while the Host was busy.
+- Meeting and global chat messages that a web conversation reads, or gets with a message or stance that was refused, are unread again when the connection breaks before they arrive. A program that uses `/api/link` gets the same with `confirm`.
+- When the Host's computer is off, a tool call is no longer held up by about 15 seconds each time. Once an address did not answer, tool calls leave it alone for a minute; your next prompt or a call of an n2n-nexus tool tries it again.
+- Updating or reinstalling the hooks no longer moves your own Codex hooks, so Codex does not ask you to trust them again.
+- Idle conversations are back online at most 30 seconds after the Host, no longer up to 5 minutes.
+- A conversation that moved to another directory shows the new one, and `broadcast` with `project` reaches the right sessions.
 - The author of a meeting draft is told about the stances on it also when it is a session of a direct client, such as a web chat.
 - Starting a second tray shows a notice and ends, also while the background service runs the Host, instead of leaving an icon that stays without a Host.
 - The tray starts the Host again by itself once the port is free or `settings.json` is corrected, and says what is wrong until then.

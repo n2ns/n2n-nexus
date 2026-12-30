@@ -2,6 +2,7 @@ package agents
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -185,6 +186,11 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 	// Claude Code and Codex name the sub-agent a tool event fires in; "" is the conversation itself.
 	agentID, _ := input["agent_id"].(string)
 	now := a.o.Clock.Now()
+	frame := api.FrameOf(ctx)
+	if a.late(id, frame) {
+		return nil, nil, nil
+	}
+	a.follows(id, event, frame)
 	if event == a.o.Contract.Hook.BackgroundWaitEvent {
 		delete(a.disconnected, id)
 		s, err := getSession(a.storage.db(), id)
@@ -284,36 +290,51 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 	}
 	promptID, _ := input["prompt_id"].(string)
 	piInterrupt := client == "pi" && event == "Interrupt"
-	interrupted := piInterrupt || (client == "claude" && (event == "Interrupt" || event == "StopFailure"))
+	// So the extension opens the wait after an interrupt only at a host that holds what waited (0.23.0 does not).
+	var holds map[string]any
+	if piInterrupt {
+		holds = map[string]any{"holds": true}
+	}
+	interrupted := piInterrupt || (client == "claude" && (event == "Interrupt" || event == "StopFailure")) || (client == "codex" && event == "Interrupt")
 	if interrupted {
 		if agentID != "" {
-			return nil, nil, nil
+			return holds, nil, nil
 		}
-		// Pi always supplies a turn ID. A late interrupt cannot end another turn or a reloaded session.
-		if piInterrupt && (promptID == "" || a.prompts[id] != promptID) {
-			return nil, nil, nil
+		// Pi always supplies a turn ID. A late interrupt cannot end another turn or a reloaded session (whose
+		// entry is ""). Without an entry this host has not seen the turn begin: it started in the middle of it.
+		if current, known := a.prompts[id]; piInterrupt && (promptID == "" || known && current != promptID) {
+			return holds, nil, nil
 		}
 		// Interrupt runs without blocking Claude. It may arrive after SessionEnd
 		// or after the next prompt, whose turn must go on.
 		if current := a.prompts[id]; current != "" && promptID != "" && promptID != current {
-			return nil, nil, nil
+			return holds, nil, nil
 		}
 		s, err := getSession(a.storage.db(), id)
 		if err != nil || s == nil || (s.HasRuntime && s.Status == "offline" && s.StaleFrom != "working") {
-			return nil, nil, err
+			return holds, nil, err
 		}
 	}
 	source, _ := input["source"].(string)
 	compacted := event == "SessionStart" && source == "compact"
 	// Any real event of the session follows a wake it was handed: delivered, or overtaken by real input.
-	// But a program with a link of its own confirms each wake, and its SessionStart is a new link: a wake
-	// that it has not confirmed may have gone into the old one, whose end the host may not know yet.
-	unconfirmed := a.dispatches[id]
-	if event != "SessionStart" || compacted || !a.isDirect(client) {
-		unconfirmed = nil
-	}
-	if unconfirmed == nil {
+	// But a direct client confirms what it was handed: until then an event only says that the turn goes
+	// on. Its SessionStart is a new link: what it has not confirmed may have gone into the old one, whose
+	// end the host may not know yet. With its SessionEnd nothing is left that could confirm it.
+	var unconfirmed []*dispatch
+	var answer *dispatch
+	switch {
+	case !a.isDirect(client):
 		delete(a.dispatches, id)
+	case event == "SessionStart" || event == "SessionEnd":
+		unconfirmed = slices.Clone(a.dispatches[id])
+	default:
+		for _, d := range a.dispatches[id] {
+			d.turn = false
+		}
+		if confirm, _ := input["confirm"].(bool); confirm {
+			answer = newAnswer(ctx)
+		}
 	}
 	m, err := a.machineOf(input)
 	if err != nil {
@@ -331,6 +352,12 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 	cwd = oneLine(cwd)
 	if err := a.storage.touch(id, client, cwd, m, now); err != nil {
 		return nil, nil, err
+	}
+	// The conversation can go on in another directory. A tool event only names the one a command ran in.
+	if cwd != "" && agentID == "" && (event == "SessionStart" || event == "UserPromptSubmit") {
+		if err := a.storage.setCwd(id, cwd); err != nil {
+			return nil, nil, err
+		}
 	}
 	delete(a.disconnected, id)
 	if event == "SessionStart" {
@@ -362,7 +389,7 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		if event == "UserPromptSubmit" {
 			a.prompts[id] = promptID
 		} else if event == "SessionStart" && !compacted {
-			delete(a.prompts, id)
+			a.prompts[id] = ""
 		}
 	}
 	if client == "claude" && agentID == "" {
@@ -387,10 +414,8 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		defer func() { a.inEvent = "" }()
 	}
 	// The waits of the old link have ended above, so none of them takes it again.
-	if unconfirmed != nil {
-		if err := a.wakeResult(id, unconfirmed.id, false); err != nil {
-			return nil, nil, err
-		}
+	if err := a.undeliver(id, unconfirmed); err != nil {
+		return nil, nil, err
 	}
 	if err := a.expireAll(now); err != nil {
 		return nil, nil, err
@@ -406,8 +431,7 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		}
 		delete(a.approvals, id)
 		if piInterrupt {
-			delete(a.prompts, id)
-			return nil, nil, a.idle(id, now)
+			a.prompts[id] = ""
 		}
 		before, err := a.gather(id, true, false)
 		if err != nil {
@@ -417,7 +441,7 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 			return nil, nil, err
 		}
 		a.inEvent = ""
-		return nil, nil, a.idle(id, now)
+		return holds, nil, a.idle(id, now)
 	}
 	// The client reports the conversation's title with these events only;
 	// Antigravity's is the first prompt of its SessionStart, set once.
@@ -467,7 +491,10 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 				return nil, nil, err
 			}
 		} else if prior := a.interrupted[id]; prior != nil {
-			prior.armed = false
+			prior.Armed = false
+			if err := a.keepInterruption(id, prior); err != nil {
+				return nil, nil, err
+			}
 		}
 		if err := a.storage.setStatus(id, "working"); err != nil {
 			return nil, nil, err
@@ -479,21 +506,24 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		}
 		// The turn a wake began got the announcement as its prompt: only what arrived since.
 		// A brief client's wake announced nothing: its messages come here and drive the turn.
+		// What a direct client confirms is shown to it as a wake is.
+		mark := markNoReply
+		if answer != nil || woken && briefClient(client) {
+			mark = markShown
+		}
 		var text string
 		var err error
-		if woken && briefClient(client) {
-			text, err = a.notifyFresh(id, wake, a.o.Contract.Hook.Texts.NotifyClosing, markShown)
-		} else if woken {
-			text, err = a.notifyFresh(id, wake, a.o.Contract.Hook.Texts.NotifyClosing, markNoReply)
+		if woken {
+			text, err = a.notifyFresh(id, wake, a.o.Contract.Hook.Texts.NotifyClosing, mark, answer)
 		} else {
-			text, err = a.notifyAll(id, a.o.Contract.Hook.Texts.NotifyClosing)
+			text, err = a.notifyAll(id, a.o.Contract.Hook.Texts.NotifyClosing, mark, answer)
 		}
 		// An Antigravity conversation is woken only by the waiter the model starts: say when
 		// none is open. A turn a wake began needs no reminder: its waiter delivered the wake.
 		if err == nil && client == "antigravity" && !woken && len(a.backgroundWaits(id)) == 0 {
 			text = strings.TrimLeft(text+"\n"+a.o.Contract.Hook.Texts.WaiterReminder, "\n")
 		}
-		return contextOutput(client, "UserPromptSubmit", text), nil, err
+		return a.handOver(id, answer, contextOutput(client, "UserPromptSubmit", text)), nil, err
 	case "PreToolUse":
 		if toolUseID, _ := input["tool_use_id"].(string); client == "claude" && nexusTool && toolUseID != "" {
 			if err := a.storage.bindToolUse(toolUseID, id, agentID, now); err != nil {
@@ -518,17 +548,24 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		mark := markNone
 		if client == "pi" {
 			mark = markToolNoReply
+		} else if answer != nil {
+			mark = markShown
 		}
-		text, err := a.notifyFresh(id, wakeMark{}, a.o.Contract.Hook.Texts.NotifyClosing, mark)
-		return contextOutput(client, "PostToolUse", text), nil, err
+		text, err := a.notifyFresh(id, wakeMark{}, a.o.Contract.Hook.Texts.NotifyClosing, mark, answer)
+		return a.handOver(id, answer, contextOutput(client, "PostToolUse", text)), nil, err
 	case "Stop":
 		// go_offline: the turn ends here and so does the session, as with SessionEnd.
 		if a.goingOffline[id] {
 			return nil, nil, a.endSession(client, id, now)
 		}
 		a.monitorTurn(id, false)
-		out, err := a.stop(client, id, input)
-		return out, nil, err
+		out, err := a.stop(client, id, input, answer)
+		// Codex can report the same turn as interrupted after its Stop has ended it here and the
+		// wait has begun another: that Interrupt must match no turn. One after a held Stop still does.
+		if client == "codex" && out == nil && promptID != "" && a.prompts[id] == promptID {
+			a.prompts[id] = promptID + " ended"
+		}
+		return a.handOver(id, answer, out), nil, err
 	case "SessionEnd":
 		if err := a.endSession(client, id, now); err != nil || !leaves {
 			return nil, nil, err
@@ -565,20 +602,24 @@ func (a *Agents) endSession(client, id string, now time.Time) error {
 	return err
 }
 
-func (a *Agents) stop(client, id string, input map[string]any) (map[string]any, error) {
+// stop handles a Stop; answer is what a direct client confirms, or nil.
+func (a *Agents) stop(client, id string, input map[string]any, answer *dispatch) (map[string]any, error) {
 	now := a.o.Clock.Now()
 	toolAnnounced := a.toolAnnounced[id]
 	toolMeetings := a.toolMeetings[id]
 	delete(a.toolAnnounced, id)
 	delete(a.toolMeetings, id)
-	if active, _ := input["stop_hook_active"].(bool); !active {
+	// An interrupted Codex turn does not go on, so its Stop holds nothing: the wait delivers what came since.
+	prior := a.interrupted[id]
+	stopped := client == "codex" && prior != nil && prior.Armed
+	if active, _ := input["stop_hook_active"].(bool); !active && !stopped {
 		// Past the automatic-turn limit, direct messages wait for the user; meeting news still holds the Stop.
 		b, err := a.gather(id, true, !a.autoTurnAllowed(id))
 		if err != nil {
 			return nil, err
 		}
 		if b.wakes() {
-			text, err := a.holdWith(client, id, b, "unread")
+			text, err := a.holdWith(client, id, b, "unread", answer)
 			if err != nil {
 				return nil, err
 			}

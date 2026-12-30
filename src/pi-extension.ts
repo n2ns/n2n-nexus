@@ -85,7 +85,7 @@ export default function (pi: ExtensionAPI) {
         pending?.child?.kill();
     }
 
-    /** Start the background wait for this session; a wake it prints is sent to pi as the next user message. */
+    /** Start the background wait for this session, whenever pi goes to its prompt; a wake it prints is sent to pi as the next user message. */
     function startWait(): void {
         if (wait) {
             restartWait = true;
@@ -155,9 +155,12 @@ export default function (pi: ExtensionAPI) {
         alive = true;
         continued = false;
         if (!sessionId) return;
+        const myEpoch = epoch;
         const result = await run(hookArgs(), event("SessionStart", { source: startEvent.reason }), HOOK_TIMEOUT_MS);
         const text = contextOf(result);
         if (text) pi.sendMessage({ customType: CUSTOM_TYPE, content: text, display: false }, { deliverAs: "nextTurn" });
+        // pi is at its prompt, at the start and after /reload: a message can wake it from here on.
+        if (alive && epoch === myEpoch) startWait();
     });
 
     pi.on("before_agent_start", async (startEvent) => {
@@ -187,10 +190,14 @@ export default function (pi: ExtensionAPI) {
     pi.on("agent_settled", (settled) => {
         if (!sessionId) return;
         if (settled.aborted) {
-            // Report the interrupted turn without a Stop that could continue it or start a wait.
+            // Report the interrupted turn without a Stop that could continue it. The host keeps what waited
+            // for the user's next prompt and says so, so the wait after it wakes pi only for what comes later.
+            // A host up to 0.23.0 says nothing: its wait would begin a turn with what waited at once.
             continued = false;
-            if (promptId) void run(hookArgs(), event("Interrupt", { prompt_id: promptId }), HOOK_TIMEOUT_MS);
-            promptId = "";
+            const myEpoch = ++epoch;
+            void run(hookArgs(), event("Interrupt", { prompt_id: promptId }), HOOK_TIMEOUT_MS).then(({ stdout }) => {
+                if (alive && epoch === myEpoch && stdout.includes('"holds":true')) startWait();
+            });
             return;
         }
         void settle();

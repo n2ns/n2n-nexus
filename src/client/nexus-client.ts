@@ -3,7 +3,7 @@ import https from "node:https";
 import { URL } from "node:url";
 
 import type { Caller, HookRequest, HookResponse } from "../contract.js";
-import { configuredEndpoint } from "./discovery.js";
+import { clearUnreachable, configuredEndpoint, withScheme } from "./discovery.js";
 
 type ToolDefinition = {
     name: string;
@@ -42,9 +42,7 @@ export class NexusToolError extends Error {
 }
 
 function normalizeEndpoint(endpoint?: string): string {
-    const raw = configuredEndpoint(endpoint);
-    if (/^https?:\/\//i.test(raw)) return raw;
-    return `http://${raw}`;
+    return withScheme(configuredEndpoint(endpoint));
 }
 
 export class NexusClient {
@@ -68,7 +66,7 @@ export class NexusClient {
         return url;
     }
 
-    private request<T>(method: string, path: string, body?: unknown, timeoutMs = this.timeoutMs): Promise<T> {
+    private request<T>(method: string, path: string, body?: unknown, timeoutMs = this.timeoutMs, connectTimeoutMs = timeoutMs): Promise<T> {
         const url = new URL(path, this.endpoint);
         const payload = body !== undefined ? JSON.stringify(body) : undefined;
         const transport = url.protocol === "https:" ? https : http;
@@ -117,8 +115,17 @@ export class NexusClient {
                 }
             );
 
+            // An address that nothing answers at is told apart from a host that takes long.
+            const silent = () => req.destroy(new NexusTransportError(`No connection to ${this.endpoint}`, "ETIMEDOUT"));
+            const connecting = setTimeout(silent, connectTimeoutMs);
+            const connected = () => {
+                clearTimeout(connecting);
+                clearUnreachable(this.endpoint);
+            };
+            req.on("socket", (socket) => socket.connecting ? socket.once("connect", connected) : connected());
+            req.on("close", () => clearTimeout(connecting));
             req.on("error", (e: NodeJS.ErrnoException) => reject(e instanceof NexusTransportError ? e : new NexusTransportError(e.message, e.code)));
-            req.on("timeout", () => req.destroy(new NexusTransportError(`Request to ${this.endpoint} timed out after ${timeoutMs} ms`, REQUEST_TIMEOUT_CODE)));
+            req.on("timeout", () => req.socket?.connecting ? silent() : req.destroy(new NexusTransportError(`Request to ${this.endpoint} timed out after ${timeoutMs} ms`, REQUEST_TIMEOUT_CODE)));
             if (payload) req.write(payload);
             req.end();
         });
@@ -135,9 +142,9 @@ export class NexusClient {
         return res.tools as ToolDefinition[];
     }
 
-    /** Forward a client hook event; `timeoutMs` overrides the client timeout (a background wait takes long). */
-    async hook(request: HookRequest, timeoutMs?: number): Promise<HookResponse> {
-        return this.request<HookResponse>("POST", "/api/hook", request, timeoutMs);
+    /** Forward a client hook event; `timeoutMs` overrides the client timeout (a background wait takes long), `connectTimeoutMs` limits the connection alone. */
+    async hook(request: HookRequest, timeoutMs?: number, connectTimeoutMs?: number): Promise<HookResponse> {
+        return this.request<HookResponse>("POST", "/api/hook", request, timeoutMs, connectTimeoutMs);
     }
 
     async callTool(name: string, args: unknown, instanceId?: string, caller?: Caller): Promise<unknown> {

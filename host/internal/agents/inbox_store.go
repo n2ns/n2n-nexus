@@ -230,7 +230,8 @@ func (a *conversationStore) unmarkUnread(sessionID string, messageIDs []string, 
 }
 
 // readUnread returns the oldest count unread messages, marked read, and the unread count left.
-func (a *conversationStore) readUnread(toID string, count int, now time.Time, deferred func(*message) bool) ([]*message, int, error) {
+// also, unless nil, runs with them in the same transaction.
+func (a *conversationStore) readUnread(toID string, count int, now time.Time, deferred func(*message) bool, also func(*sql.Tx, []*message) error) ([]*message, int, error) {
 	var messages []*message
 	var remaining int
 	err := a.tx(func(tx *sql.Tx) error {
@@ -244,6 +245,11 @@ func (a *conversationStore) readUnread(toID string, count int, now time.Time, de
 			all = all[:count]
 		}
 		messages = all
+		if also != nil {
+			if err := also(tx, messages); err != nil {
+				return err
+			}
+		}
 		at := store.ISO(now)
 		for _, m := range messages {
 			if err := updateItem(tx, toID, m.ID, "status = 'read', read_at = ?, notified_at = COALESCE(notified_at, ?)", "1", at, at); err != nil {

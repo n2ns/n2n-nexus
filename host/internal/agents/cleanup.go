@@ -99,6 +99,8 @@ func (a *Agents) Cleanup(ctx context.Context, dryRun bool) (api.Cleanup, error) 
 				"DELETE FROM agent_idle_subscriptions WHERE subscriber_id = ?1 OR target_id = ?1",
 				"DELETE FROM tool_use_bindings WHERE session_id = ?1",
 				"DELETE FROM read_cursors WHERE instance_id = ?1",
+				"DELETE FROM unconfirmed_deliveries WHERE session_id = ?1",
+				"DELETE FROM interruptions WHERE session_id = ?1",
 				"DELETE FROM agent_sessions WHERE id = ?1",
 			} {
 				if _, err := tx.ExecContext(ctx, q, s.ID); err != nil {
