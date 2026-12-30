@@ -111,7 +111,7 @@ Stop hook 到了时限（`hookTimeoutSec`）被 Claude Code 结束时什么也�
 
 `install` 在 `PreToolUse` 和 `PermissionRequest` 这两个 hook 上设置 `onFailure: "continue"`。没有它，在已经运行过代码的 Code Mode 对话里，`PreToolUse` hook 到了时限，Claude Code 就拒绝那次工具调用；Windows 上没有 Git Bash 时，这两个 hook 失败也会拦下调用。有了它，调用照常进行。n2n-nexus 自己的工具调用如果 hook 没跑完，host 不知道是谁调用的，会拒绝并提示再调用一次。
 
-Claude Code 的 `PermissionRequest` 不含调用 ID。客户端在 `PreToolUse` 和 `PermissionRequest` 中递归排序参数对象的键，在本地计算 SHA-256 摘要，随工具名发送 `tool_input_digest`。原始参数和批次内容保留在本地。只有 Nexus 工具可以绑定调用方身份。host 在当前会话和批次内将审批请求关联到唯一调用，根据 `PostToolUse` 或 `PostToolUseFailure` 的调用 ID 解除等待。信息不足或匹配不唯一时保留等待，直到 `PostToolBatch` 或本轮结束。审批信息仅保存在内存中。
+Claude Code 的 `PermissionRequest` 不含调用 ID。客户端在 `PreToolUse` 和 `PermissionRequest` 中递归排序参数对象的键，在本地计算 SHA-256 摘要，随工具名发送 `tool_input_digest`。原始参数只随需要用户答复的请求发出（见下文），批次内容始终留在本地。只有 Nexus 工具可以绑定调用方身份。host 在当前会话和批次内将审批请求关联到唯一调用，根据 `PostToolUse` 或 `PostToolUseFailure` 的调用 ID 解除等待。信息不足或匹配不唯一时保留等待，直到 `PostToolBatch` 或本轮结束。审批信息仅保存在内存中。
 
 Claude Code 在 `Interrupt` 上忽略 `asyncRewake`，因此由 `UserPromptSubmit` 提前启动带 `turn_wait: true` 的备用 `BackgroundWait`。它在独立进程里运行，hook 本身立即返回：恢复用过语音通话的对话后，Claude Code 2.1.358 要等 `UserPromptSubmit` 上的 `asyncRewake` hook 结束才回答第一条提示。独立等待通过 `~/.local/state/n2n-nexus/claude-wake` 下以会话命名的两个文件交出唤醒：先写正文，再写唤醒文件。对话监视着唤醒文件，因为 `SessionStart` 和 `CwdChanged` 都在 `watchPaths` 里返回它（切换目录会清掉监视列表）。文件一变，`FileChanged` hook `n2n-nexus hook claude --wake`（`asyncRewake`）就取走正文，以退出码 2 结束。等待进程随后回报 `WakeResult`；10 秒内没有 hook 取走正文时，它收回正文、回报 `ok: false`，并按 Codex 等待的间隔再次等待。hooks 更新之前就已打开的对话没有监视这个文件，它的备用唤醒会这样失败，消息留到用户下次输入时送达。`Interrupt` 或 `StopFailure` 结束工作状态，允许新消息唤醒会话。当事件和当前轮都有 `prompt_id` 时，只有两者一致才处理。提交时缺少 ID 会清除旧值。上下文压缩保留当前轮 ID 和待审批状态。一轮静默超过空闲期限时，备用等待仍保持打开。中断时积压的消息继续保留为未读，等用户主动输入时再交给模型。正常结束仍使用 Stop 的后台等待。
 
@@ -265,6 +265,11 @@ Go 模块是仓库根目录的 `nexus`，所以 host 直接嵌入 `contract/`。
 **任务变化**。在连接上发一次 `{ id, watchTasks: { limit } }`，先收到同样 `limit`（可省略）的 `list_tasks` 所返回的任务，之后收到 `{ taskDelta: { upsert, removed } }`。逐条应用并按 `created_at` 从新到旧排列，得到的列表始终与 `list_tasks` 一致，所以被新任务挤出上限的任务也会出现在 `removed` 里。列表所显示的行每次写入都由数据库连接报告（`Store.OnTaskChange`），不论来源是哪个客户端的工具调用还是每小时的清理。随后 `internal/core/task_watch.go` 为所有连接查询一次，只发送有差异的部分。短时间内的多次写入可合并成一条增量。已派出的任务到期后不经写入就显示为失败，由定时器在最近的截止时间处理。host 不定期查询，变化也不唤醒模型。任何连接都能订阅，收到的任务相同：除连接本身的规则外，不另做认证，也不按身份过滤。重连后要重新订阅。旧版 host 返回状态 400。
 
 **停下时说的话**。在连接上发一次 `{ id, watchTurns: {} }`，先收到每个 Claude Code、Codex、pi 和 Antigravity 会话最近一轮结束时说的话（`contract/errors.json` 的 `Turn`）。之后每有一轮结束收到 `{ turnDelta: { turn } }`，用户在那个会话说了新的话则收到 `{ turnDelta: { gone } }`。`host/internal/agents/turns.go` 把它存在 `session_turns` 里，每个会话只留一份，host 重启后仍在。因消息被拦下的 Stop 不算结束，用户自己停止的一轮也不算。由消息开始的一轮，在结束前保留上一轮的内容。Claude Code 和 Codex 随 `Stop` 带来这段话。pi 扩展从 `agent_end` 取得，等整轮停下才发送。Antigravity 给 hook 的记录文件会截断长回答，所以 hook 读它旁边的 `transcript_full.jsonl` 的末尾（`src/cli/turn-text.ts`）。
+
+**等用户答复的请求**。在连接上发一次 `{ id, watchApprovals: {} }`，先收到 Claude Code 和 Codex 的会话正在等用户答复的请求（`contract/errors.json` 的 `Approval`），之后每次变化收到 `{ approvalDelta: { upsert, removed } }`，用 `{ id, approve }` 答复。只认先到的答复，之后的得到 410。`host/internal/agents/approvals.go` 把未答复的请求存在内存里。
+
+- Claude Code：`PermissionRequest` hook 用 `approval` 发送工具名、参数（最多 `maxApprovalInputBytes`），`AskUserQuestion` 还带上问题（`src/cli/approval.ts`）。host 把请求留住 `listenWaitMs`，之后 hook 用同一个 `approval_id` 再问，最多一天（`waitHookTimeoutSec`）。host 重启后由新的 host 接着等。电脑上的框照样能用。用户在电脑上同意时，Claude Code 不通知 hook，所以 host 在 `PostToolUse` 或 `PostToolUseFailure` 报告这次调用时撤回请求，或者在 `PostToolBatch`、`Stop` 时撤回。用户在电脑上拒绝时，Claude Code 会结束 hook，连接随之断开。`claude -p` 没有人可问，hook 不等。
+- Codex：匹配 `request_user_input_async` 的 `PreToolUse` 带来问题。Codex 不等回答就接着干，所以用 `send` 回答（`via: "say"`）。AI 客户端以外的程序给这个会话发消息，就撤回这些问题。用户在电脑上回答时，会来一条带 `<send_user_message_question_reply>` 的 prompt，hook 从中取出调用和已回答的题号发给 host。
 
 **发现**：`host` 不是回环地址的 host 在 UDP `discoveryPort` 上应答 `n2n-nexus/discover`，回复 `{"service":"n2n-nexus","version","host","port"}`。查询用空格补齐到 `discoveryQueryBytes`（512 字节），host 只应答正好这样的数据报，回复也从不比它长：源地址未经验证，回复更长就会让伪造的查询把更多字节引向另一台机器。`NEXUS_ENDPOINT=discover` 的客户端在 `NEXUS_DISCOVERY_PORT` 上广播查询，使用第一个应答并缓存在 `~/.n2n-nexus/discovered-endpoint`。
 

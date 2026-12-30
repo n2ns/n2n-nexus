@@ -1,0 +1,349 @@
+package agents
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"time"
+
+	"github.com/google/uuid"
+
+	"nexus/host/internal/api"
+	"nexus/host/internal/store"
+)
+
+// Why an approval is no longer open (watchApprovals in contract/errors.json).
+const (
+	goneAnswered = "answered"
+	goneComputer = "computer"
+	goneExpired  = "expired"
+	gone         = "gone"
+)
+
+const (
+	// approvalGrace is how long a hook whose request ran out has to ask again before it counts as gone.
+	approvalGrace = time.Minute
+	// hookEnd: a hook ends its last request this long before the limit of its client, or a little earlier.
+	hookEnd = 20 * time.Second
+)
+
+// approval is what a session asks its user (Approval in contract/errors.json). The links that
+// watch encode it later, so what they were given is never changed.
+type approval struct {
+	ID        string      `json:"id"`
+	Session   string      `json:"session"`
+	Name      string      `json:"name"`
+	Title     string      `json:"title"`
+	Machine   turnMachine `json:"machine"`
+	Cwd       string      `json:"cwd"`
+	AskedAt   string      `json:"askedAt"`
+	Kind      string      `json:"kind"`
+	Via       string      `json:"via"`
+	Tool      string      `json:"tool"`
+	Input     any         `json:"input,omitempty"`
+	Truncated bool        `json:"truncated"`
+	Questions []question  `json:"questions,omitempty"`
+
+	asked time.Time
+	call  toolCall
+	// callID is the tool call of a question that is answered with a message.
+	callID string
+	// hook is the request that waits for the answer; nil for such a question.
+	hook *waiter
+}
+
+type question struct {
+	Question    string           `json:"question"`
+	Header      string           `json:"header"`
+	Options     []questionOption `json:"options"`
+	MultiSelect bool             `json:"multiSelect"`
+	number      int
+}
+
+type questionOption struct {
+	Label       string `json:"label"`
+	Description string `json:"description"`
+}
+
+// toolCall tells the calls of a session apart as far as a PermissionRequest does, which has no call ID.
+type toolCall struct{ agent, tool, digest string }
+
+func toolCallOf(agent string, input map[string]any) toolCall {
+	tool, _ := input["tool_name"].(string)
+	digest, _ := input["tool_input_digest"].(string)
+	return toolCall{agent, tool, digest}
+}
+
+// watchApprovals sends what is open, then each change to it. Agents.mu orders both.
+func (a *Agents) watchApprovals(w *api.Watch) (func(), error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	open := make([]approval, len(a.asked))
+	for i, p := range a.asked {
+		open[i] = *p
+	}
+	w.Snapshot(map[string]any{"approvals": open})
+	a.approvalWatches[w] = true
+	return func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		delete(a.approvalWatches, w)
+	}, nil
+}
+
+func (a *Agents) publishApproval(p *approval, reason string) {
+	change := map[string]any{"upsert": []approval{}, "removed": []any{}}
+	if reason == "" {
+		change["upsert"] = []approval{*p}
+	} else {
+		change["removed"] = []any{map[string]any{"id": p.ID, "reason": reason}}
+	}
+	for w := range a.approvalWatches {
+		w.Delta(change)
+	}
+}
+
+// openApproval makes what a hook brought in input.approval an open approval of s (mu held).
+func (a *Agents) openApproval(s *session, id string, input map[string]any, call toolCall) (*approval, error) {
+	p := &approval{}
+	raw, err := json.Marshal(input["approval"])
+	if err == nil {
+		err = json.Unmarshal(raw, p)
+	}
+	if err != nil || p.Kind == "" || p.Tool == "" {
+		return nil, api.Errorf("Invalid hook request: input.approval must be as schemas.approval in hook.json")
+	}
+	if id == "" {
+		id = uuid.NewString()
+	}
+	for i := range p.Questions {
+		p.Questions[i].number = i
+	}
+	p.asked = a.o.Clock.Now()
+	p.ID, p.Session, p.Name, p.Title, p.Cwd = id, s.ID, s.Name, s.Title, s.Cwd
+	p.Machine = turnMachine{s.Hostname, s.Platform, s.Environment}
+	p.AskedAt = store.Local(store.ISO(p.asked))
+	p.call = call
+	a.asked = append(a.asked, p)
+	a.publishApproval(p, "")
+	return p, nil
+}
+
+func (a *Agents) findApproval(id string) *approval {
+	if i := slices.IndexFunc(a.asked, func(p *approval) bool { return p.ID == id }); i >= 0 {
+		return a.asked[i]
+	}
+	return nil
+}
+
+// closeApproval takes p back everywhere and gives out to its hook. One that is about to ask
+// again finds it in approvalOutputs (mu held).
+func (a *Agents) closeApproval(p *approval, reason string, out map[string]any) {
+	a.asked = slices.DeleteFunc(a.asked, func(x *approval) bool { return x == p })
+	a.publishApproval(p, reason)
+	if p.hook != nil && !a.endWait(p.hook, out) {
+		a.approvalOutputs[p.ID] = out
+	}
+}
+
+func (a *Agents) closeApprovals(reason string, match func(*approval) bool) {
+	for _, p := range slices.Clone(a.asked) {
+		if match(p) {
+			a.closeApproval(p, reason, map[string]any{"gone": true})
+		}
+	}
+}
+
+// dropApprovals: the session has ended or is not there any more (mu held).
+func (a *Agents) dropApprovals(id string) {
+	delete(a.approvals, id)
+	delete(a.calls, id)
+	a.closeApprovals(gone, func(p *approval) bool { return p.Session == id })
+}
+
+// permission holds a PermissionRequest of Claude Code until the user answers on a phone, or an
+// event shows that the user answered at the computer (mu held).
+func (a *Agents) permission(ctx context.Context, id, agentID string, input map[string]any, now time.Time) (map[string]any, *waiter, error) {
+	s, err := getSession(a.storage.db(), id)
+	if err != nil || s == nil {
+		return nil, nil, err
+	}
+	if s.HasRuntime && s.Status == "offline" && s.StaleFrom == "" {
+		return map[string]any{"gone": true}, nil, nil
+	}
+	if _, err := a.machineOf(input); err != nil {
+		return nil, nil, err
+	}
+	if err := a.storage.refresh(s, now); err != nil {
+		return nil, nil, err
+	}
+	// Its dialog is open, so it works, also when this host started only now.
+	if agentID == "" && (!s.HasRuntime || s.Status == "offline") {
+		if err := a.storage.setStatus(id, "working"); err != nil {
+			return nil, nil, err
+		}
+	}
+	approvalID, _ := input["approval_id"].(string)
+	if out, ok := a.approvalOutputs[approvalID]; ok {
+		delete(a.approvalOutputs, approvalID)
+		return out, nil, nil
+	}
+	p := a.findApproval(approvalID)
+	if p == nil {
+		if agentID == "" {
+			a.observeTool(id, "PermissionRequest", input)
+		}
+		if p, err = a.openApproval(s, approvalID, input, toolCallOf(agentID, input)); err != nil {
+			return nil, nil, err
+		}
+	}
+	return nil, a.holdPermission(ctx, p), nil
+}
+
+func (a *Agents) holdPermission(ctx context.Context, p *approval) *waiter {
+	if p.hook != nil {
+		a.endWait(p.hook, nil) // the hook asks anew after a broken connection
+	}
+	w := &waiter{session: p.Session, done: make(chan struct{}), check: func() {}}
+	p.hook = w
+	leave := func(reason string) {
+		if p.hook == w && a.findApproval(p.ID) == p {
+			a.closeApproval(p, reason, nil)
+			delete(a.approvalOutputs, p.ID)
+		}
+	}
+	w.onTimeout = func() {
+		a.endWait(w, map[string]any{"approval_id": p.ID, "timeout": true})
+		time.AfterFunc(approvalGrace, func() {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			leave(gone)
+			if p.hook == w {
+				delete(a.approvalOutputs, p.ID)
+			}
+		})
+	}
+	// Claude Code ended the hook: the user refused at the computer or stopped the turn, or its time is over.
+	w.onAbort = func() {
+		a.endWait(w, nil)
+		limit := time.Duration(a.o.Contract.Hook.Timing.WaitHookTimeoutSec)*time.Second - hookEnd
+		if a.o.Clock.Now().Sub(p.asked) >= limit {
+			leave(goneExpired)
+		} else {
+			leave(gone)
+		}
+	}
+	if ctx.Err() != nil {
+		w.onAbort()
+	} else if a.closed {
+		w.onTimeout()
+	}
+	return w
+}
+
+// settle takes back the approvals that an event of Claude Code shows as answered at the
+// computer: the call has run, its batch is over, or the turn has ended (mu held).
+func (a *Agents) settle(id, agentID, event string, input map[string]any) {
+	callID, _ := input["tool_use_id"].(string)
+	calls := a.calls[id]
+	switch event {
+	case "PreToolUse":
+		if callID == "" {
+			return
+		}
+		if calls == nil {
+			calls = map[string]toolCall{}
+			a.calls[id] = calls
+		}
+		calls[callID] = toolCallOf(agentID, input)
+	case "PostToolUse", "PostToolUseFailure":
+		call, ok := calls[callID]
+		if !ok {
+			return
+		}
+		delete(calls, callID)
+		if i := slices.IndexFunc(a.asked, func(p *approval) bool { return p.Session == id && p.call == call }); i >= 0 {
+			a.closeApproval(a.asked[i], goneComputer, map[string]any{"gone": true})
+		}
+	case "PostToolBatch", "Stop":
+		for callID, call := range calls {
+			if call.agent == agentID {
+				delete(calls, callID)
+			}
+		}
+		a.closeApprovals(goneComputer, func(p *approval) bool { return p.Session == id && p.call.agent == agentID })
+	}
+}
+
+// approve answers an approval from a link (approve in contract/errors.json).
+func (a *Agents) approve(id string, allow bool, message string, answers map[string]string) (int, any) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	refuse := func(status int, text string) (int, any) {
+		return status, map[string]any{"ok": false, "error": text}
+	}
+	p := a.findApproval(id)
+	switch {
+	case p == nil:
+		return refuse(410, "This request is answered, withdrawn, expired or unknown")
+	case p.Via != "approve":
+		return refuse(400, "Answer this question with send to its session")
+	case p.Kind == "question" && allow && len(answers) == 0:
+		return refuse(400, "A question needs answers")
+	}
+	if !allow && message == "" {
+		message = a.o.Contract.Hook.Texts.ApprovalDenied
+	}
+	answer := map[string]any{"allow": allow}
+	if message != "" {
+		answer["message"] = message
+	}
+	if len(answers) > 0 {
+		answer["answers"] = answers
+	}
+	a.closeApproval(p, goneAnswered, map[string]any{"approval": answer})
+	return 200, map[string]any{"ok": true}
+}
+
+// ask opens the questions of a Codex tool call, which goes on without the answers (mu held).
+func (a *Agents) ask(id string, input map[string]any) error {
+	s, err := getSession(a.storage.db(), id)
+	if err != nil || s == nil {
+		return err
+	}
+	p, err := a.openApproval(s, "", input, toolCall{})
+	if err == nil {
+		p.callID, _ = input["tool_use_id"].(string)
+	}
+	return err
+}
+
+// answeredAtComputer takes back the questions that a Codex prompt answers: input.answered_questions
+// has the tool call and the number of each (mu held).
+func (a *Agents) answeredAtComputer(id string, input map[string]any) {
+	answered, _ := input["answered_questions"].([]any)
+	for _, raw := range answered {
+		q, _ := raw.(map[string]any)
+		callID, _ := q["tool_use_id"].(string)
+		number, _ := q["question"].(float64)
+		i := slices.IndexFunc(a.asked, func(p *approval) bool { return p.Session == id && p.hook == nil && p.callID == callID })
+		if callID == "" || i < 0 {
+			continue
+		}
+		p := a.asked[i]
+		left := slices.DeleteFunc(slices.Clone(p.Questions), func(q question) bool { return q.number == int(number) })
+		if len(left) == 0 {
+			a.closeApproval(p, goneComputer, nil)
+		} else if len(left) < len(p.Questions) {
+			p.Questions = left
+			a.publishApproval(p, "")
+		}
+	}
+}
+
+// saidTo: the user's program sent the session a message, which answers what it asked that way (mu held).
+func (a *Agents) saidTo(from *session, to string) {
+	if a.isDirect(from.Client) && from.Client != web {
+		a.closeApprovals(goneAnswered, func(p *approval) bool { return p.Session == to && p.hook == nil })
+	}
+}

@@ -272,6 +272,12 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		ok, _ := input["ok"].(bool)
 		return nil, nil, a.wakeResult(id, dispatchID, ok)
 	}
+	if client == "claude" {
+		a.settle(id, agentID, event, input)
+		if event == "PermissionRequest" && input["approval"] != nil {
+			return a.permission(ctx, id, agentID, input, now)
+		}
+	}
 	// Approval-only events must not consume messages, cancel waiters or revive a stopped turn.
 	tool, _ := input["tool_name"].(string)
 	nexusTool := strings.HasPrefix(tool, "mcp__"+a.o.Contract.Hook.MCPServerName+"__")
@@ -408,6 +414,7 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		} else if event == "SessionStart" && !compacted {
 			a.prompts[id] = ""
 			delete(a.heldStop, id)
+			a.dropApprovals(id)
 		}
 	}
 	if client == "claude" && agentID == "" {
@@ -502,6 +509,7 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		text, err := a.introduce(id)
 		return contextOutput(client, "SessionStart", text), nil, err
 	case "UserPromptSubmit":
+		a.answeredAtComputer(id, input)
 		a.setHeldStop(id, false)
 		delete(a.goingOffline, id)
 		delete(a.toolAnnounced, id)
@@ -551,6 +559,11 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 	case "PreToolUse":
 		if toolUseID, _ := input["tool_use_id"].(string); client == "claude" && nexusTool && toolUseID != "" {
 			if err := a.storage.bindToolUse(toolUseID, id, agentID, now); err != nil {
+				return nil, nil, err
+			}
+		}
+		if client == "codex" && agentID == "" && input["approval"] != nil {
+			if err := a.ask(id, input); err != nil {
 				return nil, nil, err
 			}
 		}
@@ -618,7 +631,7 @@ func (a *Agents) endSession(client, id string, now time.Time) error {
 	}
 	delete(a.prompts, id)
 	delete(a.heldStop, id)
-	delete(a.approvals, id)
+	a.dropApprovals(id)
 	if client == "pi" {
 		if _, err := a.storage.db().ExecContext(bg, "DELETE FROM pi_client_pids WHERE session_id = ?", id); err != nil {
 			return err

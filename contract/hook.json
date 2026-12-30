@@ -130,6 +130,7 @@
     "stanceWaiting": "Meeting \"%s\" (%s): draft #%d still waits for the stance of %s. No reply needed.",
     "noAgentSessionError": "This call carries no agent session, so direct messaging cannot tell who you are. It needs the n2n-nexus hooks (n2n-nexus install <claude|codex|pi|antigravity>, then a new conversation) and the MCP server registered as 'n2n-nexus'. If both are in place, call the tool again: the identity from the hook may have expired.",
     "subagentError": "This call comes from a sub-agent. Direct messages are addressed to the conversation that started you: a sub-agent cannot read or answer them. Leave them to that conversation and go on with your task.",
+    "approvalDenied": "The user refused this on their phone and gave no reason. Do not try it again another way; ask what they want instead.",
     "waiterReminder": "[n2n-nexus] The n2n-nexus message waiter of this conversation is not running. Start it as described in the n2n-nexus rule."
   },
   "schemas": {
@@ -159,7 +160,26 @@
             },
             "approval_id": {
               "type": "string",
-              "description": "Continue a PermissionRequest after a timeout."
+              "description": "Names a PermissionRequest with approval. The same ID continues it after a timeout or a broken connection."
+            },
+            "answered_questions": {
+              "type": "array",
+              "description": "On a Codex UserPromptSubmit: the questions of earlier tool calls that this prompt answers, by the tool_use_id of the call and the number of the question from 0.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "tool_use_id": {
+                    "type": "string"
+                  },
+                  "question": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "tool_use_id",
+                  "question"
+                ]
+              }
             },
             "tasks_only": {
               "type": "boolean",

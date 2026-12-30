@@ -179,7 +179,7 @@ func (a *Agents) checkMonitor(id string, m *sessionMonitor, now time.Time) error
 		a.monitorOwners[id] = m
 	}
 	delete(a.disconnected, id)
-	delete(a.approvals, id)
+	a.dropApprovals(id)
 	for _, w := range a.backgroundWaits(id) {
 		a.endWait(w, map[string]any{"timeout": true})
 	}

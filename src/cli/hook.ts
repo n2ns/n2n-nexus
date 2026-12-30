@@ -21,6 +21,7 @@ import {
 } from "../contract.js";
 import { NexusClient, NexusTransportError, REQUEST_TIMEOUT_CODE } from "../client/nexus-client.js";
 import { DISCOVER_ENDPOINT, configuredEndpoint, markUnreachable, resolveEndpoint, unreachableFor } from "../client/discovery.js";
+import { claudeApproval, claudeDecision, codexAnswered, codexApproval } from "./approval.js";
 import { deliverWake, removeWakeFile, takeWake, watchPaths } from "./claude-wake.js";
 import { saveClaudeToolUse } from "./claude-tool-use.js";
 import { SHELL_NAMES, hookClientPid, parsePid, processAlive } from "./client-process.js";
@@ -165,6 +166,14 @@ async function forwardEvent(argv: string[], client: HookClient, configured: stri
                 input.tool_input_digest = createHash("sha256").update(canonicalInput(stdin.tool_input)).digest("hex");
             } catch { /* Deeply nested input must not prevent delivery of the event itself. */ }
         }
+        const approval = client === "claude" ? claudeApproval(stdin) : client === "codex" ? codexApproval(stdin) : undefined;
+        if (approval) input.approval = approval;
+        // The hook names its request itself, so that it can go on after the connection broke.
+        if (approval && client === "claude") input.approval_id = randomUUID();
+        if (client === "codex" && input.hook_event_name === "UserPromptSubmit") {
+            const answered = codexAnswered(stdin.prompt);
+            if (answered.length > 0) input.answered_questions = answered;
+        }
         // The title is read only where the host updates it, not on the frequent tool events.
         if (typeof stdin.hook_event_name === "string" && TITLE_EVENTS.has(stdin.hook_event_name)) {
             const title = await readTitle(client, stdin);
@@ -189,7 +198,9 @@ async function forwardEvent(argv: string[], client: HookClient, configured: stri
     const single = event === "SessionEnd" || (client === "codex" && event === "Interrupt");
     const offer = (event === "SessionStart" || event === "UserPromptSubmit") && !input.agent_id && input.session_id;
     if (offer) input.monitor_id = randomUUID();
-    const timeoutMs = single ? SESSION_END_REQUEST_TIMEOUT_MS : HOOK_REQUEST_TIMEOUT_MS;
+    // The host holds the request until the user has answered.
+    const asks = event === "PermissionRequest" && input.approval !== undefined;
+    const timeoutMs = single ? SESSION_END_REQUEST_TIMEOUT_MS : asks ? WAIT_REQUEST_TIMEOUT_MS : HOOK_REQUEST_TIMEOUT_MS;
 
     /** Send to `endpoint`; nothing listening there is reported with what to do about it. */
     const send = async (endpoint: string): Promise<HookResponse> => {
@@ -202,8 +213,9 @@ async function forwardEvent(argv: string[], client: HookClient, configured: stri
             throw new Error(`${endpoint} did not answer ${Math.round(silentMs / 1000)} s ago; ${event} was not sent.`);
         }
         try {
-            return await new NexusClient({ endpoint }).hook({ client, input }, timeoutMs, silentMs === undefined ? undefined : RETRY_CONNECT_MS);
+            return await new NexusClient({ endpoint }).hook({ client, input }, timeoutMs, silentMs !== undefined ? RETRY_CONNECT_MS : asks ? HOOK_REQUEST_TIMEOUT_MS : undefined);
         } catch (error) {
+            if (asks && error instanceof NexusTransportError && !error.beforeConnect && WAIT_RETRY_CODES.has(error.code ?? "")) return { output: { timeout: true } };
             if (error instanceof NexusTransportError && SILENT_CODES.has(error.code ?? "")) markUnreachable(endpoint);
             if (!(error instanceof NexusTransportError && error.code === "ECONNREFUSED")) throw error;
             throw new NexusTransportError(`No n2n-nexus-host at ${endpoint}. ${noDaemonHint(endpoint)}`, error.code);
@@ -242,6 +254,7 @@ async function forwardEvent(argv: string[], client: HookClient, configured: stri
             writeLaunchReceipt(client, input);
         } catch { /* ignored like any hook failure: the event has been forwarded */ }
     }
+    if (asks) return claudeDecision(await approvalAnswer(configured, target, input, response.output), stdin);
     const { output } = response;
     if (output?.nexusMonitor === true && typeof input.monitor_id === "string" && typeof input.session_id === "string") {
         delete output.nexusMonitor;
@@ -271,6 +284,33 @@ async function forwardEvent(argv: string[], client: HookClient, configured: stri
 
 /** The background wait ends before the client's hook timeout would kill it during a request. */
 const WAIT_DEADLINE_MS = (WAIT_HOOK_TIMEOUT_SEC - 10) * 1000;
+
+/** How long an approval waits for a host that is gone, such as during its upgrade. */
+const APPROVAL_OUTAGE_MS = 120_000;
+
+/** Ask the host again until the user has answered the approval in `input`; undefined when it needs no answer any more. */
+async function approvalAnswer(configured: string, endpoint: string, input: Record<string, unknown>, output: HookResponse["output"]): Promise<unknown> {
+    const deadline = Date.now() + WAIT_DEADLINE_MS;
+    let delay = WAKE_RETRY_FIRST_DELAY_MS;
+    let lostAt: number | undefined;
+    while (output?.timeout === true) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) return undefined;
+        try {
+            output = (await new NexusClient({ endpoint }).hook({ client: "claude", input }, Math.min(WAIT_REQUEST_TIMEOUT_MS, remaining), HOOK_REQUEST_TIMEOUT_MS)).output;
+            lostAt = undefined;
+            delay = WAKE_RETRY_FIRST_DELAY_MS;
+        } catch (error) {
+            if (!(error instanceof NexusTransportError) || !WAIT_RETRY_CODES.has(error.code ?? "")) throw error;
+            lostAt ??= Date.now();
+            if (Date.now() - lostAt > APPROVAL_OUTAGE_MS) throw error;
+            await new Promise((resolve) => setTimeout(resolve, delay));
+            delay = Math.min(delay * 2, RECONNECT_MAX_DELAY_MS);
+            endpoint = await resolveEndpoint(configured, { fresh: true });
+        }
+    }
+    return output?.approval;
+}
 
 /** A wake from the host: the notification text and the id its delivery is reported under. */
 type Wake = { text: string; dispatchId: string; endpoint: string };

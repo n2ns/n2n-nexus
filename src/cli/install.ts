@@ -37,6 +37,7 @@ import { spawnClientSync } from "./client-command.js";
 import { claudeConfigDir, codexHome, piAgentDir } from "./client-dirs.js";
 import { entryScript } from "./entry.js";
 import { currentUpdatePermissionIssue, installHint, migrationHint } from "./update-permissions.js";
+import { CODEX_QUESTION_TOOL } from "./approval.js";
 import { CLAUDE_CALL_EVENTS, CLAUDE_EVENTS, CODEX_EVENTS, hookCommand, isOurs, windowsHookCommand } from "./hook-command.js";
 import { mcpConfigFile, readMcpCommand } from "./mcp-config.js";
 import { PI_EXTENSION_MARK, type PiExtensionCommand, piExtensionFile, readPiExtensionFile, renderPiExtension, writePiExtension } from "./pi.js";
@@ -98,7 +99,9 @@ function addOurEntries(config: HooksFile, client: HookClient, command: string, c
     const hooks = (config.hooks ??= {});
     for (const event of EVENTS[client]) {
         // Codex clamps the timeout of these hooks to 3 s and warns about a longer one, so ask for 3 s there.
-        const timeout = client === "codex" && (event === "SessionEnd" || event === "Interrupt") ? CODEX_SHORT_HOOK_TIMEOUT_SEC : HOOK_TIMEOUT_SEC;
+        // A permission request of Claude Code waits for the user, who may answer on the phone.
+        const timeout = client === "codex" && (event === "SessionEnd" || event === "Interrupt") ? CODEX_SHORT_HOOK_TIMEOUT_SEC
+            : client === "claude" && event === "PermissionRequest" ? WAIT_HOOK_TIMEOUT_SEC : HOOK_TIMEOUT_SEC;
         const entry: HookEntry = { type: "command", command, timeout };
         if (commandWindows) entry.commandWindows = commandWindows;
         if (client === "claude" && CLAUDE_CALL_EVENTS.includes(event)) entry.onFailure = "continue";
@@ -106,6 +109,10 @@ function addOurEntries(config: HooksFile, client: HookClient, command: string, c
         const groups = hooks[event];
         if (Array.isArray(groups)) groups.push(group);
         else hooks[event] = [group];
+    }
+    // What Codex asks the user is in its call of this tool only; its other calls need no hook.
+    if (client === "codex") {
+        hooks.PreToolUse = [{ matcher: CODEX_QUESTION_TOOL, hooks: [{ type: "command", command, ...(commandWindows ? { commandWindows } : {}), timeout: HOOK_TIMEOUT_SEC } satisfies HookEntry] }];
     }
     // The background wait that wakes an idle conversation (hook.ts --wait): Claude runs it as an
     // asyncRewake hook; for Codex it starts a detached wait and returns at once.

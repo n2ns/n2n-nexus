@@ -406,7 +406,7 @@ func (a *Agents) expireStale(now time.Time) ([]string, error) {
 			if err := a.clearInterruption(id); err != nil {
 				return nil, err
 			}
-			delete(a.approvals, id)
+			a.dropApprovals(id)
 		}
 		if checkSubscriptions {
 			for _, id := range missing {

@@ -212,7 +212,7 @@ describe("n2n-nexus hook, forwarding", () => {
         fs.rmSync(path.join(HOME, ".n2n-nexus", "unreachable-endpoint"), { force: true });
     }, 30_000);
 
-    it("matches reordered Claude inputs locally and never forwards the original arguments or a supplied digest", async () => {
+    it("matches reordered Claude inputs locally and never forwards a supplied digest, or the arguments of a call that asks nothing", async () => {
         const base = { session_id: "s1", cwd: "/work", tool_name: "Bash" };
         const pre = { ...base, hook_event_name: "PreToolUse", tool_use_id: "tool-1" };
         const request = { ...base, hook_event_name: "PermissionRequest" };
@@ -228,10 +228,57 @@ describe("n2n-nexus hook, forwarding", () => {
             const tool_input_digest = createHash("sha256").update(JSON.stringify(normalized)).digest("hex");
             expected.push({
                 url: "/api/hook",
-                body: { client: "claude", input: { ...event, tool_input_digest, machine: expectedMachine("Test_Distro") } }
+                body: { client: "claude", input: { ...event, tool_input_digest, machine: expectedMachine("Test_Distro"),
+                    ...(event === request ? { approval_id: expect.any(String), approval: { kind: "permission", via: "approve", tool: "Bash", input: tool_input, truncated: false } } : {}) } }
             });
         }
         expect(fake.requests).toEqual(expected);
+    });
+
+    it("asks on until the user has answered on the phone, also after the connection broke, and prints the decision", async () => {
+        const question = { question: "Which?", header: "Pick", options: [{ label: "One", description: "first", preview: "x" }], multiSelect: false };
+        const ask = async (tool_name: string, tool_input: object, ...answers: object[]) => {
+            fake.requests.length = 0;
+            fake.respond = () => ({ raw: JSON.stringify({ output: answers.shift() }) });
+            const stdin = { hook_event_name: "PermissionRequest", session_id: "s1", cwd: "/work", tool_name, tool_input };
+            const { stdout } = await runHook(["claude", "--endpoint", fake.endpoint], JSON.stringify(stdin));
+            const inputs = fake.requests.map((r) => (r.body as { input: { approval_id: string; approval: object } }).input);
+            expect(new Set(inputs.map((input) => input.approval_id)).size).toBe(1);
+            return { approval: inputs.at(-1)!.approval, count: inputs.length, decision: stdout && (JSON.parse(stdout) as { hookSpecificOutput: object }).hookSpecificOutput };
+        };
+        const decided = (decision: object) => ({ hookEventName: "PermissionRequest", decision });
+
+        const asked = await ask("AskUserQuestion", { questions: [question] }, { approval_id: "x", timeout: true }, { approval: { allow: true, answers: { "Which?": "neither" } } });
+        expect(asked).toEqual({
+            count: 2,
+            approval: { kind: "question", via: "approve", tool: "AskUserQuestion", input: { questions: [question] }, truncated: false,
+                questions: [{ ...question, options: [{ label: "One", description: "first" }] }] },
+            decision: decided({ behavior: "allow", updatedInput: { questions: [question], answers: { "Which?": "neither" } } })
+        });
+        const plan = await ask("ExitPlanMode", { plan: "p" }, { approval: { allow: false, message: "smaller" } });
+        expect(plan.approval).toMatchObject({ kind: "plan", input: { plan: "p" } });
+        expect(plan.decision).toEqual(decided({ behavior: "deny", message: "smaller" }));
+        const long = await ask("Write", { content: "界".repeat(30_000) }, { gone: true });
+        expect(long).toEqual({ count: 1, approval: { kind: "permission", via: "approve", tool: "Write", truncated: true }, decision: "" });
+    });
+
+    it("takes what Codex asks from its tool call, and what a prompt answers", async () => {
+        const base = { session_id: "s1", cwd: "/work" };
+        const send = async (event: object) => {
+            fake.requests.length = 0;
+            await runHook(["codex", "--endpoint", fake.endpoint], JSON.stringify({ ...base, ...event }));
+            return (fake.requests[0].body as { input: Record<string, unknown> }).input;
+        };
+        const tool_input = { questions: [{ question: "Color?", options: ["green", "red"] }] };
+        expect((await send({ hook_event_name: "PreToolUse", tool_name: "request_user_input_async", tool_use_id: "c1", tool_input })).approval).toEqual({
+            kind: "question", via: "say", tool: "request_user_input_async", input: tool_input, truncated: false,
+            questions: [{ question: "Color?", header: "", options: [{ label: "green", description: "" }, { label: "red", description: "" }], multiSelect: false }]
+        });
+        const reply = [{ answer: "green", question: "Color?", questionItemId: JSON.stringify(["request_user_input_async", "c1", 0]) }];
+        const prompt = `<send_user_message_question_reply>\n${JSON.stringify(reply)}\n</send_user_message_question_reply>`;
+        const answered = await send({ hook_event_name: "UserPromptSubmit", prompt });
+        expect(answered.answered_questions).toEqual([{ tool_use_id: "c1", question: 0 }]);
+        expect(answered).not.toHaveProperty("prompt");
     });
 
     it.each(["PostToolUse", "PostToolUseFailure", "PostToolBatch"])("keeps %s tool payloads out of the host request", async event => {

@@ -89,6 +89,13 @@ type Agents struct {
 	peers   peerWatches
 	// turns: the links that watch what sessions say at the end of a turn.
 	turns map[*api.Watch]bool
+	// asked: what sessions ask their user, oldest first, and the links that watch it.
+	asked           []*approval
+	approvalWatches map[*api.Watch]bool
+	// approvalOutputs: what ended an approval while its hook was about to ask again.
+	approvalOutputs map[string]map[string]any
+	// calls: per Claude Code session, its tool calls in progress by their ID.
+	calls map[string]map[string]toolCall
 	// frames: for each session with a link, the frame of its last SessionStart there, or the link alone (late).
 	frames map[string]api.Frame
 }
@@ -155,26 +162,29 @@ func New(o Options) (*Agents, error) {
 		o.Logger = log.Default()
 	}
 	a := &Agents{
-		o:             o,
-		started:       o.Clock.Now(),
-		storage:       conversationStore{store: o.Store, hook: &o.Contract.Hook},
-		closing:       make(chan struct{}),
-		waiters:       map[string][]*waiter{},
-		interrupted:   map[string]*interruption{},
-		frames:        map[string]api.Frame{},
-		prompts:       map[string]string{},
-		approvals:     map[string]approvalBatch{},
-		disconnected:  map[string]time.Time{},
-		monitors:      map[string]*sessionMonitor{},
-		monitorOwners: map[string]*sessionMonitor{},
-		autoTurns:     map[string]int{},
-		wokenAt:       map[string]wakeMark{},
-		dispatches:    map[string][]*dispatch{},
-		toolAnnounced: map[string][]string{},
-		toolMeetings:  map[string]map[string]int64{},
-		goingOffline:  map[string]bool{},
-		turns:         map[*api.Watch]bool{},
-		heldStop:      map[string]bool{},
+		o:               o,
+		started:         o.Clock.Now(),
+		storage:         conversationStore{store: o.Store, hook: &o.Contract.Hook},
+		closing:         make(chan struct{}),
+		waiters:         map[string][]*waiter{},
+		interrupted:     map[string]*interruption{},
+		frames:          map[string]api.Frame{},
+		prompts:         map[string]string{},
+		approvals:       map[string]approvalBatch{},
+		disconnected:    map[string]time.Time{},
+		monitors:        map[string]*sessionMonitor{},
+		monitorOwners:   map[string]*sessionMonitor{},
+		autoTurns:       map[string]int{},
+		wokenAt:         map[string]wakeMark{},
+		dispatches:      map[string][]*dispatch{},
+		toolAnnounced:   map[string][]string{},
+		toolMeetings:    map[string]map[string]int64{},
+		goingOffline:    map[string]bool{},
+		turns:           map[*api.Watch]bool{},
+		calls:           map[string]map[string]toolCall{},
+		approvalWatches: map[*api.Watch]bool{},
+		approvalOutputs: map[string]map[string]any{},
+		heldStop:        map[string]bool{},
 	}
 	if err := a.undoKept(); err != nil {
 		return nil, err
@@ -196,6 +206,8 @@ func (a *Agents) Register(srv *api.Server) {
 	srv.SetHook(a.Hook)
 	srv.SetPeerWatch(a.watchPeers)
 	srv.SetTurnWatch(a.watchTurns)
+	srv.SetApprovalWatch(a.watchApprovals)
+	srv.SetApprove(a.approve)
 }
 
 func (a *Agents) locked(fn api.ToolFunc) api.ToolFunc {

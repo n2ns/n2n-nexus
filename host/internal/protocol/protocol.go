@@ -120,6 +120,7 @@ type Hook struct {
 	Timing              struct {
 		ListenWaitMs          int64 `json:"listenWaitMs"`
 		HookTimeoutSec        int64 `json:"hookTimeoutSec"`
+		WaitHookTimeoutSec    int64 `json:"waitHookTimeoutSec"`
 		WakePromptWindowMs    int64 `json:"wakePromptWindowMs"`
 		ToolUseBindingTtlMs   int64 `json:"toolUseBindingTtlMs"`
 		MessageTtlMs          int64 `json:"messageTtlMs"`
@@ -199,6 +200,7 @@ type Hook struct {
 		StanceWaiting           string `json:"stanceWaiting"`
 		NoAgentSessionError     string `json:"noAgentSessionError"`
 		SubagentError           string `json:"subagentError"`
+		ApprovalDenied          string `json:"approvalDenied"`
 		WaiterReminder          string `json:"waiterReminder"`
 	} `json:"texts"`
 	Schemas struct {

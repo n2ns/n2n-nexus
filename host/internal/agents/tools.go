@@ -207,7 +207,11 @@ func (a *Agents) toolSend(c api.Call, args sendArgs) (any, error) {
 	if to == nil {
 		return nil, noRecipient(args.To, "Unknown recipient '"+args.To+"'. Call peers for session ids and names.")
 	}
-	return a.deliver(self, to, args.Text, args.RequestID, nil, args.NotifyWhenIdle, args.ExpectsReply)
+	out, err := a.deliver(self, to, args.Text, args.RequestID, nil, args.NotifyWhenIdle, args.ExpectsReply)
+	if err == nil {
+		a.saidTo(self, to.ID)
+	}
+	return out, err
 }
 
 type broadcastArgs struct {
