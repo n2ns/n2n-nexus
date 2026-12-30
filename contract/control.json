@@ -6,7 +6,7 @@
     },
     "lan on|off": {
       "answer": "status",
-      "does": "Lets the local network reach the host, or not, and restarts the running host. On Windows it also adds the firewall rule after a confirmation by the administrator."
+      "does": "Lets the local network reach the host, or not, and restarts the running host. On Windows it also adds the firewall rules, or removes them, after a confirmation by the administrator. When only the removal fails, LAN access is off and the error says that the rules remain."
     },
     "autostart on|off": {
       "answer": "status",

@@ -8,9 +8,14 @@ All notable changes to this project will be documented in this file.
 
 Upgrade Host, the npm client, Sixer and AI Worker together: the contract version is 7 and the older ones do not work with the new ones.
 
+Upgrade the standalone Host manually; it does not upgrade to this release by itself. The database schema has changed. Stop the Host and back up its data directory before upgrading. To roll back, restore the matching backup before starting the older Host, which cannot open the upgraded database.
+
 ### Added
 
 - Clients can subscribe to the task list on a link with `watchTasks`. The Host sends the tasks once and then every change, so clients no longer have to call `list_tasks` repeatedly. Phones connected through the relay can subscribe too. Changes do not wake a model.
+- The tray shows the version and where the Host runs: in this tray, in the background service, in a terminal or in another tray.
+- The tray shows when a new version needs a manual upgrade.
+- `n2n-nexus-host auto-update on|off` confirms what it did. Commands name the option or argument they do not know.
 
 ### Changed
 
@@ -18,15 +23,24 @@ Upgrade Host, the npm client, Sixer and AI Worker together: the contract version
 - `n2n-nexus install sixer` writes `hooks.json` and `mcp.json` beside the settings file that Sixer and AI Worker read now, in the folder `nexus`. `NEXUS_CONFIG` replaces `MR_SIX_CONFIG`.
 - The desktop updater is called `sixer-update` and the Mac app `Sixer.app`.
 - `control status` and `sixer-update` report the progress of a download (`downloaded`, `total`) and how the last installation ended (`lastInstall`).
+- **Restart** in the tray starts the program on disk, so it also finishes a Homebrew upgrade.
+- Turning off LAN access on Windows removes the firewall rules after a confirmation by the administrator.
 
 ### Fixed
 
 - The desktop update no longer fails on a slow network: it gives up only after a minute without data, not after 15 minutes in all. An interrupted download continues where it stopped.
 - A desktop update that was not installed is reported with its reason and the installation log, instead of leaving no trace. The tray shows a notice.
+- Starting a second tray shows a notice and ends, instead of leaving an icon that stays without a Host.
+- The tray starts the Host again by itself once the port is free or `settings.json` is corrected, and says what is wrong until then.
+- The tray no longer treats a Host of another data directory as its own. It names the program that uses the port.
+- **Restart** with an error in `settings.json` no longer stops the running Host.
+- Quitting the tray stops the Host properly on macOS and Windows, and when the session ends on Linux.
+- Automatic Host upgrades no longer fail on a slow network: they give up only after a minute without data, and the next check continues the download.
 
 ### Removed
 
 - The tray no longer has **Settings…**, which opened a program that is not shipped any more.
+- `n2n-nexus-host auto-update` no longer takes `--method`, and `check`, `status` and `off` no longer take `--root`, which had no effect.
 
 ## [Host 0.23.0 / Client 0.23.0] - 2026-12-30
 

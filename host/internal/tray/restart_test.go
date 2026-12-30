@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"os"
@@ -29,7 +30,8 @@ func TestMain(m *testing.M) {
 	if v := os.Getenv(helperEnv); v != "" {
 		dir, port, _ := strings.Cut(v, "|")
 		// A supervised serve: it records a supervisor and answers /health.
-		if _, err := host.AcquireLock(dir, os.Getpid(), os.Getppid(), host.RoleSupervised); err != nil {
+		lock, err := host.AcquireLock(dir, os.Getpid(), os.Getppid(), host.RoleSupervised)
+		if err != nil {
 			os.Exit(3)
 		}
 		// It restarts on request, as serve under a supervisor does.
@@ -38,6 +40,7 @@ func TestMain(m *testing.M) {
 			_, _ = io.WriteString(w, `{"ok":true,"service":"n2n-nexus","version":"svc","sessions":{"online":2}}`)
 		})
 		_ = http.ListenAndServe("127.0.0.1:"+port, nil)
+		lock.Release() // keeps the lock from being collected, which would free it
 		os.Exit(4)
 	}
 	// No test shows a dialog or a desktop notification on the machine it runs on.
@@ -45,14 +48,19 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// freePort is below the ports that systems hand out by themselves, so that no
+// other process gets it while a test has it closed.
 func freePort(t *testing.T) int {
 	t.Helper()
-	ln, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	for range 100 {
+		port := 20000 + rand.IntN(10000)
+		if ln, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", port)); err == nil {
+			ln.Close()
+			return port
+		}
 	}
-	defer ln.Close()
-	return ln.Addr().(*net.TCPAddr).Port
+	t.Fatal("no free port")
+	return 0
 }
 
 // fakeService writes settings.json for a free port in dir and starts a helper
@@ -133,8 +141,8 @@ func TestControllerRestartNeverHostsInProcess(t *testing.T) {
 func TestStatusAndAddressLines(t *testing.T) {
 	s := config.Defaults()
 	s.Host = "0.0.0.0"
-	a := &app{t: chinese, external: "127.0.0.1:5688", settings: s}
-	if got, want := a.statusTitle(), "运行中 · 后台服务"; got != want {
+	a := &app{o: Options{Version: "1.2.4"}, t: chinese, external: "127.0.0.1:5688", settings: s, version: "1.2.3", holder: host.LockInfo{Role: host.RoleSupervised}}
+	if got, want := a.statusTitle(), "运行中 · 后台服务 · 版本 1.2.3"; got != want {
 		t.Fatalf("status: got %q, want %q", got, want)
 	}
 	if got, want := a.addressTitle(), "http://0.0.0.0:5688"; got != want {
@@ -147,7 +155,7 @@ func TestStatusAndAddressLines(t *testing.T) {
 	}
 	// The service stopped answering: the status says so and the error takes the address line.
 	a.lastErr = errors.New(chinese.ServiceDown)
-	if got, want := a.statusTitle(), "未运行"; got != want {
+	if got, want := a.statusTitle(), "未运行 · 版本 1.2.4"; got != want {
 		t.Fatalf("stopped status: got %q, want %q", got, want)
 	}
 	if got, want := a.addressTitle(), "后台服务无响应"; got != want {
@@ -199,7 +207,7 @@ func TestTrayLogFiles(t *testing.T) {
 	external, online := a.external, a.online
 	a.mu.Unlock()
 	if external == "" || online != 2 {
-		t.Fatalf("controller mode: external %q, online %d", external, online)
+		t.Fatalf("controller mode: external %q, online %d, error %v", external, online, a.lastErr)
 	}
 	if _, err := os.Stat(filepath.Join(logDir, "host.log")); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("a controlling tray wrote host.log: %v", err)

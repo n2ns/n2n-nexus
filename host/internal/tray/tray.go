@@ -46,14 +46,21 @@ type app struct {
 	h                *host.Host     // the in-process host, nil when not running here
 	hostLogs         io.WriteCloser // host.log of the in-process host, nil when none
 	external         string         // address of a host running elsewhere (controller mode), "" if none
+	holder           host.LockInfo  // the lock of that host, as last read
+	version          string         // the version of that host
 	lastErr          error
-	online           int // agent sessions not offline, as last read
+	logged           string // the last failed start in tray.log
+	owner, ownerOf   string // the program on the port, and for which problem it was looked up
+	closed           bool   // the tray is quitting: it starts no host any more
+	online           int    // agent sessions not offline, as last read
 	settings         config.Settings
 	stopRestartWatch chan struct{}
 	checkUpdate      func(string, *log.Logger)
 	onUpdate         func()
 	stopUpdateLoop   chan struct{}
 	updateStatus     update.Status
+
+	manualUpdate *systray.MenuItem // "a new version needs a manual upgrade"
 
 	status, address, sessions, lan, autostart, checkUpdateItem, installUpdateItem, restart *systray.MenuItem
 }
@@ -63,10 +70,24 @@ type app struct {
 func Run(o Options, checkUpdate func(string, *log.Logger)) error {
 	a, logs := newApp(o)
 	defer logs.Close()
+	if info, err := host.ReadLock(o.DataDir); err == nil && info.Held && info.Role == host.RoleTray {
+		a.logger.Printf("the tray with PID %d already runs the host for %s", info.PID, o.DataDir)
+		notify(a.t.Tooltip, a.t.AlreadyOpen)
+		return nil
+	}
 	a.checkUpdate = checkUpdate
 	relaunch := make(chan struct{}, 1)
-	a.onUpdate = func() { relaunch <- struct{}{}; systray.Quit() }
-	systray.Run(a.ready, a.exit)
+	a.onUpdate = func() {
+		select {
+		case relaunch <- struct{}{}:
+		default:
+		}
+		systray.Quit()
+	}
+	a.quitOnSignal()
+	runLoop(a)
+	// On macOS the loop ends without calling a.exit, on Windows while it still runs.
+	a.exit()
 	select {
 	case <-relaunch:
 		if config.Bundled() {
@@ -98,6 +119,7 @@ func (a *app) ready() {
 	a.address.Disable()
 	a.sessions = systray.AddMenuItem("…", "")
 	a.sessions.Disable()
+	a.addManualUpdate()
 	systray.AddSeparator()
 	logs := systray.AddMenuItem(a.t.OpenLogs, "")
 	data := systray.AddMenuItem(a.t.OpenData, "")
@@ -164,6 +186,7 @@ func (a *app) ready() {
 func (a *app) exit() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.closed = true
 	if a.stopUpdateLoop != nil {
 		close(a.stopUpdateLoop)
 		a.stopUpdateLoop = nil
@@ -188,19 +211,24 @@ func (a *app) stopHost() {
 	}
 }
 
-// start (a.mu held) loads the settings and either finds a running host or starts one here.
+// start (a.mu held) loads the settings and either finds a running host or starts
+// one here. After a failure poll calls it again.
 func (a *app) start() {
+	if a.closed {
+		return
+	}
 	started := time.Now()
 	a.lastErr, a.external = nil, ""
 	s, err := config.LoadSettings(a.o.DataDir)
 	a.settings = s
 	if err != nil {
-		a.lastErr = err
+		a.fail(fmt.Errorf(a.t.SettingsWrong, err))
 		return
 	}
-	if addr := findRunning(s); addr != "" {
-		a.external = addr
-		a.logger.Printf("a host already answers on http://%s; the tray only controls it", addr)
+	if addr, v := findRunning(s); addr != "" {
+		if !a.control(addr) {
+			a.fail(a.foreignHost(addr, v))
+		}
 		return
 	}
 	logs := host.LogWriter(a.o.LogDir)
@@ -208,10 +236,13 @@ func (a *app) start() {
 	h, err := host.Start(host.Options{Version: a.o.Version, DataDir: a.o.DataDir, Settings: s, Logger: hostLogger, Role: host.RoleTray})
 	if err != nil {
 		_ = logs.Close()
-		a.lastErr = err
-		a.logger.Print(err)
+		// A host of this data directory may listen on another port, or have only just started.
+		if lock, lockErr := host.ReadLock(a.o.DataDir); lockErr != nil || !lock.Held || !a.control(lockAddr(lock)) {
+			a.fail(a.startError(err))
+		}
 		return
 	}
+	a.logged, a.ownerOf = "", ""
 	a.h, a.hostLogs = h, logs
 	if !config.Bundled() && a.checkUpdate != nil {
 		a.checkUpdate(a.o.DataDir, a.logger)
@@ -222,16 +253,7 @@ func (a *app) start() {
 		h.WatchUpgrade(a.o.DataDir, a.stopRestartWatch, a.onUpdate)
 		update.WatchHost(a.o.Exe, a.o.DataDir, a.stopRestartWatch, a.logger)
 	}
-	host.WatchRestart(a.o.DataDir, started, time.Second, a.stopRestartWatch, func() {
-		go func() {
-			a.mu.Lock()
-			defer a.mu.Unlock()
-			a.restartHost()
-			if a.status != nil {
-				a.refresh()
-			}
-		}()
-	})
+	a.watchRestart(h, started)
 	for _, l := range []*log.Logger{hostLogger, a.logger} {
 		l.Print(host.ReadyLine(a.o.Version, h))
 		l.Printf("data: %s", a.o.DataDir)
@@ -255,22 +277,22 @@ func (a *app) poll() {
 		}
 		a.online = n
 	case a.external != "":
-		if info, ok := service.Health(a.external, time.Second); ok {
-			a.online, a.lastErr = info.Online, nil
+		if a.control(a.external) {
 			return
 		}
 		// The service may be back on other settings (service install --port, an edited file).
 		if s, err := config.LoadSettings(a.o.DataDir); err == nil {
 			a.settings = s
-			if addr := findRunning(s); addr != "" {
-				a.external = addr
-				if info, ok := service.Health(addr, time.Second); ok {
-					a.online, a.lastErr = info.Online, nil
-					return
+			if addr, v := findRunning(s); addr != "" {
+				if !a.control(addr) {
+					a.fail(a.foreignHost(addr, v))
 				}
+				return
 			}
 		}
-		a.lastErr = errors.New(a.t.ServiceDown)
+		a.lastErr = errors.New(a.gone())
+	default:
+		a.start()
 	}
 }
 
@@ -288,15 +310,27 @@ func (a *app) loadUpdateStatus() {
 // service's with no error since.
 func (a *app) running() bool { return a.h != nil || (a.external != "" && a.lastErr == nil) }
 
-// statusTitle (a.mu held) is the status line: running (and where), or not.
+// statusTitle (a.mu held) is the status line: running (and where), or not, and the version.
 func (a *app) statusTitle() string {
 	switch {
 	case a.h != nil:
-		return a.t.StatusRunning
-	case a.running():
-		return a.t.StatusService
+		return fmt.Sprintf(a.t.StatusRunning, a.o.Version)
+	case !a.running():
+		return fmt.Sprintf(a.t.StoppedVersion, a.t.StatusStopped, a.o.Version)
+	case a.supervised():
+		return fmt.Sprintf(a.t.StatusService, a.version)
+	case a.holder.Role == host.RoleTray:
+		return fmt.Sprintf(a.t.StatusOtherTray, a.version)
 	}
-	return a.t.StatusStopped
+	return fmt.Sprintf(a.t.StatusServe, a.version)
+}
+
+// tooltip (a.mu held) is the text over the icon: it says so when no host runs.
+func (a *app) tooltip() string {
+	if a.running() {
+		return a.t.Tooltip
+	}
+	return a.t.Tooltip + " · " + a.t.StatusStopped
 }
 
 // addressURL (a.mu held) is the URL of a running host: the address it listens
@@ -329,6 +363,8 @@ func (a *app) addressTitle() string {
 
 // refresh (a.mu held) updates the menu from the state.
 func (a *app) refresh() {
+	systray.SetTooltip(a.tooltip())
+	a.refreshManualUpdate()
 	a.status.SetTitle(a.statusTitle())
 	a.address.SetTitle(a.addressTitle())
 	if a.running() {
@@ -453,29 +489,41 @@ func (a *app) open(dir string) {
 // host, or, in controller mode, asks the service's serve to restart (a request
 // file in the data directory: the tray may not end a process of another logon
 // session) so its supervisor starts it again with the new settings, and
-// waits up to restartWait for it to answer. A controller stays a controller:
-// it never starts a host in-process, which would take the lock from the service.
+// waits up to restartWait for it to answer. While the service exists the tray
+// stays a controller: a host in-process would take the lock from the service.
+// When the controlled host is gone for good, the host starts here. With a wrong
+// settings.json nothing is stopped: the host could not start again.
 func (a *app) restartHost() {
+	s, err := config.LoadSettings(a.o.DataDir)
+	if err != nil {
+		a.refuseRestart(fmt.Sprintf(a.t.SettingsWrong, err))
+		return
+	}
 	if a.external == "" {
 		a.stopHost()
 		a.start()
 		return
 	}
 	info, err := host.ReadLock(a.o.DataDir)
-	if err != nil || !info.Held || info.Supervisor == 0 {
+	switch {
+	case err == nil && !info.Held && a.supervised() && service.Running(a.holder.Supervisor):
+		// Its supervisor is about to start serve again.
+	case err == nil && !info.Held:
+		a.start()
+		return
+	case err != nil || info.Supervisor == 0:
 		go notify(a.t.Tooltip, a.t.RestartNoControl)
 		return
+	default:
+		if err := host.RequestRestart(a.o.DataDir); err != nil {
+			a.logger.Printf("restart request: %v", err)
+			go notify(a.t.Tooltip, fmt.Sprintf(a.t.Error, err))
+			return
+		}
+		a.holder = info
+		a.logger.Printf("asked serve PID %d to restart; its supervisor starts it again", info.PID)
 	}
-	if err := host.RequestRestart(a.o.DataDir); err != nil {
-		a.logger.Printf("restart request: %v", err)
-		go notify(a.t.Tooltip, fmt.Sprintf(a.t.Error, err))
-		return
-	}
-	a.logger.Printf("asked serve PID %d to restart; its supervisor starts it again", info.PID)
-	if fresh, err := config.LoadSettings(a.o.DataDir); err == nil {
-		a.settings = fresh // the service restarts with what settings.json says now
-	}
-	s := a.settings
+	a.settings = s // the service restarts with what settings.json says now
 	a.mu.Unlock()
 	addr := awaitService(a.o.DataDir, s, info.PID, restartWait)
 	a.mu.Lock()
@@ -485,7 +533,7 @@ func (a *app) restartHost() {
 		go notify(a.t.Tooltip, fmt.Sprintf(a.t.ServiceNotBack, int(restartWait/time.Second)))
 		return
 	}
-	a.external, a.lastErr = addr, nil
+	a.control(addr)
 	a.logger.Printf("the service answers again on http://%s", addr)
 }
 
@@ -494,7 +542,7 @@ func (a *app) restartHost() {
 // answers, so the read never races the new serve for a free lock.
 func awaitService(dataDir string, s config.Settings, oldPID int, wait time.Duration) string {
 	for deadline := time.Now().Add(wait); time.Now().Before(deadline); time.Sleep(250 * time.Millisecond) {
-		addr := findRunning(s)
+		addr, _ := findRunning(s)
 		if addr == "" {
 			continue
 		}
@@ -503,13 +551,6 @@ func awaitService(dataDir string, s config.Settings, oldPID int, wait time.Durat
 		}
 	}
 	return ""
-}
-
-func (a *app) doRestart() {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.restartHost()
-	a.refresh()
 }
 
 func (a *app) toggleLAN() {
@@ -534,6 +575,12 @@ func (a *app) toggleLAN() {
 		}
 	}
 	a.restartHost()
+	if !on {
+		if err := removeRules(s.Port, s.DiscoveryPort); err != nil {
+			a.logger.Printf("firewall: %v", err)
+			go notify(a.t.Tooltip, fmt.Sprintf(a.t.FirewallKept, s.Port, s.DiscoveryPort, err))
+		}
+	}
 	a.refresh()
 }
 

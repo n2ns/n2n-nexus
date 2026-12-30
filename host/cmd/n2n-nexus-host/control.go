@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"io/fs"
@@ -30,6 +31,9 @@ var controlRestartWait = 20 * time.Second
 
 // controlAllowLAN adds firewall rules on Windows when LAN is enabled; tests may replace it.
 var controlAllowLAN = tray.AllowLAN
+
+// controlRemoveLAN removes them when LAN is disabled; tests may replace it.
+var controlRemoveLAN = tray.RemoveLAN
 
 // controlChinese reports whether control messages should be in Chinese; tests may replace it.
 var controlChinese = tray.SystemChinese
@@ -151,29 +155,21 @@ type controlError struct {
 	Error string `json:"error"`
 }
 
-// extractRootFlag pulls --root <dir> or --root=<dir> out of args regardless of position,
-// rejecting unknown flags or missing values.
+// extractRootFlag pulls --root <dir> or --root=<dir> out of args regardless of position.
+// The error for an unknown flag or a missing value names it.
 func extractRootFlag(args []string) (pos []string, root string, err error) {
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		switch {
-		case a == "--root" || a == "-root":
-			if i+1 >= len(args) {
-				return nil, "", errors.New("missing value for --root")
-			}
-			i++
-			root = args[i]
-		case strings.HasPrefix(a, "--root="):
-			root = strings.TrimPrefix(a, "--root=")
-		case strings.HasPrefix(a, "-root="):
-			root = strings.TrimPrefix(a, "-root=")
-		case strings.HasPrefix(a, "-"):
-			return nil, "", errors.New("unknown flag")
-		default:
-			pos = append(pos, a)
+	fs := flag.NewFlagSet("", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&root, "root", "", "")
+	for {
+		if err := fs.Parse(args); err != nil {
+			return nil, "", err
 		}
+		if fs.NArg() == 0 {
+			return pos, root, nil
+		}
+		pos, args = append(pos, fs.Arg(0)), fs.Args()[1:]
 	}
-	return pos, root, nil
 }
 
 // controlCmd implements `n2n-nexus-host control <command> [--root <dir>]` (contract/control.json).
@@ -294,14 +290,19 @@ func controlSetLAN(root string, on bool, t controlTexts) error {
 		return err
 	}
 	lock, err := host.ReadLock(root)
-	if err != nil || !lock.Held {
+	if err != nil {
 		return err
 	}
-	if err := host.RequestRestart(root); err != nil {
-		return err
+	if lock.Held {
+		if err := host.RequestRestart(root); err != nil {
+			return err
+		}
+		if !awaitControlRestart(root, s, on, controlRestartWait) {
+			return fmt.Errorf(t.RestartTimeout, int(controlRestartWait/time.Second))
+		}
 	}
-	if !awaitControlRestart(root, s, on, controlRestartWait) {
-		return fmt.Errorf(t.RestartTimeout, int(controlRestartWait/time.Second))
+	if !on {
+		return controlRemoveLAN(s.Port, s.DiscoveryPort)
 	}
 	return nil
 }
