@@ -440,6 +440,9 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		if err := a.interrupt(id, before); err != nil {
 			return nil, nil, err
 		}
+		if event == "StopFailure" {
+			a.endTurn(client, id, input, turnFailed)
+		}
 		a.inEvent = ""
 		return holds, nil, a.idle(id, now)
 	}
@@ -486,6 +489,9 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		delete(a.toolAnnounced, id)
 		delete(a.toolMeetings, id)
 		woken, wake := a.userPrompted(id, now)
+		if err := a.beginTurn(client, id, woken, now); err != nil {
+			return nil, nil, err
+		}
 		if !woken {
 			if err := a.clearInterruption(id); err != nil {
 				return nil, nil, err
@@ -556,6 +562,7 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 	case "Stop":
 		// go_offline: the turn ends here and so does the session, as with SessionEnd.
 		if a.goingOffline[id] {
+			a.endTurn(client, id, input, turnStopped)
 			return nil, nil, a.endSession(client, id, now)
 		}
 		a.monitorTurn(id, false)
@@ -640,6 +647,9 @@ func (a *Agents) stop(client, id string, input map[string]any, answer *dispatch)
 	// A blocked Stop continues without a new prompt. Retire its fallback
 	// only once the turn really ends.
 	a.endTurnWait(id)
+	if !stopped {
+		a.endTurn(client, id, input, turnStopped)
+	}
 	return nil, a.idle(id, now)
 }
 

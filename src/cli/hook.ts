@@ -26,6 +26,7 @@ import { saveClaudeToolUse } from "./claude-tool-use.js";
 import { SHELL_NAMES, hookClientPid, parsePid, processAlive } from "./client-process.js";
 import { machineInfo } from "./machine.js";
 import { cleanTitle, readTitle } from "./title.js";
+import { lastAnswer } from "./turn-text.js";
 
 /** Errors after which a discovered daemon is looked up again: it was never reached, so resending is safe. */
 const UNREACHABLE_CODES = new Set(["ECONNREFUSED", "EHOSTUNREACH", "ENETUNREACH", "ETIMEDOUT", "EADDRNOTAVAIL"]);
@@ -148,6 +149,10 @@ async function forwardEvent(argv: string[], client: HookClient, configured: stri
         const mapped = antigravityInput(argv, stdin);
         if (!mapped) return nothing;
         input = mapped;
+        if (input.hook_event_name === "Stop") {
+            const answer = await lastAnswer(stdin.transcriptPath);
+            if (answer !== undefined) input.last_assistant_message = answer;
+        }
     } else {
         for (const field of HOOK_INPUT_FIELDS) {
             if (Object.prototype.hasOwnProperty.call(stdin, field)) input[field] = stdin[field];
