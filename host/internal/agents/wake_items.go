@@ -3,6 +3,7 @@ package agents
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"nexus/host/internal/api"
 )
@@ -20,11 +21,13 @@ type wakeMessage struct {
 	Machine string `json:"machine"`
 	Text    string `json:"text"`
 	// Answers is the message or broadcast of the recipient that this one answers, "" for none.
-	Answers      string          `json:"answers"`
-	ExpectsReply bool            `json:"expectsReply"`
-	Broadcast    bool            `json:"broadcast"`
-	Report       *taskReport     `json:"report,omitempty"`
-	Assignment   *wakeAssignment `json:"assignment,omitempty"`
+	Answers      string `json:"answers"`
+	ExpectsReply bool   `json:"expectsReply"`
+	Broadcast    bool   `json:"broadcast"`
+	// Cut: the text for a model does not show it whole.
+	Cut        bool            `json:"cut"`
+	Report     *taskReport     `json:"report,omitempty"`
+	Assignment *wakeAssignment `json:"assignment,omitempty"`
 }
 
 // taskReport is the report a message brings to the owner of a task, as
@@ -66,17 +69,18 @@ type wakeMeetingMessage struct {
 	Machine  string `json:"machine"`
 	Category string `json:"category"`
 	Text     string `json:"text"`
+	Cut      bool   `json:"cut"`
 }
 
-// addWakeItems gives d, which goes to a direct client, the items of b.
-func (a *Agents) addWakeItems(d *dispatch, b batch) error {
+// addWakeItems gives d, which goes to a direct client, the items of b, whose text for a model is shown.
+func (a *Agents) addWakeItems(d *dispatch, b batch, shown announcement) error {
 	// ids: the client stores a wake before it confirms it, and knows by them the items it already has.
 	ids := []string{}
 	messages := []wakeMessage{}
 	for _, m := range b.messages {
 		ids = append(ids, m.ID)
 		item := wakeMessage{ID: m.ID, From: m.FromID, Name: m.FromName, Title: m.FromTitle, Machine: m.FromMachine, Text: m.Text,
-			ExpectsReply: m.ExpectsReply, Broadcast: m.Kind == "broadcast"}
+			ExpectsReply: m.ExpectsReply, Broadcast: m.Kind == "broadcast", Cut: !slices.Contains(shown.whole, m.ID)}
 		if m.ReplyTo != nil {
 			item.Answers = *m.ReplyTo
 		}
@@ -106,7 +110,7 @@ func (a *Agents) addWakeItems(d *dispatch, b batch) error {
 		for _, m := range n.messages {
 			id := fmt.Sprintf("%s/%d", n.meetingID, m.seq)
 			ids = append(ids, id)
-			meeting.Messages = append(meeting.Messages, wakeMeetingMessage{id, m.seq, m.from, m.name, m.machine, m.category, m.text})
+			meeting.Messages = append(meeting.Messages, wakeMeetingMessage{id, m.seq, m.from, m.name, m.machine, m.category, m.text, m.row > shown.wholeMeetings[n.meetingID]})
 		}
 		meetings = append(meetings, meeting)
 	}

@@ -3,6 +3,7 @@ package core
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"io"
 	"log"
@@ -46,6 +47,9 @@ func (instances) Identity(c api.Call) (api.Identity, error) {
 // noAgents is the conversations' side of a host without any: nobody to tell, nothing to clean up.
 type noAgents struct{}
 
+func (noAgents) Confirming(_ api.Call, _ api.Identity, tx func(api.MarkRead) error) (string, error) {
+	return "", tx(func(_ *sql.Tx, _, _ string, mark func() error) error { return mark() })
+}
 func (noAgents) MeetingUpdated(string)                                  {}
 func (noAgents) MeetingClosed(_, _ string)                              {}
 func (noAgents) MeetingNotice(string, []string, string, api.NoticeData) {}
@@ -70,7 +74,7 @@ func newHarnessWith(t *testing.T, ids api.IdentityResolver, meetings ...api.Meet
 	logger := log.New(io.Discard, "", 0)
 	srv := api.New(api.Options{Version: "test", Contract: contract, Clock: clk, Logger: logger, LinkClosed: func(int64) {},
 		SessionOf: func(*api.Caller) string { return "" }, Modules: modules.New(st, clk)})
-	d := Deps{Store: st, Clock: clk, Contract: contract, Logger: logger, Identities: ids, Meetings: noAgents{}, Sessions: noAgents{}, Cleaner: noAgents{},
+	d := Deps{Store: st, Clock: clk, Contract: contract, Logger: logger, Identities: ids, Confirms: noAgents{}, Meetings: noAgents{}, Sessions: noAgents{}, Cleaner: noAgents{},
 		SessionExpiry: func() store.SessionExpiry {
 			return store.SessionExpiry{StaleBefore: store.ISO(clk.Now().Add(-time.Duration(contract.Hook.Timing.StaleSessionMs) * time.Millisecond))}
 		}, MeetingRetentionDays: 30, RetentionDays: 7}

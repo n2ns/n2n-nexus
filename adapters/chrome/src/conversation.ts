@@ -2,7 +2,7 @@
 // answer calls, and when a message may go into the input box. Only a conversation the
 // user connected is ever read or written.
 import { clear, draft, fill } from "./box";
-import { QUIET, parseCall, withAnswer } from "./calls";
+import { CONFIRMED, QUIET, parseCall, withAnswer } from "./calls";
 import { codeBlocks, toMarkdown } from "./markdown";
 import type { Answer, Ask, HookOutput, State } from "./protocol";
 import type { Site } from "./sites/site";
@@ -50,10 +50,17 @@ const REDELIVERY_MS = 2000;     // until the host has delivered again what it st
 /** What the host has delivered once it is confirmed, and what it brings: a message that the text shows cut has the key `cut <id>`. */
 type Receipt = { dispatchId: string; keys: string[] };
 type Wake = Receipt & { text: string };
+/** What read, read_messages, send_message and stance return of messages (contract/tools.json). */
+type Confirmed = { dispatchId?: string; meetingId?: string; messages?: { messageId?: string; id?: number }[]; unread?: { id: number; cut: boolean }[] };
 
 function toWake(out: NonNullable<HookOutput> & { wake: string }): Wake {
-    const cut = new Set((out.messages ?? []).filter((m) => !out.wake.includes(m.text)).map((m) => m.id));
+    const cut = new Set([...(out.messages ?? []), ...(out.meetings ?? []).flatMap((m) => m.messages)].filter((m) => m.cut).map((m) => m.id));
     return { text: out.wake, dispatchId: out.dispatchId!, keys: [...(out.messageIds ?? []).map((id) => (cut.has(id) ? `cut ${id}` : id)), ...(out.noticeIds ?? []).map((n) => `notice ${n}`)] };
+}
+/** The keys of the messages in the result of a tool that is confirmed. */
+function keysOf(result: Confirmed): string[] {
+    const inMeeting = (m: { id?: number }) => `${result.meetingId ?? "global"}/${m.id}`;
+    return [...(result.messages ?? []).map((m) => m.messageId ?? inMeeting(m)), ...(result.unread ?? []).map((m) => (m.cut ? `cut ${inMeeting(m)}` : inMeeting(m)))];
 }
 /** Whether `keys` bring all of `wanted`: a whole message also stands for its cut form, not the other way round. */
 const bring = (keys: string[], wanted: string[]) => wanted.length > 0 && wanted.every((k) => keys.includes(k) || keys.includes(k.replace(/^cut /, "")));
@@ -314,7 +321,7 @@ export class Conversation {
                 continue;
             }
             const text = call.answer ? toMarkdown(answer, (el) => this.site.readCode(el), (code) => code.language !== "nexus") : "";
-            const out = call.tool === "help" ? await this.help(call.args.tool) : await this.link.ask({ call: { tool: call.tool, args: withAnswer(call, text), caller: { client: "web", sessionId: this.session! }, ...(call.tool === "read" ? { confirm: true as const } : {}) } });
+            const out = call.tool === "help" ? await this.help(call.args.tool) : await this.link.ask({ call: { tool: call.tool, args: withAnswer(call, text), caller: { client: "web", sessionId: this.session! }, ...(CONFIRMED.has(call.tool) ? { confirm: true as const } : {}) } });
             if (this.session !== session) return;
             if (out.status !== 200) {
                 failed = true;
@@ -322,9 +329,9 @@ export class Conversation {
             } else if (call.tool === "go_offline") {
                 return this.disconnect();
             } else if (!QUIET.has(call.tool)) {
-                if (call.tool === "read") {
-                    const { dispatchId, ...result } = out.body.result as { dispatchId?: string; messages: { messageId: string }[] };
-                    if (dispatchId) receipts.push({ dispatchId, keys: result.messages.map((m) => m.messageId) });
+                if (CONFIRMED.has(call.tool)) {
+                    const { dispatchId, ...result } = out.body.result as Confirmed;
+                    if (dispatchId) receipts.push({ dispatchId, keys: keysOf(result) });
                     out.body.result = result;
                 }
                 results.push(`${call.tool}:\n${typeof out.body.result === "string" ? out.body.result : JSON.stringify(out.body.result)}`);

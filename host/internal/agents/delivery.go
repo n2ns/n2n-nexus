@@ -258,11 +258,6 @@ const (
 // read returns them or reply answers them, so Stop holds the turn for them.
 // closing ends the direct-message part when a message expects a reply.
 func (a *Agents) announce(sessionID string, b batch, label, closing string, mark readMark, d *dispatch) (string, error) {
-	if d != nil && d.kept {
-		if err := a.addWakeItems(d, b); err != nil {
-			return "", err
-		}
-	}
 	var client string
 	wantsReply := b.wantsReply()
 	if wantsReply {
@@ -275,6 +270,11 @@ func (a *Agents) announce(sessionID string, b batch, label, closing string, mark
 		}
 	}
 	rendered := renderAnnouncement(&a.o.Contract.Hook, b, client, label, closing, mark, wantsReply)
+	if d != nil && d.kept {
+		if err := a.addWakeItems(d, b, rendered); err != nil {
+			return "", err
+		}
+	}
 	if err := a.markAnnounced(sessionID, b, rendered.readMessages, rendered.readMeetings, mark, d); err != nil {
 		return "", err
 	}
@@ -285,18 +285,15 @@ func (a *Agents) announce(sessionID string, b batch, label, closing string, mark
 // message named per meeting in read, its meeting news read.
 func (a *Agents) markAnnounced(sessionID string, b batch, shown []string, read map[string]int64, mark readMark, d *dispatch) error {
 	now := store.ISO(a.o.Clock.Now())
+	if d != nil && d.members == nil {
+		var err error
+		if d.members, err = a.memberStates(sessionID, b.news); err != nil {
+			return err
+		}
+	}
 	err := a.storage.tx(func(tx *sql.Tx) error {
 		if d != nil {
 			d.takes(b)
-			if d.members == nil {
-				var err error
-				if d.members, err = memberStates(tx, sessionID, b.news); err != nil {
-					return err
-				}
-			}
-			if err := a.keep(tx, sessionID, d); err != nil {
-				return err
-			}
 		}
 		for _, m := range b.messages {
 			if err := updateItem(tx, sessionID, m.ID, "notified_at = ?", "notified_at IS NULL", now); err != nil {
@@ -313,7 +310,15 @@ func (a *Agents) markAnnounced(sessionID string, b batch, shown []string, read m
 				return err
 			}
 		}
-		return a.markMeetingsNotified(tx, sessionID, b.news, read)
+		if err := a.markMeetingsNotified(tx, sessionID, b.news, read); err != nil || d == nil {
+			return err
+		}
+		for i := range d.members {
+			if err := d.members[i].End(tx, sessionID); err != nil {
+				return err
+			}
+		}
+		return a.keep(tx, sessionID, d)
 	})
 	if err != nil {
 		return err

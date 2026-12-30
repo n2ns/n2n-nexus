@@ -190,7 +190,7 @@ A program that runs by itself, such as a bot, a voice assistant or a worker, nee
    { "id": 3, "call": { "tool": "report_task", "caller": { "client": "acme-bot", "sessionId": "main" },
      "args": { "taskId": "5b...", "dispatchId": "71...", "expectedRevision": 0, "status": "accepted", "report": "Started" } } }
    ```
-6. **Confirm what `read` and events bring.** `read`, and the output of `UserPromptSubmit`, `PostToolUse` or a held `Stop`, count as delivered when the host answers: an answer lost with the link takes its messages along. Add `"confirm": true` and they are treated as a wake is. The `result` of `read` then has a `dispatchId`; the `output` of an event has `dispatchId`, `messageIds`, `noticeIds`, `messages`, `notices` and `meetings` beside its text. Confirm with `WakeResult` once you have stored or handled them. Without news there is no `dispatchId`. Hook clients cannot use `confirm`.
+6. **Confirm what tools and events bring.** The messages in the result of `read`, of `read_messages` in unread mode, and of a `send_message` or `stance` that attaches unread messages, and the output of `UserPromptSubmit`, `PostToolUse` or a held `Stop`, count as delivered when the host answers: an answer lost with the link takes its messages along. Add `"confirm": true` and they are treated as a wake is: what is not confirmed is new or unread again. The `result` then has a `dispatchId`; the `id` of `read_messages` counts within one meeting or the global chat, and `messageIds` name a meeting message `meetingId/id`; the `output` of an event has `dispatchId`, `messageIds`, `noticeIds`, `messages`, `notices` and `meetings` beside its text. Confirm with `WakeResult` once you have stored or handled them. Without news there is no `dispatchId`. Hook clients cannot use `confirm`.
 
    ```json
    { "id": 4, "call": { "tool": "read", "args": { "count": 50 }, "caller": { "client": "acme-bot", "sessionId": "main" }, "confirm": true } }
@@ -211,7 +211,7 @@ A wake holds the news twice: `wake` is text for a model, whose wording can chang
   "messages": [{
     "id": "8c1e...", "from": "codex:0199...", "name": "codex@web#3f9a", "title": "Fix the login", "machine": "box · Linux",
     "text": "Task 5b..., dispatch 71...: completed.\n\nAll tests pass.",
-    "answers": "", "expectsReply": false, "broadcast": false,
+    "answers": "", "expectsReply": false, "broadcast": false, "cut": false,
     "report": { "taskId": "5b...", "dispatchId": "71...", "status": "completed", "text": "All tests pass.", "resultUri": "" }
   }],
   "notices": [{
@@ -220,14 +220,14 @@ A wake holds the news twice: `wake` is text for a model, whose wording can chang
   }],
   "meetings": [{
     "meetingId": "design-1", "topic": "Design",
-    "messages": [{ "id": "design-1/7", "number": 7, "from": "codex:0199...", "name": "codex@web#3f9a", "machine": "box · Linux", "category": "CHAT", "text": "Shall we?" }]
+    "messages": [{ "id": "design-1/7", "number": 7, "from": "codex:0199...", "name": "codex@web#3f9a", "machine": "box · Linux", "category": "CHAT", "text": "Shall we?", "cut": false }]
   }]
 }
 ```
 
 - `messages`: `answers` is the message or broadcast of yours that this one answers. `report` comes with the report of a task you assigned, `assignment` (`taskId`, `dispatchId`, `revision`, `brief`) with a task for you; use them instead of `text`, which is written for a model.
 - `notices`: `type` is `sessionDone` (the session finished its turn, or went offline when `offline` is true; asked for with `notifyWhenIdle`), `taskNotAccepted`, `taskCancelled`, `taskReassigned` or `taskExpired` (your assignment `dispatchId` ended: its owner cancelled the task or gave it to another session, or the task passed its deadline), `messageExpired` (`messageId`), `meetingEnded` (`meetingId`), `stanceNeeded`, `stanceMissing` or `stanceTaken` (`meetingId`, `draft`, and `stance` for the last), or `""` for a notice that an older host left. `session` and `name` are the session it is about.
-- Texts are never cut here. `wake` lists five messages and 5000 characters at most, and only what it shows whole is marked read: call `read` when it did not show everything, or the sender is told after 24 hours that the message expired.
+- Texts are never cut here; `cut` says that `wake` does not show this one whole. `wake` lists five messages and 5000 characters at most, and only what it shows whole is marked read: call `read` when it did not show everything, or the sender is told after 24 hours that the message expired.
 
 Hook clients get `wake` and `dispatchId` only. The host does not authenticate callers: over HTTP it cannot tell an adapter from another program that uses its name (see the local trust model in [SECURITY.md](../SECURITY.md)).
 

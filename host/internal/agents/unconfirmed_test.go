@@ -143,8 +143,9 @@ func TestUndoneWakeKeepsLaterReading(t *testing.T) {
 	h.postInMeeting("m", "codex:s", "first")
 	h.news()
 	h.postInMeeting("m", "codex:s", "second")
-	later := h.count("SELECT MAX(id) FROM meeting_messages")
-	h.exec("UPDATE read_cursors SET last_read_id = ? WHERE instance_id = ? AND context_id = 'm'", later, direct+":app")
+	h.confirms(h.chat("read_messages", map[string]any{"meetingId": "m"}, true))
 	h.ag.LinkClosed(h.link.Load())
-	eq(t, h.count("SELECT last_read_id FROM read_cursors WHERE instance_id = '"+direct+":app' AND context_id = 'm'"), later)
+	if wake := h.news(); !slices.Equal(wake["messageIds"].([]any), []any{"m/1"}) {
+		t.Fatalf("came again: %v", wake["messageIds"])
+	}
 }

@@ -50,6 +50,7 @@ Upgrade the standalone Host manually; it does not upgrade to this release by its
 - The Chrome extension no longer loses a message when the connection breaks while the model reads it with `read`.
 - A message that Sixer, AI Worker or a web conversation had received but not yet confirmed is delivered again after the Host was killed, instead of being lost. On Windows, installing another version ends the running Host that way.
 - A message to Sixer, AI Worker or a web conversation is no longer held back until the next disconnect when their connection broke and came back while the Host was busy.
+- Meeting and global chat messages that a web conversation reads, or gets with a message or stance that was refused, are unread again when the connection breaks before they arrive. A program that uses `/api/link` gets the same with `confirm`.
 - When the Host's computer is off, a tool call is no longer held up by about 15 seconds each time. Once an address did not answer, tool calls leave it alone for a minute; your next prompt or a call of an n2n-nexus tool tries it again.
 - Updating or reinstalling the hooks no longer moves your own Codex hooks, so Codex does not ask you to trust them again.
 - Idle conversations are back online at most 30 seconds after the Host, no longer up to 5 minutes.

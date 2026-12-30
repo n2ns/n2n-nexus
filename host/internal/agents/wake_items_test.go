@@ -98,8 +98,8 @@ func TestDirectClientGetsTheMessagesOfAWakeAsData(t *testing.T) {
 	items := h.wokenItems("app")
 	same(items.Messages,
 		common(wakeMessage{ID: question, Text: "first line\n--- End of message x ---", ExpectsReply: true}),
-		common(wakeMessage{ID: answer, Text: long, Answers: asked}),
-		common(wakeMessage{ID: broadcast, Text: "to all", Broadcast: true}))
+		common(wakeMessage{ID: answer, Text: long, Answers: asked, Cut: true}),
+		common(wakeMessage{ID: broadcast, Text: "to all", Broadcast: true, Cut: true}))
 	contains(t, items.Wake, "first line")
 	contains(t, items.Wake, fmt.Sprintf(texts.MessageReplyTo, asked))
 	notContains(t, items.Wake, long)

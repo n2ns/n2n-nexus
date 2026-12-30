@@ -3,22 +3,15 @@ package agents
 import (
 	"fmt"
 	"testing"
-
-	"nexus/host/internal/api"
-	"nexus/host/internal/core"
 )
 
-// startMeetingDelivery runs both sides of meeting notifications through HTTP.
 func startMeetingDelivery(t *testing.T) *harness {
 	h := start(t)
-	h.registerMeetingTools()
+	h.startMembers()
 	return h
 }
 
-func (h *harness) registerMeetingTools() {
-	c := core.New(core.Deps{Store: h.st, Clock: h.clk, Contract: testContract,
-		Logger: h.opts.Logger, Identities: h.ag, SessionExpiry: h.ag.SessionExpiry, Meetings: h.ag, Sessions: h.ag, Cleaner: h.ag})
-	c.Register(h.srv.Config.Handler.(*api.Server))
+func (h *harness) startMembers() {
 	for _, id := range []string{"a", "b"} {
 		h.hook("codex", "SessionStart", id)
 	}
@@ -166,7 +159,7 @@ func TestInterruptedMeetingKeepsOldRowsOutOfTools(t *testing.T) {
 	}
 	contains(t, fmt.Sprint(page()), "earlier")
 	h.restart()
-	h.registerMeetingTools()
+	h.startMembers()
 	h.hook("claude", "UserPromptSubmit", "r")
 	post("later")
 	contains(t, fmt.Sprint(page()), "later")

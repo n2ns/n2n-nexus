@@ -190,7 +190,7 @@ HTTP 客户端：hooks 调用 `POST /api/hook`，请求体为 `{ client: "claude
    { "id": 3, "call": { "tool": "report_task", "caller": { "client": "acme-bot", "sessionId": "main" },
      "args": { "taskId": "5b...", "dispatchId": "71...", "expectedRevision": 0, "status": "accepted", "report": "Started" } } }
    ```
-6. **确认 `read` 和事件带来的内容。** `read` 的结果，以及 `UserPromptSubmit`、`PostToolUse` 和被拦下的 `Stop` 的输出，在 host 应答时就算已送达：应答随连接一起丢了，里面的消息也就丢了。加上 `"confirm": true`，它们就和唤醒一样处理。这时 `read` 的 `result` 里有 `dispatchId`；事件的 `output` 里除了原来的文字，还有 `dispatchId`、`messageIds`、`noticeIds`、`messages`、`notices` 和 `meetings`。存好或处理完后用 `WakeResult` 确认。没有新内容时没有 `dispatchId`。钩子客户端不能用 `confirm`。
+6. **确认工具和事件带来的内容。** `read`、未读模式的 `read_messages`、以及附带了未读消息的 `send_message` 和 `stance`，它们结果里的消息，还有 `UserPromptSubmit`、`PostToolUse` 和被拦下的 `Stop` 的输出，在 host 应答时就算已送达：应答随连接一起丢了，里面的消息也就丢了。加上 `"confirm": true`，它们就和唤醒一样处理：没确认的内容会重新算作新消息或未读。这时 `result` 里有 `dispatchId`；`read_messages` 的编号只在一场会议或全局聊天内有效，请用 `meetingId` 加 `id` 区分消息，在 `messageIds` 里写作 `meetingId/id`；事件的 `output` 里除了原来的文字，还有 `dispatchId`、`messageIds`、`noticeIds`、`messages`、`notices` 和 `meetings`。存好或处理完后用 `WakeResult` 确认。没有新内容时没有 `dispatchId`。钩子客户端不能用 `confirm`。
 
    ```json
    { "id": 4, "call": { "tool": "read", "args": { "count": 50 }, "caller": { "client": "acme-bot", "sessionId": "main" }, "confirm": true } }
@@ -211,7 +211,7 @@ HTTP 客户端：hooks 调用 `POST /api/hook`，请求体为 `{ client: "claude
   "messages": [{
     "id": "8c1e...", "from": "codex:0199...", "name": "codex@web#3f9a", "title": "Fix the login", "machine": "box · Linux",
     "text": "Task 5b..., dispatch 71...: completed.\n\nAll tests pass.",
-    "answers": "", "expectsReply": false, "broadcast": false,
+    "answers": "", "expectsReply": false, "broadcast": false, "cut": false,
     "report": { "taskId": "5b...", "dispatchId": "71...", "status": "completed", "text": "All tests pass.", "resultUri": "" }
   }],
   "notices": [{
@@ -220,14 +220,14 @@ HTTP 客户端：hooks 调用 `POST /api/hook`，请求体为 `{ client: "claude
   }],
   "meetings": [{
     "meetingId": "design-1", "topic": "Design",
-    "messages": [{ "id": "design-1/7", "number": 7, "from": "codex:0199...", "name": "codex@web#3f9a", "machine": "box · Linux", "category": "CHAT", "text": "Shall we?" }]
+    "messages": [{ "id": "design-1/7", "number": 7, "from": "codex:0199...", "name": "codex@web#3f9a", "machine": "box · Linux", "category": "CHAT", "text": "Shall we?", "cut": false }]
   }]
 }
 ```
 
 - `messages`：`answers` 是这条消息回答的、你发出的那条消息或广播。你派出的任务有汇报时带 `report`，派给你的任务带 `assignment`（`taskId`、`dispatchId`、`revision`、`brief`）；请用它们，不要用写给模型看的 `text`。
 - `notices`：`type` 有 `sessionDone`（会话做完了一轮，`offline` 为 true 时是离线了；用 `notifyWhenIdle` 要求的）、`taskNotAccepted`（没人接活）、`taskCancelled`、`taskReassigned`、`taskExpired`（`dispatchId` 那次派给你的活已经结束：派活方取消了任务、改派给了别的会话，或任务到了截止时间）、`messageExpired`（带 `messageId`）、`meetingEnded`（带 `meetingId`）、`stanceNeeded`、`stanceMissing`、`stanceTaken`（带 `meetingId` 和 `draft`，最后一种还带 `stance`），旧版 host 留下的通知是 `""`。`session` 和 `name` 是通知所说的会话。
-- 这里的正文从不截断。`wake` 最多列五条消息、5000 个字符，只有它完整显示的消息才会标为已读：它没有全部显示时请调用 `read`，否则 24 小时后发送方会收到“消息已过期”的通知。
+- 这里的正文从不截断；`cut` 表示 `wake` 没有完整显示这一条。`wake` 最多列五条消息、5000 个字符，只有它完整显示的消息才会标为已读：它没有全部显示时请调用 `read`，否则 24 小时后发送方会收到“消息已过期”的通知。
 
 钩子客户端只得到 `wake` 和 `dispatchId`。host 不验证调用方身份：走 HTTP 时，它分不出适配器和冒用其名字的其他程序（见 [SECURITY_zh.md](SECURITY_zh.md) 的本机信任模型）。
 

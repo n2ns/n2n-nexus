@@ -22,6 +22,7 @@ import (
 
 	"nexus/host/internal/api"
 	"nexus/host/internal/clock"
+	"nexus/host/internal/cursors"
 	"nexus/host/internal/protocol"
 	"nexus/host/internal/store"
 )
@@ -106,6 +107,8 @@ type dispatch struct {
 	turn bool
 	// kept: of a direct client. The database has it too, for the next host (keep).
 	kept bool
+	// chat: what an answer of a chat or meeting tool made read (Confirming).
+	chat []cursors.Step
 	// link is where it went, 0 for an answer over HTTP.
 	link int64
 	// items: what it brings, as data for a direct client (addWakeItems), until it is handed over.
@@ -481,6 +484,9 @@ func (a *Agents) wakeResult(sessionID, dispatchID string, ok bool) error {
 		return err
 	}
 	if err := a.restoreMembers(sessionID, d.members); err != nil {
+		return err
+	}
+	if err := a.undoChat(sessionID, d.chat); err != nil {
 		return err
 	}
 	if err := a.forget(d); err != nil {

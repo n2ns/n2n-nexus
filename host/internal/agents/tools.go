@@ -313,7 +313,7 @@ func (a *Agents) toolRead(c api.Call, args readArgs) (any, error) {
 		return nil, err
 	}
 	if a.late(self.ID, api.FrameOf(c.Ctx)) {
-		return nil, api.Errorf("This link is no longer the one of %s: it has started on another since", self.ID)
+		return nil, lateError(self.ID)
 	}
 	var answer *dispatch
 	var keep func(*sql.Tx, []*message) error

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 
+	"nexus/host/internal/api"
 	"nexus/host/internal/cursors"
 	"nexus/host/internal/protocol"
 	"nexus/host/internal/store"
@@ -58,7 +59,7 @@ type unreadMessage struct {
 // announced: the read cursor, and the notified_id of a member (so its next
 // notification does not repeat them), move to the last of them. The note
 // tells where the rest is, or is "".
-func (c *Core) attach(tx *sql.Tx, u unread) ([]unreadMessage, string, error) {
+func (c *Core) attach(tx *sql.Tx, u unread, read api.MarkRead) ([]unreadMessage, string, error) {
 	budget := c.d.Contract.Hook.Limits.NotifyTextChars
 	out := []unreadMessage{}
 	var whole int64
@@ -82,7 +83,7 @@ func (c *Core) attach(tx *sql.Tx, u unread) ([]unreadMessage, string, error) {
 	if whole == 0 {
 		return out, note, nil
 	}
-	return out, note, c.markRead(tx, u.meetingID, u.reader, whole)
+	return out, note, read(tx, "meeting", u.meetingID, func() error { return c.markRead(tx, u.meetingID, u.reader, whole) })
 }
 
 // setSendRefused records whether the reader's last send_message to the meeting was refused.

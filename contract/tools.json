@@ -1913,6 +1913,10 @@
               ],
               "additionalProperties": false
             }
+          },
+          "dispatchId": {
+            "type": "string",
+            "description": "Only for a program that asked to confirm the messages (confirm beside the tool call): what it confirms with WakeResult"
           }
         },
         "required": [
@@ -2064,6 +2068,10 @@
           },
           "note": {
             "type": "string"
+          },
+          "dispatchId": {
+            "type": "string",
+            "description": "Only for a program that asked to confirm the messages (confirm beside the tool call): what it confirms with WakeResult"
           }
         },
         "required": [
@@ -3330,6 +3338,10 @@
             "type": "integer",
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
+          },
+          "dispatchId": {
+            "type": "string",
+            "description": "Only for a program that asked to confirm the messages (confirm beside the tool call): what it confirms with WakeResult"
           }
         },
         "required": [

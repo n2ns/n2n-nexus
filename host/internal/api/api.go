@@ -8,6 +8,7 @@ package api
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -138,6 +139,17 @@ const (
 // instance would share the instance's cursors with its other conversations.
 type IdentityResolver interface {
 	Identity(c Call) (Identity, error)
+}
+
+// MarkRead runs mark, which moves the read cursor of the caller in a context
+// ("meeting" or "global") past what the answer to its call brings.
+type MarkRead func(tx *sql.Tx, contextType, contextID string, mark func() error) error
+
+// Confirmer lets a program confirm the answer to a chat or meeting tool (Call.Confirm).
+type Confirmer interface {
+	// Confirming runs tx, which makes one store transaction and marks at most once, and returns
+	// the dispatchId that the answer then has, "" for none. Until it is confirmed the marks can be undone.
+	Confirming(c Call, id Identity, tx func(MarkRead) error) (string, error)
 }
 
 // MeetingNotifier tells the conversations about meeting changes. Call it after
