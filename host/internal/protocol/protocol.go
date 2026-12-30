@@ -201,6 +201,7 @@ type Hook struct {
 		NoAgentSessionError     string `json:"noAgentSessionError"`
 		SubagentError           string `json:"subagentError"`
 		ApprovalDenied          string `json:"approvalDenied"`
+		ApprovalDeniedWith      string `json:"approvalDeniedWith"`
 		WaiterReminder          string `json:"waiterReminder"`
 	} `json:"texts"`
 	Schemas struct {

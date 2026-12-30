@@ -145,7 +145,7 @@ func TestApproveOnThePhone(t *testing.T) {
 	eq(t, l.approve(l.opened().ID, `"allow":false,"message":"smaller"`), 200)
 	answer := hook.wait(t)["approval"].(map[string]any)
 	eq(t, answer["allow"], any(false))
-	eq(t, answer["message"], any("smaller"))
+	contains(t, answer["message"].(string), "said to you: smaller")
 
 	hook = h.openHook("claude", "PermissionRequest", "s", asks("question", "AskUserQuestion", "c"))
 	p = l.opened()
