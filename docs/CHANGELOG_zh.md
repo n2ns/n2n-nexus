@@ -18,7 +18,7 @@
 - 任何程序都可以用自己的 client 名接入，Host 不再有固定的客户端名单。接法见 `docs/TOOLS_REFERENCE_zh.md` 的“接入你自己的程序”。
 - 直接调用 Host 的程序在后台等待的应答里还会得到结构化内容：`messages`、`notices` 和 `meetings`，正文完整，任务汇报带任务、状态和正文。`wake` 里的文字不变。
 - 直接调用 Host 的程序可以确认 `read` 和事件输出带来的消息（`confirm`）。确认之前，连接断开或 Host 重启时，Host 会重新送达这些消息。
-- `create_task` 和 `assign_task` 一样可以带 `requestId`：没收到应答而重复调用时，不会建出第二个任务。
+- `create_task`、`reply`、`broadcast` 和 `report_task` 现在都和 `send`、`assign_task` 一样支持可选的 `requestId`：同一会话因没收到答复而用同一个编号重试时，直接返回第一次的结果，不再重复发送、重复建任务或再次叫醒对方。
 - 长连接的第一帧带有 Host 的协议版本 `contractVersion`。Chrome 扩展发现两边版本不同时，会在图标上提示该更新哪一边。
 - 托盘显示版本号，并写明 Host 在哪里运行：本托盘、后台服务、前台或另一个托盘。
 - 有新版本需要手动升级时，托盘会显示一行提示。
@@ -64,6 +64,7 @@
 - 托盘不再把别的数据目录的 Host 当成自己的，会写明是哪个程序占用了端口。
 - `settings.json` 有误时点**重启**，不再停掉正在运行的 Host。
 - Antigravity 在开启终端沙箱的默认 `Auto` 模式下现在可以免弹窗启动消息等待器并回复直接消息：`install antigravity` 在 `~/.gemini/config/rules/n2n-nexus.md` 中指示模型在可用时传 `BypassSandbox: true`，并在两个权限文件（IDE `config.json` 和 CLI `settings.json`）中把 `mcp(n2n-nexus/*)` 与 `command(n2n-nexus hook antigravity --wait ...)` 一并写入，不改动用户原有权限、沙箱设置或全局权限模式；`uninstall antigravity` 一起移除这两条授权，`doctor antigravity` 同时检查两条，老版本升级会自动刷新规则并补齐缺少的授权。已在个人账号的 `agy` CLI 下实测通过；商业/企业账号与桌面版 Antigravity IDE 尚未实测。
+- 回话、发消息、群发或汇报任务时若正好碰上 Host 重启、短暂停机或磁盘忙导致应答超过 5 秒，不再丢回话也不再重复发送：MCP 适配器会在模型未传 `requestId` 时自动生成一个，并用同一编号重试最多 50 秒（Host 明确拒绝的不重试；50 秒后仍未成功则如实说明未送到或可能已送到、内容还在，并附上同一个 `requestId` 供 Host 恢复后再发而不重复）。连接不认识新字段的 0.23.0 旧 Host 时，不附带 `requestId` 且只在根本没连上时重试。Claude Code 的 `PreToolUse` 钩子仅在连不上或超时未能交给 Host 时才本地短时缓存绑定，让恢复后的重试调用仍能找回所属会话。
 - 在 macOS 和 Windows 上退出托盘，以及在 Linux 上结束会话时，会正常停止 Host。
 - 网络慢时 Host 自动升级不再失败：连续一分钟收不到数据才放弃，下次检查时接着下载。
 

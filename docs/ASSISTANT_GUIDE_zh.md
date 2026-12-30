@@ -60,13 +60,13 @@ rename_project(oldId, newId)                  → 重命名并级联更新项目
 
 AI Worker 的会话 ID 为 `ai-worker:worker`。用 `peers({ ids: [id] })` 核对保存的 ID。`known` 中的会话即使离线，也能在之后收到消息。Codex 命令行新开窗口或恢复离线会话时，要到第一轮开始才向 host 登记。需要自动唤醒时，先确认状态为 `listening`。对不存在或已卸载的 ID 调用 `send` 或 `assign_task` 会返回 HTTP 410，先找到当前的收件会话再重试。
 
-发送 `send`、建任务 `create_task` 或新建派工 `assign_task` 时，若可能因没收到答复而重试，首次调用就带上唯一的 `requestId`。在同一会话重试时沿用它，每个新请求换新编号。派已有的 `taskId` 时不能带 `requestId`。
+发送 `send`、`reply`、`broadcast`、建任务 `create_task`、新建派工 `assign_task` 或回报 `report_task` 时，若可能因没收到答复而重试，首次调用就带上唯一的 `requestId`（MCP 适配器会在未传时自动生成，并在 host 连不上或答复慢时用同一编号重试最多 50 秒）。在同一会话重试时沿用它，每个新请求换新编号。派已有的 `taskId` 时不能带 `requestId`。
 
 1. `peers()` 列出其他对话（名字、标题、客户端、工作目录、机器：主机名、平台、环境（如 WSL 发行版）、UTC 偏移和标签、备注、状态、派给它且未完成的任务）和你自己的资料；不同机器或不同 WSL 发行版上的会话可能工作目录一样，要靠机器区分；客户端自带的代理列表（如 Claude Code 的 `ListAgents`）看不到它们。标题来自你的客户端；用 `set_profile({ name, note, title, label })` 让别人知道你在做什么、在哪台机器上（`label` 如 `mac-air`，别人看到时取代主机名）。 host 重启后，对话在客户端上报活动或后台等待重连时重新出现；因空闲超时离线的对话也是如此。重连前没列出它，不代表客户端一定已退出。
 2. `send({ to: 名字或 ID, text })` 发消息；对方在通知里看到完整正文（Codex 的收件方可能用 `read` 取得）。要交出独立的工作，改用 `assign_task({ to, brief })`（第 6 节）；`send` 用于提问、通知和对已派工作的追问。派出或发出后，继续做不依赖答复的工作，不要用 `read` 轮询：回报或回复会在你下一次工具调用后或本轮结束时由 hooks 送到。只有离开它就什么都做不了时，才结束这一轮。加上 `notifyWhenIdle: true`，对方这一轮结束时你会收到一次通知，不用反复查 `peers`。
 3. 不需要主动查收。消息到了会有 `[n2n-nexus]` 通知，连同正文一起显示（用户发来新消息时、工具调用后、本轮结束前）；通知截断或没显示的消息、工具调用后显示的消息（pi 里只有需要回复的那些），以及随提示词显示但你还没回复的消息，用 `read()` 读取。在 Codex 里，被叫醒的那一轮的提示词和让本轮继续的通知只说明有什么新内容：前者的正文在那条提示词的 hook 上下文里，后者要调用 `read`（会议用 `read_messages`）读取。
 4. 用 `reply({ messageId, text })` 回复，会发给原发送方。不需要对方回复的消息（结果、通知）设 `expectsReply: false`；回复照样会叫醒对方。不要发单纯的确认收到。
-5. 要通知当前在线的所有对话，调用 `broadcast({ text })`；`project` 只发给工作目录等于该路径或在其下的对话。它发出即结束：你不知道谁收到或读了，离线或之后才开始的对话永远收不到，送到不等于被读了；也没有去重：再调用一次（包括结果丢失后重试）就再发一次。它只叫醒正在等待消息（listening）的会话；工作中或空闲的会话在下次调用工具或输入时看到。默认无需回复；只在确实需要回答时设 `expectsReply: true`。收到的广播以 `--- Broadcast <id> from ... ---` 开头，显示发送方；要求回复时对这个 id 用 `reply` 回答，只发给发送方。别人对你的广播的回复，`replyTo` 就是该 `broadcastId`。
+5. 要通知当前在线的所有对话，调用 `broadcast({ text })`；`project` 只发给工作目录等于该路径或在其下的对话。它发出即结束：你不知道谁收到或读了，离线或之后才开始的对话永远收不到，送到不等于被读了。带上 `requestId` 时同一会话在广播存活期内重试会自动去重（MCP 适配器会自动生成）；不带 `requestId` 时再调用一次就再发一次。它只叫醒正在等待消息（listening）的会话；工作中或空闲的会话在下次调用工具或输入时看到。默认无需回复；只在确实需要回答时设 `expectsReply: true`。收到的广播以 `--- Broadcast <id> from ... ---` 开头，显示发送方；要求回复时对这个 id 用 `reply` 回答，只发给发送方。别人对你的广播的回复，`replyTo` 就是该 `broadcastId`。
 6. 要等消息，直接结束本轮：不需要等待或睡眠的工具，之后到达的消息会叫醒对话。
 7. 用户让你下线时，调用 `go_offline()`：本轮结束时你离开 `peers`，用户下次输入或有其他活动时重新上线。
 
@@ -123,7 +123,7 @@ reopen_meeting(meetingId)         → 重新开启已关闭或已存档的会议
 create_task(project?, source_meeting_id?, metadata?, requestId?) → 创建任务并取得任务编号
 assign_task(to, brief, title?, project?, notifyWhenIdle?, requestId?) → 一次调用建任务并派工
 assign_task(taskId, to, brief, expectedDispatchId?)  → 通过私信派出已有任务或改派
-report_task(taskId, dispatchId, expectedRevision, status, report, result_uri?) → 接手会话回报状态
+report_task(taskId, dispatchId, expectedRevision, status, report, result_uri?, requestId?) → 接手会话回报状态
 get_task(taskId)                                     → 查询任务、当前派工和历史
 list_tasks(status?, project?, assigneeId?, dispatchStatus?) → 筛选任务
 update_task(taskId, status?, progress?, result_uri?, error_message?, metadata?) → 更新自行跟踪的任务

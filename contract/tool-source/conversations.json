@@ -291,6 +291,12 @@
           "maxLength": 32000,
           "description": "Plain text, shown whole in the recipient's notification (read returns a message that is cut or, in Codex, only named there)."
         },
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "For a program that may have to repeat the call: a random ID of this request. The same conversation repeating it gets the reply it sent the first time; no second one is sent."
+        },
         "expectsReply": {
           "type": "boolean",
           "default": true,
@@ -367,6 +373,12 @@
           "minLength": 1,
           "maxLength": 1000,
           "description": "Only sessions whose working directory is this path or below it (whole path components, compared as written)"
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "For a program that may have to repeat the call: a random ID of this request. The same conversation repeating it gets the broadcast it sent the first time; no second one is sent."
         },
         "expectsReply": {
           "type": "boolean",

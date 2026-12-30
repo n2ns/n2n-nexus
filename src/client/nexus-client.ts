@@ -24,7 +24,7 @@ type NexusClientOptions = {
 /** The daemon could not be reached or answered with something that is not JSON. */
 export class NexusTransportError extends Error {
     /** System error code when the connection itself failed, e.g. "ECONNREFUSED". */
-    constructor(message: string, public readonly code?: string) {
+    constructor(message: string, public readonly code?: string, public readonly beforeConnect = false) {
         super(message);
         this.name = "NexusTransportError";
     }
@@ -116,15 +116,17 @@ export class NexusClient {
             );
 
             // An address that nothing answers at is told apart from a host that takes long.
-            const silent = () => req.destroy(new NexusTransportError(`No connection to ${this.endpoint}`, "ETIMEDOUT"));
+            let didConnect = false;
+            const silent = () => req.destroy(new NexusTransportError(`No connection to ${this.endpoint}`, "ETIMEDOUT", true));
             const connecting = setTimeout(silent, connectTimeoutMs);
             const connected = () => {
+                didConnect = true;
                 clearTimeout(connecting);
                 clearUnreachable(this.endpoint);
             };
             req.on("socket", (socket) => socket.connecting ? socket.once("connect", connected) : connected());
             req.on("close", () => clearTimeout(connecting));
-            req.on("error", (e: NodeJS.ErrnoException) => reject(e instanceof NexusTransportError ? e : new NexusTransportError(e.message, e.code)));
+            req.on("error", (e: NodeJS.ErrnoException) => reject(e instanceof NexusTransportError ? e : new NexusTransportError(e.message, e.code, !didConnect)));
             req.on("timeout", () => req.socket?.connecting ? silent() : req.destroy(new NexusTransportError(`Request to ${this.endpoint} timed out after ${timeoutMs} ms`, REQUEST_TIMEOUT_CODE)));
             if (payload) req.write(payload);
             req.end();
@@ -136,8 +138,8 @@ export class NexusClient {
         return this.request("GET", "/health");
     }
 
-    async fetchTools(): Promise<ToolDefinition[]> {
-        const res = await this.request<{ tools?: unknown }>("GET", "/api/tools");
+    async fetchTools(timeoutMs?: number): Promise<ToolDefinition[]> {
+        const res = await this.request<{ tools?: unknown }>("GET", "/api/tools", undefined, timeoutMs);
         if (typeof res !== "object" || res === null || !Array.isArray(res.tools)) throw new NexusTransportError("Invalid tools response from n2n-nexus-host");
         return res.tools as ToolDefinition[];
     }
@@ -147,10 +149,11 @@ export class NexusClient {
         return this.request<HookResponse>("POST", "/api/hook", request, timeoutMs, connectTimeoutMs);
     }
 
-    async callTool(name: string, args: unknown, instanceId?: string, caller?: Caller): Promise<unknown> {
+    async callTool(name: string, args: unknown, instanceId?: string, caller?: Caller, timeoutMs?: number): Promise<unknown> {
         const res = await this.request<{ ok: boolean; result: unknown; error?: string }>(
             "POST", "/api/tools/call",
-            { tool: name, args: args || {}, ...(instanceId ? { instanceId } : {}), ...(caller ? { caller } : {}) }
+            { tool: name, args: args || {}, ...(instanceId ? { instanceId } : {}), ...(caller ? { caller } : {}) },
+            timeoutMs
         );
         if (!res || typeof res !== "object") throw new NexusTransportError("Invalid tool call response from n2n-nexus-host");
         if (!res.ok) throw new NexusToolError(res.error || "Tool call failed", 200);

@@ -253,6 +253,7 @@ type reportTaskArgs struct {
 	Status           string `json:"status"`
 	Report           string `json:"report"`
 	ResultURI        string `json:"result_uri"`
+	RequestID        string `json:"requestId"`
 }
 
 type reportReceipt struct {
@@ -263,10 +264,29 @@ type reportReceipt struct {
 	Applied    bool   `json:"applied"`
 }
 
+// requestedReport is the receipt of the report_task call that the conversation
+// made with this requestID; nil when there is none.
+func (a *Agents) requestedReport(sessionID, requestID string) (*reportReceipt, error) {
+	var r reportReceipt
+	err := a.storage.db().QueryRowContext(bg,
+		`SELECT task_id, dispatch_id, status, revision, applied FROM task_report_requests WHERE session_id = ? AND request_id = ?`,
+		sessionID, requestID).Scan(&r.TaskID, &r.DispatchID, &r.Status, &r.Revision, &r.Applied)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return &r, err
+}
+
 func (a *Agents) toolReportTask(c api.Call, args reportTaskArgs) (any, error) {
 	self, err := a.resolveConversation(c)
 	if err != nil {
 		return nil, err
+	}
+	if args.RequestID != "" {
+		// Every tool call here holds a.mu, so of two that arrive together the second finds the receipt.
+		if first, err := a.requestedReport(self.ID, args.RequestID); first != nil || err != nil {
+			return first, err
+		}
 	}
 	if strings.TrimSpace(args.Report) == "" {
 		return nil, api.Errorf("Enter a report for this assignment.")
@@ -293,12 +313,21 @@ func (a *Agents) toolReportTask(c api.Call, args reportTaskArgs) (any, error) {
 		if assignee != self.ID {
 			return api.Errorf("Only the assigned conversation can report this dispatch.")
 		}
+		recordRequest := func() error {
+			if args.RequestID == "" {
+				return nil
+			}
+			_, err := tx.ExecContext(bg, `INSERT INTO task_report_requests (session_id, request_id, task_id, dispatch_id, status, revision, applied, created_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+				self.ID, args.RequestID, receipt.TaskID, receipt.DispatchID, receipt.Status, receipt.Revision, receipt.Applied, store.ISO(now))
+			return err
+		}
 		active := current && !expired && (taskStatus == "pending" || taskStatus == "running")
 		sameReport := status == args.Status && report == args.Report && resultURI == args.ResultURI
 		if sameReport && (args.ExpectedRevision == revision || args.ExpectedRevision == revision-1) {
 			receipt.Revision = revision
 			receipt.Applied = current && (active || taskStatus == status)
-			return nil
+			return recordRequest()
 		}
 		if args.ExpectedRevision != revision {
 			return api.Errorf("The report revision changed. Call get_task before reporting again.")
@@ -319,7 +348,7 @@ func (a *Agents) toolReportTask(c api.Call, args reportTaskArgs) (any, error) {
 			return err
 		}
 		if !active {
-			return nil
+			return recordRequest()
 		}
 		taskStatus, progress := "running", 0.0
 		var result, failure any
@@ -337,6 +366,9 @@ func (a *Agents) toolReportTask(c api.Call, args reportTaskArgs) (any, error) {
 			return err
 		}
 		receipt.Applied = true
+		if err := recordRequest(); err != nil {
+			return err
+		}
 		// Accepting changes only the task's state, which get_task, list_tasks and peers show:
 		// the owner gets no message for it. Blocked and final reports reach the owner.
 		if args.Status == "accepted" {
