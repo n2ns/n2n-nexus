@@ -94,21 +94,21 @@
     "prepublishOnly": "npm run check"
   },
   "dependencies": {
-    "@modelcontextprotocol/server": "^2.3.1"
+    "@modelcontextprotocol/server": "^2.6.0"
   },
   "overrides": {
     "minimatch": "^11.0.25",
     "semver": "^7.8.6"
   },
   "devDependencies": {
-    "@earendil-works/pi-coding-agent": "1.8.0",
+    "@earendil-works/pi-coding-agent": "1.12.0",
     "@eslint/js": "^10.0.1",
-    "@modelcontextprotocol/client": "^2.3.1",
-    "@types/node": "^26.6.5",
-    "eslint": "^10.14.0",
-    "lefthook": "^2.2.2",
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@types/node": "^26.6.12",
+    "eslint": "^10.17.0",
+    "lefthook": "^2.3.3",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.72.1",
-    "vitest": "^5.0.5"
+    "typescript-eslint": "^8.79.0",
+    "vitest": "^5.1.2"
   }
 }

@@ -24,8 +24,8 @@ jobs:
           - { runner: ubuntu-latest, goos: windows, goarch: arm64, cgo: '0' }
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Build
@@ -48,7 +48,7 @@ jobs:
           cp LICENSE stage/
           name="n2n-nexus-host_${version}_${GOOS}_${GOARCH}"
           if [ "$GOOS" = windows ]; then (cd stage && zip -q "../dist/$name.zip" *); else tar -czf "dist/$name.tar.gz" -C stage .; fi
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: host-${{ matrix.goos }}-${{ matrix.goarch }}
           path: dist/*
@@ -61,8 +61,8 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/download-artifact@v6
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
@@ -91,7 +91,7 @@ jobs:
           "$RUNNER_TEMP/n2n-nexus-host" auto-update info > dist/update.json
       - name: Checksums
         run: cd dist && sha256sum n2n-nexus-host_* update.json > SHA256SUMS && cat SHA256SUMS
-      - uses: actions/attest-build-provenance@v3
+      - uses: actions/attest-build-provenance@v4
         with:
           subject-path: dist/n2n-nexus-host_*
       - name: Manifests
