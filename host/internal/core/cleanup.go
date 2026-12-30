@@ -67,9 +67,10 @@ func (c *Core) Cleanup(ctx context.Context, actor string, dryRun bool) (cleanupR
 	now := c.d.Clock.Now()
 	cutoff := store.ISO(now.AddDate(0, 0, -c.d.RetentionDays))
 	meetingCutoff := store.ISO(now.AddDate(0, 0, -c.d.MeetingRetentionDays))
+	var expired []expiredDispatch
 	err = c.d.Store.Tx(ctx, func(tx *sql.Tx) error {
 		var err error
-		if r.Counts.TasksExpired, err = expireTasks(tx, now); err != nil {
+		if r.Counts.TasksExpired, expired, err = expireTasks(tx, now); err != nil {
 			return err
 		}
 		if r.Counts.Tasks, err = exec(tx, `DELETE FROM tasks WHERE status IN ('completed', 'failed', 'cancelled') AND updated_at < ?`, cutoff); err != nil {
@@ -117,6 +118,7 @@ func (c *Core) Cleanup(ctx context.Context, actor string, dryRun bool) (cleanupR
 		return r, err
 	}
 	if !dryRun {
+		c.tellExpired(expired)
 		for _, m := range expiredIDs(r.Meetings) {
 			c.afterMeetingChange(m, "", false, true)
 		}

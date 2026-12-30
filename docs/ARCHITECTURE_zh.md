@@ -165,7 +165,7 @@ Antigravity 没有能在后台等待的 hook，所以它的等待器是一条由
 
 启动时一次，之后每小时一次，host 按 `settings.json` 的两个保留期设置（[使用手册](USER_GUIDE_zh.md#settingsjson)）清理：`retentionDays`（默认 7）和 `meetingRetentionDays`（默认 30）：
 
-- 把超过 TTL 的待处理或运行中任务标为 `failed`，删除结束（`completed`、`failed`、`cancelled`）`retentionDays` 天后的任务及其派工历史，以及 `retentionDays` 天前的事件；
+- 把超过 TTL 的待处理或运行中任务标为 `failed`（每 15 秒的检查也会做这一步，并通知正在做它的会话），删除结束（`completed`、`failed`、`cancelled`）`retentionDays` 天后的任务及其派工历史，以及 `retentionDays` 天前的事件；
 - 让超过有效期的未读直接消息和广播送达记录过期，直接消息会通知发送方。有效期为 24 小时，派工任务有更早的截止时间时随之提前，删除 `retentionDays` 天前已读或已过期的直接消息、广播送达记录和已发出的通知，广播随最后一条送达记录删除；
 - 删除 `retentionDays` 天没有活动的会话，连同它的通知、空闲订阅、工具调用绑定和读取游标；保留仍被直接消息、广播或广播送达记录引用、拥有未完结派工、仍在参加进行中的会议或正挂着等待的会话；`retentionDays` 天没出现的适配器实例不再记录；
 - 连续 `meetingRetentionDays` 天没有发言（从最后一条消息、开始或重新开启算起）的进行中会议以 `endReason: expired` 关闭并通知成员，不产生决议；

@@ -218,7 +218,7 @@ HTTP 客户端：hooks 调用 `POST /api/hook`，请求体为 `{ client: "claude
 ```
 
 - `messages`：`answers` 是这条消息回答的、你发出的那条消息或广播。你派出的任务有汇报时带 `report`，派给你的任务带 `assignment`（`taskId`、`dispatchId`、`revision`、`brief`）；请用它们，不要用写给模型看的 `text`。
-- `notices`：`type` 有 `sessionDone`（会话做完了一轮，`offline` 为 true 时是离线了；用 `notifyWhenIdle` 要求的）、`taskNotAccepted`（没人接活）、`taskCancelled`（派活方取消了你在做的任务）、`messageExpired`（带 `messageId`）、`meetingEnded`（带 `meetingId`）、`stanceNeeded`、`stanceMissing`、`stanceTaken`（带 `meetingId` 和 `draft`，最后一种还带 `stance`），旧版 host 留下的通知是 `""`。`session` 和 `name` 是通知所说的会话。
+- `notices`：`type` 有 `sessionDone`（会话做完了一轮，`offline` 为 true 时是离线了；用 `notifyWhenIdle` 要求的）、`taskNotAccepted`（没人接活）、`taskCancelled`、`taskReassigned`、`taskExpired`（`dispatchId` 那次派给你的活已经结束：派活方取消了任务、改派给了别的会话，或任务到了截止时间）、`messageExpired`（带 `messageId`）、`meetingEnded`（带 `meetingId`）、`stanceNeeded`、`stanceMissing`、`stanceTaken`（带 `meetingId` 和 `draft`，最后一种还带 `stance`），旧版 host 留下的通知是 `""`。`session` 和 `name` 是通知所说的会话。
 - 这里的正文从不截断。`wake` 最多列五条消息、5000 个字符，只有它完整显示的消息才会标为已读：它没有全部显示时请调用 `read`，否则 24 小时后发送方会收到“消息已过期”的通知。
 
 钩子客户端只得到 `wake` 和 `dispatchId`。host 不验证调用方身份：走 HTTP 时，它分不出适配器和冒用其名字的其他程序（见 [SECURITY_zh.md](SECURITY_zh.md) 的本机信任模型）。
@@ -468,7 +468,7 @@ HTTP 客户端：hooks 调用 `POST /api/hook`，请求体为 `{ client: "claude
 | `source_meeting_id` | string | 否 | 把任务关联到某个会议，便于追溯。该会议必须存在。 |
 | `metadata` | object | 否 | 任意元数据对象。 |
 | `project` | string | 否 | 跨机器统一使用的项目名，例如仓库名，最多 128 字符。 |
-| `ttl` | integer | 否 | 存活时间，单位毫秒。超过 TTL 的待处理或运行中任务会在每小时一次的清理中被标为 `failed`（`TTL expired`）；结束的任务在最后一次更新 `retentionDays` 天后清除（host `settings.json`，默认 7）。 |
+| `ttl` | integer | 否 | 存活时间，单位毫秒。待处理或运行中的任务到达 TTL 时标为 `failed`（`TTL expired`），15 秒内写入数据库；结束的任务在最后一次更新 `retentionDays` 天后清除（host `settings.json`，默认 7）。 |
 
 行为：
 
@@ -478,7 +478,7 @@ HTTP 客户端：hooks 调用 `POST /api/hook`，请求体为 `{ client: "claude
 
 把工作作为任务交给另一个已接入 Nexus 的会话。传入 `to`（会话 ID 或名称）和 `brief`（工作内容和验收标准，最多 32000 字符，与 `send` 相同）。不传 `taskId` 时，一次调用在同一事务里建任务并派出：调用方是创建者和负责人；`title`（最多 128 字符）作为任务标题，不传则取 `brief` 第一行的前 128 个字符；`project` 与 `create_task` 的同名参数相同。只传 `expectedDispatchId` 不传 `taskId` 会被拒绝，不建任务；被拒绝的调用不会留下任务。传 `taskId` 时派出已有任务。创建会话进行首次派工并成为负责人。没有记录创建会话的待处理任务，可由已接入的会话派工。改派时由负责人传入 `get_task` 所显示的当前派工编号 `expectedDispatchId` 和接手人。带 `taskId` 重试当前派工请求会返回同一份回执。迁移 0016 之前的派工没有记录接手方当时的状态，重试采用当前状态，会话已清理则为 `offline`。不带 `taskId` 时每次调用都会新建任务，所以这样的调用丢了响应时，先用 `list_tasks` 核对任务是否已建，再决定是否重发；或者一开始就带上 `requestId`：自己取的编号（最多 128 字符），每次请求随机取一个。这件任务还在时，同一会话再用同一个 `requestId`，得到的是这件任务和它当前派工的回执，其他参数写什么都一样，不会再建任务或发消息，两个调用同时到也只建一件。`requestId` 和 `taskId` 不能一起用。
 
-`notifyWhenIdle: true` 让你在接手方下次结束一轮或离线时收到一次通知，与 `send` 相同。回执为 `{ taskId, dispatchId, messageId, to: { id, name, status }, note? }`：`to` 是派工那一刻的接手方，接手方为 `idle` 或 `offline` 时带 `note`，说明它可能要等用户下次发话才看到任务。当前派工在派出两分钟（`assignmentAcceptMs`）后仍是 `assigned` 时，负责人会收到一次会叫醒它的通知，写明接手方、任务、派工和接手方状态，由它决定继续等还是改派。新派工将任务置为待处理，并通过私信发送两个编号、派工修订号和回报方式：开工时用 `report_task` 报 `accepted`，结束时报 `completed` 或 `failed`；第一次回报用的修订号；回报最多 2400 字符，更长的结果写成文件，把路径放进 `result_uri`；`reply` 只用来向派工方提问。私信的通知结尾是派工说明，不再是 `(no reply needed)`。对已被改派的派工回报时返回 `applied: false`。派工记录和私信一起提交。取消任务或改派后，即使旧接手人的唤醒随后报告失败，旧派工也不会重新投递。任务截止时间同时限制派工消息的投递。已派工任务一旦到期，查询立即显示失败，定期清理会写入过期状态。
+`notifyWhenIdle: true` 让你在接手方下次结束一轮或离线时收到一次通知，与 `send` 相同。回执为 `{ taskId, dispatchId, messageId, to: { id, name, status }, note? }`：`to` 是派工那一刻的接手方，接手方为 `idle` 或 `offline` 时带 `note`，说明它可能要等用户下次发话才看到任务。当前派工在派出两分钟（`assignmentAcceptMs`）后仍是 `assigned` 时，负责人会收到一次会叫醒它的通知，写明接手方、任务、派工和接手方状态，由它决定继续等还是改派。新派工将任务置为待处理，并通过私信发送两个编号、派工修订号和回报方式：开工时用 `report_task` 报 `accepted`，结束时报 `completed` 或 `failed`；第一次回报用的修订号；回报最多 2400 字符，更长的结果写成文件，把路径放进 `result_uri`；`reply` 只用来向派工方提问。私信的通知结尾是派工说明，不再是 `(no reply needed)`。对已被改派的派工回报时返回 `applied: false`。派工记录和私信一起提交。取消任务或改派后，即使旧接手人的唤醒随后报告失败，旧派工也不会重新投递。任务截止时间同时限制派工消息的投递。已派工任务一旦到期，查询立即显示失败，host 在 15 秒内写入过期状态。接手方已经看到或接受派工、又没有报过最终结果时，任务改派给别的会话或到期，它都会收到通知并被唤醒；还没看到的派工消息会从它的收件箱撤掉。
 
 ### `report_task`
 

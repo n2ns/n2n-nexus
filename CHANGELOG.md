@@ -42,7 +42,7 @@ Upgrade Host, the npm client, Sixer and AI Worker together: the contract version
 - The desktop update no longer fails on a slow network: it gives up only after a minute without data, not after 15 minutes in all. An interrupted download continues where it stopped.
 - A desktop update that was not installed is reported with its reason and the installation log, instead of leaving no trace. The tray shows a notice.
 - All sessions no longer go offline at once when a client disconnects in the middle of a request, such as `cancel_task`.
-- When a task is cancelled, the session that works on it is told and woken. Before, it went on working without knowing.
+- When a task is cancelled, given to another session or passes its deadline (`ttl`), the session that works on it is told and woken. Before, it went on working without knowing.
 - A session that takes part in an active meeting is no longer deleted after 7 days without activity, so it keeps what it has read of the meeting.
 - `get_global_topology` shows `lastActive` in local time, like every other time.
 - A task without an assignee expires at its deadline exactly, like an assigned one.

@@ -7,73 +7,138 @@ import (
 	"nexus/host/internal/api"
 )
 
-// An assignee that knows of its task hears that it was cancelled, and is woken
-// with it when it waits. One that never saw the assignment hears nothing: the
-// assignment is taken out of its inbox.
-func TestAssigneeHearsOfACancelledTask(t *testing.T) {
-	for name, tc := range map[string]struct {
-		before func(h *harness, taskID, dispatchID any)
-		told   bool
-	}{
-		"accepted": {func(h *harness, taskID, dispatchID any) {
-			h.hook("codex", "UserPromptSubmit", "b")
-			eq(h.t, h.codex("b", "report_task", map[string]any{"taskId": taskID, "dispatchId": dispatchID, "expectedRevision": 0, "status": "accepted", "report": "On it."}).status, 200)
-		}, true},
-		"shown, not accepted yet": {func(h *harness, _, _ any) {
-			contains(h.t, h.hook("codex", "UserPromptSubmit", "b").context(), "Check the form")
-		}, true},
-		"never shown": {func(*harness, any, any) {}, false},
-	} {
-		t.Run(name, func(t *testing.T) {
+// voidings are the ways an assignment ends without its assignee: each returns
+// what the notice to the assignee says.
+var voidings = map[string]func(h *harness, sent toolReply) api.NoticeData{
+	"cancelled": func(h *harness, sent toolReply) api.NoticeData {
+		eq(h.t, h.codex("a", "cancel_task", map[string]any{"taskId": sent.result["taskId"]}).status, 200)
+		return api.NoticeData{Type: "taskCancelled"}
+	},
+	"reassigned": func(h *harness, sent toolReply) api.NoticeData {
+		h.hook("codex", "SessionStart", "other")
+		again := map[string]any{"taskId": sent.result["taskId"], "expectedDispatchId": sent.result["dispatchId"], "to": "codex:other", "brief": "Check the form"}
+		eq(h.t, h.codex("a", "assign_task", again).status, 200)
+		eq(h.t, h.codex("a", "assign_task", again).status, 200) // a retry tells nobody again
+		return api.NoticeData{Type: "taskReassigned"}
+	},
+	"expired": func(h *harness, _ toolReply) api.NoticeData {
+		h.hook("codex", "SessionEnd", "a")
+		h.at(time.Minute)
+		for range 2 {
+			eq(h.t, h.codex("cleaner", "host_maintenance", map[string]any{"action": "cleanup"}).status, 200)
+		}
+		return api.NoticeData{Type: "taskExpired", Offline: true}
+	},
+}
+
+// assignWithin assigns a new task with a deadline in a minute from codex:a.
+func (h *harness) assignWithin(to string) toolReply {
+	h.t.Helper()
+	task := h.codex("a", "create_task", map[string]any{"ttl": 60000})
+	eq(h.t, task.status, 200)
+	sent := h.codex("a", "assign_task", map[string]any{"taskId": task.result["task_id"], "to": to, "brief": "Check the form"})
+	eq(h.t, sent.status, 200)
+	return sent
+}
+
+func reportByB(h *harness, sent toolReply, status string) {
+	h.t.Helper()
+	eq(h.t, h.codex("b", "report_task", map[string]any{"taskId": sent.result["taskId"], "dispatchId": sent.result["dispatchId"],
+		"expectedRevision": 0, "status": status, "report": "Here."}).status, 200)
+}
+
+// An assignee that knows of its assignment hears when it ends without it. One
+// that never saw it hears nothing: it is taken out of its inbox.
+func TestAssigneeHearsThatItsAssignmentEnded(t *testing.T) {
+	for way, void := range voidings {
+		for name, tc := range map[string]struct {
+			before func(h *harness, sent toolReply)
+			told   bool
+		}{
+			"accepted": {func(h *harness, sent toolReply) {
+				h.hook("codex", "UserPromptSubmit", "b")
+				reportByB(h, sent, "accepted")
+			}, true},
+			"shown, not accepted yet": {func(h *harness, _ toolReply) {
+				contains(h.t, h.hook("codex", "UserPromptSubmit", "b").context(), "Check the form")
+			}, true},
+			"never shown": {func(*harness, toolReply) {}, false},
+		} {
+			t.Run(way+", "+name, func(t *testing.T) {
+				h := startMeetingDelivery(t)
+				sent := h.assignWithin("codex:b")
+				tc.before(h, sent)
+				void(h, sent)
+				shown := h.hook("codex", "UserPromptSubmit", "b").context()
+				if !tc.told {
+					notContains(t, shown, sent.result["taskId"].(string))
+					return
+				}
+				contains(t, shown, "dispatch "+sent.result["dispatchId"].(string))
+				contains(t, shown, "Stop working on it")
+				eq(t, h.count("SELECT count(*) FROM agent_notices WHERE session_id = 'codex:b'"), 1)
+			})
+		}
+	}
+}
+
+func TestEndOfAnAssignmentWakesItsAssignee(t *testing.T) {
+	for way, void := range voidings {
+		t.Run(way, func(t *testing.T) {
 			h := startMeetingDelivery(t)
-			sent := h.codex("a", "assign_task", map[string]any{"to": "codex:b", "brief": "Check the form"})
-			eq(t, sent.status, 200)
-			taskID := sent.result["taskId"].(string)
-			tc.before(h, taskID, sent.result["dispatchId"])
-			cancelled := h.codex("a", "cancel_task", map[string]any{"taskId": taskID})
-			eq(t, cancelled.status, 200)
-			shown := h.hook("codex", "UserPromptSubmit", "b").context()
-			if !tc.told {
-				notContains(t, shown, taskID)
-				return
+			h.hook("claude", "SessionStart", "w")
+			sent := h.assignWithin("claude:w")
+			contains(t, h.hook("claude", "UserPromptSubmit", "w").context(), "Check the form")
+			report(h, sent, 0, "accepted", "On it.")
+			h.hook("claude", "Stop", "w", stopInactive)
+			waiting := h.openHook("claude", texts0BackgroundWait(), "w")
+			h.untilStatus("claude:w", "listening")
+			void(h, sent)
+			select {
+			case r := <-waiting.done:
+				out, _ := r.payload["output"].(map[string]any)
+				contains(t, hookOutput(out).str("wake"), "dispatch "+sent.result["dispatchId"].(string))
+			case <-time.After(2 * time.Second):
+				t.Fatal("the assignee was not woken")
 			}
-			contains(t, shown, "cancelled task "+taskID)
 		})
 	}
 }
 
-func TestCancelledTaskWakesItsAssignee(t *testing.T) {
-	h := startMeetingDelivery(t)
-	h.hook("claude", "SessionStart", "w")
-	sent := h.codex("a", "assign_task", map[string]any{"to": "claude:w", "brief": "Check the form"})
-	contains(t, h.hook("claude", "UserPromptSubmit", "w").context(), "Check the form")
-	report(h, sent, 0, "accepted", "On it.")
-	h.hook("claude", "Stop", "w", stopInactive)
-	waiting := h.openHook("claude", texts0BackgroundWait(), "w")
-	h.untilStatus("claude:w", "listening")
-	eq(t, h.codex("a", "cancel_task", map[string]any{"taskId": sent.result["taskId"]}).status, 200)
-	select {
-	case r := <-waiting.done:
-		out, _ := r.payload["output"].(map[string]any)
-		contains(t, hookOutput(out).str("wake"), "cancelled task "+sent.result["taskId"].(string))
-	case <-time.After(2 * time.Second):
-		t.Fatal("the cancellation did not wake the assignee")
+func TestDirectClientGetsTheEndOfAnAssignmentAsData(t *testing.T) {
+	for way, void := range voidings {
+		t.Run(way, func(t *testing.T) {
+			h := startMeetingDelivery(t)
+			h.hook(direct, "SessionStart", "app")
+			sent := h.assignWithin(direct + ":app")
+			eq(t, len(h.wokenItems("app").Messages), 1)
+			want := void(h, sent)
+			want.TaskID, want.DispatchID = sent.result["taskId"].(string), sent.result["dispatchId"].(string)
+			want.Session, want.Name = "codex:a", h.session("codex:a").Name
+			items := h.wokenItems("app")
+			eq(t, len(items.Notices), 1)
+			if got := items.Notices[0].NoticeData; got != want {
+				t.Fatalf("got %+v, want %+v", got, want)
+			}
+		})
 	}
 }
 
-func TestDirectClientGetsACancelledTaskAsData(t *testing.T) {
+// Nothing ended for an assignee that gave its final report, and one that gets
+// its own task again has it from the new assignment.
+func TestReassignmentTellsOnlyWhoLosesTheTask(t *testing.T) {
 	h := startMeetingDelivery(t)
-	h.hook(direct, "SessionStart", "app")
-	sent := h.codex("a", "assign_task", map[string]any{"to": direct + ":app", "brief": "Check the form"})
-	eq(t, len(h.wokenItems("app").Messages), 1)
-	taskID, dispatchID := sent.result["taskId"].(string), sent.result["dispatchId"].(string)
-	eq(t, h.codex("a", "cancel_task", map[string]any{"taskId": taskID}).status, 200)
-	items := h.wokenItems("app")
-	eq(t, len(items.Notices), 1)
-	want := api.NoticeData{Type: api.NoticeTaskCancelled, TaskID: taskID, DispatchID: dispatchID, Session: "codex:a", Name: h.session("codex:a").Name}
-	if got := items.Notices[0].NoticeData; got != want {
-		t.Fatalf("got %+v, want %+v", got, want)
+	h.hook("codex", "SessionStart", "other")
+	reassign := func(sent toolReply, to string) {
+		t.Helper()
+		eq(t, h.codex("a", "assign_task", map[string]any{"taskId": sent.result["taskId"], "expectedDispatchId": sent.result["dispatchId"], "to": to, "brief": "Again"}).status, 200)
 	}
+	failed, again := h.assignWithin("codex:b"), h.assignWithin("codex:b")
+	h.hook("codex", "UserPromptSubmit", "b")
+	reportByB(h, failed, "failed")
+	reassign(failed, "codex:other")
+	reassign(again, "codex:b")
+	eq(t, h.count("SELECT count(*) FROM agent_notices WHERE session_id = 'codex:b'"), 0)
 }
 
 // A conversation that takes part in an active meeting stays, with what it has

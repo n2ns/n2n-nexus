@@ -167,7 +167,7 @@ Meeting members and stances store their resolved identity kind; draft eligibilit
 
 At startup and then every hour the host cleans up, with the two retention settings of `settings.json` ([User guide](USER_GUIDE.md#settingsjson)), `retentionDays` (default 7) and `meetingRetentionDays` (default 30):
 
-- marks pending or running tasks past their TTL as `failed`, and deletes finished tasks (`completed`, `failed`, `cancelled`) with their dispatch history, and events `retentionDays` after;
+- marks pending or running tasks past their TTL as `failed` (a check every 15 seconds does this too, and tells the assignee that works on one), and deletes finished tasks (`completed`, `failed`, `cancelled`) with their dispatch history, and events `retentionDays` after;
 - expires unread direct messages and broadcast deliveries past their lifetime (24 hours, shortened for assignments with an earlier deadline), telling the senders of direct messages, and deletes read or expired direct messages and broadcast deliveries and delivered notices `retentionDays` after, and a broadcast with its last delivery;
 - deletes sessions not active for `retentionDays`, with their notices, idle subscriptions, tool-use bindings and read cursors, unless a direct message, a broadcast or a broadcast delivery still references them, they own an unfinished assignment, take part in an active meeting, or hold a wait; adapter instances not seen for `retentionDays` are forgotten;
 - closes an active meeting without a message for `meetingRetentionDays` (counted from its last message, its start or its reopening) with `endReason: expired`, telling its members; it makes no decision;

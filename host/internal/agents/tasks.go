@@ -117,6 +117,7 @@ func (a *Agents) toolAssignTask(c api.Call, args assignTaskArgs) (any, error) {
 	}
 	receipt := assignmentReceipt{TaskID: args.TaskID}
 	created := false
+	var replaced *session // the previous assignee, when it is told that the task is no longer its own
 	err = a.storage.tx(func(tx *sql.Tx) error {
 		if newTask {
 			metadata, err := json.Marshal(map[string]string{"title": newTaskTitle(args.Title, args.Brief)})
@@ -141,11 +142,13 @@ func (a *Agents) toolAssignTask(c api.Call, args assignTaskArgs) (any, error) {
 		}
 		var currentID, previousID, ownerID, brief, messageID string
 		var original recipient
+		var working bool // the assignee knows of its dispatch and has not finished it
 		err = tx.QueryRowContext(bg, `SELECT d.id, d.previous_id, d.owner_id, d.assignee_id, d.assignee_name,
-			COALESCE(d.assignee_status, s.status, 'offline'), d.brief, d.message_id
+			COALESCE(d.assignee_status, s.status, 'offline'), d.brief, d.message_id,
+			d.status NOT IN ('completed', 'failed') AND `+taskdispatch.Known+`
 			FROM tasks t JOIN task_dispatches d ON `+taskdispatch.Current+`
 			LEFT JOIN session_runtime s ON s.id = d.assignee_id WHERE t.id = ?`, args.TaskID).
-			Scan(&currentID, &previousID, &ownerID, &original.ID, &original.Name, &original.Status, &brief, &messageID)
+			Scan(&currentID, &previousID, &ownerID, &original.ID, &original.Name, &original.Status, &brief, &messageID, &working)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
@@ -206,6 +209,19 @@ func (a *Agents) toolAssignTask(c api.Call, args assignTaskArgs) (any, error) {
 			if err := taskdispatch.InvalidateMessage(tx, messageID); err != nil {
 				return err
 			}
+			// The same assignee learns it from the new assignment.
+			if working && original.ID != assignee.ID {
+				if replaced, err = getSession(tx, original.ID); err != nil {
+					return err
+				}
+			}
+			if replaced != nil {
+				text := fmt.Sprintf(a.o.Contract.Hook.Texts.TaskReassigned, owner.Name, args.TaskID, currentID, assignee.Name)
+				data := api.NoticeData{Type: api.NoticeTaskReassigned, TaskID: args.TaskID, DispatchID: currentID, Session: owner.ID, Name: owner.Name}
+				if err := a.storage.addNotice(tx, replaced.ID, text, data, now); err != nil {
+					return err
+				}
+			}
 		}
 		_, err = tx.ExecContext(bg, `UPDATE tasks SET status = 'pending', progress = 0,
 			result_uri = NULL, error_message = NULL, updated_at = ? WHERE id = ?`, store.ISO(now), args.TaskID)
@@ -222,6 +238,9 @@ func (a *Agents) toolAssignTask(c api.Call, args assignTaskArgs) (any, error) {
 			}
 		}
 		a.wake(assignee.ID)
+		if replaced != nil {
+			a.wake(replaced.ID)
+		}
 	}
 	receipt.Note = a.notListeningNote(receipt.To)
 	return receipt, nil
