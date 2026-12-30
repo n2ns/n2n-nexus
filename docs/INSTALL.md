@@ -207,7 +207,7 @@ With `discover`, the first install lists the hosts that answer a broadcast on UD
 | Remote machine | `http://<Server-IP>:5688` |
 | A host on the LAN that you choose | `discover` |
 
-In WSL's NAT mode `127.0.0.1` is the distribution itself. Turn on LAN access on the Windows host as above and use the address of Windows, which this prints in WSL: `ip route show default | awk '{print $3}'`. It can change when Windows restarts; run `install` again with the new address then, or use mirrored mode (`networkingMode=mirrored` under `[wsl2]` in `%UserProfile%\.wslconfig`, Windows 11 22H2 or later), where `127.0.0.1` always works.
+In WSL's NAT mode `127.0.0.1` is the distribution itself, and `discover` does not reach the LAN: give the address of the host, or use mirrored mode. Turn on LAN access on the Windows host as above and use the address of Windows, which this prints in WSL: `ip route show default | awk '{print $3}'`. It can change when Windows restarts; run `install` again with the new address then, or use mirrored mode (`networkingMode=mirrored` under `[wsl2]` in `%UserProfile%\.wslconfig`, Windows 11 22H2 or later), where `127.0.0.1` always works.
 
 An address that does not answer at all (the computer is off) delays a tool call only once: for a minute afterwards the hooks of tool calls do not try it. Starting a conversation, sending a prompt and ending a turn still try it for a second, so the host is used again as soon as it is back.
 

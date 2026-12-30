@@ -4,6 +4,7 @@ import dgram from "node:dgram";
 import fs from "node:fs";
 import http from "node:http";
 import net, { AddressInfo } from "node:net";
+import os from "node:os";
 import path from "node:path";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 
@@ -117,6 +118,26 @@ describe("findHosts", () => {
         const before = Date.now();
         expect((await findHosts("b", udpPort, 5000)).map((host) => host.endpoint)).toEqual(["http://127.0.0.1:4322"]);
         expect(Date.now() - before).toBeLessThan(2000);
+    });
+
+    it("also asks each address of the network, whose answers a firewall lets in, but not on every lookup of a host", async () => {
+        const lan = { family: "IPv4", internal: false, mac: "", cidr: null };
+        vi.spyOn(os, "networkInterfaces").mockReturnValue({
+            lan: [{ ...lan, address: "192.0.2.7", netmask: "255.255.255.0" }], vpn: [{ ...lan, address: "198.51.100.9", netmask: "255.255.255.255" }]
+        } as ReturnType<typeof os.networkInterfaces>);
+        const asked: string[] = [];
+        const createSocket = dgram.createSocket;
+        vi.spyOn(dgram, "createSocket").mockImplementation((...args: Parameters<typeof dgram.createSocket>) => {
+            const socket = createSocket(...args);
+            socket.send = ((_query: Buffer, _port: number, target: string) => { asked.push(target); }) as typeof socket.send;
+            return socket;
+        });
+        await findHosts(undefined, udpPort, 20);
+        expect(asked).toHaveLength(4 + 254);
+        expect(asked).toEqual(expect.arrayContaining(["192.0.2.255", "192.0.2.1", "192.0.2.254", "198.51.100.9"]));
+        asked.length = 0;
+        await findHosts("a", udpPort, 20);
+        expect(asked.sort()).toEqual(["127.0.0.1", "192.0.2.255", "198.51.100.9", "255.255.255.255"]);
     });
 
     it("uses the bound address of a daemon on this machine that listens on one interface only", async () => {

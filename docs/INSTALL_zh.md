@@ -207,7 +207,7 @@ host 默认只监听 `127.0.0.1`。要让它成为可信网络里其他机器的
 | 远程机器 | `http://<Server-IP>:5688` |
 | 用局域网里选定的 host | `discover` |
 
-WSL 的 NAT 模式下，`127.0.0.1` 指的是发行版自己。先按上文在 Windows 的 host 上开启局域网访问，再使用 Windows 的地址，在 WSL 里运行 `ip route show default | awk '{print $3}'` 就能看到。Windows 重启后这个地址可能会变，变了就用新地址重新运行 `install`；也可以改用镜像模式（在 `%UserProfile%\.wslconfig` 的 `[wsl2]` 下写 `networkingMode=mirrored`，需要 Windows 11 22H2 或更高版本），这时 `127.0.0.1` 一直可用。
+WSL 的 NAT 模式下，`127.0.0.1` 指的是发行版自己，`discover` 也查不到局域网，要写 host 的地址或改用镜像模式。先按上文在 Windows 的 host 上开启局域网访问，再使用 Windows 的地址，在 WSL 里运行 `ip route show default | awk '{print $3}'` 就能看到。Windows 重启后这个地址可能会变，变了就用新地址重新运行 `install`；也可以改用镜像模式（在 `%UserProfile%\.wslconfig` 的 `[wsl2]` 下写 `networkingMode=mirrored`，需要 Windows 11 22H2 或更高版本），这时 `127.0.0.1` 一直可用。
 
 地址完全没有回应时（比如那台电脑关机了），工具调用只会被拖慢一次：之后一分钟内，工具调用的 hooks 不再尝试它。打开对话、发送消息和一轮结束时仍会用一秒试一次，所以 host 恢复后马上就能用上。
 

@@ -45,6 +45,7 @@ Upgrade the standalone Host manually; it does not upgrade to this release by its
 
 ### Fixed
 
+- `--endpoint discover` finds Hosts on other computers from WSL in mirrored mode. The firewall of WSL dropped their answers.
 - All sessions no longer go offline at once when a client disconnects in the middle of a request, such as `cancel_task`.
 - When a task is cancelled, given to another session or passes its deadline (`ttl`), the session that works on it is told and woken. Before, it went on working without knowing.
 - A session that takes part in an active meeting is no longer deleted after 7 days without activity, so it keeps what it has read of the meeting.
