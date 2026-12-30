@@ -28,6 +28,7 @@ Upgrade Host, the npm client, Sixer and AI Worker together: the contract version
 ### Removed
 
 - The tray no longer has **Settings…**, which opened a program that is not shipped any more.
+- `upload_project_asset`: files could be stored with it but never read back. The files are in the database `nexus.db` (table `project_assets`) and the upgrade deletes them. If you still need one, back up the data directory before you upgrade and take the file from the backup.
 
 ## [Host 0.23.0 / Client 0.23.0] - 2026-12-30
 

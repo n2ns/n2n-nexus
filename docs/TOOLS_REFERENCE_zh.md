@@ -44,7 +44,7 @@
 | `api_versions` | object | 否 | 可选，功能级 API 版本映射。 |
 | `feature_tier` | string | 否 | 可选，`standard`、`advanced` 或 `team`。 |
 
-## 项目资产管理
+## 项目管理
 
 ### `sync_project_assets`
 
@@ -59,21 +59,6 @@
 
 - 保存 manifest 和项目文档。
 - 返回 `{ ok: true, projectId }`。
-
-### `upload_project_asset`
-
-把二进制或文本资产上传到项目的资产库。
-
-| 参数 | 类型 | 必填 | 说明 |
-| --- | --- | --- | --- |
-| `projectId` | string | 是 | 目标项目。必须已存在。 |
-| `fileName` | string | 是 | 只能是文件名。不安全的路径字符会被替换；`.` 会被拒绝。 |
-| `base64Content` | string | 是 | Base64 编码的文件内容。 |
-
-行为：
-
-- 把文件随项目存进 host 数据库，替换同名资产。项目改名或删除时，其资产也随之改名或删除。
-- 返回 `{ ok: true, projectId, fileName }`，其中是清理后的文件名。
 
 ### `update_project`
 
@@ -240,7 +225,7 @@ Sixer（语音助手“老六”）的程序是不经过 npm 适配器、也没�
 
 行为：
 
-- 通过 host 工具产生的每一次状态变更都会被记录：`project.sync`、`project.update`、`project.rename`、`project.delete`、`project.asset`、`doc.sync`、`strategy.update`、`meeting.start`、`meeting.end`、`meeting.archive`、`meeting.reopen`、`meeting.join`、`meeting.leave`、`meeting.seat`、`meeting.seat_endorse`、`meeting.seat_object`、`maintenance.prune`、`maintenance.clear`、`maintenance.cleanup`。
+- 通过 host 工具产生的每一次状态变更都会被记录：`project.sync`、`project.update`、`project.rename`、`project.delete`、`doc.sync`、`strategy.update`、`meeting.start`、`meeting.end`、`meeting.archive`、`meeting.reopen`、`meeting.join`、`meeting.leave`、`meeting.seat`、`meeting.seat_endorse`、`meeting.seat_object`、`maintenance.prune`、`maintenance.clear`、`maintenance.cleanup`。
 - 每个事件带有 `timestamp`、`actor`、`action`，以及可选的 `target` 和 `detail`。`meeting.*` 事件的 `actor` 是调用方对话的会话 ID（没装 hooks 时是适配器实例 ID）；其他事件记录适配器实例 ID。
 
 ### `update_global_strategy`
@@ -517,7 +502,7 @@ Sixer（语音助手“老六”）的程序是不经过 npm 适配器、也没�
 
 ### `host_delete_project`
 
-永久删除项目及其资产。
+永久删除项目。
 
 | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |

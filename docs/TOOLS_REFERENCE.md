@@ -44,7 +44,7 @@ Used by `sync_project_assets` and partially by `update_project`.
 | `api_versions` | object | no | Optional feature-level API version map. |
 | `feature_tier` | string | no | Optional `standard`, `advanced`, or `team`. |
 
-## Project asset management
+## Project management
 
 ### `sync_project_assets`
 
@@ -59,21 +59,6 @@ Behavior:
 
 - Saves the manifest and project docs.
 - Returns `{ ok: true, projectId }`.
-
-### `upload_project_asset`
-
-Upload a binary or text asset into a project's asset store.
-
-| Parameter | Type | Required | Notes |
-| --- | --- | --- | --- |
-| `projectId` | string | yes | Target project. Must exist. |
-| `fileName` | string | yes | Filename only. Unsafe path characters are replaced; `.` is rejected. |
-| `base64Content` | string | yes | Base64-encoded file content. |
-
-Behavior:
-
-- Stores the file with the project in the host database, replacing an asset with the same name. Renaming or deleting the project renames or deletes its assets too.
-- Returns `{ ok: true, projectId, fileName }` with the sanitized file name.
 
 ### `update_project`
 
@@ -240,7 +225,7 @@ Read the structured activity log.
 
 Behavior:
 
-- Every state change made through the host's tools is recorded: `project.sync`, `project.update`, `project.rename`, `project.delete`, `project.asset`, `doc.sync`, `strategy.update`, `meeting.start`, `meeting.end`, `meeting.archive`, `meeting.reopen`, `meeting.join`, `meeting.leave`, `meeting.seat`, `meeting.seat_endorse`, `meeting.seat_object`, `maintenance.prune`, `maintenance.clear`, `maintenance.cleanup`.
+- Every state change made through the host's tools is recorded: `project.sync`, `project.update`, `project.rename`, `project.delete`, `doc.sync`, `strategy.update`, `meeting.start`, `meeting.end`, `meeting.archive`, `meeting.reopen`, `meeting.join`, `meeting.leave`, `meeting.seat`, `meeting.seat_endorse`, `meeting.seat_object`, `maintenance.prune`, `maintenance.clear`, `maintenance.cleanup`.
 - Each event carries `timestamp`, `actor`, `action`, optional `target` and `detail`. `actor` of `meeting.*` events is the calling conversation's session ID (its adapter instance ID without hooks); other events record the adapter instance ID.
 
 ### `update_global_strategy`
@@ -517,7 +502,7 @@ Behavior:
 
 ### `host_delete_project`
 
-Permanently delete a project and its assets.
+Permanently delete a project.
 
 | Parameter | Type | Required | Notes |
 | --- | --- | --- | --- |

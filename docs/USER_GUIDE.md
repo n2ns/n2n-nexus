@@ -182,7 +182,7 @@ Override the data directory with `--root <path>` or `NEXUS_ROOT`.
 
 ```text
 <data directory>/
-├── nexus.db          # module data, projects, assets, docs, meetings, global chat, events, tasks, read cursors, conversations, direct messages
+├── nexus.db          # module data, projects, docs, meetings, global chat, events, tasks, read cursors, conversations, direct messages
 ├── settings.json     # host settings (see above)
 ├── host-id           # random ID of this host, by which paired devices know it
 ├── relay.json        # the pairings with relays and their tokens, readable by you only (relay-state.json: how they stand)

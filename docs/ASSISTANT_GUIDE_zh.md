@@ -49,8 +49,7 @@ read_messages(count)            → 获取你尚未读取的消息（增量，�
 ```
 sync_project_assets(manifest, internalDocs)   → 同步项目全量数据
 update_project(projectId, patch)              → 部分更新 Manifest 字段
-rename_project(oldId, newId)                  → 重命名并级联更新项目关系与资产引用
-upload_project_asset(projectId, fileName, base64Content) → 上传二进制文件到项目库
+rename_project(oldId, newId)                  → 重命名并级联更新项目关系
 ```
 
 所有写入工具都同步执行并直接返回结果。

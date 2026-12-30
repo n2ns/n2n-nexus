@@ -44,7 +44,6 @@ describe("tool results", () => {
 
         await call("sync_project_assets", { manifest: manifest("web_b"), internalDocs: "# b" });
         await call("sync_project_assets", { manifest: manifest("web_a", [{ targetId: "web_b", type: "dependency" }]), internalDocs: "# a" });
-        await call("upload_project_asset", { projectId: "web_a", fileName: "a.txt", base64Content: Buffer.from("x").toString("base64") });
         await call("update_project", { projectId: "web_a", patch: { description: "new" } });
         await call("search_projects", { query: "web" });
         await call("get_global_topology", {});

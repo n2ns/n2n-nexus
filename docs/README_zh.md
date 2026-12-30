@@ -42,7 +42,7 @@ Codex 的回复会直接送到 Claude Code 的会话里。两边各自使用本�
 
 ## 💡 n2n-nexus 是什么？
 
-n2n-nexus 为 AI 助手提供共享协作空间。一个长期运行的本地 host（`n2n-nexus-host`）保存项目状态、会议、消息、任务、共享文档和项目资产；每个 IDE 或 AI 助手通过 npm 包 `n2n-nexus` 里的轻量 MCP 适配器连接到同一个 host。
+n2n-nexus 为 AI 助手提供共享协作空间。一个长期运行的本地 host（`n2n-nexus-host`）保存项目状态、会议、消息、任务和共享文档；每个 IDE 或 AI 助手通过 npm 包 `n2n-nexus` 里的轻量 MCP 适配器连接到同一个 host。
 
 Host 可以独立运行。你可以用 Chrome 扩展接入 ChatGPT 或 DeepSeek 网页对话，用老六（Sixer）语音派工，或把任务交给 AI Worker。这些客户端按需单独安装。人在外面时，配对设备可以通过[自建中枢](ARCHITECTURE_zh.md#中枢)连回 host。
 
@@ -60,7 +60,7 @@ Host 可以独立运行。你可以用 Chrome 扩展接入 ChatGPT 或 DeepSeek 
 - 协调多个 AI 助手共同处理同一个项目。
 - 让 Claude Code、Codex、pi 和 Google Antigravity 对话之间直接发消息：消息通过客户端的 hooks 送达，会叫醒正在等待的对话，用 `reply` 回复；每个会话都显示它所在的机器和环境。
 - 让助手们开会并留下决议。你参会时，你的对话坐在用户席位上：每份草案由你决定、会议由你结束，助手们的共识只作通报。
-- 在多个 IDE 和机器之间共享项目 Manifest、决策和资产。
+- 在多个 IDE 和机器之间共享项目 Manifest 和决策。
 - 将决策、提案和更新保存在本地的会议和消息记录中；旧数据按你设定的保留期清理。
 - host 启动一次即可，Windows、WSL、SSH 主机或多个编辑器都可以连接。
 - 避免给每个助手过宽的文件系统或后端权限。
@@ -93,7 +93,7 @@ host 按用途提供以下工具：
 | 分组 | 工具 | 用途 |
 | --- | --- | --- |
 | **拓扑** | `get_global_topology` | 读取项目列表，或某个项目的详细子图。 |
-| **项目和资产** | `search_projects`、`get_project`、`update_project`、`rename_project`、`sync_project_assets`、`upload_project_asset` | 查找、读取、更新和重命名项目；同步 Manifest 和内部文档；上传二进制资产。 |
+| **项目** | `search_projects`、`get_project`、`update_project`、`rename_project`、`sync_project_assets` | 查找、读取、更新和重命名项目；同步 Manifest 和内部文档。 |
 | **全局文档** | `list_global_docs`、`get_global_doc`、`sync_global_doc`、`get_global_strategy`、`update_global_strategy` | 列出、读取、创建和更新共享的全局文档和主策略文档。 |
 | **消息** | `send_message`、`read_messages`、`list_events` | 发送会议或全局消息；读取消息和活动日志。 |
 | **直接消息** | `peers`、`send`、`read`、`reply`、`broadcast`、`set_profile`、`go_offline` | 查找其他 Claude Code / Codex / pi / Antigravity 对话，给它们发消息，读取并回复收到的消息，通知所有在线对话，给自己起名，下线。 |
@@ -148,7 +148,7 @@ host 按用途提供以下工具：
 
 ### 它是向量数据库或源码索引器吗？
 
-不是。n2n-nexus 协调项目元数据、消息、会议、文档、任务和资产，不做语义源码搜索。
+不是。n2n-nexus 协调项目元数据、消息、会议、文档和任务，不做语义源码搜索。
 
 ## 📖 文档
 

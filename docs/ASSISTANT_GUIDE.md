@@ -49,8 +49,7 @@ Project IDs should follow the `[prefix]_[name]` convention (the schema accepts `
 ```
 sync_project_assets(manifest, internalDocs)   → sync full project data
 update_project(projectId, patch)              → partial update of manifest fields
-rename_project(oldId, newId)                  → rename and cascade-update project relations and assets
-upload_project_asset(projectId, fileName, base64Content) → upload a binary file to the project store
+rename_project(oldId, newId)                  → rename and cascade-update project relations
 ```
 
 All write tools run synchronously and return their result directly.

@@ -42,7 +42,7 @@ Other MCP clients and several machines: see the [Installation guide](docs/INSTAL
 
 ## 💡 What is n2n-nexus?
 
-n2n-nexus gives AI assistants a shared coordination workspace. A long-running local host, `n2n-nexus-host`, owns project state, meetings, messages, tasks, shared docs, and project assets. Lightweight MCP adapters from the `n2n-nexus` npm package connect each IDE or assistant to the same host.
+n2n-nexus gives AI assistants a shared coordination workspace. A long-running local host, `n2n-nexus-host`, owns project state, meetings, messages, tasks, and shared docs. Lightweight MCP adapters from the `n2n-nexus` npm package connect each IDE or assistant to the same host.
 
 The host also runs on its own. Connect a ChatGPT or DeepSeek conversation with the Chrome extension, use Sixer as a voice client, or assign work to AI Worker. These clients are optional and installed separately. A [self-hosted relay](docs/ARCHITECTURE.md#relay) lets paired devices reach the host from outside your network.
 
@@ -60,7 +60,7 @@ The host also runs on its own. Connect a ChatGPT or DeepSeek conversation with t
 - Coordinate multiple AI assistants working on the same project.
 - Let Claude Code, Codex, pi and Google Antigravity conversations message each other directly: a message arrives through the client's hooks, wakes a waiting conversation, and is answered with `reply`; each session shows the machine and environment it runs on.
 - Hold meetings among assistants and keep their decisions. When you take part, your conversation holds the user's seat: you decide each draft and end the meeting, and the assistants' consensus is only reported.
-- Share project manifests, decisions, and assets across IDEs and machines.
+- Share project manifests and decisions across IDEs and machines.
 - Keep decisions, proposals, and updates in a local meeting and message log; old data is cleaned up after the retention you set.
 - Run the host once; connect adapters from Windows, WSL, SSH hosts, or multiple editors.
 - Avoid giving each assistant broad filesystem or backend access.
@@ -93,7 +93,7 @@ The host exposes the following tools:
 | Group | Tools | Purpose |
 | --- | --- | --- |
 | **Topology** | `get_global_topology` | Read the project list or a detailed per-project subgraph. |
-| **Projects & assets** | `search_projects`, `get_project`, `update_project`, `rename_project`, `sync_project_assets`, `upload_project_asset` | Find, read, update, and rename projects; sync manifests and internal docs; upload binary assets. |
+| **Projects** | `search_projects`, `get_project`, `update_project`, `rename_project`, `sync_project_assets` | Find, read, update, and rename projects; sync manifests and internal docs. |
 | **Global docs** | `list_global_docs`, `get_global_doc`, `sync_global_doc`, `get_global_strategy`, `update_global_strategy` | List, read, create and update shared global documents and the master strategy document. |
 | **Messaging** | `send_message`, `read_messages`, `list_events` | Post meeting or global messages; read them and the activity log. |
 | **Direct messages** | `peers`, `send`, `read`, `reply`, `broadcast`, `set_profile`, `go_offline` | Find other Claude Code / Codex / pi / Antigravity conversations, message them, read and answer what arrives, notify every online conversation, name yourself, and go offline. |
@@ -148,7 +148,7 @@ By default, the host retains meetings for 30 days after closure, including archi
 
 ### Is it a vector database or a source code indexer?
 
-No. n2n-nexus coordinates project metadata, messages, meetings, docs, tasks and assets; it does no semantic code search.
+No. n2n-nexus coordinates project metadata, messages, meetings, docs and tasks; it does no semantic code search.
 
 ## 📖 Documentation
 

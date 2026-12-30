@@ -44,7 +44,7 @@ func historicalDatabase(t *testing.T, version int, rows ...string) string {
 
 func assertLatestVersion(t *testing.T, s *Store) {
 	t.Helper()
-	const latest = 26
+	const latest = 27
 	var got int
 	if err := s.DB.QueryRow("PRAGMA user_version").Scan(&got); err != nil || got != latest {
 		t.Fatalf("user_version %d, want %d: %v", got, latest, err)
@@ -620,5 +620,30 @@ func TestMigrationAddsMessageRequests(t *testing.T) {
 	}
 	if insert("m5", "codex:1", "codex:2") == nil {
 		t.Fatal("two messages of one conversation share a requestId")
+	}
+}
+
+// 0027 drops the files of upload_project_asset and two indexes that no query used, and keeps the projects.
+func TestMigrationDropsUnused(t *testing.T) {
+	dir := historicalDatabase(t, 26,
+		`INSERT INTO projects (id, position, name, description, tech_stack, repository_url, local_path, endpoints, api_spec, last_updated, last_active)
+			VALUES ('web_a', 1, 'A', '', '[]', '', '', '[]', '[]', 't', 't')`,
+		`INSERT INTO project_relations (project_id, position, target_id, type) VALUES ('web_a', 0, 'web_b', 'related')`,
+		`INSERT INTO project_assets (project_id, file_name, data, updated_at) VALUES ('web_a', 'a.txt', x'00', 't')`)
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	assertLatestVersion(t, s)
+	for q, want := range map[string]int{
+		`SELECT COUNT(*) FROM sqlite_schema WHERE name IN ('project_assets', 'idx_events_action', 'idx_tasks_project')`: 0,
+		`SELECT COUNT(*) FROM projects`:          1,
+		`SELECT COUNT(*) FROM project_relations`: 1,
+	} {
+		var got int
+		if err := s.DB.QueryRow(q).Scan(&got); err != nil || got != want {
+			t.Fatalf("%s = %d, want %d: %v", q, got, want, err)
+		}
 	}
 }

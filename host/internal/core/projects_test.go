@@ -2,7 +2,6 @@ package core
 
 import (
 	"bytes"
-	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"reflect"
@@ -63,17 +62,13 @@ func TestSyncAndGetProject(t *testing.T) {
 	}
 	h.fails(400, "Project 'web_none' not found.", "get_project", map[string]any{"projectId": "web_none"}, "")
 
-	// A given lastUpdated is kept; a second sync replaces the manifest but keeps the assets.
-	h.ok("upload_project_asset", map[string]any{"projectId": "web_a", "fileName": "a.txt", "base64Content": "eA=="}, "ide-a")
+	// A given lastUpdated is kept; a second sync replaces the manifest.
 	m2 := manifest("web_a", "A2", "")
 	m2["lastUpdated"] = "2020-01-01T00:00:00.000Z"
 	h.sync(m2)
 	got = h.ok("get_project", map[string]any{"projectId": "web_a"}, "")["manifest"].(map[string]any)
 	if got["name"] != "A2" || got["lastUpdated"] != store.Local("2020-01-01T00:00:00.000Z") || len(got["relations"].([]any)) != 0 || got["billing"] != nil {
 		t.Fatalf("resync: %v", got)
-	}
-	if n := h.count(`SELECT COUNT(*) FROM project_assets WHERE project_id = 'web_a'`); n != 1 {
-		t.Fatalf("resync dropped assets: %d", n)
 	}
 }
 
@@ -173,7 +168,6 @@ func TestRenameCascades(t *testing.T) {
 	h.sync(manifest("a", "A", "", dependsOn("b")))
 	h.sync(manifest("b", "B", "", dependsOn("b"), dependsOn("c")))
 	h.sync(manifest("c", "C", ""))
-	h.ok("upload_project_asset", map[string]any{"projectId": "b", "fileName": "logo.png", "base64Content": "cG5n"}, "ide-a")
 
 	res := h.ok("rename_project", map[string]any{"oldId": "b", "newId": "b2"}, "ide-a")
 	if res["newId"] != "b2" || res["oldId"] != "b" {
@@ -184,15 +178,12 @@ func TestRenameCascades(t *testing.T) {
 	if renamed["internalDocs"] != "# b" || renamed["manifest"].(map[string]any)["id"] != "b2" {
 		t.Fatalf("renamed project: %v", renamed)
 	}
-	// Relations pointing at it, its own self-relation, and its assets follow.
+	// Relations pointing at it, and its own self-relation, follow.
 	if got := h.relationsOf("a"); got[0].(map[string]any)["targetId"] != "b2" {
 		t.Fatalf("a relations: %v", got)
 	}
 	if got := h.relationsOf("b2"); got[0].(map[string]any)["targetId"] != "b2" || got[1].(map[string]any)["targetId"] != "c" {
 		t.Fatalf("b2 relations: %v", got)
-	}
-	if n := h.count(`SELECT COUNT(*) FROM project_assets WHERE project_id = 'b2' AND CAST(data AS TEXT) = 'png'`); n != 1 {
-		t.Fatal("asset did not follow the rename")
 	}
 	// The renamed project moves to the end of the list.
 	if n := h.count(`SELECT COUNT(*) FROM projects WHERE id = 'b2' AND position = (SELECT MAX(position) FROM projects)`); n != 1 {
@@ -241,11 +232,10 @@ func TestDeleteProject(t *testing.T) {
 	h := newHarness(t)
 	h.sync(manifest("a", "A", "", dependsOn("b")))
 	h.sync(manifest("b", "B", "", dependsOn("a")))
-	h.ok("upload_project_asset", map[string]any{"projectId": "b", "fileName": "x", "base64Content": "eA"}, "")
 
 	h.ok("host_delete_project", map[string]any{"projectId": "b"}, "ide-a")
 	h.fails(400, "not found", "get_project", map[string]any{"projectId": "b"}, "")
-	if n := h.count(`SELECT COUNT(*) FROM project_relations WHERE project_id = 'b'`) + h.count(`SELECT COUNT(*) FROM project_assets`); n != 0 {
+	if n := h.count(`SELECT COUNT(*) FROM project_relations WHERE project_id = 'b'`); n != 0 {
 		t.Fatalf("%d rows of the deleted project left", n)
 	}
 	// Another project's relation to it stays (as it did in the manifests), but is no edge.
@@ -264,70 +254,6 @@ func TestDeleteProject(t *testing.T) {
 	h.fails(400, "Project 'zz' not found.", "host_delete_project", map[string]any{"projectId": "zz"}, "")
 	if got := h.eventActions("project.delete"); len(got) != 1 {
 		t.Fatalf("delete events: %v", got)
-	}
-}
-
-func TestUploadProjectAsset(t *testing.T) {
-	h := newHarness(t)
-	content := base64.StdEncoding.EncodeToString([]byte("png-bytes"))
-	h.fails(400, "Project 'web_assets' not found.", "upload_project_asset",
-		map[string]any{"projectId": "web_assets", "fileName": "logo.png", "base64Content": content}, "")
-	h.sync(manifest("web_assets", "Assets", ""))
-
-	res := h.ok("upload_project_asset", map[string]any{"projectId": "web_assets", "fileName": "../etc/../logo v2.png", "base64Content": content}, "ide-u")
-	if res["fileName"] != "__etc___logo_v2.png" {
-		t.Fatalf("fileName %v", res["fileName"])
-	}
-	var data []byte
-	if err := h.store.DB.QueryRow(`SELECT data FROM project_assets WHERE file_name = ?`, res["fileName"]).Scan(&data); err != nil || string(data) != "png-bytes" {
-		t.Fatalf("stored %q %v", data, err)
-	}
-	// Same name again overwrites.
-	h.ok("upload_project_asset", map[string]any{"projectId": "web_assets", "fileName": "../etc/../logo v2.png", "base64Content": "eA=="}, "ide-u")
-	if n := h.count(`SELECT COUNT(*) FROM project_assets WHERE CAST(data AS TEXT) = 'x'`); n != 1 || h.count(`SELECT COUNT(*) FROM project_assets`) != 1 {
-		t.Fatal("re-upload did not overwrite")
-	}
-	h.fails(400, "Invalid fileName '.': it names no file.", "upload_project_asset",
-		map[string]any{"projectId": "web_assets", "fileName": ".", "base64Content": content}, "")
-
-	ev := h.ok("list_events", map[string]any{"action": "project.asset"}, "")["events"].([]any)[1].(map[string]any)
-	if !reflect.DeepEqual(ev["detail"], map[string]any{"fileName": "__etc___logo_v2.png", "bytes": 9.0}) {
-		t.Fatalf("event %v", ev)
-	}
-}
-
-func TestSanitizeFileName(t *testing.T) {
-	for in, want := range map[string]string{
-		"logo.png":     "logo.png",
-		"logo..png":    "logo_png",
-		"...":          "_.",
-		"..":           "_",
-		"a/b\\c:d*e?f": "a_b_c_d_e_f",
-		"résumé.pdf":   "r_sum_.pdf",
-		"😀.txt":        "__.txt",
-		"name with sp": "name_with_sp",
-	} {
-		if got := sanitizeFileName(in); got != want {
-			t.Errorf("%q: got %q, want %q", in, got, want)
-		}
-	}
-}
-
-func TestDecodeBase64LikeNode(t *testing.T) {
-	// Expected values from Node's Buffer.from(s, "base64").
-	for in, want := range map[string]string{
-		"aGVsbG8=":  "hello",
-		"aGVsbG8":   "hello",
-		"aGV sbG8":  "hello",
-		"aGVs=bG8":  "hel",
-		"a":         "",
-		"aGVsbG8-_": "hello>",
-		"!!!aGk":    "hi",
-		"aGk=aGk=":  "hi",
-	} {
-		if got := string(decodeBase64(in)); got != want {
-			t.Errorf("%q: got %q, want %q", in, got, want)
-		}
 	}
 }
 
