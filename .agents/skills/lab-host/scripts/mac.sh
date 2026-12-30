@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs on the Mac, from lab-host mac: a second test Host with one Codex session, all of it in ~/nexus-lab.
+# Runs on the Mac, from lab-host mac: a test Host with one Codex session, all of it in ~/nexus-lab.
 set -euo pipefail
 umask 077
 lab=$HOME/nexus-lab
@@ -14,11 +14,12 @@ mine() {
 }
 clean() {
     (cd "$cx/work" && exec env -i HOME="$cx/home" USER="$USER" LANG=en_US.UTF-8 TERM=xterm-256color CODEX_HOME="$cx/home/.codex" TMPDIR="$cx/tmp" \
-        PATH="$cx/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin" npm_config_prefix="$cx/local" NEXUS_ENDPOINT=http://127.0.0.1:15940 "$@")
+        PATH="$cx/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin" npm_config_prefix="$cx/local" NEXUS_ENDPOINT="http://127.0.0.1:$port" "$@")
 }
 
 case $1 in
 up)
+    port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("", 0)); print(s.getsockname()[1])')
     cd "$lab/src"
     go build -o ../host ./host/cmd/n2n-nexus-host
     { npm ci --ignore-scripts --no-audit --no-fund; npm run build; npm pack --silent --ignore-scripts --pack-destination "$lab"; } >"$lab/build.log" 2>&1
@@ -38,11 +39,11 @@ process.argv = [process.execPath, entry, 'mcp'];
 import(entry);
 JS
     ln -s pin.js "$cx/local/bin/npx"
-    tmux -S "$lab/tmux.sock" -f /dev/null new-session -d -s host "cd $lab && exec ./host serve --host 0.0.0.0 --port 15940 --root $lab/data >host.log 2>&1"
-    for _ in $(seq 100); do ! curl -fsS http://127.0.0.1:15940/health >/dev/null 2>&1 || break; sleep 0.1; done
-    curl -fsS http://127.0.0.1:15940/health; echo
+    tmux -S "$lab/tmux.sock" -f /dev/null new-session -d -s host "cd $lab && exec ./host serve --host 0.0.0.0 --port $port --root $lab/data >host.log 2>&1"
+    for _ in $(seq 100); do ! curl -fsS "http://127.0.0.1:$port/health" >/dev/null 2>&1 || break; sleep 0.1; done
+    curl -fsS "http://127.0.0.1:$port/health"; echo
     clean "$(command -v npm)" install --global --no-audit --no-fund "$lab/client.tgz" >"$cx/npm.log" 2>&1
-    clean n2n-nexus install codex --node "$cx/local/bin/node" --endpoint http://127.0.0.1:15940 >"$cx/install.log" 2>&1
+    clean n2n-nexus install codex --node "$cx/local/bin/node" --endpoint "http://127.0.0.1:$port" >"$cx/install.log" 2>&1
     # A tmux server of its own: a session on the one of the Host would get the environment of the user, and the user's Codex.
     clean "$(command -v tmux)" -S "$cx/tmux.sock" -f /dev/null new-session -d -s cx -x 150 -y 45 "$cx/local/bin/codex"
     ;;

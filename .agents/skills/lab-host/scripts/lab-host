@@ -1,17 +1,27 @@
 #!/usr/bin/env bash
-# The shared test Host: one command for each thing that is done with it. SKILL.md says when to use which.
+# A test Host for as long as a test takes: one command for each thing that is done with it. SKILL.md says when to use which.
 # Runs on Linux or WSL. NEXUS_LAB is its directory, by default what ~/.local/state/nexus-lab leads to.
 set -euo pipefail
 umask 077
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 repo=$(cd "$here/../../../.." && pwd -P)
-port=15940
 clean_lab=$repo/.agents/skills/nexus-clean-test/scripts/lab
 die() { echo "$*" >&2; exit 1; }
 
 action=${1-}
 [ $# = 0 ] || shift
-lab=$(realpath -e "${NEXUS_LAB:-$HOME/.local/state/nexus-lab}" 2>/dev/null) || die "There is no test Host here, see SKILL.md"
+place=${NEXUS_LAB:-$HOME/.local/state/nexus-lab}
+if [ "$action" = up ]; then
+    [ ! -e "$place" ] || die "There is a test Host already: $(realpath "$place"). Ask whose it is, or lab-host down"
+    lab=$("$clean_lab" build "${1:-main}")
+    mkdir -p "$(dirname "$place")"
+    ln -sfn "$lab" "$place"
+    # Kept over restarts: the windows and the phones have it.
+    python3 -c 'import socket; s = socket.socket(); s.bind(("", 0)); print(s.getsockname()[1])' >"$lab/port"
+elif [ "$action" != mac ]; then
+    lab=$(realpath -e "$place" 2>/dev/null) || die "There is no test Host here: lab-host up"
+fi
+[ "$action" = mac ] || port=$(cat "$lab/port")
 db() { sqlite3 -readonly -separator $'\t' "$lab/data/nexus.db" '.timeout 2000' "$@"; }
 quoted() { printf "'%s'" "${1//\'/\'\'}"; }
 
@@ -86,6 +96,32 @@ start() {
     die "The Host did not start, see $lab/host.log"
 }
 
+# The processes that run from the directory: by their program, their directory or their arguments.
+mine() {
+    local p
+    for p in /proc/[0-9]*; do
+        [ "${p#/proc/}" != $$ ] || continue
+        case "$(readlink "$p/exe" 2>/dev/null)|$(readlink "$p/cwd" 2>/dev/null)/|$(tr '\0' ' ' 2>/dev/null <"$p/cmdline")" in *"$lab"/*) echo "${p#/proc/}" ;; esac
+    done
+}
+
+# Ends the Host with all windows and deletes the directory.
+down() {
+    local left p
+    [[ $lab == /var/tmp/nexus-lab.* ]] || die "Not a test Host: $lab"
+    # Claude Code takes several seconds to end.
+    for _ in $(seq 20); do
+        left=$(mine)
+        [ -n "$left" ] || break
+        for p in $left; do kill "$p" 2>/dev/null || true; done
+        sleep 1
+    done
+    [ -z "$left" ] || die "Still running: $left"
+    rm -rf "$lab"
+    [ ! -L "$place" ] || rm "$place"
+    echo "The test Host is gone. Remove it on the phone or the app that was paired with it."
+}
+
 # The Host of a commit and its client for every window. Data, pairings and sign-ins stay.
 update() {
     local rev pid dir name client
@@ -123,7 +159,7 @@ update() {
 # A new session in a window of its own, with the window's name as its title.
 session() {
     local name=${1:?name of the window} client=${2:?claude or codex} home args=()
-    [[ $client == claude || $client == codex ]] || die "Only claude and codex: Antigravity asks for a sign-in in every new window, use the window ag"
+    [[ $client == claude || $client == codex ]] || die "Only claude and codex: Antigravity asks for a sign-in in every new window"
     [ ! -e "$lab/$name" ] || die "There is a window $name already"
     "$clean_lab" add "$lab" "$name" "$client"
     home=$lab/$name/home
@@ -271,6 +307,8 @@ mac() {
 }
 
 case $action in
+up) start; status ;;
+down) phones_free; down ;;
 status) status ;;
 pair) pair "$@" ;;
 start) start ;;
