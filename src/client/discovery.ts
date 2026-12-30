@@ -1,10 +1,11 @@
 /**
  * LAN discovery of a host, query side. An n2n-nexus-host bound to a
- * non-loopback address answers UDP queries on the discovery port; a client
- * configured with the endpoint `discover` broadcasts a query, uses the first
- * host that answers and caches it in `~/.n2n-nexus/discovered-endpoint`. When
- * none answers it falls back to the local default endpoint (a host running on
- * this machine); it never starts a host or makes one reachable from the LAN.
+ * non-loopback address answers UDP queries on the discovery port. The user
+ * chooses one of those that answer (`n2n-nexus discover`), and a client
+ * configured with the endpoint `discover` uses that host only: the choice in
+ * `~/.n2n-nexus/chosen-host.json` has its ID, by which it is found again when
+ * its address changes. While it is away nothing takes its place, neither another
+ * host nor one on this machine.
  *
  * Node built-ins only (and contract.ts): the hook command imports this on every client event.
  */
@@ -14,18 +15,18 @@ import os from "node:os";
 import path from "node:path";
 import { isIPv4, isIPv6 } from "node:net";
 
-import { DISCOVERY_QUERY } from "../contract.js";
+import { DISCOVERY_QUERY, noDaemonHint } from "../contract.js";
 
 /** Endpoint value that turns discovery on (NEXUS_ENDPOINT or --endpoint). */
 export const DISCOVER_ENDPOINT = "discover";
 export const LOCAL_ENDPOINT = "http://127.0.0.1:5688";
 export const DEFAULT_DISCOVERY_PORT = 5688;
 const DISCOVERY_WAIT_MS = 1000;
-/** How long "no daemon answered" stays cached before the next lookup. */
-const NOT_FOUND_TTL_MS = 60_000;
 
 /** `host` is the host's bind address: a client on the same machine needs it unless it covers all interfaces. */
-type DiscoveryReply = { service: "n2n-nexus"; version: string; host: string; port: number };
+type DiscoveryReply = { service: "n2n-nexus"; version: string; host: string; port: number; hostId: string; name: string };
+/** A host that answered. One before discovery had IDs has the `id` "" and cannot be chosen. */
+export type FoundHost = { id: string; name: string; endpoint: string; version: string; local: boolean };
 const ALL_INTERFACES = new Set(["0.0.0.0", "::", ""]);
 
 /** UDP port of discovery queries (NEXUS_DISCOVERY_PORT, default 5688). */
@@ -67,13 +68,14 @@ function isValidLocalHost(h: string): boolean {
     }
 }
 
-/** Broadcast a query and return the endpoint of the first daemon that answers, or null. */
-export function discoverEndpoint(udpPort = discoveryPort(), waitMs = DISCOVERY_WAIT_MS): Promise<string | null> {
+/** Broadcast a query and return the hosts that answer in time, each once; with `id` only that one, as soon as it answers. */
+export function findHosts(id?: string, udpPort = discoveryPort(), waitMs = DISCOVERY_WAIT_MS): Promise<FoundHost[]> {
     // A daemon on this machine answers from loopback or one of its own addresses: use loopback when it
     // listens on all interfaces, else the one address it is bound to.
     const own = new Set(lanInterfaces().map((a) => a.address));
+    const isLocal = (rinfo: dgram.RemoteInfo) => own.has(rinfo.address) || rinfo.address.startsWith("127.");
     const address = (rinfo: dgram.RemoteInfo, reply: Partial<DiscoveryReply>) => {
-        const local = own.has(rinfo.address) || rinfo.address.startsWith("127.");
+        const local = isLocal(rinfo);
         if (typeof reply.host === "string" && isIPv6(reply.host)) {
             const host = new URL(`http://[${reply.host}]`).hostname;
             // The IPv4 discovery source cannot identify an IPv6-only listener on another machine,
@@ -89,21 +91,28 @@ export function discoverEndpoint(udpPort = discoveryPort(), waitMs = DISCOVERY_W
     return new Promise((resolve) => {
         const socket = dgram.createSocket("udp4");
         let done = false;
-        const finish = (endpoint: string | null) => {
+        const found: FoundHost[] = [];
+        const finish = () => {
             if (done) return;
             done = true;
             clearTimeout(timer);
             socket.close();
-            resolve(endpoint);
+            resolve(found);
         };
-        const timer = setTimeout(() => finish(null), waitMs);
-        socket.on("error", () => finish(null));
+        const timer = setTimeout(finish, waitMs);
+        socket.on("error", finish);
         socket.on("message", (msg, rinfo) => {
             try {
                 const reply = JSON.parse(msg.toString("utf8")) as Partial<DiscoveryReply>;
                 if (reply.service === "n2n-nexus" && Number.isInteger(reply.port) && reply.port! >= 1 && reply.port! <= 65535) {
                     const host = address(rinfo, reply);
-                    if (host !== null) finish(`http://${host}:${reply.port}`);
+                    if (host === null) return;
+                    const text = (value: unknown) => typeof value === "string" ? value : "";
+                    const one: FoundHost = { id: text(reply.hostId), name: text(reply.name), endpoint: `http://${host}:${reply.port}`, version: text(reply.version), local: isLocal(rinfo) };
+                    if (id !== undefined && one.id !== id) return;
+                    // It answers once for each network it shares with this machine.
+                    if (!found.some((other) => one.id ? other.id === one.id : other.endpoint === one.endpoint)) found.push(one);
+                    if (id !== undefined) finish();
                 }
             } catch { /* not a discovery reply */ }
         });
@@ -115,19 +124,49 @@ export function discoverEndpoint(udpPort = discoveryPort(), waitMs = DISCOVERY_W
     });
 }
 
-const cacheFile = () => path.join(os.homedir(), ".n2n-nexus", "discovered-endpoint");
+/** The host the user chose, and where it was last found. */
+export type HostChoice = { id: string; name: string; endpoint: string };
 
-/** The cached lookup result and its age, or null when there is none. */
-export function cachedEndpoint(): { endpoint: string; ageMs: number } | null {
+const choiceFile = () => path.join(os.homedir(), ".n2n-nexus", "chosen-host.json");
+
+/** The chosen host, or null when none is chosen. */
+export function chosenHost(): HostChoice | null {
     try {
-        const endpoint = fs.readFileSync(cacheFile(), "utf8").trim();
-        if (!endpoint) return null;
-        const parsed = new URL(endpoint);
-        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
-        return { endpoint, ageMs: Date.now() - fs.statSync(cacheFile()).mtimeMs };
+        const { id, name, endpoint } = JSON.parse(fs.readFileSync(choiceFile(), "utf8")) as Partial<HostChoice>;
+        if (typeof id !== "string" || !id || typeof endpoint !== "string" || !/^https?:$/.test(new URL(endpoint).protocol)) return null;
+        return { id, name: typeof name === "string" ? name : "", endpoint };
     } catch {
         return null;
     }
+}
+
+/** Written next to the file and renamed over it: a hook reading it at the same time never sees a part. */
+export function chooseHost({ id, name, endpoint }: HostChoice): void {
+    const target = choiceFile();
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    const tmp = `${target}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ id, name, endpoint }) + "\n");
+    try {
+        fs.renameSync(tmp, target);
+    } catch (e) {
+        fs.rmSync(tmp, { force: true });
+        throw e;
+    }
+}
+
+export const NOT_CHOSEN = `No n2n-nexus-host is chosen on this computer. Run "n2n-nexus discover" to list those in the network and choose one.`;
+
+/** The endpoints this process got from the choice, with the host each stands for. */
+const chosenAt = new Map<string, HostChoice>();
+
+/** The ID of the host that has to answer at `endpoint`: only the chosen one may, another can have its old address. */
+export const expectedHost = (endpoint: string): string | undefined => chosenAt.get(endpoint)?.id;
+
+/** What to do when nothing answers at `endpoint`. */
+export function unavailableHint(endpoint: string): string {
+    const host = chosenAt.get(endpoint);
+    if (!host) return noDaemonHint(endpoint);
+    return `The host chosen on this computer, "${host.name}", is not reachable, and no other is used instead. Start n2n-nexus-host there with LAN access on, or choose another one with "n2n-nexus discover".`;
 }
 
 /** An endpoint as it is requested: `http` when the configured value names no scheme. */
@@ -163,28 +202,24 @@ export function clearUnreachable(endpoint: string): void {
 
 /**
  * The endpoint to use for a configured value: anything but `discover` as is.
- * For `discover`: the cached result unless `fresh`, else a lookup. A found
- * daemon stays cached until a client fails to reach it and looks again; "none
- * answered" (the local default) is cached for NOT_FOUND_TTL_MS so hooks do not
- * wait for a lookup on every event.
+ * For `discover`: where the chosen host was last found; with `fresh`, after a
+ * client failed to reach it there, where it answers now. It throws when none is chosen.
  */
 export async function resolveEndpoint(configured: string, options: { fresh?: boolean } = {}): Promise<string> {
     if (configured !== DISCOVER_ENDPOINT) return configured;
-    const cached = options.fresh ? null : cachedEndpoint();
-    if (cached && (cached.endpoint !== LOCAL_ENDPOINT || cached.ageMs < NOT_FOUND_TTL_MS)) return cached.endpoint;
-    const endpoint = await discoverEndpoint() ?? LOCAL_ENDPOINT;
-    try {
-        // Written next to the file and renamed over it: a hook reading it at the same time never sees a partial URL.
-        const target = cacheFile();
-        fs.mkdirSync(path.dirname(target), { recursive: true });
-        const tmp = `${target}.${process.pid}.tmp`;
-        fs.writeFileSync(tmp, endpoint + "\n");
-        try {
-            fs.renameSync(tmp, target);
-        } catch (e) {
-            fs.rmSync(tmp, { force: true });
-            throw e;
+    let host = chosenHost();
+    if (!host) throw new Error(NOT_CHOSEN);
+    if (options.fresh) {
+        const [found] = await findHosts(host.id);
+        if (!found) {
+            markUnreachable(host.endpoint);      // else each hook of a tool call would look for it
+        } else if (found.endpoint !== host.endpoint) {
+            host = found;
+            try {
+                if (chosenHost()?.id === found.id) chooseHost(found);      // not over what the user chose meanwhile
+            } catch { /* best effort: it is looked for again */ }
         }
-    } catch { /* caching is best effort */ }
-    return endpoint;
+    }
+    chosenAt.set(host.endpoint, host);
+    return host.endpoint;
 }

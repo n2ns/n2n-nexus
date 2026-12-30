@@ -131,6 +131,11 @@ NEXUS_ENDPOINT=http://127.0.0.1:5688 n2n-nexus mcp [--id <instance id>]
 # Install / remove the hooks and MCP server for Claude Code, Codex, pi or Antigravity (and the block in the client's user-level instructions; for pi the hooks are an extension file; for Antigravity also its rule file and the waiter's permission grants)
 n2n-nexus install <claude|codex|pi|antigravity> [--endpoint <url>] [--node <path>]
 n2n-nexus uninstall <claude|codex|pi|antigravity>
+
+# List the hosts on the LAN and choose the one that "--endpoint discover" uses
+n2n-nexus discover [<host ID or name>]
+
+# Upgrade this machine; manage the startup updates
 n2n-nexus update
 n2n-nexus auto-update check|run|on|off|status
 
@@ -154,7 +159,7 @@ Client (`n2n-nexus`):
 
 | Variable | Description | Default |
 | --- | --- | --- |
-| `NEXUS_ENDPOINT` | Host URL for the MCP adapter, the hooks and `doctor`, or `discover` to find one on the LAN | `http://127.0.0.1:5688` |
+| `NEXUS_ENDPOINT` | Host URL for the MCP adapter, the hooks and `doctor`, or `discover` for the one on the LAN chosen with `n2n-nexus discover` | `http://127.0.0.1:5688` |
 | `NEXUS_DISCOVERY_PORT` | UDP port the client queries with `discover` | `5688` |
 | `NEXUS_INSTANCE_ID` | Override the MCP instance ID (identifies chat and meeting calls from clients without hooks) | `mcp-<hostname>-<hash of working directory>-<IDE name>` (on macOS the computer name, elsewhere the host name without `.local`) |
 | `NEXUS_CODEX_COMMAND` | Codex command that the background wait runs as `<command> queue ...`, and that `install codex` and `doctor` ask about hook trust | `codex` (for trust on Windows: the Codex app's own copy) |
@@ -206,7 +211,7 @@ Data of n2n-nexus before 0.9.0 (`~/.n2n-nexus`) is not imported: the host does n
 
 | Path | Content |
 | --- | --- |
-| `~/.n2n-nexus/discovered-endpoint` | the cached result of `discover` |
+| `~/.n2n-nexus/chosen-host.json` | the host chosen for `discover`: its ID, name and last address |
 | `~/.n2n-nexus/unreachable-endpoint` | the host address that last did not answer; tool calls leave it alone for a minute |
 | `~/.n2n-nexus/launches/` | records of the worker conversations started with `n2n-nexus launch` |
 | `~/.local/state/n2n-nexus/claude-wake/` | files that hand a wake to a Claude Code conversation, with the text of the message until it is taken |

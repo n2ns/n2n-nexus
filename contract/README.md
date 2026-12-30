@@ -11,6 +11,8 @@ The standalone Go host embeds `tools.json`, `hook.json` and `errors.json`. The n
 
 `GET /api/tools` returns `X-Nexus-Tools`, the SHA-256 digest of the embedded `tools.json`. The adapter echoes it on `POST /api/tools/call` and uses `legacy` for a list from an older host. A different value gives HTTP 412 before execution. Clients that omit the header can still call tools.
 
+A client may name the host it means with its `hostId` in `X-Nexus-Host` on any request. Another host answers HTTP 421 and does nothing.
+
 Edit tools in `tool-source/` and the shared session profile and task dispatch schemas in `tool-source/models.json`. Run `node contract/build-tools.mjs` to regenerate `tools.json` in public tool order. The build checks that the generated file matches the source. Each published tool includes its complete schema.
 
 For a change that breaks an older client or host, bump `nexusContractVersion` in `package.json` and `contractVersion` in `hook.json` and `errors.json`, then regenerate `tools.json`. The global updater checks the package contract version before downloading.

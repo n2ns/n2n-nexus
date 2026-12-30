@@ -196,7 +196,7 @@ Antigravity 没有能在后台等待的 hook，所以它的等待器是一条由
 
 **Host**：以托盘程序或开机服务方式运行；适配器和 hooks 从不自己启动它，连不上时只报告。配置只来自 `<数据目录>/settings.json`（`host`、`port`、`discoveryPort`、`allowedHosts`、`rateLimit`、`rateBurst`、`maxAutoTurns`、`stanceReminderMinutes`、`meetingRetentionDays`、`retentionDays`），命令行参数覆盖；host 只读取 `NEXUS_ROOT` 一个环境变量。服务拿不到安装终端的环境变量，所以这个文件是托盘、服务和命令行共用的唯一来源。
 
-**局域网独立 host**：一个开启局域网访问的 host 为所有机器服务，不依赖任何 IDE；每台客户端机器只需要客户端，它通过 UDP 广播找到 host（`--endpoint discover`）。配置步骤见[安装手册](INSTALL_zh.md#6-多台机器和多个环境)。host 不验证对方是谁：开了局域网访问，网内任何人都能冒充任意会话、读消息、改任务和数据，还能给各会话和 AI Worker 派活。它们会执行命令，所以这等于能在这台电脑上执行命令。只在网内用户都完全可信的网络里打开它。
+**局域网独立 host**：一个开启局域网访问的 host 为所有机器服务，不依赖任何 IDE；每台客户端机器只需要客户端，它通过 UDP 广播找到用户选定的 host（`--endpoint discover`）。配置步骤见[安装手册](INSTALL_zh.md#6-多台机器和多个环境)。host 不验证对方是谁：开了局域网访问，网内任何人都能冒充任意会话、读消息、改任务和数据，还能给各会话和 AI Worker 派活。它们会执行命令，所以这等于能在这台电脑上执行命令。只在网内用户都完全可信的网络里打开它。
 
 **无启动顺序要求**：可以先启动 IDE 再启动 host——host 上线后工具会自动出现。host 重启对 IDE 透明，MCP 自动重连并通知 IDE。
 
@@ -271,7 +271,7 @@ Go 模块是仓库根目录的 `nexus`，所以 host 直接嵌入 `contract/`。
 - Claude Code：`PermissionRequest` hook 用 `approval` 发送工具名、参数（最多 `maxApprovalInputBytes`），`AskUserQuestion` 还带上问题（`src/cli/approval.ts`）。host 把请求留住 `listenWaitMs`，之后 hook 用同一个 `approval_id` 再问，最多一天（`waitHookTimeoutSec`）。host 重启后由新的 host 接着等。电脑上的框照样能用。用户在电脑上同意时，Claude Code 不通知 hook，所以 host 在 `PostToolUse` 或 `PostToolUseFailure` 报告这次调用时撤回请求，或者在 `PostToolBatch`、`Stop` 时撤回。用户在电脑上拒绝时，Claude Code 会结束 hook，连接随之断开。`claude -p` 没有人可问，hook 不等。
 - Codex：匹配 `request_user_input_async` 的 `PreToolUse` 带来问题。Codex 不等回答就接着干，所以用 `send` 回答（`via: "say"`）。AI 客户端以外的程序给这个会话发消息，就撤回这些问题。用户在电脑上回答时，会来一条带 `<send_user_message_question_reply>` 的 prompt，hook 从中取出调用和已回答的题号发给 host。终端只在这一轮结束前显示问题（Codex 0.180.0），所以这一轮结束后，用户说的下一句普通的话也会撤回这些问题。
 
-**发现**：`host` 不是回环地址的 host 在 UDP `discoveryPort` 上应答 `n2n-nexus/discover`，回复 `{"service":"n2n-nexus","version","host","port"}`。查询用空格补齐到 `discoveryQueryBytes`（512 字节），host 只应答正好这样的数据报，回复也从不比它长：源地址未经验证，回复更长就会让伪造的查询把更多字节引向另一台机器。`NEXUS_ENDPOINT=discover` 的客户端在 `NEXUS_DISCOVERY_PORT` 上广播查询，使用第一个应答并缓存在 `~/.n2n-nexus/discovered-endpoint`。
+**发现**：`host` 不是回环地址的 host 在 UDP `discoveryPort` 上应答 `n2n-nexus/discover`，回复 `{"service":"n2n-nexus","version","host","port","hostId","name"}`。查询用空格补齐到 `discoveryQueryBytes`（512 字节），host 只应答正好这样的数据报，回复也从不比它长：源地址未经验证，回复更长就会让伪造的查询把更多字节引向另一台机器。`NEXUS_ENDPOINT=discover` 的客户端在 `NEXUS_DISCOVERY_PORT` 上广播查询，让用户从应答的 host 里选一台（`src/cli/discover.ts`），把编号、名字和地址记在 `~/.n2n-nexus/chosen-host.json`。只有在记下的地址连不上时才按编号重新查找，不用别的 host。每个请求用 `X-Nexus-Host` 带上编号：选定的 host 原来的地址换成了另一台时，那一台什么也不做，直接答 HTTP 421，客户端按连接被拒绝处理。
 
 ---
 
@@ -283,7 +283,7 @@ Go host 嵌入 `contract/` 里的公开工具定义、hook 设置、错误格式
 
 ### 客户端（`src/`，npm 包 `n2n-nexus`）
 
-`src/index.ts` 分发到 `NexusServer().run()`（`src/server/nexus.ts`，默认的 `mcp`）或 `hook` / `install` / `uninstall` / `doctor` / `update` / `auto-update` 命令（`src/cli/`）。hook 这条路径是动态导入的，必须不依赖 MCP SDK：客户端每次调用工具都会运行它。MCP 代理没有存储，也从不启动 host；本地更新器保存全局 hook 升级的重试状态；没有 host 应答时，工具调用以 `noDaemonHint(endpoint)`（`src/contract.ts`）失败，hook 则跳过：退出码 0，stdout 不输出任何内容（Claude Code 的 SessionStart 和 CwdChanged hook 仍会输出对话唤醒文件的 `watchPaths`），stderr 输出一行。
+`src/index.ts` 分发到 `NexusServer().run()`（`src/server/nexus.ts`，默认的 `mcp`）或 `hook` / `install` / `uninstall` / `doctor` / `discover` / `update` / `auto-update` 命令（`src/cli/`）。hook 这条路径是动态导入的，必须不依赖 MCP SDK：客户端每次调用工具都会运行它。MCP 代理没有存储，也从不启动 host；本地更新器保存全局 hook 升级的重试状态；没有 host 应答时，工具调用以 `unavailableHint(endpoint)`（`src/client/discovery.ts`）失败，hook 则跳过：退出码 0，stdout 不输出任何内容（Claude Code 的 SessionStart 和 CwdChanged hook 仍会输出对话唤醒文件的 `watchPaths`），stderr 输出一行。
 
 `src/server/nexus.ts` 是基于 MCP TypeScript SDK v2（`@modelcontextprotocol/server`）的无状态代理：它通过 `serveStdio(() => buildServer())` 提供 stdio 服务，在后台请求 `GET /api/tools`（第一次 `tools/list` 最多等 1 秒），host 连不上时每 3 秒重试，连上时调用 `sendToolListChanged()`。`tools/call` → `POST /api/tools/call`，带上实例 ID（`src/server/instance-id.ts`）和从请求 `_meta` 读出的 `caller`（Claude Code 是 `claudecode/toolUseId`，Codex 是 `sessionId` 和 `threadId`，Antigravity 是 `antigravity.google/conversation_id`；pi 都不发，所以适配器报告它上面的进程 `clientPids` 和所在的 `machine`），绝不取自模型提供的参数。host 在请求超时内没有应答的调用一般只是这一次失败，但 `send`、`reply`、`broadcast`、`create_task`、`assign_task`、`report_task` 例外：当 host 的工具定义支持 `requestId` 且模型未传时（不含带已有 `taskId` 的 `assign_task`——host 已有幂等判重，也不含未登记会话的 `create_task`），适配器自动生成一个 `requestId`，在连不上 host 或响应慢时用同一编号重试，总计最多 50 秒（低于 Codex 的 60 秒工具时限），host 明确拒绝时不重试；50 秒后仍未成功，返回的错误会如实区分“根本没连上（未送到）”和“已连上但未等到应答（可能已送到）”，并说明内容还在、Host 恢复后请用同一个 `requestId` 再次调用以免重复发送。连到 0.23.0 等旧版 host（schema 里没有这些工具的 `requestId`）时，适配器不附带该字段，且只在根本没连上 host（`beforeConnect`）时重试，既不触发参数校验失败也不在超时后重复发送。Claude Code 调用 `mcp__n2n-nexus__*` 的 `PreToolUse` hook 仅在未能交给 host（连不上、超时或因刚连不上过而跳过）时，才把绑定短暂存一份在 `~/.local/state/n2n-nexus/claude-tool-use/`（`src/cli/claude-tool-use.ts`），正常调用不做本地写盘，待 host 恢复后由适配器补绑会话。`src/client/nexus-client.ts` 是 HTTP 客户端，`src/client/discovery.ts` 是 `discover` 的查询端。
 
@@ -346,6 +346,6 @@ host 没有身份认证，所以要挡住网页：拒绝浏览器发起的请求
 ## 边界说明
 
 - 不提供云端桥接。除了检查更新，host 不主动连接其他机器。
-- 默认不做跨机器实时同步——如需要，让 `NEXUS_ENDPOINT` 指向可达的 host，或设为 `discover`，通过 UDP 广播查找开启了局域网访问的 host。
+- 默认不做跨机器实时同步——如需要，让 `NEXUS_ENDPOINT` 指向可达的 host，或设为 `discover`，从 UDP 广播找到的、开启了局域网访问的 host 里选定一台。
 - 单 host 节点，不内置集群。
 - host 信任本地客户端。

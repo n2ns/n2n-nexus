@@ -3,7 +3,7 @@ import https from "node:https";
 import { URL } from "node:url";
 
 import type { Caller, HookRequest, HookResponse } from "../contract.js";
-import { clearUnreachable, configuredEndpoint, withScheme } from "./discovery.js";
+import { clearUnreachable, configuredEndpoint, expectedHost, withScheme } from "./discovery.js";
 
 type ToolDefinition = {
     name: string;
@@ -69,6 +69,7 @@ export class NexusClient {
     private request<T>(method: string, path: string, body?: unknown, timeoutMs = this.timeoutMs, connectTimeoutMs = timeoutMs): Promise<T> {
         const url = new URL(path, this.endpoint);
         const payload = body !== undefined ? JSON.stringify(body) : undefined;
+        const hostId = expectedHost(this.endpoint);
         const transport = url.protocol === "https:" ? https : http;
 
         return new Promise((resolve, reject) => {
@@ -78,6 +79,7 @@ export class NexusClient {
                     method,
                     headers: {
                         "Content-Type": "application/json",
+                        ...(hostId ? { "X-Nexus-Host": hostId } : {}),
                         ...(path === "/api/tools/call" && this.toolsRevision ? { "X-Nexus-Tools": this.toolsRevision } : {}),
                         ...(payload ? { "Content-Length": Buffer.byteLength(payload) } : {})
                     },
@@ -100,7 +102,10 @@ export class NexusClient {
                             return;
                         }
                         const status = res.statusCode ?? 0;
-                        if (status >= 400) {
+                        if (status === 421 && hostId) {
+                            // Another host has this address now and did nothing: as if nobody listened there.
+                            reject(new NexusTransportError(`Another n2n-nexus-host answers at ${this.endpoint}`, "ECONNREFUSED", true));
+                        } else if (status >= 400) {
                             // The body may be any JSON value (null, a number, ...): only an object carries an error text.
                             const error = typeof parsed === "object" && parsed !== null ? (parsed as { error?: unknown }).error : undefined;
                             reject(new NexusToolError(typeof error === "string" && error ? error : `HTTP ${status}`, status));

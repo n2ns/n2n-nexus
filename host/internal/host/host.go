@@ -120,7 +120,7 @@ func start(o Options, lock *Lock) (*Host, error) {
 	}
 	serverOpts := api.Options{
 		LAN:     discovery.AnswersDiscovery(o.Settings.Host),
-		Version: o.Version, Contract: contract, Clock: clk,
+		Version: o.Version, HostID: id, Contract: contract, Clock: clk,
 		AllowedHosts: allowed, RateLimit: o.Settings.RateLimit, RateBurst: o.Settings.RateBurst,
 		Logger: o.Logger,
 		Health: func() map[string]any {

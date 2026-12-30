@@ -231,7 +231,7 @@ describe.runIf(posix)("n2n-nexus launch", () => {
         await refuses(e, ["--repo", e.repo, "--base", "main"], /cannot read task .*: .+/);
     });
 
-    it("reads the task from the host in the hook command's --endpoint, from NEXUS_ENDPOINT, or found by discovery", async () => {
+    it("reads the task from the host in the hook command's --endpoint, from NEXUS_ENDPOINT, or at the chosen host", async () => {
         const elsewhere = `http://127.0.0.1:${await closedPort()}`;
         for (const client of ["claude", "codex", "pi", "antigravity"] as const) {
             const e = env(elsewhere, endpoint());
@@ -240,12 +240,15 @@ describe.runIf(posix)("n2n-nexus launch", () => {
         }
         expect((await launch(env(endpoint()), "claude", await createTask("Env endpoint"))).code).toBe(0);
 
+        const { hostId } = await (await fetch(`${endpoint()}/health`)).json() as { hostId: string };
         const udp = dgram.createSocket({ type: "udp4", reuseAddr: true });
         await new Promise<void>((resolve) => udp.bind(0, () => resolve()));
-        const reply = Buffer.from(JSON.stringify({ service: "n2n-nexus", version: "test", host: "0.0.0.0", port: host.port }));
+        const reply = Buffer.from(JSON.stringify({ service: "n2n-nexus", version: "test", host: "0.0.0.0", port: host.port, hostId, name: "pc" }));
         udp.on("message", (msg, rinfo) => { if (msg.toString("utf8") === DISCOVERY_QUERY) udp.send(reply, rinfo.port, rinfo.address); });
         try {
             const e = env(undefined, "discover");
+            fs.mkdirSync(path.join(e.home, ".n2n-nexus"), { recursive: true });
+            fs.writeFileSync(path.join(e.home, ".n2n-nexus", "chosen-host.json"), JSON.stringify({ id: hostId, name: "pc", endpoint: endpoint() }));
             const result = await launch(e, "claude", await createTask("Discovered"), { NEXUS_DISCOVERY_PORT: String(udp.address().port) });
             expect(result.stderr).toBe("");
             expect(result.code).toBe(0);

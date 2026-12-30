@@ -16,11 +16,11 @@ import path from "node:path";
 import { entryScript } from "./entry.js";
 
 import {
-    MCP_SERVER_NAME, BACKGROUND_WAIT_EVENT, WAKE_RESULT_EVENT, HOOK_INPUT_FIELDS, HOOK_REQUEST_TIMEOUT_MS, WAIT_REQUEST_TIMEOUT_MS, SESSION_END_REQUEST_TIMEOUT_MS, WAIT_HOOK_TIMEOUT_SEC, WAKE_RETRY_FIRST_DELAY_MS, WAKE_RETRY_MAX_DELAY_MS, noDaemonHint,
+    MCP_SERVER_NAME, BACKGROUND_WAIT_EVENT, WAKE_RESULT_EVENT, HOOK_INPUT_FIELDS, HOOK_REQUEST_TIMEOUT_MS, WAIT_REQUEST_TIMEOUT_MS, SESSION_END_REQUEST_TIMEOUT_MS, WAIT_HOOK_TIMEOUT_SEC, WAKE_RETRY_FIRST_DELAY_MS, WAKE_RETRY_MAX_DELAY_MS,
     isHookClient, type HookClient, type HookResponse
 } from "../contract.js";
 import { NexusClient, NexusTransportError, REQUEST_TIMEOUT_CODE } from "../client/nexus-client.js";
-import { DISCOVER_ENDPOINT, configuredEndpoint, markUnreachable, resolveEndpoint, unreachableFor } from "../client/discovery.js";
+import { DISCOVER_ENDPOINT, configuredEndpoint, markUnreachable, resolveEndpoint, unavailableHint, unreachableFor } from "../client/discovery.js";
 import { claudeApproval, claudeDecision, codexAnswered, codexApproval } from "./approval.js";
 import { deliverWake, removeWakeFile, takeWake, watchPaths } from "./claude-wake.js";
 import { saveClaudeToolUse } from "./claude-tool-use.js";
@@ -29,7 +29,7 @@ import { machineInfo } from "./machine.js";
 import { cleanTitle, readTitle } from "./title.js";
 import { lastAnswer } from "./turn-text.js";
 
-/** Errors after which a discovered daemon is looked up again: it was never reached, so resending is safe. */
+/** Errors after which the chosen host of `discover` is looked up again: it was never reached, so resending is safe. */
 const UNREACHABLE_CODES = new Set(["ECONNREFUSED", "EHOSTUNREACH", "ENETUNREACH", "ETIMEDOUT", "EADDRNOTAVAIL"]);
 /** Errors that take seconds to show: the address does not answer at all. */
 const SILENT_CODES = new Set(["ETIMEDOUT", "EHOSTUNREACH"]);
@@ -218,7 +218,7 @@ async function forwardEvent(argv: string[], client: HookClient, configured: stri
             if (asks && error instanceof NexusTransportError && !error.beforeConnect && WAIT_RETRY_CODES.has(error.code ?? "")) return { output: { timeout: true } };
             if (error instanceof NexusTransportError && SILENT_CODES.has(error.code ?? "")) markUnreachable(endpoint);
             if (!(error instanceof NexusTransportError && error.code === "ECONNREFUSED")) throw error;
-            throw new NexusTransportError(`No n2n-nexus-host at ${endpoint}. ${noDaemonHint(endpoint)}`, error.code);
+            throw new NexusTransportError(`No n2n-nexus-host at ${endpoint}. ${unavailableHint(endpoint)}`, error.code);
         }
     };
 
@@ -228,7 +228,7 @@ async function forwardEvent(argv: string[], client: HookClient, configured: stri
         try {
             response = await send(target);
         } catch (error) {
-            // The cached daemon is gone: look again, and fall back to the local endpoint if none answers.
+            // The chosen host is gone from there: look for it again.
             const code = error instanceof NexusTransportError ? error.code ?? "" : "";
             const unreachable = UNREACHABLE_CODES.has(code) || code === REQUEST_TIMEOUT_CODE;
             if (configured !== DISCOVER_ENDPOINT || !unreachable || single) throw error;

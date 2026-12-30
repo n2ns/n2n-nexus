@@ -264,6 +264,7 @@ func Errorf(format string, args ...any) error {
 // Options configure a Server. Pairing handlers are optional.
 type Options struct {
 	Version      string
+	HostID       string
 	Contract     *protocol.Contract
 	Clock        clock.Clock
 	AllowedHosts []string
@@ -415,6 +416,11 @@ func rateLimited(wait int, scope string) *httpError {
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if e := s.guard(r); e != nil {
 		writeCloseError(w, e)
+		return
+	}
+	// The client chose one host, and this one has got the address where it was.
+	if id := r.Header.Get("X-Nexus-Host"); id != "" && id != s.opts.HostID {
+		writeCloseError(w, &httpError{status: http.StatusMisdirectedRequest, message: "This is another n2n-nexus-host. Nothing was done."})
 		return
 	}
 	path := r.URL.Path

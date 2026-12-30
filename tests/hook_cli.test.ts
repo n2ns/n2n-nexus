@@ -607,13 +607,13 @@ process.exit(code);
 
     it("reports a wake to the host that sent it, found by discovery, and does not send it again when the report fails", async () => {
         const agy = fakeAgy([0]);
-        // The cached host is gone; discovery finds the fake daemon, which sends the wake.
+        // The chosen host is gone from its address; discovery finds the fake daemon, which sends the wake.
         const home = path.join(dir, "home");
         fs.mkdirSync(path.join(home, ".n2n-nexus"), { recursive: true });
-        fs.writeFileSync(path.join(home, ".n2n-nexus", "discovered-endpoint"), `http://127.0.0.1:${await closedPort()}\n`);
+        fs.writeFileSync(path.join(home, ".n2n-nexus", "chosen-host.json"), JSON.stringify({ id: "a", name: "pc", endpoint: `http://127.0.0.1:${await closedPort()}` }));
         const udp = dgram.createSocket({ type: "udp4", reuseAddr: true });
         await new Promise<void>((resolve) => udp.bind(0, () => resolve()));
-        const reply = Buffer.from(JSON.stringify({ service: "n2n-nexus", version: "test", host: "0.0.0.0", port: Number(new URL(fake.endpoint).port) }));
+        const reply = Buffer.from(JSON.stringify({ service: "n2n-nexus", version: "test", host: "0.0.0.0", port: Number(new URL(fake.endpoint).port), hostId: "a", name: "pc" }));
         udp.on("message", (msg, rinfo) => { if (msg.toString("utf8") === DISCOVERY_QUERY) udp.send(reply, rinfo.port, rinfo.address); });
         let waits = 0;
         fake.respond = (body) => {
