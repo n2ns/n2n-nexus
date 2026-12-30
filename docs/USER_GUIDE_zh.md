@@ -28,7 +28,7 @@ Claude 桌面版里有两种对话：
 
 ### 直连客户端和网页对话
 
-用 `peers` 查找接入的客户端。也可以通过 host 的 `GET /api/sessions` 查看在线会话的 ID、名字和客户端。老六可以直接参与。要试用独立的 AI Worker，先配置模型并启动 Worker，调用 `assign_task({ to: "sixer:worker", brief: "报告当前工作目录" })`，再检查任务回报。
+用 `peers` 查找接入的客户端。也可以通过 host 的 `GET /api/sessions` 查看在线会话的 ID、名字和客户端。老六可以直接参与。要试用独立的 AI Worker，先配置模型并启动 Worker，调用 `assign_task({ to: "ai-worker:worker", brief: "报告当前工作目录" })`，再检查任务回报。
 
 通过 Chrome 接入的对话显示为 `web:<站点>/<对话编号>`。页面就绪后，扩展通过聊天输入框送入消息。助手回答结束后，扩展依次执行 `nexus` 代码块里的工具请求。见[直连客户端安装说明](INSTALL_zh.md#直连客户端)。
 
@@ -111,14 +111,14 @@ n2n-nexus-host version
 NEXUS_ENDPOINT=http://127.0.0.1:5688 n2n-nexus mcp [--id <实例 ID>]
 
 # 为 Claude Code、Codex、pi 或 Antigravity 安装 / 删除 hooks 和 MCP 服务（Claude Code、Codex 和 pi 还有用户级指令文件里的标记段落；pi 的 hooks 是一个扩展文件；Antigravity 还有规则文件和等待器的权限授权）
-n2n-nexus install <claude|codex|pi|antigravity|sixer> [--endpoint <url>] [--node <path>]
-n2n-nexus uninstall <claude|codex|pi|antigravity|sixer>
+n2n-nexus install <claude|codex|pi|antigravity> [--endpoint <url>] [--node <path>]
+n2n-nexus uninstall <claude|codex|pi|antigravity>
 n2n-nexus update
 n2n-nexus auto-update check|run|on|off|status
 
 # 检查已安装的 hook 和 MCP 命令是否还能运行，以及 host 是否以相同协议版本应答
 # （有问题时退出码 1）
-n2n-nexus doctor [claude|codex|pi|antigravity|sixer]
+n2n-nexus doctor [claude|codex|pi|antigravity]
 
 # 为一个任务在独立的工作树和 tmux 服务器里启动工作会话；结束它
 n2n-nexus launch --repo <路径> --base <分支> --client <claude|codex|pi|antigravity> --task <任务ID> --prompt <文本>

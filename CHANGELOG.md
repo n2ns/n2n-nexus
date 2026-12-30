@@ -26,12 +26,30 @@ Upgrade Host, the npm client, Sixer and AI Worker together: the contract version
 - Windows: `install` takes over from a tray that was started in the extracted folder before, instead of leaving it running and starting at login.
 - Windows: `install` starts the new tray with the data directory given with `autostart on --root`, not with the default one.
 - macOS: `service install` waits until launchd has ended the previous service before it registers the new one.
+- Clients can subscribe to the task list on a link with `watchTasks`. The Host sends the tasks once and then every change, so clients no longer have to call `list_tasks` repeatedly. Phones connected through the relay can subscribe too. Changes do not wake a model.
+- Any program can connect under a client name of its own: the Host no longer has a list of clients. `docs/TOOLS_REFERENCE.md` has a short guide, "Connect your own program".
+- A background wait gives a program that calls the Host itself the news as data, too: `messages`, `notices` and `meetings`, with whole texts and the task, status and text of a report. The text in `wake` is unchanged.
+
+### Changed
+
+- The client `mr-six` is called `sixer`, and AI Worker has a name of its own, `ai-worker` (session `ai-worker:worker`, before `mr-six:worker`). The Host renames the saved sessions, messages, tasks and meetings when it first starts.
+- A link (`/api/link`) refuses the names of the hook clients `claude`, `codex`, `pi` and `antigravity`.
+- The desktop updater is called `sixer-update` and the Mac app `Sixer.app`.
+- `control status` and `sixer-update` report the progress of a download (`downloaded`, `total`) and how the last installation ended (`lastInstall`).
+
+### Fixed
+
+- The desktop update no longer fails on a slow network: it gives up only after a minute without data, not after 15 minutes in all. An interrupted download continues where it stopped.
+- A desktop update that was not installed is reported with its reason and the installation log, instead of leaving no trace. The tray shows a notice.
+- The author of a meeting draft is told about the stances on it also when it is a session of a direct client, such as a web chat.
 
 ### Removed
 
 - The Host no longer connects phones and relays: `n2n-nexus-host relay`, `control relay-pair` and `relay-off`, the `relays` request of `/api/link` and `hostId` in `GET /health` are gone. **If your phone was connected through the Host, pair it with Sixer on the computer.** Existing `relay.json` and `host-id` files stay for Sixer to take over. Access from other computers in the local network is unchanged.
 - The relay server (`relay/`), the desktop updater `sixer-update` and the Host build for the Sixer desktop bundle moved to Sixer. There is one Host: port 5688 and the data directory `n2n-nexus`.
 - The tray no longer has **Settings…**, which opened a program that is not shipped any more.
+- `n2n-nexus install mr-six` and `doctor mr-six`: Sixer and AI Worker connect directly. `n2n-nexus uninstall sixer` (or `mr-six`) removes what an earlier version wrote into `hooks.json` and `mcp.json`.
+- `SessionPulse` no longer makes a session of Sixer listen; an open `BackgroundWait` does, as for every direct client.
 
 ## [Host 0.23.0 / Client 0.23.0] - 2026-12-30
 

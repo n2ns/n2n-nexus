@@ -16,15 +16,15 @@ n2n-nexus v${pkg.version} — Multi-AI assistant coordination hub
 
 USAGE:
   n2n-nexus mcp      Start the MCP proxy (launched by IDE automatically)
-  n2n-nexus install <claude|codex|pi|antigravity|sixer> [--endpoint <url>] [--node <path>]
-                     Register the hooks and the MCP server with Claude Code, Codex, pi,
-                     Google Antigravity (agy) or Sixer
-  n2n-nexus uninstall <claude|codex|pi|antigravity|sixer>
+  n2n-nexus install <claude|codex|pi|antigravity> [--endpoint <url>] [--node <path>]
+                     Register the hooks and the MCP server with Claude Code, Codex, pi or
+                     Google Antigravity (agy)
+  n2n-nexus uninstall <claude|codex|pi|antigravity>
                      Remove the hooks and the MCP server installed by install
   n2n-nexus update    Upgrade the installed client and host on this machine
   n2n-nexus auto-update check|run|on|off|status
                      Check for or install a global client update, or manage session-start updates (on by default)
-  n2n-nexus doctor [claude|codex|pi|antigravity|sixer]
+  n2n-nexus doctor [claude|codex|pi|antigravity]
                      Check that the Node path and entry script in the installed hooks and
                      the Node path and npx in the MCP command exist and run, and that the
                      host answers with the same contract version; exit 1 and say how to
@@ -36,7 +36,7 @@ USAGE:
   n2n-nexus end --name <name> [--discard]
                      End a launched worker and remove its worktree and branch; refused while the
                      branch is unmerged or the worktree has changes, unless --discard (which lists them)
-  n2n-nexus hook <claude|codex|pi|sixer> [--endpoint <url>] [--wait]
+  n2n-nexus hook <claude|codex|pi> [--endpoint <url>] [--wait]
   n2n-nexus hook claude --wake
   n2n-nexus hook antigravity <Event>|--wait [--endpoint <url>]
                      Forward a client hook event to the host (run by the hooks)

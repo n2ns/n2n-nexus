@@ -11,6 +11,10 @@ import (
 
 func sessionKey(client, clientSessionID string) string { return client + ":" + clientSessionID }
 
+// isDirect: client is a program that calls the host itself, on a link of its
+// own, without the hooks and the npm adapter (protocol.Hook.DirectClient).
+func (a *Agents) isDirect(client string) bool { return a.o.Contract.Hook.DirectClient(client) }
+
 // expireAll expires overdue messages (waking the senders that got a
 // notice), sets stale sessions offline, telling their idle subscribers as
 // SessionEnd would, and tells owners of assignments not accepted in time (mu held).
@@ -305,7 +309,7 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 	// But a program with a link of its own confirms each wake, and its SessionStart is a new link: a wake
 	// that it has not confirmed may have gone into the old one, whose end the host may not know yet.
 	unconfirmed := a.dispatches[id]
-	if event != "SessionStart" || compacted || client != web && client != sixer {
+	if event != "SessionStart" || compacted || !a.isDirect(client) {
 		unconfirmed = nil
 	}
 	if unconfirmed == nil {

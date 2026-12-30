@@ -26,12 +26,30 @@ Host、npm 客户端、老六和 AI Worker 要一起升级：协议版本升到 
 - Windows：先在解压目录里启动过托盘再运行 `install` 时，会结束那个托盘并改掉登录后自启，不再继续用旧的那份。
 - Windows：用 `autostart on --root` 指定了数据目录时，`install` 启动的新托盘仍用这个目录，不再打开默认目录。
 - macOS：`service install` 等 launchd 结束原来的服务后再注册新的。
+- 客户端可以在连接上用 `watchTasks` 订阅任务列表。Host 先发送一次全部列表，之后只推送变化，客户端不必再反复调用 `list_tasks`。经中枢接入的手机也能订阅。变化不会唤醒模型。
+- 任何程序都可以用自己的 client 名接入，Host 不再有固定的客户端名单。接法见 `docs/TOOLS_REFERENCE_zh.md` 的“接入你自己的程序”。
+- 直接调用 Host 的程序在后台等待的应答里还会得到结构化内容：`messages`、`notices` 和 `meetings`，正文完整，任务汇报带任务、状态和正文。`wake` 里的文字不变。
+
+### 变更
+
+- 客户端 `mr-six` 改名为 `sixer`；AI Worker 用自己的名字 `ai-worker`（会话 `ai-worker:worker`，原来是 `mr-six:worker`）。Host 首次启动时会把已保存的会话、消息、任务和会议里的旧名一起改过来。
+- 长连接（`/api/link`）拒绝钩子客户端的名字 `claude`、`codex`、`pi` 和 `antigravity`。
+- 桌面更新程序改名为 `sixer-update`，Mac 上的应用改名为 `Sixer.app`。
+- `control status` 和 `sixer-update` 会报告下载进度（`downloaded`、`total`）和上次安装的结果（`lastInstall`）。
+
+### 修复
+
+- 网络慢时桌面更新不再失败：连续一分钟收不到数据才算失败，不再限制总共 15 分钟。下载中断后，下次从断开处继续。
+- 桌面更新没有装上时，会报告原因和安装日志的位置，不再毫无痕迹。托盘会弹出通知。
+- 会议草案的作者是网页对话等直连客户端的会话时，现在也会收到别人的表决通知。
 
 ### 移除
 
 - Host 不再连接手机和中枢：去掉 `n2n-nexus-host relay`、`control relay-pair` 和 `relay-off`、`/api/link` 的 `relays` 请求，以及 `GET /health` 里的 `hostId`。**以前经 Host 连接手机的，请改用电脑版老六配对。** 已有的 `relay.json` 和 `host-id` 文件保留，供老六接手。局域网内其他电脑的访问不受影响。
 - 中枢程序（`relay/`）、桌面更新程序 `sixer-update` 和老六整包专用的 Host 构建移到老六项目。Host 只剩一种：端口 5688，数据目录 `n2n-nexus`。
 - 托盘菜单去掉“设置…”，它打开的程序早已不再附带。
+- `n2n-nexus install mr-six` 和 `doctor mr-six`：老六和 AI Worker 都直接连 Host。`n2n-nexus uninstall sixer`（或 `mr-six`）会清掉旧版写进 `hooks.json` 和 `mcp.json` 的内容。
+- `SessionPulse` 不再让老六的会话变为正在监听；和所有直连客户端一样，由开着的 `BackgroundWait` 决定。
 
 ## [Host 0.23.0 / 客户端 0.23.0] - 2026-12-30
 

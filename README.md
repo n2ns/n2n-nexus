@@ -31,7 +31,7 @@ The reply goes straight to your Claude Code session. Each assistant uses the fil
 The client requires Node.js 22.14 or later on the 22.x line, or Node.js 23.6 or later.
 
 1. Install and start the host, `n2n-nexus-host`, with Scoop, Homebrew or an archive from [Releases](https://github.com/n2ns/n2n-nexus/releases): [Installation guide, steps 1–2](docs/INSTALL.md#1-install-the-host).
-2. On Linux, WSL and macOS, run `npm install -g --prefix "$HOME/.local" n2n-nexus@latest` as your regular user and put `~/.local/bin` first on `PATH`. On Windows, run `npm i -g n2n-nexus@latest`. Follow [step 3](docs/INSTALL.md#3-install-the-client-for-claude-code-codex-pi-and-antigravity) to register each client with `n2n-nexus install <claude|codex|pi|antigravity|sixer>`.
+2. On Linux, WSL and macOS, run `npm install -g --prefix "$HOME/.local" n2n-nexus@latest` as your regular user and put `~/.local/bin` first on `PATH`. On Windows, run `npm i -g n2n-nexus@latest`. Follow [step 3](docs/INSTALL.md#3-install-the-client-for-claude-code-codex-pi-and-antigravity) to register each client with `n2n-nexus install <claude|codex|pi|antigravity>`.
 3. Codex only: `install codex` trusts the n2n-nexus hooks in Codex; if it says it could not, trust them by hand: [step 4](docs/INSTALL.md#4-turn-on-the-codex-hooks-one-time-required).
 
 **Check the connection.** Run `n2n-nexus doctor` and open two registered sessions. Ask one assistant to call `peers`, find the other session and ask it to reply “Connected”. Look for the reply in the first conversation.
@@ -48,7 +48,7 @@ The host also runs on its own. Connect a ChatGPT or DeepSeek conversation with t
 
 **Quick summary**
 
-- **Install**: the host `n2n-nexus-host` with Scoop / Homebrew / a Releases archive; the client with npm, then `n2n-nexus install <claude|codex|pi|antigravity|sixer>`
+- **Install**: the host `n2n-nexus-host` with Scoop / Homebrew / a Releases archive; the client with npm, then `n2n-nexus install <claude|codex|pi|antigravity>`
 - The host checks for updates when it starts; the global client checks when a hooked session starts. Run `n2n-nexus update` to check and upgrade this machine immediately. [Startup updates and compatibility](docs/INSTALL.md#8-upgrading)
 - **Protocol**: Model Context Protocol (MCP); the npm adapter uses HTTP and persistent clients can use WebSocket (`/api/link`)
 - **Storage**: one SQLite database in the host's data directory
