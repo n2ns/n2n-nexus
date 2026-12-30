@@ -8,6 +8,10 @@
 
 Host、npm 客户端、老六和 AI Worker 要一起升级：协议版本升到 7，新旧版本不能混用。
 
+### 新增
+
+- 客户端可以在连接上用 `watchTasks` 订阅任务列表。Host 先发送一次全部列表，之后只推送变化，客户端不必再反复调用 `list_tasks`。经中枢接入的手机也能订阅。变化不会唤醒模型。
+
 ### 变更
 
 - 客户端 `mr-six` 改名为 `sixer`，会话 ID（`sixer:worker`）、会话名和 `n2n-nexus install`、`uninstall`、`doctor` 命令都用新名字。Host 首次启动时会把已保存的会话、消息、任务和会议里的旧名一起改过来。

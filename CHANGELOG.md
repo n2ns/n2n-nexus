@@ -8,6 +8,10 @@ All notable changes to this project will be documented in this file.
 
 Upgrade Host, the npm client, Sixer and AI Worker together: the contract version is 7 and the older ones do not work with the new ones.
 
+### Added
+
+- Clients can subscribe to the task list on a link with `watchTasks`. The Host sends the tasks once and then every change, so clients no longer have to call `list_tasks` repeatedly. Phones connected through the relay can subscribe too. Changes do not wake a model.
+
 ### Changed
 
 - The client `mr-six` is called `sixer`, in session ids (`sixer:worker`), names and the commands `n2n-nexus install`, `uninstall` and `doctor`. The Host renames the saved sessions, messages, tasks and meetings when it first starts.

@@ -209,20 +209,30 @@ type listTasksArgs struct {
 	DispatchStatus string `json:"dispatchStatus"`
 }
 
+// defaultTaskLimit is how many tasks list_tasks and a watch give without a limit.
+const defaultTaskLimit = 50
+
+// queryTasks lists the tasks that match a, newest first.
+func queryTasks(tx *sql.Tx, now time.Time, a listTasksArgs) ([]task, error) {
+	rows, err := tx.Query(taskSelect+`
+		WHERE (:status = '' OR `+taskStatus+` = :status) AND (:project = '' OR t.project = :project)
+			AND (:assignee = '' OR d.assignee_id = :assignee) AND (:dispatch = '' OR d.status = :dispatch)
+		ORDER BY t.created_at DESC, t.rowid DESC LIMIT :limit`,
+		sql.Named("now", now.UnixMilli()), sql.Named("status", a.Status), sql.Named("project", a.Project),
+		sql.Named("assignee", a.AssigneeID), sql.Named("dispatch", a.DispatchStatus), sql.Named("limit", a.Limit))
+	return store.Append([]task{}, rows, err, func(rows *sql.Rows) (task, error) { return scanTask(rows) })
+}
+
 func (c *Core) listTasks(call api.Call, a listTasksArgs) (any, error) {
 	project := strings.TrimSpace(a.Project)
 	if a.Project != "" && project == "" {
 		return nil, api.Errorf("Enter a project key or omit project.")
 	}
-	tasks := []task{}
+	a.Project = project
+	var tasks []task
 	err := c.tx(call, func(tx *sql.Tx) error {
-		rows, err := tx.Query(taskSelect+`
-			WHERE (:status = '' OR `+taskStatus+` = :status) AND (:project = '' OR t.project = :project)
-				AND (:assignee = '' OR d.assignee_id = :assignee) AND (:dispatch = '' OR d.status = :dispatch)
-			ORDER BY t.created_at DESC, t.rowid DESC LIMIT :limit`,
-			sql.Named("now", c.d.Clock.Now().UnixMilli()), sql.Named("status", a.Status), sql.Named("project", project),
-			sql.Named("assignee", a.AssigneeID), sql.Named("dispatch", a.DispatchStatus), sql.Named("limit", a.Limit))
-		tasks, err = store.Append(tasks, rows, err, func(rows *sql.Rows) (task, error) { return scanTask(rows) })
+		var err error
+		tasks, err = queryTasks(tx, c.d.Clock.Now(), a)
 		return err
 	})
 	if err != nil {
