@@ -60,14 +60,9 @@ func Open(path string) (*Store, error) {
 		if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 			return err
 		}
-		if version > schemaVersion {
+		// A new file has version 0.
+		if version != 0 && version != schemaVersion {
 			return fmt.Errorf("the database has version %d, this program knows only %d", version, schemaVersion)
-		}
-		if version == 1 {
-			// Old registrations were for a desktop proxy. Only the admin login survives.
-			if _, err := tx.Exec("DROP TABLE calls; DROP TABLE answers; DROP TABLE devices;"); err != nil {
-				return err
-			}
 		}
 		_, err := tx.Exec(schema)
 		return err

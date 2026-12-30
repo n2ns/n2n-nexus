@@ -43,9 +43,8 @@ point() {
     mv -T "$base/$1.new" "$base/$1"
 }
 
-# Take the service file of a release. The first releases have none, so keep what is there.
+# Take the service file of a release.
 use_unit() {
-    [ -f "$base/$1/nexus-relay.service" ] || return 0
     install -m 0644 "$base/$1/nexus-relay.service" "$unit"
     systemctl daemon-reload
 }
@@ -202,17 +201,13 @@ drop_old_backups() {
 }
 
 install_release() {
-    local release=$1 old='' older='' before
+    local release=$1 old='' older=''
     id nexus-relay >/dev/null 2>&1 ||
         useradd --system --home-dir "$data" --no-create-home --shell /usr/sbin/nologin nexus-relay
     install -d -m 0755 "$base" "$base/releases" "$base/releases/$release"
     install -m 0755 "$here/nexus-relay" "$here/on-server.sh" "$here"/nginx-*.conf "$base/releases/$release/"
     [ ! -L "$base/current" ] || old=$(readlink "$base/current")
     [ ! -L "$base/previous" ] || older=$(readlink "$base/previous")
-    before="$base/$old/nexus-relay.service"
-    if [ -n "$old" ] && [ ! -f "$before" ] && [ -f "$unit" ]; then
-        install -m 0644 "$unit" "$before"
-    fi
     install -m 0644 "$here/nexus-relay.service" "$base/releases/$release/"
 
     # shellcheck disable=SC2064 # The names of now.

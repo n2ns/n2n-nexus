@@ -1,64 +1,11 @@
 package store
 
 import (
-	"database/sql"
 	"path/filepath"
 	"testing"
 
 	"nexus/link"
 )
-
-func TestUpgradeKeepsOnlyAdminLogin(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "relay.db")
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = db.Exec(`
-		CREATE TABLE devices (id INTEGER PRIMARY KEY);
-		CREATE TABLE calls (device INTEGER REFERENCES devices);
-		CREATE TABLE answers (device INTEGER REFERENCES devices);
-		CREATE TABLE admin_login (id INTEGER PRIMARY KEY, password_hash TEXT);
-		CREATE TABLE admin_sessions (token_hash TEXT PRIMARY KEY, expires_at INTEGER);
-		INSERT INTO devices VALUES (1);
-		INSERT INTO calls VALUES (1);
-		INSERT INTO answers VALUES (1);
-		PRAGMA user_version = 1;`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	old := &Store{db}
-	password, err := old.NewPassword()
-	if err != nil {
-		t.Fatal(err)
-	}
-	session, err := old.LogIn(password)
-	if err != nil || session == "" {
-		t.Fatal("cannot sign in before upgrade")
-	}
-	if err := old.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	s, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	if valid, err := s.HasSession(session); err != nil || !valid {
-		t.Fatal("lost admin session")
-	}
-	if token, err := s.LogIn(password); err != nil || token == "" {
-		t.Fatal("lost admin login")
-	}
-	if devices, err := s.Devices(); err != nil || len(devices) != 0 {
-		t.Fatal("old devices remain")
-	}
-	var count int
-	if err := s.db.QueryRow("SELECT (SELECT count(*) FROM calls) + (SELECT count(*) FROM answers)").Scan(&count); err != nil || count != 0 {
-		t.Fatal("old requests remain")
-	}
-}
 
 func TestIndependentHostWindows(t *testing.T) {
 	s, err := Open(filepath.Join(t.TempDir(), "relay.db"))
