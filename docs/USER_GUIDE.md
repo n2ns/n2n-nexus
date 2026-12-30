@@ -164,7 +164,7 @@ Read when the host starts; command-line flags override it. A missing file or fie
 | `maxAutoTurns` | Automatic turns a conversation may take between its user's prompts (wakes and Stops held open for messages); past it, direct messages wait until the user prompts. Meeting news is not counted or limited. `0` disables the limit | `0` |
 | `stanceReminderMinutes` | Minutes a meeting may stay quiet while required approvers have not taken a stance on its current draft; then each of them is reminded once and the draft's author is told who is missing. Reminders never end a meeting. `0` turns them off | `10` |
 | `meetingRetentionDays` | Days a closed or archived meeting is kept, counted from when it ended (archiving does not start the count again; then it goes with its messages and decisions; `host_maintenance` `export` saves it as markdown first), and days without a message after which an active meeting is closed with `endReason: expired`. At least `1` | `30` |
-| `retentionDays` | Days kept: read or expired direct messages and broadcast deliveries, delivered notices, events, finished tasks, sessions without activity (unless a direct message, a broadcast or a broadcast delivery still references them) and adapter instances not seen. At least `1` | `7` |
+| `retentionDays` | Days kept: read or expired direct messages and broadcast deliveries, delivered notices, events, finished tasks, sessions without activity (unless a direct message, a broadcast or a broadcast delivery still references them, or they take part in an active meeting) and adapter instances not seen. At least `1` | `7` |
 
 After editing the file, restart the host (tray **Restart**, or restart `serve` or the service).
 

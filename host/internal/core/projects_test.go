@@ -134,7 +134,7 @@ func TestTopology(t *testing.T) {
 
 	list := h.ok("get_global_topology", map[string]any{}, "")
 	if list["mode"] != "list" || !reflect.DeepEqual(list["summary"], map[string]any{"totalProjects": 4.0, "totalEdges": 3.0}) ||
-		len(list["projects"].(map[string]any)) != 4 {
+		len(list["projects"].(map[string]any)) != 4 || list["projects"].(map[string]any)["a"].(map[string]any)["lastActive"] != store.Local(store.ISO(start)) {
 		t.Fatalf("list: %v", list)
 	}
 	if _, ok := list["nodes"]; ok {

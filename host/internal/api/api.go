@@ -147,6 +147,13 @@ type MeetingNotifier interface {
 	MeetingNotice(meetingID string, to []string, text string)
 }
 
+// SessionNotifier tells a conversation something from the host that needs no
+// reply and wakes it. Call it after the change is committed, outside any store
+// transaction. A conversation that is not known any more is left out.
+type SessionNotifier interface {
+	SessionNotice(sessionID, text string)
+}
+
 // Cleaner removes the old rows of the conversations (internal/agents) for
 // the host's cleanup; with dryRun it only reports what it would remove.
 type Cleaner interface {

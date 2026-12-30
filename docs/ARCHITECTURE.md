@@ -169,7 +169,7 @@ At startup and then every hour the host cleans up, with the two retention settin
 
 - marks pending or running tasks past their TTL as `failed`, and deletes finished tasks (`completed`, `failed`, `cancelled`) with their dispatch history, and events `retentionDays` after;
 - expires unread direct messages and broadcast deliveries past their lifetime (24 hours, shortened for assignments with an earlier deadline), telling the senders of direct messages, and deletes read or expired direct messages and broadcast deliveries and delivered notices `retentionDays` after, and a broadcast with its last delivery;
-- deletes sessions not active for `retentionDays`, with their notices, idle subscriptions, tool-use bindings and read cursors, unless a direct message, a broadcast or a broadcast delivery still references them, they own an unfinished assignment, or they hold a wait; adapter instances not seen for `retentionDays` are forgotten;
+- deletes sessions not active for `retentionDays`, with their notices, idle subscriptions, tool-use bindings and read cursors, unless a direct message, a broadcast or a broadcast delivery still references them, they own an unfinished assignment, take part in an active meeting, or hold a wait; adapter instances not seen for `retentionDays` are forgotten;
 - closes an active meeting without a message for `meetingRetentionDays` (counted from its last message, its start or its reopening) with `endReason: expired`, telling its members; it makes no decision;
 - deletes closed and archived meetings that ended `meetingRetentionDays` ago (archiving does not start the count again), with their messages, decisions, stances, members, approvers and read cursors;
 - deletes tool-use bindings once they have expired (5 minutes).

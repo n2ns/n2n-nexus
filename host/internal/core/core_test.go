@@ -201,18 +201,18 @@ func TestMaintainExpiresAndPurges(t *testing.T) {
 		t.Fatalf("nothing to do: %q %v", line, err)
 	}
 
-	// TTL boundary to the millisecond: created at .900, ttl 1000 expires only after +1001 ms.
+	// TTL boundary to the millisecond: created at .900, ttl 1000 expires at +1000 ms, as for an assigned task.
 	h.clock.Set(start.Add(900 * time.Millisecond))
 	overdue := h.ok("create_task", map[string]any{"ttl": 1000}, "")["task_id"].(string)
 	fresh := h.ok("create_task", map[string]any{"ttl": 30 * 24 * 3600_000}, "")["task_id"].(string)
 	noTTL := h.ok("create_task", map[string]any{}, "")["task_id"].(string)
-	for _, elapsed := range []time.Duration{200, 999, 1000} {
+	for _, elapsed := range []time.Duration{200, 999} {
 		h.clock.Set(start.Add(900*time.Millisecond + elapsed*time.Millisecond))
 		if line, err := h.core.Maintain(ctx); err != nil || line != "" {
 			t.Fatalf("expired at +%d ms: %q %v", elapsed, line, err)
 		}
 	}
-	h.clock.Set(start.Add(1901 * time.Millisecond))
+	h.clock.Set(start.Add(1900 * time.Millisecond))
 	line, err := h.core.Maintain(ctx)
 	if err != nil {
 		t.Fatalf("got %q %v", line, err)
@@ -234,11 +234,11 @@ func TestMaintainExpiresAndPurges(t *testing.T) {
 	// the cleanup that removed them is recorded.
 	h.clock.Set(start.Add(3 * 24 * time.Hour))
 	h.ok("sync_global_doc", map[string]any{"docId": "d", "title": "t", "content": "c"}, "a")
-	h.clock.Set(start.Add(7*24*time.Hour + 1901*time.Millisecond))
+	h.clock.Set(start.Add(7*24*time.Hour + 1900*time.Millisecond))
 	if line, err := h.core.Maintain(ctx); err != nil || line != "" {
 		t.Fatalf("at the boundary: %q %v", line, err)
 	}
-	h.clock.Set(start.Add(7*24*time.Hour + 1902*time.Millisecond))
+	h.clock.Set(start.Add(7*24*time.Hour + 1901*time.Millisecond))
 	// The event is the cleanup that expired the task.
 	if line, err := h.core.Maintain(ctx); err != nil || line != "cleanup: 1 tasks, 1 events" {
 		t.Fatalf("got %q %v", line, err)

@@ -127,7 +127,7 @@ func start(o Options, lock *Lock) (*Host, error) {
 			return body
 		}, Sessions: ag.ListOnlineSessions, SessionOf: ag.SessionOf, LinkClosed: ag.LinkClosed, Modules: modules.New(st, clk), Relays: func() []string { return relay.Addresses(o.DataDir) },
 	})
-	c := core.New(core.Deps{Store: st, Clock: clk, Contract: contract, Logger: o.Logger, Identities: ag, SessionExpiry: ag.SessionExpiry, Meetings: ag,
+	c := core.New(core.Deps{Store: st, Clock: clk, Contract: contract, Logger: o.Logger, Identities: ag, SessionExpiry: ag.SessionExpiry, Meetings: ag, Sessions: ag,
 		Cleaner: ag, MeetingRetentionDays: o.Settings.MeetingRetentionDays, RetentionDays: o.Settings.RetentionDays})
 	c.Register(srv)
 	ag.Register(srv)

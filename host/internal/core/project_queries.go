@@ -85,6 +85,7 @@ func (c projectTools) getGlobalTopology(call api.Call, a topologyArgs) (any, err
 			if n.Name == "" {
 				n.Name = n.ID
 			}
+			n.LastActive = store.Local(n.LastActive)
 			return n, err
 		})
 		if err != nil {
