@@ -119,6 +119,7 @@ type Hook struct {
 	WakeResultEvent     string `json:"wakeResultEvent"`
 	Timing              struct {
 		ListenWaitMs          int64 `json:"listenWaitMs"`
+		HookTimeoutSec        int64 `json:"hookTimeoutSec"`
 		WakePromptWindowMs    int64 `json:"wakePromptWindowMs"`
 		ToolUseBindingTtlMs   int64 `json:"toolUseBindingTtlMs"`
 		MessageTtlMs          int64 `json:"messageTtlMs"`

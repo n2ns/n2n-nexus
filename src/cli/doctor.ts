@@ -24,7 +24,7 @@ import {
     ANTIGRAVITY_EVENTS, ANTIGRAVITY_HOOK_NAME, RULE_MARK, antigravityGrantFiles, antigravityGrants, antigravityHookCommands, antigravityHooksFile, antigravityRuleFile, grantsIn, waiterCommand
 } from "./antigravity.js";
 import { onPath } from "./client-command.js";
-import { CLAUDE_EVENTS, CODEX_EVENTS, hookEndpoint, isOurs, ourCommands, parseAntigravityHookCommand, parseHookCommand } from "./hook-command.js";
+import { CLAUDE_CALL_EVENTS, CLAUDE_EVENTS, CODEX_EVENTS, hookEndpoint, isOurs, ourCommands, parseAntigravityHookCommand, parseHookCommand } from "./hook-command.js";
 import { type InstructionClient, instructionFilesStatus } from "./install.js";
 import { MCP_PACKAGE, VERSIONED_NODE_DIR, probeNode } from "./node-runtime.js";
 import { configFile, readConfig, readJsonObject } from "./hook-config.js";
@@ -71,7 +71,7 @@ export async function checkHost(endpoint: string): Promise<Check> {
     return ok(`n2n-nexus-host ${version}, contract version ${CONTRACT_VERSION}`);
 }
 
-type ClaudeEntry = { command: string; asyncRewake?: boolean; timeout?: number };
+type ClaudeEntry = { command: string; asyncRewake?: boolean; onFailure?: string; timeout?: number };
 
 /** Only an unrestricted Nexus command covers every occurrence of the event. Codex's hooks.json has the form of Claude Code's hooks. */
 function claudeEntries(config: { hooks?: Record<string, unknown> }, event: string, client: "claude" | "codex" = "claude"): ClaudeEntry[] {
@@ -90,8 +90,9 @@ function claudeEntries(config: { hooks?: Record<string, unknown> }, event: strin
 const hasFlag = (entry: ClaudeEntry, flag: string) => entry.command.split(/\s+/).includes(flag);
 const isWait = (entry: ClaudeEntry) => hasFlag(entry, "--wait");
 
-/** The hooks that wake a Claude conversation: the wait after a turn, the start of a turn's detached standby wait, and what takes its wake. */
+/** The hooks that wake a Claude conversation: the wait before the first turn, the wait after a turn, the start of a turn's detached standby wait, and what takes its wake. */
 const CLAUDE_WAKE_HOOKS = [
+    { event: "SessionStart", flag: "--wait", label: "SessionStart background wait hook", rewake: true, timeout: WAIT_HOOK_TIMEOUT_SEC },
     { event: "Stop", flag: "--wait", label: "Stop background wait hook", rewake: true, timeout: WAIT_HOOK_TIMEOUT_SEC },
     { event: "UserPromptSubmit", flag: "--wait", label: "UserPromptSubmit background wait hook", rewake: false, timeout: HOOK_TIMEOUT_SEC },
     { event: "FileChanged", flag: "--wake", label: "FileChanged wake hook", rewake: true, timeout: HOOK_TIMEOUT_SEC }
@@ -299,6 +300,8 @@ function doctorClient(client: HookClient, endpoints: Set<string>, defaultEndpoin
     if (client === "claude" && commands.size > 0) {
         const missing = CLAUDE_EVENTS.filter(event => !claudeEntries(config, event).some(entry => !isWait(entry)));
         report(`Claude hooks in ${hooksFile}`, missing.length ? bad(`missing or restricted: ${missing.join(", ")}`) : ok("all events"));
+        const stopping = CLAUDE_CALL_EVENTS.filter(event => claudeEntries(config, event).some(entry => entry.onFailure !== "continue"));
+        report(`tool calls when a hook fails or is slow in ${hooksFile}`, stopping.length ? bad(`can be refused: ${stopping.join(", ")} without "onFailure": "continue"`) : ok("go on"));
         for (const hook of CLAUDE_WAKE_HOOKS) {
             report(`${hook.label} in ${hooksFile}`, checkClaudeWake(claudeEntries(config, hook.event), hook));
         }

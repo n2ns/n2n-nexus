@@ -10,16 +10,24 @@ type sessionMonitor struct {
 	until         time.Time
 	timer, reaper *time.Timer
 	postTurnWait  bool
-	continued     bool
 	shared        bool
 }
 
-// A separate waiter can arrive on either side of a Stop decision.
-// A blocked Stop continues the turn even if an ordinary wait arrives later.
-func (a *Agents) monitorTurn(id string, continued bool) {
+// setHeldStop records whether the Stop of the running turn was held; a new turn and a Stop
+// that ends the turn clear it. A separate waiter can arrive on either side of a Stop decision:
+// a held Stop continues the turn even if an ordinary wait arrives later.
+func (a *Agents) setHeldStop(id string, held bool) {
 	if m := a.monitors[id]; m != nil {
-		m.continued = continued
 		m.postTurnWait = false
+	}
+	delete(a.heldStop, id)
+	if !held {
+		return
+	}
+	a.heldStop[id] = true
+	// The waits that came with this Stop do not miss it.
+	for _, w := range a.waiters[id] {
+		w.stopDue = time.Time{}
 	}
 }
 

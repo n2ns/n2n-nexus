@@ -50,6 +50,9 @@ Upgrade the standalone Host manually; it does not upgrade to this release by its
 - macOS: the release archives run on macOS 13.3 and later. They needed macOS 26.
 - macOS: `service install` waits until launchd has ended the previous service before it registers the new one.
 - A Codex conversation whose turn you stop with Esc no longer shows as working for half an hour. Codex itself may hold back turns that others start after Esc until you go on; new messages then come with your next prompt. The hooks update themselves; `n2n-nexus doctor` tells when the new one is missing, and `n2n-nexus install codex` adds it.
+- Messages wake a Claude Code conversation that you just opened, resumed or cleared, before you type anything.
+- When the hook that reports the end of a turn takes too long and Claude Code ends it, the conversation no longer shows as working for half an hour with messages waiting. This needs the new Host.
+- A slow n2n-nexus hook no longer makes Claude Code refuse a tool call, which happened in Code Mode.
 - pi is woken by messages after Esc, after `/reload` and before its first prompt. Messages that waited when you pressed Esc stay for your next prompt.
 - A web conversation goes on receiving messages after about 25 of them were answered with tool calls.
 - The Chrome extension keeps a message that waits to be typed when the Host restarts, the page is reloaded or the page does not take it, and types it once.

@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -482,4 +483,135 @@ func TestInterruptedReplyWaitsForManualPrompt(t *testing.T) {
 	eq(t, h.count("SELECT COUNT(*) FROM agent_messages WHERE reply_to = ?", id), 0)
 	h.hook("claude", "UserPromptSubmit", "r")
 	eq(t, h.claude("r", "reply", args).status, 200)
+}
+
+// The wait that SessionStart starts reaches the host before or after that event: only one that comes after
+// it, or that the client sends again, may hold (a new, a resumed and a cleared conversation).
+func TestClaudeSessionStartWait(t *testing.T) {
+	h := start(t, listenWait(5*time.Second))
+	atStart := map[string]any{"session_start": true}
+	retry := func(out hookOutput) {
+		t.Helper()
+		if out["retry"] != true {
+			t.Fatalf("the wait is not asked for again: %v", out)
+		}
+	}
+	h.hook("codex", "SessionStart", "s")
+
+	retry(h.hook("claude", texts0BackgroundWait(), "r", atStart))
+	eq(t, h.count("SELECT COUNT(*) FROM agent_sessions WHERE id = 'claude:r'"), 0)
+	h.hook("claude", "SessionStart", "r")
+	waiting := h.openHook("claude", texts0BackgroundWait(), "r", atStart)
+	h.untilStatus("claude:r", "listening")
+	h.send("s", "claude:r", "before the first prompt", false)
+	contains(t, waiting.wait(t).str("wake"), "before the first prompt")
+
+	// Resumed: the session of the last process ended, was cut off in a turn or is not known to be running.
+	h.hook("claude", "SessionEnd", "r")
+	retry(h.hook("claude", texts0BackgroundWait(), "r", atStart))
+	h.hook("claude", "SessionStart", "r", map[string]any{"source": "resume"})
+	h.hook("claude", "UserPromptSubmit", "r")
+	for _, restart := range []bool{false, true} {
+		if restart {
+			h.restart()
+		}
+		early := h.openHook("claude", texts0BackgroundWait(), "r", atStart)
+		h.until("wait registered", func() bool { h.ag.mu.Lock(); defer h.ag.mu.Unlock(); return len(h.ag.backgroundWaits("claude:r")) == 1 })
+		h.hook("claude", "SessionStart", "r", map[string]any{"source": "resume"})
+		retry(early.wait(t))
+	}
+
+	// The first prompt ends it: the wait of its Stop follows.
+	waiting = h.openHook("claude", texts0BackgroundWait(), "r", atStart)
+	h.untilStatus("claude:r", "listening")
+	h.hook("claude", "UserPromptSubmit", "r")
+	if out := waiting.wait(t); out != nil {
+		t.Fatal(out)
+	}
+}
+
+// waitAtTurnEnd opens the wait that runs next to the Stop of the turn p1, and moves the clock from there.
+func waitAtTurnEnd(h *harness, active bool) *held {
+	h.t.Helper()
+	w := h.openHook("claude", texts0BackgroundWait(), "r", map[string]any{"prompt_id": "p1", "stop_hook_active": active})
+	h.until("wait registered", func() bool { h.ag.mu.Lock(); defer h.ag.mu.Unlock(); return len(h.ag.backgroundWaits("claude:r")) == 1 })
+	return w
+}
+
+func lostStop() time.Duration {
+	return time.Duration(timing.HookTimeoutSec)*time.Second + lostStopMargin
+}
+
+// A Stop hook killed at its time limit: the turn is over all the same, and what waits starts one turn.
+func TestLostStopEndsTheTurn(t *testing.T) {
+	h := start(t, listenWait(5*time.Second))
+	h.hook("codex", "SessionStart", "s")
+	h.hook("claude", "SessionStart", "r")
+	h.hook("claude", "UserPromptSubmit", "r", map[string]any{"prompt_id": "p1"})
+	h.send("s", "claude:r", "shown by a tool call", false)
+	contains(t, h.hook("claude", "PostToolUse", "r").context(), "shown by a tool call")
+	waiting := waitAtTurnEnd(h, false)
+	h.at(lostStop() - time.Second)
+	h.send("s", "claude:r", "first", false)
+	eq(t, h.status("claude:r"), "working") // the Stop can still come
+	h.at(lostStop())
+	h.send("s", "claude:r", "second", false)
+	text := waiting.wait(t).str("wake")
+	for _, want := range []string{"shown by a tool call", "first", "second"} {
+		contains(t, text, want)
+	}
+	h.hook("claude", "UserPromptSubmit", "r", map[string]any{"prompt_id": "p2"})
+	if out := h.hook("claude", "Stop", "r", stopInactive); out != nil && strings.Contains(out.str("reason"), "first") {
+		t.Fatal("a message started two turns")
+	}
+}
+
+// A Stop that comes late but within its time ends the turn itself.
+func TestSlowStopIsNotLost(t *testing.T) {
+	h := start(t, listenWait(5*time.Second))
+	h.hook("codex", "SessionStart", "s")
+	h.hook("claude", "UserPromptSubmit", "r", map[string]any{"prompt_id": "p1"})
+	h.send("s", "claude:r", "once", false)
+	waiting := waitAtTurnEnd(h, false)
+	h.at(lostStop() - 6*time.Second)
+	contains(t, h.hook("claude", "Stop", "r", stopInactive).str("reason"), "once")
+	// Held: the turn goes on, however long its next step takes.
+	h.at(2 * lostStop())
+	h.send("s", "claude:r", "during the held turn", false)
+	eq(t, h.status("claude:r"), "working")
+	h.hook("claude", "PostToolUse", "r")
+	if out := waiting.wait(t); out != nil {
+		t.Fatal(out)
+	}
+	// The wait of the held Stop can even come after it.
+	waiting = waitAtTurnEnd(h, false)
+	h.at(4 * lostStop())
+	h.send("s", "claude:r", "still going", false)
+	eq(t, h.status("claude:r"), "working")
+	waiting.cancel()
+	h.until("wait gone", func() bool { h.ag.mu.Lock(); defer h.ag.mu.Unlock(); return len(h.ag.backgroundWaits("claude:r")) == 0 })
+	// The Stop at the end of the held turn is lost in turn.
+	waiting = waitAtTurnEnd(h, true)
+	h.at(5 * lostStop())
+	h.send("s", "claude:r", "at last", false)
+	contains(t, waiting.wait(t).str("wake"), "at last")
+}
+
+// A Stop that the host handles when its hook is gone holds nothing: nobody would get what it says.
+func TestStopOfAKilledHookHoldsNothing(t *testing.T) {
+	h := start(t, listenWait(5*time.Second))
+	h.hook("codex", "SessionStart", "s")
+	h.hook("claude", "UserPromptSubmit", "r", map[string]any{"prompt_id": "p1"})
+	h.send("s", "claude:r", "for the next turn", false)
+	waiting := waitAtTurnEnd(h, false)
+	watch := &hookWatch{arrived: make(chan context.Context, 1), returned: make(chan struct{}, 2)}
+	h.ag.mu.Lock() // a host that is busy
+	h.watch.Store(watch)
+	stop := h.openHook("claude", "Stop", "r", stopInactive)
+	ctx := <-watch.arrived
+	h.watch.Store(nil)
+	stop.cancel()
+	<-ctx.Done()
+	h.ag.mu.Unlock()
+	contains(t, waiting.wait(t).str("wake"), "for the next turn")
 }

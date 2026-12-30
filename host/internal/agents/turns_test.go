@@ -149,3 +149,20 @@ func TestTurnOfAHeldStop(t *testing.T) {
 	eq(t, second.Text, "answered")
 	eq(t, len(second.Sent), 0)
 }
+
+// Claude Code ended the Stop hook at its time limit: the turn is over, and what was said is not known.
+func TestTurnOfALostStop(t *testing.T) {
+	h := start(t, listenWait(5*time.Second))
+	h.hook("codex", "SessionStart", "s")
+	h.hook("claude", "SessionStart", "r")
+	_, next := watchTurns(t, h)
+	h.hook("claude", "UserPromptSubmit", "r", map[string]any{"prompt_id": "p1"})
+	waiting := waitAtTurnEnd(h, false)
+	h.at(lostStop())
+	h.send("s", "claude:r", "hi", false)
+	contains(t, waiting.wait(t).str("wake"), "hi")
+	got := next().TurnDelta.Turn
+	eq(t, got.Session, "claude:r")
+	eq(t, got.Outcome, "stopped")
+	eq(t, got.Text, "")
+}

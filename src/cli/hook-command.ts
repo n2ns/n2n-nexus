@@ -11,6 +11,12 @@ import { entryScript } from "./entry.js";
 import type { HookClient } from "../contract.js";
 
 export const CLAUDE_EVENTS = ["SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "PostToolUseFailure", "PostToolBatch", "Stop", "Interrupt", "StopFailure", "CwdChanged"];
+/**
+ * The events whose hook can stop the tool call it reports: where a conversation runs code (Code Mode),
+ * Claude Code refuses a call whose PreToolUse hook reached its time limit, and on Windows without Git Bash
+ * one whose hook failed. `onFailure: "continue"` lets the call go on.
+ */
+export const CLAUDE_CALL_EVENTS = ["PreToolUse", "PermissionRequest"];
 export const CODEX_EVENTS = ["SessionStart", "SessionEnd", "UserPromptSubmit", "PostToolUse", "Stop", "Interrupt"];
 
 const SAFE_BARE_ENDPOINT = /^[A-Za-z0-9._:/@+-]+$/;
