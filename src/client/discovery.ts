@@ -22,6 +22,9 @@ export const DISCOVER_ENDPOINT = "discover";
 export const LOCAL_ENDPOINT = "http://127.0.0.1:5688";
 export const DEFAULT_DISCOVERY_PORT = 5688;
 const DISCOVERY_WAIT_MS = 1000;
+/** A process that looks for a host that is off asks each address of the network only this often. */
+const NEIGHBOURS_INTERVAL_MS = 60_000;
+let neighboursAskedAt = 0;
 
 /** `host` is the host's bind address: a client on the same machine needs it unless it covers all interfaces. */
 type DiscoveryReply = { service: "n2n-nexus"; version: string; host: string; port: number; hostId: string; name: string };
@@ -46,13 +49,20 @@ function lanInterfaces(): os.NetworkInterfaceInfoIPv4[] {
         .filter((a): a is os.NetworkInterfaceInfoIPv4 => a.family === "IPv4" && !a.internal);
 }
 
-/** Directed broadcast address of every IPv4 LAN interface, plus the limited broadcast and loopback. */
-function queryTargets(): string[] {
+/**
+ * Directed broadcast address of every IPv4 LAN interface, plus the limited broadcast and loopback.
+ * With `neighbours` also each address of these networks, at most the 254 around our own: a firewall
+ * that lets in only answers of an address we wrote to, as that of WSL does, drops those to a broadcast.
+ */
+function queryTargets(neighbours: boolean): string[] {
     const targets = new Set(["255.255.255.255", "127.0.0.1"]);
     for (const a of lanInterfaces()) {
         const ip = a.address.split(".").map(Number);
         const mask = a.netmask.split(".").map(Number);
         targets.add(ip.map((octet, i) => (octet | (~mask[i] & 255))).join("."));
+        const first = ip[3] & mask[3];
+        const last = first | (~mask[3] & 255);
+        for (let n = first + 1; neighbours && n < last; n++) targets.add([...ip.slice(0, 3), n].join("."));
     }
     return [...targets];
 }
@@ -119,7 +129,9 @@ export function findHosts(id?: string, udpPort = discoveryPort(), waitMs = DISCO
         socket.bind(0, () => {
             socket.setBroadcast(true);
             const query = Buffer.from(DISCOVERY_QUERY);
-            for (const target of queryTargets()) socket.send(query, udpPort, target, () => { });
+            const neighbours = id === undefined || Date.now() - neighboursAskedAt >= NEIGHBOURS_INTERVAL_MS;
+            if (neighbours) neighboursAskedAt = Date.now();
+            for (const target of queryTargets(neighbours)) socket.send(query, udpPort, target, () => { });
         });
     });
 }
