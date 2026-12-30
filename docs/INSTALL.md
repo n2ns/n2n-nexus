@@ -111,6 +111,22 @@ The MCP server updates itself: it runs `n2n-nexus@latest` through npm's npx, so 
 
 When an editor launches multiple Antigravity sessions over one ACP connection, use `agy acp --process-per-session` if the installed CLI offers that flag. Each session then has a separate process that Nexus can monitor. With a shared process, closing one session may leave it on the list until it expires. Refreshing the list cannot detect an exit the host never saw. A reply or task acceptance confirms that the session can respond.
 
+### Client permissions
+
+Nexus leaves your permission settings in place. Whether work sent from your phone or another session can finish unattended depends on the receiving client's permissions.
+
+| Client | Fresh install and effect on incoming work | Full access for future sessions | Full access for one run |
+| --- | --- | --- | --- |
+| [Claude Code](https://code.claude.com/docs/en/permission-modes) | Interactive sessions usually start in Auto. Routine commands rarely prompt, but a flagged action can pause the task. Print mode (`-p`) can deny it. | [`~/.claude/settings.json`](https://code.claude.com/docs/en/settings-reference)<br>`{"permissions": {"defaultMode": "bypassPermissions"}, "sandbox": {"enabled": false}, "skipDangerousModePermissionPrompt": true}` | `claude --dangerously-skip-permissions` |
+| [Codex](https://developers.openai.com/codex/cli/reference/) | The workspace sandbox can reject writes outside the workspace outright. A task that needs such a write can fail without a prompt. | [`~/.codex/config.toml`](https://developers.openai.com/codex/config-reference/), two top-level lines<br>`approval_policy = "never"`<br>`sandbox_mode = "danger-full-access"` | `codex --dangerously-bypass-approvals-and-sandbox` |
+| [pi](https://github.com/earendil-works/pi/blob/v1.12.0/packages/coding-agent/docs/security.md) | Runs commands directly without built-in approval prompts or a sandbox. Tasks can proceed immediately. | Already the default. No setting needed. | `pi` |
+
+**Full access** lets a session run arbitrary commands as your operating system user without routine confirmation or a client sandbox. It can change or delete files outside the project. Explicit restrictions, managed policies and safeguards for certain destructive operations can still apply. If you choose persistent settings, merge the fields into the existing file and keep its other entries.
+
+First-run prompts are separate. Claude Code may ask you to acknowledge bypass mode the first time you use the flag. Project trust can also require confirmation. In pi, `--approve` trusts project resources for that run.
+
+`n2n-nexus launch` already starts its new sessions with full access. This does not change the settings of sessions you start yourself.
+
 ## 4. Turn on the Codex hooks (one-time, required)
 
 Codex does not run hooks that someone else wrote until they are trusted. Without trust, Codex conversations still get the shared tools, but they cannot send or receive direct messages, and the host never sees them come online.

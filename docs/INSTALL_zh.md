@@ -111,6 +111,22 @@ MCP 服务器会自己更新：它通过 npm 的 npx 运行 `n2n-nexus@latest`�
 
 如果编辑器通过同一条 ACP 连接启动多个 Antigravity 会话，且本机命令行支持该参数，请用 `agy acp --process-per-session` 启动。这样每个会话都有独立进程，Nexus 能分别监测退出。共用进程时，关闭的会话可能在过期前仍留在名单里。刷新只能重新读取 host 已知的状态。对方回复或接单后，才能确认它能响应。
 
+### 客户端权限
+
+Nexus 不改你的权限设置。手机或其他会话派来的活能不能不中断地做完，取决于接收任务的客户端权限。
+
+| 客户端 | 全新安装的默认行为和对任务的影响 | 长期放行 | 单次放行 |
+| --- | --- | --- | --- |
+| [Claude Code](https://code.claude.com/docs/en/permission-modes) | 交互会话通常默认用 Auto，普通命令很少弹框。遇到有风险的操作，任务可能停下来等确认。非交互模式（`-p`）下可能直接拒绝。 | [`~/.claude/settings.json`](https://code.claude.com/docs/en/settings-reference)<br>`{"permissions": {"defaultMode": "bypassPermissions"}, "sandbox": {"enabled": false}, "skipDangerousModePermissionPrompt": true}` | `claude --dangerously-skip-permissions` |
+| [Codex](https://developers.openai.com/codex/cli/reference/) | 往工作区外写文件时，沙箱可能不弹框就直接拒绝，导致任务失败。 | [`~/.codex/config.toml`](https://developers.openai.com/codex/config-reference/) 顶层写两行<br>`approval_policy = "never"`<br>`sandbox_mode = "danger-full-access"` | `codex --dangerously-bypass-approvals-and-sandbox` |
+| [pi](https://github.com/earendil-works/pi/blob/v1.12.0/packages/coding-agent/docs/security.md) | 直接执行命令，没有内置的命令审批或沙箱，接到任务就能做。 | 默认已放行，无需设置。 | `pi` |
+
+**全部放行**后，会话可以用你的系统账户执行任意命令，通常无需逐条确认，也没有客户端沙箱限制，项目外的文件也可能被修改或删除。明确设置的限制、组织策略和部分危险操作的保护仍可能生效。如果选择长期放行，把表里的字段合并进现有文件，保留其他设置。
+
+首次启动时的提示单独处理。Claude Code 第一次用上面的参数时可能要求确认进入全部放行模式。客户端也可能要求你确认是否信任项目。pi 的 `--approve` 只在本次启动时信任项目资源。
+
+`n2n-nexus launch` 新开的会话已经全部放行，不影响你自己启动的会话。
+
 ## 4. 启用 Codex 的 hooks（只需一次，必须做）
 
 Codex 不会运行别人写的 hooks，除非它们被信任。没有信任，Codex 对话仍能用共享工具，但收发不了直接消息，host 也看不到它们上线。
