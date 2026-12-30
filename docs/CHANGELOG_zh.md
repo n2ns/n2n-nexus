@@ -4,6 +4,12 @@
 
 本项目的所有重大变更都将记录在此文件中。
 
+## [Unreleased]
+
+### 修复
+
+- Host，Windows：`install` 装完后，托盘开着也能删掉解压出来的文件夹。在终端里用 `n2n-nexus-host` 启动的托盘，也不再占着终端当时所在的文件夹。
+
 ## [Host 0.24.0 / 客户端 0.24.0] - 2026-12-30
 
 Host、npm 客户端、Chrome 扩展、老六和 AI Worker 要一起升级，先升 Host：本版不兼容旧版的任何一端。协议版本改为 7，npm 客户端因此不会自动升到这一版，请运行 `npm i -g n2n-nexus@latest`。

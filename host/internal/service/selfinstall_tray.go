@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"path/filepath"
 )
 
 // refreshAutostart has the tray start at login: on for a first install, left
@@ -44,6 +45,8 @@ func startTray(tray, root string, out io.Writer) error {
 		args = []string{"--root", root}
 	}
 	cmd := exec.Command(tray, args...)
+	// Not the extracted release: Windows would refuse to delete that folder while the tray runs.
+	cmd.Dir = filepath.Dir(tray)
 	Detach(cmd)
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start the tray: %w", err)

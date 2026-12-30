@@ -4,6 +4,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- Host, Windows: after `install`, the folder of the extracted release can be deleted while the tray runs. A tray started with `n2n-nexus-host` in a terminal no longer holds that terminal's folder either.
+
 ## [Host 0.24.0 / Client 0.24.0] - 2026-12-30
 
 Upgrade the Host, the npm client, the Chrome extension, Sixer and AI Worker together, the Host first: this release does not work with components of an earlier one. The contract version is now 7, so the npm client does not update itself to this release: run `npm i -g n2n-nexus@latest`.

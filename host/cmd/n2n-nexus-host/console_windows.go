@@ -68,6 +68,10 @@ func launchTray(self string, args []string) bool {
 		return false
 	}
 	cmd := exec.Command(trayPath, args...)
+	if len(args) == 0 { // --root may be relative to the folder of the terminal
+		// Windows would refuse to delete the folder of the terminal while the tray runs.
+		cmd.Dir = filepath.Dir(trayPath)
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.DETACHED_PROCESS | windows.CREATE_NEW_PROCESS_GROUP}
 	if err := cmd.Start(); err != nil {
 		return false
