@@ -56,6 +56,7 @@ func (c *Core) Register(srv *api.Server) {
 	srv.Register("host_delete_project", api.Tool(projectIDArgs{}, c.deleteProject))
 	// Chat and events
 	srv.Register("send_message", api.Tool(sendMessageArgs{}, c.sendMessage))
+	srv.Register("send_file", c.sendFile(srv))
 	srv.Register("read_messages", api.Tool(readMessagesArgs{Count: 10}, c.readMessages))
 	srv.Register("list_events", api.Tool(listEventsArgs{Limit: 20}, c.listEvents))
 	srv.Register("host_maintenance", api.Tool(maintenanceArgs{}, c.hostMaintenance))

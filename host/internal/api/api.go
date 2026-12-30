@@ -465,6 +465,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, 200, map[string]any{"sessions": list}, nil)
+	case r.Method == http.MethodPost && path == uploadPath:
+		s.serveUpload(w, r)
 	case r.Method == http.MethodPost && path == "/api/tools/call":
 		if revision := r.Header.Get("X-Nexus-Tools"); revision != "" && revision != toolsRevision {
 			writeCloseError(w, &httpError{status: http.StatusPreconditionFailed, message: "Tool definitions changed. Refresh the tool list and try again. The tool was not run."})

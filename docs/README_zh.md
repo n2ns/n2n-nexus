@@ -53,7 +53,7 @@ Host 可以独立运行。你可以用 Chrome 扩展接入 ChatGPT 或 DeepSeek 
 - **安装**：host 用 Scoop / Homebrew / Release 压缩包安装 `n2n-nexus-host`；客户端用 npm 安装，再执行 `n2n-nexus install <claude|codex|pi|antigravity>`
 - host 每次启动、已接入客户端每次开始会话时，默认在后台检查并升级。运行 `n2n-nexus update` 可立即检查并升级本机安装。[启动更新及兼容性说明](INSTALL_zh.md#8-升级)
 - **协议**：Model Context Protocol (MCP)，npm 适配器通过 HTTP 连接 host，常驻客户端可用 WebSocket（`/api/link`）
-- **存储**：host 数据目录下的一个 SQLite 数据库
+- **存储**：host 数据目录下的 SQLite 数据库和保存[图片和其他文件](TOOLS_REFERENCE_zh.md#发送和接收文件)的 `attachments/` 目录
 - **适合**：多助手编码会话、项目交接、共享决策、会议记录、任务跟踪、项目 Manifest
 - **不适合**：云端团队聊天、公开项目管理 SaaS、源码索引、向量搜索或远程数据库托管
 

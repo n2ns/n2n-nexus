@@ -1,49 +1,8 @@
 [
   {
-    "name": "send_image",
-    "title": "Send Image to User",
-    "description": "Send a PNG or JPEG (up to 128 MiB and 24 megapixels) with an optional caption to the user's devices on this Host. Returns stored metadata, including dimensions. Delivery to a device is not confirmed.",
-    "annotations": {
-      "readOnlyHint": false,
-      "destructiveHint": false,
-      "idempotentHint": false,
-      "openWorldHint": false
-    },
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "text": {
-          "type": "string",
-          "maxLength": 2000,
-          "description": "Optional caption."
-        },
-        "attachmentId": {
-          "type": "string",
-          "minLength": 36,
-          "maxLength": 36,
-          "description": "ID returned by POST /api/attachments."
-        },
-        "filename": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 255,
-          "description": "Original file name without directories."
-        }
-      },
-      "required": [
-        "attachmentId",
-        "filename"
-      ]
-    },
-    "outputSchema": {
-      "$ref": "models.json#/attachment"
-    },
-    "publishOutputSchema": true
-  },
-  {
     "name": "send_file",
     "title": "Send File to User",
-    "description": "Send a file (up to 128 MiB) with an optional caption to the user's devices on this Host. Returns stored metadata. Delivery to a device is not confirmed.",
+    "description": "Send an image or any other file (up to 128 MiB) with an optional caption to the user's devices on this Host. Returns stored metadata including dimensions for valid PNG and JPEG images up to 24 megapixels. Delivery to a device is not confirmed.",
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": false,

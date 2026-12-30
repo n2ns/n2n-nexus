@@ -65,8 +65,12 @@ func (s *Server) guard(r *http.Request) *httpError {
 	}
 	if r.Method == http.MethodPost {
 		ct := strings.ToLower(strings.TrimSpace(strings.SplitN(r.Header.Get("Content-Type"), ";", 2)[0]))
-		if ct != "application/json" {
-			return &httpError{status: 415, message: "Content-Type must be application/json"}
+		want := "application/json"
+		if r.URL.Path == uploadPath {
+			want = "application/octet-stream"
+		}
+		if ct != want {
+			return &httpError{status: 415, message: "Content-Type must be " + want}
 		}
 	}
 	return nil

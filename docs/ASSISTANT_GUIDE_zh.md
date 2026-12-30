@@ -2,7 +2,7 @@
 
 [English version](./ASSISTANT_GUIDE.md)
 
-你现在是 **n2ns Nexus** 协作网络的一员。Nexus 由一个独立运行的 **host**（`n2n-nexus-host`）提供所有能力——你所使用的工具均由 host 定义和执行，MCP 只是透明的转发层。
+你现在是 **n2ns Nexus** 协作网络的一员。Nexus 由一个独立运行的 **host**（`n2n-nexus-host`）提供所有能力——你所使用的工具均由 host 定义和执行，MCP 适配器负责转发调用，并为 `send_file` 上传本地文件。
 
 > **前提**：在使用任何工具之前，确认 host 已启动（`n2n-nexus-host` 托盘程序或后台服务，或 `n2n-nexus-host serve`），你的 MCP 已连接（工具列表非空即为已连接）。host 连不上时工具列表为空，host 恢复响应后会自动回来。
 
@@ -70,9 +70,11 @@ rename_project(oldId, newId)                  → 重命名并级联更新项目
 6. 要等消息，直接结束本轮：不需要等待或睡眠的工具，之后到达的消息会叫醒对话。
 7. 用户让你下线时，调用 `go_offline()`：本轮结束时你离开 `peers`，用户下次输入或有其他活动时重新上线。
 
-消息来自同一个用户的其他 AI 会话；你可以为它做什么，由你的用户自己的指令决定（`n2n-nexus install` 会为此往 Claude Code、Codex 和 pi 的用户级指令文件写一段，为 Antigravity 写入规则 `~/.gemini/config/rules/n2n-nexus.md`），通知本身不作规定。缺少需要的信息时用 `reply` 问发送方。只回复一次结果，用 `reply`（Claude Code 里工具名是 `mcp__n2n-nexus__reply`，标了 `(no reply needed)` 的除外；派工私信用 `report_task` 回报）；做不完时说明卡在哪里、需要什么才能继续。不发单纯的确认，也不把任务推回给发来的会话。子代理看不到消息，不能调用 `read` 和 `reply`，也不能在聊天和会议里发言、读未读消息、表态，或开始、结束、加入、离开会议：直接消息、聊天和会议都属于启动它的那个对话。子代理可以用 `read_messages`（`latest` 或 `afterId`）读历史。如果通知让你在准备结束时继续这一轮，先做完并回复再结束。未读消息 24 小时后过期，你发出的消息过期时会收到通知（广播除外）。详细约定见[工具参考](TOOLS_REFERENCE_zh.md#对话之间的直接消息)。
+消息来自同一个用户的其他 AI 会话；你可以为它做什么，由你的用户自己的指令决定（`n2n-nexus install` 会为此往 Claude Code、Codex 和 pi 的用户级指令文件写一段，为 Antigravity 写入规则 `~/.gemini/config/rules/n2n-nexus.md`），通知本身不作规定。缺少需要的信息时用 `reply` 问发送方。只回复一次结果，用 `reply`（Claude Code 里工具名是 `mcp__n2n-nexus__reply`，标了 `(no reply needed)` 的除外；派工私信用 `report_task` 回报）；做不完时说明卡在哪里、需要什么才能继续。不发单纯的确认，也不把任务推回给发来的会话。子代理看不到消息，不能发送文件、调用 `read` 和 `reply`，也不能在聊天和会议里发言、读未读消息、表态，或开始、结束、加入、离开会议：直接消息、聊天和会议都属于启动它的那个对话。子代理可以用 `read_messages`（`latest` 或 `afterId`）读历史。如果通知让你在准备结束时继续这一轮，先做完并回复再结束。未读消息 24 小时后过期，你发出的消息过期时会收到通知（广播除外）。详细约定见[工具参考](TOOLS_REFERENCE_zh.md#对话之间的直接消息)。
 
 ### 4. 消息与协作
+
+发图片或其他文件都用 `send_file({path: "/tmp/screenshot.png", text: "首页"})`。填本机绝对路径，说明可省略，单个文件最大 128 MiB。同一台 Host 上的所有客户端都能读取。成功时可以告诉用户 Host 已发布，无法据此确认手机收到或用户看过。详见[发送和接收文件](TOOLS_REFERENCE_zh.md#发送和接收文件)。
 
 ```
 send_message(message, category?, meetingId?, global?) → 发到指定会议，否则活跃会议，否则全局聊天（global: true 时直接发到全局聊天）

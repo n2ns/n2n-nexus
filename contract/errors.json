@@ -36,9 +36,9 @@
       "200": "{ sessions: [{ id, name, client }] } of agent sessions not offline (read-only)"
     },
     "POST /api/attachments": {
-      "request": "application/octet-stream, 1 to 134217728 bytes. Pass the resulting attachmentId and filename to send_file or send_image to publish.",
+      "request": "application/octet-stream, 1 to 134217728 bytes. Pass the resulting attachmentId and filename to send_file to publish.",
       "200": "{ attachmentId: <UUID>, size: <bytes>, sha256: <lowercase hex> }",
-      "400": "empty or incomplete body",
+      "400": "empty or incomplete body, or eight uploads already in progress or awaiting publication",
       "413": "file too large"
     },
     "POST /api/tools/call": {
@@ -94,8 +94,8 @@
     "400": "missing Host header",
     "403": "Host neither an IP literal nor an allowed name; Origin header present (GET /api/link accepts the origin of the Chrome extension, webExtensionId in hook.json); cross-site Sec-Fetch-Site",
     "404": "unknown route",
-    "413": "body above 16 MiB",
-    "415": "POST without Content-Type application/json",
+    "413": "JSON body above 16 MiB or attachment above 128 MiB",
+    "415": "Expected application/octet-stream for POST /api/attachments and application/json for all other POST requests",
     "429": "rate limited; Retry-After header in seconds"
   },
   "maxBodyBytes": 16777216

@@ -53,7 +53,7 @@ Sixer on a phone can connect directly to several Hosts. Run `n2n-nexus-host pair
 - **Install**: the host `n2n-nexus-host` with Scoop / Homebrew / a Releases archive; the client with npm, then `n2n-nexus install <claude|codex|pi|antigravity>`
 - The host checks for updates when it starts; the global client checks when a hooked session starts. Run `n2n-nexus update` to check and upgrade this machine immediately. [Startup updates and compatibility](docs/INSTALL.md#8-upgrading)
 - **Protocol**: Model Context Protocol (MCP); the npm adapter uses HTTP and persistent clients can use WebSocket (`/api/link`)
-- **Storage**: one SQLite database in the host's data directory
+- **Storage**: SQLite and an `attachments/` directory for [images and other files](docs/TOOLS_REFERENCE.md#sending-and-receiving-files)
 - **Good for**: multi-assistant coding sessions, project handoffs, shared decisions, meeting records, task tracking, project manifests
 - **Not for**: cloud team chat, public project management SaaS, source code indexing, vector search or remote database hosting
 

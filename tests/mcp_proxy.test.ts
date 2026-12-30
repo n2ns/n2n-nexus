@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { png } from "./conformance/attachments.js";
+import { openLink } from "./conformance/link.js";
 import { PassThrough } from "node:stream";
 
 import { SKILLS } from "../src/cli/skills.js";
@@ -141,6 +145,40 @@ describe.each(Object.entries(ERAS))("MCP proxy, %s client", (_era, versionNegoti
             await client.close();
         } finally {
             vi.unstubAllGlobals();
+        }
+    });
+
+    it("sends an image and a file from MCP paths to a separate link without exposing the paths", async () => {
+        const { client } = await connectProxy("codex-mcp-client");
+        const { hook } = agentKit(daemon);
+        await hook("codex", "SessionStart", "sender");
+        const receiver = await openLink(daemon);
+        const module = "nexus-attachments";
+        try {
+            await receiver.ask({ data: { module, op: "watch", key: "meta/" } });
+            const listed = (await client.listTools()).tools;
+            const name = "send_file";
+            for (const [filename, bytes] of [
+                ["截图.png", png],
+                ["document.pdf", Buffer.from("%PDF-1.7\nexample")]
+            ] as const) {
+                const path = join(daemon.root, filename);
+                await writeFile(path, bytes);
+                expect(listed.find(t => t.name === name)?.inputSchema.required).toEqual(["path"]);
+                const result = await client.callTool({ name, arguments: { path, text: "说明" }, _meta: { sessionId: "sender" } });
+                expect(result.isError, JSON.stringify(result.content)).toBeFalsy();
+                const item = result.structuredContent!;
+                expect(item).toMatchObject({ filename, session: "codex:sender", text: "说明", size: bytes.length });
+                expect(JSON.stringify(item)).not.toContain(daemon.root);
+                const key = "meta/" + item.attachmentId;
+                await until(() => receiver.frames.some(f => (f.changed as { key: string })?.key === key));
+                expect(receiver.frames.at(-1)?.changed).toEqual({ module, key, value: item });
+                const get = { module, op: "get", key: "file/" + item.attachmentId + "/0" };
+                expect((await receiver.ask({ data: get })).body).toEqual({ found: true, value: bytes.toString("base64") });
+            }
+        } finally {
+            await receiver.close();
+            await client.close();
         }
     });
 

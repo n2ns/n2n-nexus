@@ -22,7 +22,7 @@ it("streams local files, publishes verified uploads once and keeps paths out of 
         attachmentId, filename, size: bytes.length, sha256: digest, chunkSize: 1024, session: "codex:a",
         name: "codex", text: "预览", sentAt: new Date().toISOString(), mimeType: "image/png", width: 1, height: 1
     };
-    const tools = TOOLS_CONTRACT.tools.filter(t => ["send_image", "send_file"].includes(t.name));
+    const tools = TOOLS_CONTRACT.tools.filter(t => t.name === "send_file");
     const host = await listen((req, res) => {
         if (req.url === "/api/tools") return res.end(JSON.stringify({ tools }));
         const chunks: Buffer[] = [];
@@ -50,30 +50,29 @@ it("streams local files, publishes verified uploads once and keeps paths out of 
         await proxy.run({ transport: serverSide });
         await client.connect(clientSide);
         const listed = (await client.listTools()).tools;
-        expect(listed.map(t => t.name)).toEqual(["send_image", "send_file"]);
-        for (const tool of listed) {
-            expect(Object.keys(tool.inputSchema.properties!).sort()).toEqual(["path", "text"]);
-            expect(tool.inputSchema.required).toEqual(["path"]);
-            const sent = await client.callTool({
-                name: tool.name, arguments: { path, text: "预览" }, _meta: { sessionId: "a" }
-            });
-            expect(sent.structuredContent).toEqual(result);
-            expect(calls.at(-1)).toMatchObject({
-                tool: tool.name, caller: { client: "codex", sessionId: "a" }, args: { attachmentId, filename, text: "预览" }
-            });
-        }
+        expect(listed.map(t => t.name)).toEqual(["send_file"]);
+        const [tool] = listed;
+        expect(Object.keys(tool.inputSchema.properties!).sort()).toEqual(["path", "text"]);
+        expect(tool.inputSchema.required).toEqual(["path"]);
+        const sent = await client.callTool({
+            name: tool.name, arguments: { path, text: "预览" }, _meta: { sessionId: "a" }
+        });
+        expect(sent.structuredContent).toEqual(result);
+        expect(calls.at(-1)).toMatchObject({
+            tool: tool.name, caller: { client: "codex", sessionId: "a" }, args: { attachmentId, filename, text: "预览" }
+        });
         expect(calls[0]).toEqual(calls[1]);
         expect(JSON.stringify(calls)).not.toContain("path");
-        expect(uploads).toEqual(Array(2).fill({ data: bytes, type: "application/octet-stream", size: String(bytes.length) }));
+        expect(uploads).toEqual([{ data: bytes, type: "application/octet-stream", size: String(bytes.length) }]);
 
         for (const invalid of [directory, filename]) {
             expect((await client.callTool({ name: "send_file", arguments: { path: invalid } })).isError).toBe(true);
         }
-        expect(uploads).toHaveLength(2);
+        expect(uploads).toHaveLength(1);
         digest = "0".repeat(64);
         expect((await client.callTool({ name: "send_file", arguments: { path } })).isError).toBe(true);
-        expect(uploads).toHaveLength(3);
-        expect(calls).toHaveLength(3);
+        expect(uploads).toHaveLength(2);
+        expect(calls).toHaveLength(2);
     } finally {
         await client.close();
         await proxy.shutdown();

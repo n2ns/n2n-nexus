@@ -3,6 +3,7 @@ import Ajv from "ajv";
 import { describe, expect, it } from "vitest";
 import { TOOLS_CONTRACT, useHost } from "./harness.js";
 import { TEST_MACHINE } from "./agents.js";
+import { png, upload } from "./attachments.js";
 
 const host = useHost({ rateLimit: 0 });
 const ajv = new Ajv({ allErrors: true });
@@ -50,6 +51,7 @@ describe("tool results", () => {
         await call("get_global_topology", { projectId: "web_a" });
         await call("get_project", { projectId: "web_a" });
         await call("get_project", { projectId: "web_a", includeDocs: false });
+        await call("send_file", { attachmentId: (await upload(host, png)).attachmentId, filename: "shot.png" });
         await call("send_message", { message: "global hi", category: "UPDATE" });
         await call("read_messages", { count: 5 });
         await call("read_messages", { latest: true, count: 5 });

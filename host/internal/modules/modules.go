@@ -49,8 +49,9 @@ type watch struct{ module, prefix string }
 
 // Data is the modules' data of one host.
 type Data struct {
-	store *store.Store
-	clock clock.Clock
+	attachments attachmentStore
+	store       *store.Store
+	clock       clock.Clock
 	// mu orders the writes, the answers and what the watchers are told.
 	mu       sync.Mutex
 	watchers map[*Watcher]bool
@@ -103,6 +104,17 @@ func (d *Data) do(w *Watcher, raw []byte) (map[string]any, error) {
 	}
 	if r.Key == "" && r.Op != "list" && r.Op != "watch" {
 		return nil, badRequest("data: key is required")
+	}
+	if r.Module == attachmentModule {
+		switch r.Op {
+		case "get":
+			if strings.HasPrefix(r.Key, "file/") {
+				return d.chunk(r.Key)
+			}
+		case "list", "watch":
+		default:
+			return nil, badRequest("data: attachments are read-only")
+		}
 	}
 	// Keep transient notifications separate from persisted module state.
 	if r.Op == "publish" && !strings.HasPrefix(r.Module, "live-") {

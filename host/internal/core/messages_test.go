@@ -79,6 +79,7 @@ func TestIdentityToolsNeedAnInstance(t *testing.T) {
 		args map[string]any
 	}{
 		{"send_message", map[string]any{"message": "x"}},
+		{"send_file", map[string]any{"attachmentId": "00000000-0000-0000-0000-000000000000", "filename": "hello.txt"}},
 		{"start_meeting", map[string]any{"topic": "anon"}},
 		{"join_meeting", map[string]any{"meetingId": id}},
 		{"leave_meeting", map[string]any{"meetingId": id}},

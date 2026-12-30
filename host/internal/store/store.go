@@ -1,4 +1,4 @@
-// Package store is the host's only storage: one SQLite file, schema managed by
+// Package store manages the host's SQLite database, schema managed by
 // the numbered migrations in migrations/ (version in PRAGMA user_version), one
 // transaction per write. The core and agents packages own their tables and
 // queries; this package opens the database and runs the migrations.
@@ -62,6 +62,7 @@ const FileName = "nexus.db"
 
 // Store is the open database.
 type Store struct {
+	DataDir    string
 	DB         *sql.DB
 	taskChange atomic.Pointer[func()]
 }
@@ -87,7 +88,7 @@ func Open(dataDir string) (*Store, error) {
 	db := sql.OpenDB(base)
 	defer db.Close()
 	db.SetMaxOpenConns(1)
-	s := &Store{DB: db}
+	s := &Store{DB: db, DataDir: dataDir}
 	if err := s.migrate(); err != nil {
 		return nil, err
 	}

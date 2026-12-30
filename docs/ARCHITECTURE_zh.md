@@ -162,7 +162,7 @@ Antigravity 没有能在后台等待的 hook，所以它的等待器是一条由
 
 ## 💾 数据持久化
 
-全部数据都在 host 数据目录里的一个 SQLite 文件 `nexus.db` 中，同一目录下还有 `settings.json` 和 `host.lock`（各系统的位置见[使用手册](USER_GUIDE_zh.md#数据和日志)）。
+host 将原件保存在数据目录的 `attachments/` 下，将协作数据和文件信息保存在 `nexus.db` 中，同一目录下还有 `settings.json` 和 `host.lock`（各系统的位置见[使用手册](USER_GUIDE_zh.md#数据和日志)）。
 
 - **表结构**：嵌入 host 的编号迁移脚本（`host/internal/store/migrations/0001_core.sql` 到 `0033_open_questions.sql`）在启动时按序执行，每个文件一个事务；版本号存在 `PRAGMA user_version`。版本高于 host 的数据库会被拒绝，提示升级 host，或在版本说明要求时删除 `nexus.db`。前两个文件各包含一个模块的初始表结构（`0001_core.sql`：internal/core；`0002_agents.sql`：internal/agents）；之后每次改表结构都新增一个编号文件，当前表结构是它们合在一起的结果。
 - **未确认的送达**：`unconfirmed_deliveries` 保存直连客户端的每次唤醒，以及它要求确认（`confirm`）的每个应答，直到收到 `WakeResult`。它和“消息、通知、会议新内容已送达”的标记、或会议和全局聊天已读位置的移动，在同一个事务里写入。送达所用的连接断开或会话重新登记时，host 撤销这些标记并重新送达。各请求同时执行，旧连接上的帧可能在新连接的 `SessionStart` 之后才处理：早于会话最近一次 `SessionStart` 的帧，以及比会话现用连接更早的连接上的帧，其中的事件和 `read` 既不改变会话也不送达任何内容（`internal/agents/web.go` 的 `late`）。撤销一次应答时，会议里在它之后读过的部分记在 `meeting_read_ranges`，仍算已读；全局聊天只有一个已读位置，之后读过的也会再来一次。host 被强制结束时（Windows 上安装新版本和停止服务都是这样）来不及做，由下一个 host 在启动时完成。
@@ -264,8 +264,8 @@ host/
 - `internal/cursors` — 读取游标与会议通知水位线（`read_cursors`、`meeting_members.notified_id`），core 与 agents 共用。
 - `internal/agents` — 对话：hook 处理函数、直接消息工具及其表（`0002_agents.sql`）。`agents.Agents` 是进程内的协调者，把全部等待状态放在一把互斥锁后面。
 - `internal/taskdispatch` — 当前任务派工、截止时间和派工消息失效的共用 SQL 表达式与辅助函数。
-- `internal/modules` — 模块的数据（`0021_module_data.sql`）；模块是由 AI Worker 等客户端加载的小程序。按模块和键保存 JSON，并把每次变化通知正在关注的连接。host 不认识任何一个模块。
-- `internal/api` — HTTP 服务器：`GET /health`、`POST /api/pairing`、`POST /api/pair`、`GET /api/sessions`、`GET /api/tools`、`POST /api/tools/call`、`POST /api/hook`，以及用一个 WebSocket 承载同样请求的 `GET /api/link`（`link.go`）；Host / Origin 检查，16 MB 请求体上限，按对话（识别不出对话时按实例）、按地址和按 hook 会话限流。
+- `internal/modules` — 模块的数据（`0021_module_data.sql`）；模块是由 AI Worker 等客户端加载的小程序。按模块和键保存 JSON，并把每次变化通知正在关注的连接。Host 保留 `nexus-attachments` 用于文件信息和下载。
+- `internal/api` — HTTP 服务器：`GET /health`、`POST /api/pairing`、`POST /api/pair`、`GET /api/sessions`、`GET /api/tools`、`POST /api/attachments`、`POST /api/tools/call`、`POST /api/hook`，以及用一个 WebSocket 承载同样请求的 `GET /api/link`（`link.go`）；Host / Origin 检查，JSON 上限 16 MiB，文件上传上限 128 MiB，按对话（识别不出对话时按实例）、按地址和按 hook 会话限流。
 - `internal/discovery` — UDP 局域网发现应答。`internal/host` — 组装一个 host（单实例 `host.lock`、数据库、工具、服务器、发现、每小时清理、`host.log` / `tray.log` 轮转）。`internal/tray` — 托盘菜单及文本。`internal/service` — 各系统的开机服务和自启文件、`serve --supervise`、Windows 防火墙脚本。`internal/update` — 启动时和手动触发的 host 版本校验与升级（压缩包、Homebrew、Scoop）。`internal/clock`、`internal/testhooks` — 可设置的时钟以及 `POST /test/clock` / `POST /test/shutdown` / `--test-listen-wait-ms`，只在 `-tags testclock` 下编译。
 
 Go 模块是仓库根目录的 `nexus`，所以 host 直接嵌入 `contract/`。工具只有出现在 `contract/tools.json` 里才存在；host 为每个工具注册一个处理函数，启动时记录缺少处理函数的工具。
@@ -307,6 +307,8 @@ Go host 嵌入 `contract/` 里的公开工具定义、hook 设置、错误格式
 
 用 `{ id, data: { module, op, key, value } }` 操作模块数据。模块名匹配 `[a-z0-9-]{1,48}`，键最长 300 字节。对单个键用 `get`、`put`（附 JSON 值）或 `delete`。`list` 和 `watch` 用键作前缀，空前缀表示全部。`watch` 先返回快照，随后按顺序推送 `changed`，也包含本连接自己的写入。重连后要重新订阅。host 把数据存进 `module_data`，模块代码由客户端运行。
 
+调用 [`send_file`](TOOLS_REFERENCE_zh.md#发送和接收文件) 时，MCP 适配器先流式上传本地文件，再用上传 ID 调用工具。`internal/modules/attachments.go` 最多保留 8 个未完成的上传，未发布的 ID 十分钟后失效，重启后首次上传时清理遗留的原件。发布时在同一事务内写入 `meta/` 记录并淘汰最早的记录，最多保留 64 个文件、共 512 MiB。只读的 `nexus-attachments` 通过现有连接提供 `file/<id>/<index>` 分块下载，每块 1 MiB。中继原样转发这些帧。
+
 ### Chrome 扩展
 
 扩展是独立的项目 `chrome-n2n-nexus`。用户点扩展图标接入的聊天页面是一个会话 `web:<站点>/<对话编号>`，所有页面共用一个到 host 的连接。host 从不把消息放进网页会话的 hook 输出（`internal/agents/web.go` 和 `hooks.go` 里的 `web` 分支）：页面的提问已经发出，消息只经后台等待送达。扩展 `manifest.json` 的 `key` 决定扩展 ID，即 `contract/hook.json` 的 `webExtensionId`，两处要一起改。
@@ -338,6 +340,7 @@ POST /api/pairing            本机申请手机配对信息和短码
 POST /api/pair               用 { code } 换 { link }，远端请求须开启局域网访问
 GET  /api/sessions           { sessions: [{ id, name, client }] }  仅在线会话
 GET  /api/tools              contract/tools.json 中的工具定义（JSON Schema）
+POST /api/attachments        文件原件 → { attachmentId, size, sha256 }
 POST /api/tools/call         { tool, args, instanceId, caller? } → { ok: true, result }
 POST /api/hook               客户端 hook 事件 { client, input } → { output }；BackgroundWait 事件即后台等待
 GET  /api/link               常驻程序用的 WebSocket：hook 事件、工具调用和后台等待同时进行
@@ -347,7 +350,7 @@ GET  /api/link               常驻程序用的 WebSocket：hook 事件、工具
 
 ### 请求防护
 
-host 没有身份认证，所以要挡住网页：拒绝浏览器发起的请求（带 `Origin` 头或跨站 `Sec-Fetch-Site`：403；只有 `/api/link` 接受一个来源，即网页对话用的 Chrome 扩展）、既不是 IP 也不是 `localhost`、`host.docker.internal` 或 `allowedHosts` 中名称的 `Host`（403，防 DNS rebinding）、不是 `application/json` 的 POST（415）和超过 16 MB 的请求体（413）。
+host 没有身份认证，所以要挡住网页：拒绝浏览器发起的请求（带 `Origin` 头或跨站 `Sec-Fetch-Site`：403；只有 `/api/link` 接受一个来源，即网页对话用的 Chrome 扩展）、既不是 IP 也不是 `localhost`、`host.docker.internal` 或 `allowedHosts` 中名称的 `Host`（403，防 DNS rebinding）、内容类型错误的 POST（415）和过大的请求体（413）。`POST /api/attachments` 接收 `application/octet-stream`，最大 128 MiB。其余 POST 接收 `application/json`，最大 16 MiB。
 
 限流使用令牌桶（每秒 `rateLimit`，可突发 `rateBurst`；`rateLimit: 0` 关闭），超限返回 429 和 `Retry-After`：
 

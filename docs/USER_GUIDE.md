@@ -202,7 +202,7 @@ After editing the file, restart the host (tray **Restart**, or restart `serve` o
 
 ### Data and logs
 
-The host keeps all coordination data in one SQLite database in its data directory:
+The host keeps coordination data and file metadata in SQLite. Include `attachments/` alongside the database in backups to preserve the original files.
 
 | Platform | Data directory | Log directory |
 | --- | --- | --- |
@@ -214,6 +214,7 @@ Override the data directory with `--root <path>` or `NEXUS_ROOT`.
 
 ```text
 <data directory>/
+├── attachments/      # original files sent with send_file
 ├── nexus.db          # module data, projects, docs, meetings, global chat, events, tasks, read cursors, conversations, direct messages
 ├── settings.json     # host settings (see above)
 ├── host.lock         # one host per data directory

@@ -29,11 +29,10 @@ const RESEND_TIMEOUT_MS = 50_000;
 const RESEND_DELAY_MS = 500;
 const RESEND_MAX_DELAY_MS = 2000;
 const isPlainObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-const isAttachment = (name: string) => name === "send_file" || name === "send_image";
 
 /** Only this adapter sees the local path. Direct clients upload bytes and pass an attachment ID. */
 function mcpTool(tool: Tool): Tool {
-    if (!isAttachment(tool.name)) return tool;
+    if (tool.name !== "send_file") return tool;
     return {
         ...tool,
         inputSchema: {
@@ -216,7 +215,7 @@ export class NexusServer {
                     let uploaded: Record<string, unknown> | undefined;
                     const call = async () => {
                         ensureSchema();
-                        if (isAttachment(name) && !uploaded) {
+                        if (name === "send_file" && !uploaded) {
                             if (typeof args?.path !== "string" || !isAbsolute(args.path)) throw new Error("Provide an absolute file path.");
                             if (args.text !== undefined && (typeof args.text !== "string" || [...args.text].length > 2000)) {
                                 throw new Error("The caption must be a string of at most 2000 characters.");

@@ -6,6 +6,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- Send images and other files with `send_file` using the updated Host and npm adapter. Receiving clients can preview supported images and resume downloads over a direct or relayed link.
+
 - The release script now submits stable Host versions to WinGet for Microsoft review.
 - Read and approve long Claude Code requests on the phone. You can also stop tasks assigned on the computer from another device on the same Host.
 
