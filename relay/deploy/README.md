@@ -19,20 +19,21 @@ backup_domain=<备用的域名>
 | `remove` | 两台都停掉服务，拿掉 Nginx 的配置。数据库和程序留着 |
 | `status` | 两台各自在不在运行、哪个提交、外面连不连得到 |
 | `log main\|backup` | 一台的最近日志 |
-| `add <名字> phone` | 在主用上登记手机，配对码存进 `server.conf` 旁边的 `<名字>.pair`，不显示。电脑连着时一两秒内备用也认它 |
 | `add <名字> host` | 在两台上各登记一次电脑，配对码是 `<名字>-main.pair` 和 `<名字>-backup.pair` |
 | `list`、`revoke main\|backup <编号>` | 列出两台上的设备，编号各是各的；作废一台设备，约一秒内断开。手机在一台上作废，电脑连着时另一台也作废；电脑要两台各作废一次 |
 | `admin-password` | 给两台的管理页 `https://<域名>/admin` 各生成新密码，存进 `server.conf` 旁边的 `admin-main.password` 和 `admin-backup.password`，不显示；以前的登录全部失效。没生成过密码时管理页一律回 404 |
 | `admin-off` | 关掉两台的管理页，直到再生成密码 |
 
-第一次用：`install`、`publish`、`admin-password`，再给电脑 `add <名字> host`，在电脑上对两个配对码各跑一次 `n2n-nexus-host relay pair < <文件>`，先主用。在兼容的手机客户端扫描任意一台管理页的配对二维码。中枢能看到转发的内容，配对设备可以调用 host 的工具，只给可信设备配对。
+第一次用：`install`、`publish`、`admin-password`，再给电脑 `add <名字> host`，在电脑上对两个配对码各跑一次 `n2n-nexus-host relay pair < <文件>`，先主用。在电脑上运行 `n2n-nexus-host pair`，用手机扫码或输入短码。每台电脑分别登记，手机配对一次即可看到同一中枢上的其他电脑。中枢能看到转发的内容，配对设备可以调用 host 的工具，只给可信设备配对。
+
+从第一版数据库升级时保留管理员登录，清空旧设备登记、暂存和回执。电脑和手机都要重新配对。
 
 ## 服务器上有什么
 
 - 程序：`/opt/nexus-relay/releases/<提交>`，`current` 和 `previous` 是链接。每一版带着自己的服务文件，换版本时一起换。
 - 数据：`/var/lib/nexus-relay/relay.db`，每次 `install` 前备份到同目录的 `backups/<时间>`，留最近 5 份。
 - 服务：`nexus-relay.service`，用自己的用户 `nexus-relay`，只听 `127.0.0.1:27608`。
-- Nginx：`sites-available/<域名>`。公网只开放 `/api/link`、`/api/host`、`/admin` 和 `/app/`。
+- Nginx：`sites-available/<域名>`。公网只开放 `/api/link?host=<编号>`、`/api/host`、`/api/pair`、`/admin` 和 `/app/`。
 - Nginx 将 `/app/` 映射到 `/srv/nexus-app/`。中枢部署脚本不上传应用安装文件。
 - 证书：各有一张，Certbot 签发，用机器上已有的定时任务续期。
 - 域名：各一条 A 记录，仅 DNS。

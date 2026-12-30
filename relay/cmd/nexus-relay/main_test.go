@@ -4,6 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"io"
 	"net/http"
 	"net/url"
@@ -18,6 +21,9 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+
+	"nexus/link"
 )
 
 // The test program is the relay when this is set: every command is a process of its own.
@@ -46,15 +52,15 @@ func output(t *testing.T, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// addDevice returns the token out of the pairing code.
-func addDevice(t *testing.T, db, name, kind string) string {
+// addHost returns the token out of the pairing code.
+func addHost(t *testing.T, db, name string) string {
 	t.Helper()
-	code, err := url.Parse(output(t, "device", "add", name, "--kind", kind, "--url", "wss://relay.example.com/", "--db", db))
+	code, err := url.Parse(output(t, "device", "add", name, "--kind", "host", "--url", "wss://relay.example.com/", "--db", db))
 	if err != nil {
 		t.Fatal("no pairing code")
 	}
 	q := code.Query()
-	if code.Scheme != "nexus" || code.Host != "pair" || q.Get("url") != "wss://relay.example.com" || q.Get("name") != name || len(q.Get("token")) != 64 {
+	if code.Scheme != "nexus" || code.Host != "relay" || q.Get("url") != "wss://relay.example.com" || q.Get("name") != name || len(q.Get("token")) != 64 {
 		t.Fatal("not a good pairing code")
 	}
 	return q.Get("token")
@@ -63,13 +69,13 @@ func addDevice(t *testing.T, db, name, kind string) string {
 func TestSecretsAreShownOnceAndNotStored(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "new")
 	db := filepath.Join(dir, "relay.db")
-	token := addDevice(t, db, "我的 手机", "phone")
+	token := addHost(t, db, "我的 电脑")
 	password := output(t, "admin", "password", "--db", db)
 	if len(password) != 29 {
 		t.Error("no password")
 	}
 	listed := output(t, "--db", db, "device", "list")
-	if !strings.Contains(listed, "我的 手机") || strings.Contains(listed, token) {
+	if !strings.Contains(listed, "我的 电脑") || strings.Contains(listed, token) {
 		t.Error("the list lacks the device or has its token")
 	}
 	if output(t, "device", "revoke", "1", "--db", db) != "" || output(t, "admin", "off", "--db", db) != "" {
@@ -97,9 +103,10 @@ func TestSecretsAreShownOnceAndNotStored(t *testing.T) {
 func TestWrongCommandsRegisterNothing(t *testing.T) {
 	db := filepath.Join(t.TempDir(), "relay.db")
 	for _, args := range []string{
-		"", "other", "device", "device add", "device add x", "device add x --kind phone",
-		"device add x --kind both --url wss://relay.example.com", "device add x --kind phone --url ws://relay.example.com",
-		"device add x y --kind phone --url wss://relay.example.com", "device revoke x", "device revoke 1", "serve now", "device list --other",
+		"", "other", "device", "device add", "device add x", "device add x --kind host",
+		"device add x --kind phone --url wss://relay.example.com",
+		"device add x --kind both --url wss://relay.example.com", "device add x --kind host --url ws://relay.example.com",
+		"device add x y --kind host --url wss://relay.example.com", "device revoke x", "device revoke 1", "serve now", "device list --other",
 	} {
 		out, err := command(append(strings.Fields(args), "--db", db)...).Output()
 		if err == nil || len(out) > 0 {
@@ -193,7 +200,7 @@ func TestTheRunningRelay(t *testing.T) {
 		t.Skip("Windows has no signal that stops a program in good order")
 	}
 	db := filepath.Join(t.TempDir(), "relay.db")
-	phone, host := addDevice(t, db, "phone", "phone"), addDevice(t, db, "PC", "host")
+	host := addHost(t, db, "PC")
 	r := start(t, db)
 	answer, err := http.Get("http://" + r.address + "/healthz")
 	if err != nil {
@@ -204,9 +211,33 @@ func TestTheRunningRelay(t *testing.T) {
 	}
 	answer.Body.Close()
 
+	// Only a host can register a phone. It waits for the relay to confirm the registration.
+	const hello = `{"host":{"id":"id","name":"PC"}}`
+	pc, ctx := dial(t, r, "/api/host", host)
+	if err := pc.Write(ctx, websocket.MessageText, []byte(hello)); err != nil {
+		t.Fatal(err)
+	}
+	phone := rand.Text()
+	hash := sha256.Sum256([]byte(phone))
+	device := link.Device{Token: hex.EncodeToString(hash[:]), Name: "phone", CreatedAt: time.Now().Unix()}
+	if err := wsjson.Write(ctx, pc, link.Message{Devices: []link.Device{device}}); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		var reply link.Message
+		if err := wsjson.Read(ctx, pc, &reply); err != nil {
+			t.Fatal(err)
+		}
+		if len(reply.Devices) == 1 && reply.Devices[0] == device {
+			break
+		}
+	}
+	ws, ctx := dial(t, r, "/api/link?host=id", phone)
+	want(t, ctx, ws, `{"hosts":[{"id":"id","name":"PC","online":true}]}`)
+	pc.CloseNow()
+	want(t, ctx, ws, `{"hosts":[{"id":"id","name":"PC","online":false}]}`)
+
 	// What it has answered with 202 is there even if it is killed at once.
-	ws, ctx := dial(t, r, "/api/link", phone)
-	want(t, ctx, ws, `{"host":{"online":false}}`)
 	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"id":1,"later":{"requestId":"r","call":{"text":"private words"}}}`)); err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +246,7 @@ func TestTheRunningRelay(t *testing.T) {
 
 	r = start(t, db)
 	ws, ctx = dial(t, r, "/api/host", host)
-	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"host":{"id":"id","name":"PC"}}`)); err != nil {
+	if err := ws.Write(ctx, websocket.MessageText, []byte(hello)); err != nil {
 		t.Fatal(err)
 	}
 	want(t, ctx, ws, `{"later":{"device":"phone","requestId":"r","call":{"text":"private words"}}}`)
@@ -227,13 +258,13 @@ func TestTheRunningRelay(t *testing.T) {
 	}
 	answer.Body.Close()
 	begin := time.Now()
-	output(t, "device", "revoke", "2", "--db", db)
+	output(t, "device", "revoke", "1", "--db", db)
 	if _, err := next(ctx, ws); err == nil || time.Since(begin) > 5*time.Second {
 		t.Errorf("after %v: %v", time.Since(begin), err)
 	}
 
-	ws, ctx = dial(t, r, "/api/link", phone)
-	want(t, ctx, ws, `{"host":{"online":false,"id":"id"}}`)
+	ws, ctx = dial(t, r, "/api/link?host=id", phone)
+	want(t, ctx, ws, `{"hosts":[]}`)
 	log += r.stop(t, syscall.SIGTERM)
 	for _, secret := range []string{phone, host, "private words"} {
 		if strings.Contains(log, secret) {
@@ -241,6 +272,6 @@ func TestTheRunningRelay(t *testing.T) {
 		}
 	}
 	if !strings.Contains(log, "disconnected") || !strings.Contains(log, "bytes=") {
-		t.Errorf("the log lacks the connections:\n%s", log)
+		t.Error("the log lacks the connections")
 	}
 }

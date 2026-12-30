@@ -6,14 +6,14 @@ import (
 )
 
 func TestTheCodeCanBeReadBack(t *testing.T) {
-	code := Code("wss://relay.example.com", "abc", "我的 手机+&=")
+	code := Code("wss://relay.example.com", "abc", "我的 电脑+&=")
 	u, err := url.Parse(code)
 	if err != nil {
 		t.Fatal(err)
 	}
 	q := u.Query()
-	if u.Scheme != "nexus" || u.Host != "pair" || q.Get("url") != "wss://relay.example.com" || q.Get("token") != "abc" || q.Get("name") != "我的 手机+&=" {
-		t.Fatalf("read back %v", q)
+	if u.Scheme != "nexus" || u.Host != "relay" || q.Get("url") != "wss://relay.example.com" || q.Get("token") != "abc" || q.Get("name") != "我的 电脑+&=" {
+		t.Fatal("incorrect host pairing code")
 	}
 }
 

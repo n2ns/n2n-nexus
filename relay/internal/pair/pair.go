@@ -1,4 +1,4 @@
-// Package pair makes the line of text with which a device learns the address of
+// Package pair makes the line of text with which a host learns the address of
 // the relay and its token (Sixer's docs/design.md, section 10).
 package pair
 
@@ -8,9 +8,9 @@ import (
 	"strings"
 )
 
-// Code is that line. Whoever has it is the device.
+// Code is that line. Whoever has it can connect as the host.
 func Code(address, token, name string) string {
-	return "nexus://pair?url=" + escape(address) + "&token=" + escape(token) + "&name=" + escape(name)
+	return "nexus://relay?url=" + escape(address) + "&token=" + escape(token) + "&name=" + escape(name)
 }
 
 // escape writes a space as %20, which every reader of a URL understands.

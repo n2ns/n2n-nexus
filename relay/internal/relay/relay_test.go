@@ -25,28 +25,28 @@ const (
 	patience = 10 * time.Second
 	quiet    = 200 * time.Millisecond
 
-	online  = `{"host":{"online":true,"id":"host-1"}}`
-	offline = `{"host":{"online":false,"id":"host-1"}}`
-	unknown = `{"host":{"online":false}}`
+	online  = `{"hosts":[{"id":"host-1","name":"PC","online":true}]}`
+	offline = `{"hosts":[{"id":"host-1","name":"PC","online":false}]}`
+	unknown = `{"hosts":[]}`
 	away    = `"status":503,"body":{"ok":false,"error":"The computer is not connected to the relay"}}`
 )
 
 // world is a relay with a registered host and phone.
 type world struct {
-	t           *testing.T
-	file        string
-	store       *store.Store
-	relay       *relay.Relay
-	server      *httptest.Server
-	host, phone string // the tokens
-	phoneID     int64
+	t               *testing.T
+	file            string
+	store           *store.Store
+	relay           *relay.Relay
+	server          *httptest.Server
+	host, phone     string // the tokens
+	hostID, phoneID int64
 }
 
 func newWorld(t *testing.T) *world {
 	w := &world{t: t, file: filepath.Join(t.TempDir(), "relay.db")}
 	w.start()
 	t.Cleanup(func() { w.stop() })
-	_, w.host = w.add("PC", store.Host)
+	w.hostID, w.host = w.add("PC", store.Host)
 	w.phoneID, w.phone = w.add("手机", store.Phone)
 	return w
 }
@@ -141,7 +141,7 @@ func (w *world) hostHere() *peer {
 // phoneHere connects the phone, which expects to hear this of the host.
 func (w *world) phoneHere(state string) *peer {
 	w.t.Helper()
-	p := w.connect("/api/link", w.phone)
+	p := w.connect("/api/link?host=host-1", w.phone)
 	p.want(state)
 	return p
 }
@@ -253,7 +253,7 @@ func TestEachPhoneHasItsChannel(t *testing.T) {
 	h := w.hostHere()
 	a := w.phoneHere(online)
 	h.want(`{"open":1,"device":"手机"}`)
-	b := w.connect("/api/link", tablet)
+	b := w.connect("/api/link?host=host-1", tablet)
 	b.want(online)
 	h.want(`{"open":2,"device":"平板"}`)
 
@@ -304,6 +304,8 @@ func TestWithoutTheHostARequestFailsAtOnce(t *testing.T) {
 	p := w.phoneHere(unknown)
 	p.send(`{"id":3,"tools":true}`)
 	p.want(`{"id":3,` + away)
+	p.send(later(4, "unknown", `{}`))
+	p.want(`{"id":4,"status":404,"body":{"ok":false,"error":"Unknown host"}}`)
 
 	h := w.hostHere()
 	p.ended() // to register its sessions again
@@ -354,7 +356,7 @@ func TestTheFirstMessageOfTheHostIsItsID(t *testing.T) {
 	h := w.connect("/api/host", w.host)
 	h.send(string(raw))
 	h.beats()
-	w.phoneHere(`{"host":{"online":true,"id":"0b0e7a52-2c1f-4b8e-9a37-5f3f3c1f9f10"}}`)
+	w.phoneHere(`{"hosts":[{"id":"0b0e7a52-2c1f-4b8e-9a37-5f3f3c1f9f10","name":"工作站","online":true}]}`)
 }
 
 func TestATooLargeMessageDoesNotEndTheConnectionOfTheHost(t *testing.T) {
@@ -406,7 +408,7 @@ func (w *world) waiting() int {
 	w.t.Helper()
 	count := 0
 	for after := int64(0); ; count++ {
-		later, seq, err := w.store.Give(after)
+		later, seq, err := w.store.Give("host-1", after)
 		if err != nil {
 			w.t.Fatal(err)
 		}
@@ -416,7 +418,7 @@ func (w *world) waiting() int {
 		after = seq
 	}
 	for after := int64(0); ; count++ {
-		later, seq, err := w.store.NextAnswer(w.phoneID, after)
+		later, seq, err := w.store.NextAnswer("host-1", w.phoneID, after)
 		if err != nil {
 			w.t.Fatal(err)
 		}
@@ -429,7 +431,8 @@ func (w *world) waiting() int {
 
 func TestCallsWaitForTheHostInTheirOrder(t *testing.T) {
 	w := newWorld(t)
-	p := w.phoneHere(unknown)
+	w.leave(w.hostHere(), w.hostID)
+	p := w.phoneHere(offline)
 	for i, name := range []string{"c", "a", "b"} {
 		p.send(later(i+1, name, `{}`))
 		p.want(kept(i + 1))
@@ -479,14 +482,15 @@ func TestThePhoneIsGoneBeforeItHears202(t *testing.T) {
 func TestTheSameCallIsKeptOnce(t *testing.T) {
 	w := newWorld(t)
 	other, token := w.add("平板", store.Phone)
-	p := w.phoneHere(unknown)
+	w.leave(w.hostHere(), w.hostID)
+	p := w.phoneHere(offline)
 	for i := range 3 {
 		p.send(later(i+1, "a", fmt.Sprintf(`{"n":%d}`, i)))
 		p.want(kept(i + 1))
 	}
 	// Another device may use the same number.
-	b := w.connect("/api/link", token)
-	b.want(unknown)
+	b := w.connect("/api/link?host=host-1", token)
+	b.want(offline)
 	b.send(later(1, "a", `{"other":true}`))
 	b.want(kept(1))
 	h := w.hostGets(toHost("a", `{"n":0}`), `{"later":{"device":"平板","requestId":"a","call":{"other":true}}}`)
@@ -531,7 +535,8 @@ func TestTheHostIsGoneBeforeItAnswers(t *testing.T) {
 
 func TestThePhoneIsGoneBeforeItConfirms(t *testing.T) {
 	w := newWorld(t)
-	p := w.phoneHere(unknown)
+	w.leave(w.hostHere(), w.hostID)
+	p := w.phoneHere(offline)
 	p.send(later(1, "a", `{}`))
 	p.want(kept(1))
 	w.leave(p, w.phoneID)
@@ -557,7 +562,8 @@ func TestWhatIsKeptOutlivesTheRelay(t *testing.T) {
 		w.stop()
 		w.start()
 	}
-	p := w.phoneHere(unknown)
+	w.leave(w.hostHere(), w.hostID)
+	p := w.phoneHere(offline)
 	p.send(later(1, "a", `{"n":1}`))
 	p.send(later(2, "b", `{"n":2}`))
 	p.want(kept(1), kept(2))
@@ -581,7 +587,7 @@ func TestWhatIsKeptOutlivesTheRelay(t *testing.T) {
 	p.beats()
 
 	restart()
-	p = w.phoneHere(unknown)
+	p = w.phoneHere(offline)
 	p.nothing()
 	p.send(`{"id":5,"drop":"b"}`)
 	p.want(`{"id":5,"status":409,"body":{"ok":false,"error":"The computer has got this call already"}}`)
@@ -601,7 +607,8 @@ func TestTheConnectionsOfADeviceAllGetTheAnswer(t *testing.T) {
 
 func TestOnlyACallThatNoHostHasGotCanBeTakenBack(t *testing.T) {
 	w := newWorld(t)
-	p := w.phoneHere(unknown)
+	w.leave(w.hostHere(), w.hostID)
+	p := w.phoneHere(offline)
 	p.send(later(1, "a", `{}`))
 	p.send(later(2, "b", `{}`))
 	p.want(kept(1), kept(2))
@@ -637,8 +644,9 @@ func TestACallNeedsANumber(t *testing.T) {
 func TestALongTimeAway(t *testing.T) {
 	const count = 1100
 	w := newWorld(t)
+	w.leave(w.hostHere(), w.hostID)
 	for i := range count {
-		if err := w.store.Keep(w.phoneID, fmt.Sprint(i), []byte(`{}`)); err != nil {
+		if err := w.store.Keep("host-1", w.phoneID, fmt.Sprint(i), []byte(`{}`)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -674,12 +682,13 @@ func TestOnlyARegisteredDeviceOfTheRightKindConnects(t *testing.T) {
 		path, token string
 		status      int
 	}{
-		{"/api/link", w.phone, 101},
+		{"/api/link", w.phone, 400},
+		{"/api/link?host=host-1", w.phone, 101},
 		{"/api/host", w.host, 101},
-		{"/api/link", w.host, 403},
+		{"/api/link?host=host-1", w.host, 403},
 		{"/api/host", w.phone, 403},
-		{"/api/link", "", 401},
-		{"/api/link", w.phone[1:], 401},
+		{"/api/link?host=host-1", "", 401},
+		{"/api/link?host=host-1", w.phone[1:], 401},
 	} {
 		ws, status := w.dial(c.path, c.token, "")
 		if ws != nil {
@@ -695,7 +704,7 @@ func TestWrongTokensBlockOnlyTheirAddress(t *testing.T) {
 	w := newWorld(t)
 	try := func(token, source string, want int) {
 		t.Helper()
-		ws, status := w.dial("/api/link", token, source)
+		ws, status := w.dial("/api/link?host=host-1", token, source)
 		if ws != nil {
 			ws.CloseNow()
 		}
@@ -743,10 +752,10 @@ func TestARevokedDeviceIsGoneWithWhatIsKeptForIt(t *testing.T) {
 	if w.waiting() != 0 {
 		t.Error("something is left")
 	}
-	if _, status := w.dial("/api/link", w.phone, ""); status != 401 {
+	if _, status := w.dial("/api/link?host=host-1", w.phone, ""); status != 401 {
 		t.Errorf("status %d", status)
 	}
-	if err := w.store.Keep(w.phoneID, "late", []byte(`{}`)); err != store.ErrNoDevice {
+	if err := w.store.Keep("host-1", w.phoneID, "late", []byte(`{}`)); err != store.ErrNoDevice {
 		t.Errorf("kept for a revoked device: %v", err)
 	}
 
@@ -766,7 +775,7 @@ func TestARevokedDeviceIsGoneWithWhatIsKeptForIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.relay.EndRevoked()
-	p.want(offline)
+	p.want(unknown)
 	h.ended()
 }
 
@@ -814,7 +823,7 @@ func TestThePhonesOfTwoRelaysBecomeTheSame(t *testing.T) {
 
 	// The phone of the first relay gets on at the second with its own token.
 	here := one.phoneHere(online)
-	there := two.connect("/api/link", one.phone)
+	there := two.connect("/api/link?host=host-1", one.phone)
 	there.want(online)
 	there.send(later(1, "a", `{}`))
 	there.want(kept(1))
@@ -829,13 +838,13 @@ func TestThePhonesOfTwoRelaysBecomeTheSame(t *testing.T) {
 	there.ended()
 	h2.want(`{"close":1}`)
 	h2.list("手机,-手机 2")
-	if _, status := two.dial("/api/link", one.phone, ""); status != http.StatusUnauthorized {
+	if _, status := two.dial("/api/link?host=host-1", one.phone, ""); status != http.StatusUnauthorized {
 		t.Fatalf("status %d", status)
 	}
 	// Nothing brings it back.
 	give(h2, first)
 	h2.beats()
-	if _, status := two.dial("/api/link", one.phone, ""); status != http.StatusUnauthorized {
+	if _, status := two.dial("/api/link?host=host-1", one.phone, ""); status != http.StatusUnauthorized {
 		t.Fatalf("status %d", status)
 	}
 	// What is no registration is left out, and a host is not made a phone.

@@ -49,7 +49,7 @@ button.main { background: var(--main); border-color: var(--main); color: var(--c
 button.danger { background: var(--bad); border-color: var(--bad); color: var(--card); }
 button:disabled { opacity: .5; cursor: default; }
 :focus-visible { outline: 2px solid var(--main); outline-offset: 2px; }
-input:not([type=radio]), textarea {
+input, textarea {
   width: 100%;
   min-height: 2.75rem;
   padding: .5rem .75rem;
@@ -103,10 +103,6 @@ dialog {
   color: var(--text);
 }
 dialog::backdrop { background: rgb(0 0 0 / .5); }
-fieldset { margin: 1rem 0 0; padding: 0; border: 0; }
-legend { padding: 0; }
-fieldset label { display: flex; align-items: baseline; gap: .6rem; margin: 0; padding: .5rem 0; }
-fieldset small { display: block; }
 .buttons { display: flex; justify-content: flex-end; gap: .75rem; margin-top: 1.25rem; }
 /* Black on white in the dark, too, because some scanners need it. */
 #qr { background: #fff; border-radius: .6rem; padding: 1rem; }

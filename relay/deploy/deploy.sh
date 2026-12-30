@@ -1,11 +1,10 @@
 #!/bin/bash
 # Put the relay on the two servers of the user, and look after its devices. See README.md here.
 # usage: relay/deploy/deploy.sh install | publish | rollback | remove | status
-#        relay/deploy/deploy.sh add <name> phone|host | list | admin-password | admin-off
+#        relay/deploy/deploy.sh add <name> host | list | admin-password | admin-off
 #        relay/deploy/deploy.sh log main|backup | revoke main|backup <number>
 #   install  puts the current commit on both, publish opens them to the public the first time
-#   add  registers a device. A phone gets one pairing code, in <private>/<name>.pair, and the host takes it to
-#     the other server. A host gets one for each: <name>-main.pair and <name>-backup.pair
+#   add  registers a host on both servers. It gets <name>-main.pair and <name>-backup.pair.
 #   admin-password  makes new passwords for the admin pages and ends all logins. They go into
 #     <private>/admin-main.password and admin-backup.password. admin-off takes the pages away
 # <private> is ~/.secrets-local/nexus-next/relay. The file server.conf there names the servers:
@@ -105,7 +104,7 @@ status)
     for server in main backup; do
         domain=${server}_domain
         echo "$server ${!domain}: $(on "${!server}" 'systemctl is-active nexus-relay; readlink /opt/nexus-relay/current' | tr '\n' ' ')" \
-            "$(curl -sS --max-time 10 -o /dev/null -w '%{http_code} (401 is right)' "https://${!domain}/api/link" 2>&1)" || true
+            "$(curl -sS --max-time 10 -o /dev/null -w '%{http_code} (401 is right)' "https://${!domain}/api/link?host=probe" 2>&1)" || true
     done
     ;;
 log)
@@ -113,23 +112,20 @@ log)
     on "$server" 'sudo journalctl -u nexus-relay -n 100 --no-pager'
     ;;
 add)
-    name=${2:?name} kind=${3:?phone or host}
+    name=${2:?name} kind=${3:?host}
     case $name in
     */* | .*)
         echo "the name is also that of a file, so no slash and no dot at the start" >&2
         exit 2
         ;;
     esac
-    case $kind in
-    phone) files=("$private/$name.pair") ;;
-    host) files=("$private/$name-main.pair" "$private/$name-backup.pair") ;;
-    *) echo "a device is a phone or a host" >&2; exit 2 ;;
-    esac
+    [ "$kind" = host ] || { echo "add a host here and pair phones on the computer" >&2; exit 2; }
+    files=("$private/$name-main.pair" "$private/$name-backup.pair")
     for file in "${files[@]}"; do
         [ ! -e "$file" ] || { echo "$file is there already" >&2; exit 1; }
     done
     keep "${files[0]}" relay "$main" device add "$name" --kind "$kind" --url "wss://$main_domain"
-    [ "$kind" = phone ] || keep "${files[1]}" relay "$backup" device add "$name" --kind "$kind" --url "wss://$backup_domain"
+    keep "${files[1]}" relay "$backup" device add "$name" --kind "$kind" --url "wss://$backup_domain"
     printf 'pairing code: %s\n' "${files[@]}"
     ;;
 list)
