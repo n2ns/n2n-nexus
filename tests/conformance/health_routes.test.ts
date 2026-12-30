@@ -16,7 +16,7 @@ describe("GET /health and routing", () => {
 
     it("names the service and the contract version in health", async () => {
         const res = await host.request<Record<string, unknown>>("GET", "/health");
-        expect(res.payload).toEqual({ ok: true, service: "n2n-nexus", version: expect.any(String), contractVersion: HOOK.contractVersion, sessions: { online: expect.any(Number) } });
+        expect(res.payload).toEqual({ ok: true, service: "n2n-nexus", version: expect.any(String), contractVersion: HOOK.contractVersion, hostId: expect.any(String), name: expect.any(String), sessions: { online: expect.any(Number) } });
     });
 
     it("counts the agent sessions that are not offline in health", async () => {
