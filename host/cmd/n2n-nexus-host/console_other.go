@@ -2,14 +2,7 @@
 
 package main
 
-import (
-	"log"
-	"os/exec"
-	"syscall"
-)
-
-// A terminal hangup or foreground interrupt must not interrupt a binary replacement.
-func detachUpdateWorker(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }
+import "log"
 
 // attachConsole is needed only for the windowsgui build.
 func attachConsole() {}

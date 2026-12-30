@@ -59,7 +59,8 @@ func launchUpdateWorker(action, root string, logger *log.Logger) {
 		args = append(args, "--root", root)
 	}
 	cmd := exec.Command(program.Console(exe), args...)
-	detachUpdateWorker(cmd)
+	// A terminal hangup or foreground interrupt must not interrupt a binary replacement.
+	service.Detach(cmd)
 	if err := cmd.Start(); err != nil {
 		logger.Printf("start update check: %v", err)
 		return

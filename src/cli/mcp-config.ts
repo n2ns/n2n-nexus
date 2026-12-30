@@ -1,8 +1,7 @@
 /**
- * Where Claude Code, Codex, pi, Antigravity and Sixer keep their MCP server registrations, and how to
+ * Where Claude Code, Codex, pi and Antigravity keep their MCP server registrations, and how to
  * read the n2n-nexus entry: `~/.claude.json` (user scope), `$CODEX_HOME/config.toml`,
- * pi's `mcp.json`, `~/.gemini/config/mcp_config.json` (which `agy mcp add` writes) and the `mcp.json`
- * beside Sixer's settings (which install writes itself, see sixer.ts). `claude mcp get` is not used for this because it
+ * pi's `mcp.json` and `~/.gemini/config/mcp_config.json` (which `agy mcp add` writes). `claude mcp get` is not used for this because it
  * looks in every scope, not only the user scope that install writes to, and
  * it starts the server for a health check.
  */
@@ -10,21 +9,18 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { MCP_SERVER_NAME, type HookClient } from "../contract.js";
-import { claudeJsonDir, codexHome, geminiDir, sixerConfigDir, piAgentDir } from "./client-dirs.js";
+import { claudeJsonDir, codexHome, geminiDir, piAgentDir } from "./client-dirs.js";
 import { jsonErrorPlace } from "./install-error.js";
-import { sixerServers } from "./sixer.js";
 
 /** Where the client keeps the MCP server command. */
 export function mcpConfigFile(client: HookClient): string {
     if (client === "claude") return path.join(claudeJsonDir(), ".claude.json");
     if (client === "pi") return path.join(piAgentDir(), "mcp.json");
     if (client === "antigravity") return path.join(geminiDir(), "config", "mcp_config.json");
-    if (client === "sixer") return path.join(sixerConfigDir(), "mcp.json");
     return path.join(codexHome(), "config.toml");
 }
 
-/** endpointHidden: the command has an endpoint that the file does not show (Sixer keeps the values of a server's environment in the system's key store). */
-type McpCommand = { command: string; args: string[]; endpoint?: string; endpointHidden?: true };
+type McpCommand = { command: string; args: string[]; endpoint?: string };
 
 /** The MCP server command the client has for n2n-nexus, or undefined when not registered. */
 export function readMcpCommand(client: HookClient, file: string): McpCommand | undefined {
@@ -35,25 +31,19 @@ export function readMcpCommand(client: HookClient, file: string): McpCommand | u
         if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
         throw error;
     }
-    if (client === "claude" || client === "pi" || client === "antigravity" || client === "sixer") {
-        // Sixer reads past a byte order mark.
-        if (client === "sixer") text = text.replace(/^\uFEFF/, "");
+    if (client === "claude" || client === "pi" || client === "antigravity") {
         // Antigravity creates its mcp_config.json empty.
-        if ((client === "antigravity" || client === "sixer") && !text.trim()) return undefined;
+        if (client === "antigravity" && !text.trim()) return undefined;
         let parsed: unknown;
         try {
             parsed = JSON.parse(text);
         } catch (error) {
             throw new Error(`${file} is not valid JSON (${jsonErrorPlace(error)}).`, { cause: error });
         }
-        const servers = client === "sixer" ? sixerServers(parsed) : (parsed as { mcpServers?: Record<string, unknown> } | null)?.mcpServers;
+        const servers = (parsed as { mcpServers?: Record<string, unknown> } | null)?.mcpServers;
         const server = servers?.[MCP_SERVER_NAME] as { command?: unknown; args?: unknown; env?: { NEXUS_ENDPOINT?: unknown } } | undefined;
         if (!server || typeof server.command !== "string") return undefined;
         const endpoint = server.env?.NEXUS_ENDPOINT;
-        // Sixer moves the values into the key store once it has read the file, and leaves the names.
-        if (client === "sixer" && endpoint === "") {
-            return { command: server.command, args: Array.isArray(server.args) ? server.args.map(String) : [], endpointHidden: true };
-        }
         return { command: server.command, args: Array.isArray(server.args) ? server.args.map(String) : [],
             ...(typeof endpoint === "string" ? { endpoint } : {}) };
     }

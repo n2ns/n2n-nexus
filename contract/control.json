@@ -1,5 +1,5 @@
 {
-  "$comment": "How a program with settings for the host changes them: it runs `n2n-nexus-host control <command> [--root <dir>]` on the same computer. The answer is one JSON object on standard output. It never contains a token or a pairing code. Exit code 0 with the answer, 1 with `error`, 2 for a wrong command line.",
+  "$comment": "How any program with a settings page manages the host: it runs `n2n-nexus-host control <command> [--root <dir>]` on the same computer. The answer is one line with a JSON object on standard output. Exit code 0 with the answer, 1 with `error`, 2 for a wrong command line.",
   "commands": {
     "status": {
       "answer": "status"
@@ -12,20 +12,13 @@
       "answer": "status",
       "does": "Starts the tray of the host after a login, or not."
     },
-    "relay-pair": {
-      "stdin": "the pairing code of one relay",
-      "answer": "status"
-    },
-    "relay-off <address>": {
-      "answer": "status"
-    },
     "update-check": {
-      "answer": "status",
-      "does": "Checks release.json now, verifies its signature, and updates the cached update status."
+      "answer": "update",
+      "does": "Asks for the newest release that can replace this host, without changing anything."
     },
     "update-install": {
-      "answer": "status",
-      "does": "Downloads the newer installer into --root, verifies its size and SHA-256, and starts it silently. Continues an interrupted download. Ask for the status meanwhile to show the progress."
+      "answer": "update",
+      "does": "Upgrades this installation as `auto-update run` does and answers when the new version runs; that can take minutes. Without a newer release it changes nothing. A release that does not start is replaced by the version before, and the answer is an error. Progress goes to standard error."
     }
   },
   "answers": {
@@ -40,12 +33,9 @@
         "address",
         "lan",
         "autostart",
-        "hostId",
         "computer",
         "lanAddresses",
-        "relays",
-        "sessions",
-        "update"
+        "sessions"
       ],
       "properties": {
         "ok": {
@@ -76,10 +66,6 @@
         "autostart": {
           "type": "boolean"
         },
-        "hostId": {
-          "type": "string",
-          "description": "empty before the first start"
-        },
         "computer": {
           "type": "string",
           "description": "the name of this computer"
@@ -89,30 +75,7 @@
           "items": {
             "type": "string"
           },
-          "description": "host:port in the local network, for nexus://pair?address=…&name=…; empty when lan is false"
-        },
-        "relays": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "address",
-              "connected",
-              "problem"
-            ],
-            "properties": {
-              "address": {
-                "type": "string"
-              },
-              "connected": {
-                "type": "boolean"
-              },
-              "problem": {
-                "type": "string"
-              }
-            }
-          }
+          "description": "host:port in the local network; empty when lan is false"
         },
         "sessions": {
           "type": "array",
@@ -137,76 +100,28 @@
               }
             }
           }
+        }
+      }
+    },
+    "update": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ok",
+        "version",
+        "available"
+      ],
+      "properties": {
+        "ok": {
+          "const": true
         },
-        "update": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "state",
-            "version",
-            "notes",
-            "error"
-          ],
-          "properties": {
-            "state": {
-              "enum": [
-                "disabled",
-                "idle",
-                "checking",
-                "available",
-                "downloading",
-                "installing",
-                "error"
-              ],
-              "description": "disabled when built without an update URL; idle when checked and up to date or not checked yet"
-            },
-            "version": {
-              "type": "string",
-              "description": "newer version when available, downloading or installing, or whose download or installation failed; otherwise empty"
-            },
-            "notes": {
-              "type": "string",
-              "description": "release notes of the newer version in the system language, otherwise empty"
-            },
-            "error": {
-              "type": "string",
-              "description": "last update error for the user when state is error, otherwise empty"
-            },
-            "downloaded": {
-              "type": "integer",
-              "minimum": 0,
-              "description": "bytes received so far; only when state is downloading"
-            },
-            "total": {
-              "type": "integer",
-              "minimum": 1,
-              "description": "size of the installer in bytes; only when state is downloading"
-            },
-            "lastInstall": {
-              "type": "object",
-              "description": "how the last installation that the updater started ended; absent before the first one and while one runs",
-              "additionalProperties": false,
-              "required": [
-                "version",
-                "ok",
-                "error"
-              ],
-              "properties": {
-                "version": {
-                  "type": "string",
-                  "description": "the version that was to be installed"
-                },
-                "ok": {
-                  "type": "boolean",
-                  "description": "whether that version runs now"
-                },
-                "error": {
-                  "type": "string",
-                  "description": "for the user, empty when ok"
-                }
-              }
-            }
-          }
+        "version": {
+          "type": "string",
+          "description": "the installed version"
+        },
+        "available": {
+          "type": "string",
+          "description": "the newer version that update-install would install, empty when there is none"
         }
       }
     },

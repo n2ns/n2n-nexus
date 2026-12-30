@@ -131,13 +131,12 @@ func TestArchiveUpdate(t *testing.T) {
 				if err := noteManual(root, "1.2.11"); err != nil {
 					t.Fatal(err)
 				}
-				if err := CheckStandalone(t.Context(), old.Version, &out); err != nil || !strings.Contains(out.String(), newer.Version+" available") {
-					t.Fatalf("check: %v %s", err, out.String())
+				if next, err := Available(t.Context(), old.Version); err != nil || next != newer.Version {
+					t.Fatalf("check: %v %s", err, next)
 				}
-				if disk, err := inspect(t.Context(), exe); err != nil || disk != old {
+				if disk, err := Inspect(t.Context(), exe); err != nil || disk != old {
 					t.Fatalf("check changed installation: %+v %v", disk, err)
 				}
-				out.Reset()
 			}
 			err = run(t.Context(), exe, old.Version, root, false, &out)
 			if tc.wantError != "" {
@@ -160,7 +159,7 @@ func TestArchiveUpdate(t *testing.T) {
 			if err != nil || !strings.Contains(out.String(), "is stopped") {
 				t.Fatalf("%v %s", err, out.String())
 			}
-			if disk, err := inspect(t.Context(), exe); err != nil || disk != newer {
+			if disk, err := Inspect(t.Context(), exe); err != nil || disk != newer {
 				t.Fatalf("on disk: %+v %v", disk, err)
 			}
 			if got := ManualVersion(root, old.Version); got != "" {

@@ -242,31 +242,27 @@ func extract(archive, dir string, names []string) error {
 	return nil
 }
 
-// CheckStandalone uses the same release and compatibility checks as Run,
-// without fetching an archive, starting the package manager or changing state.
-func CheckStandalone(ctx context.Context, v string, out io.Writer) error {
+// Available returns the newer compatible release, or "" when v is the newest.
+// It uses the same release and compatibility checks as Run, without fetching
+// an archive, starting the package manager or changing state.
+func Available(ctx context.Context, v string) (string, error) {
 	if !StableVersion(v) {
-		return fmt.Errorf("only stable release installations can update (this build: %s)", v)
+		return "", fmt.Errorf("only stable release installations can update (this build: %s)", v)
 	}
 	next, err := latest(ctx)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if compare(v, next) >= 0 {
-		fmt.Fprintf(out, "Host %s: no newer release.\n", v)
-		return nil
+		return "", nil
 	}
 	current, err := LocalBuild(v)
 	if err != nil {
-		return err
+		return "", err
 	}
 	target, err := releaseBuild(ctx, next)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if err := current.compatible(target); err != nil {
-		return err
-	}
-	fmt.Fprintf(out, "Host %s available (installed %s).\n", next, v)
-	return nil
+	return next, current.compatible(target)
 }

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gofrs/flock"
+	"nexus/host/internal/config"
 	"nexus/host/internal/host"
 	"nexus/host/internal/program"
 	"nexus/host/internal/service"
@@ -68,7 +69,7 @@ func run(ctx context.Context, self, v, root string, startup bool, out io.Writer)
 		return err
 	}
 	// A preceding process may have replaced this binary before we obtained the lock.
-	disk, err := inspect(ctx, exe)
+	disk, err := Inspect(ctx, exe)
 	if err != nil {
 		return err
 	}
@@ -118,6 +119,8 @@ func run(ctx context.Context, self, v, root string, startup bool, out io.Writer)
 	if err = checkRunning(before, target); err != nil {
 		return err
 	}
+	var names []string // programs replaced below, their previous files in previous
+	var previous string
 	if method == "archive" {
 		stage, err := os.MkdirTemp("", "n2n-nexus-host-update-*")
 		if err != nil {
@@ -128,17 +131,21 @@ func run(ctx context.Context, self, v, root string, startup bool, out io.Writer)
 		if err != nil {
 			return err
 		}
-		names := binaries()
+		names = binaries()
 		if err = extract(file, stage, names); err != nil {
 			return err
 		}
 		_ = os.Remove(file)
-		built, err := inspect(ctx, filepath.Join(stage, names[0]))
+		built, err := Inspect(ctx, filepath.Join(stage, names[0]))
 		if err != nil {
 			return err
 		}
 		if built != target {
 			return errors.New("verified release binary disagrees with the release metadata")
+		}
+		previous = filepath.Join(stage, "previous")
+		if err = service.ReplacePrograms(filepath.Dir(exe), previous, names); err != nil {
+			return fmt.Errorf("keep the installed programs for a rollback: %w", err)
 		}
 		if err = service.ReplacePrograms(stage, filepath.Dir(exe), names); err != nil {
 			return err
@@ -146,25 +153,115 @@ func run(ctx context.Context, self, v, root string, startup bool, out io.Writer)
 	} else if err = managerUpdate(ctx, method, exe, target.Version, out); err != nil {
 		return err
 	}
-	disk, err = inspect(ctx, exe)
-	if err != nil {
+	before, err = finish(ctx, root, exe, target, before, out)
+	if err == nil || previous == "" {
 		return err
 	}
+	if notRestarted(root, before) {
+		return fmt.Errorf("%w; the new version runs after the next restart of the host", err)
+	}
+	// The request to update may be over by now; the rollback has its own time limit.
+	if restoreErr := rollback(context.WithoutCancel(ctx), root, exe, v, previous, names, before); restoreErr != nil {
+		return errors.Join(err, fmt.Errorf("restore host %s: %w", v, restoreErr))
+	}
+	return fmt.Errorf("%w; host %s was restored", err, v)
+}
+
+// finish checks the installed build and moves a running host over to it. It
+// also returns the host that ran before.
+func finish(ctx context.Context, root, exe string, target Build, before host.LockInfo, out io.Writer) (host.LockInfo, error) {
+	disk, err := Inspect(ctx, exe)
+	if err != nil {
+		return before, err
+	}
 	if disk != target {
-		return fmt.Errorf("installed build differs from the approved release %s; check the package manager and upgrade manually", target.Version)
+		return before, fmt.Errorf("installed build differs from the approved release %s; check the package manager and upgrade manually", target.Version)
 	}
 	if !before.Held {
 		// A stopped host can start while the download is in progress.
 		before, err = active(root, exe)
 		if err != nil {
-			return err
+			return before, err
 		}
 	}
 	if before.Held {
-		return activate(ctx, root, exe, target, before, out)
+		return before, activate(ctx, root, exe, target, before, out)
 	}
 	fmt.Fprintf(out, "Installed host %s; the host is stopped.\n", target.Version)
-	return nil
+	return before, nil
+}
+
+// notRestarted reports whether the host that ran before the update still runs:
+// it waits for unfinished tasks before it restarts.
+func notRestarted(root string, before host.LockInfo) bool {
+	now, err := host.ReadLock(root)
+	return err == nil && before.Held && now.Held && now.PID == before.PID && healthy(now, before.Version)
+}
+
+// rollback puts the previous programs, version v, back and has a host that ran before run
+// again. A supervised service starts its child again by itself.
+func rollback(ctx context.Context, root, exe, v, previous string, names []string, before host.LockInfo) error {
+	if err := service.ReplacePrograms(previous, filepath.Dir(exe), names); err != nil {
+		return err
+	}
+	if !before.Held {
+		return nil
+	}
+	now, err := host.ReadLock(root)
+	if err != nil {
+		return err
+	}
+	if now.Held {
+		if now.Executable != "" && !program.Same(now.Executable, exe) {
+			return errors.New("another installation has taken over")
+		}
+		file := filepath.Join(root, host.UpdateRestartFile)
+		if err := os.WriteFile(file, []byte(strconv.Itoa(now.PID)), 0600); err != nil {
+			return err
+		}
+		defer os.Remove(file)
+	} else if before.Role != host.RoleSupervised {
+		var args []string
+		if before.Role == host.RoleServe {
+			bind, port, err := net.SplitHostPort(before.Address)
+			if err != nil {
+				return err
+			}
+			args = []string{"serve", "--host", bind, "--port", port}
+		}
+		if root != config.DataDir() {
+			args = append(args, "--root", root)
+		}
+		cmd := exec.Command(exe, args...)
+		service.Detach(cmd)
+		if err := cmd.Start(); err != nil {
+			return err
+		}
+		_ = cmd.Process.Release()
+	}
+	wait, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	return awaitVersion(wait, root, exe, v)
+}
+
+// awaitVersion waits until the host of this installation runs version v.
+func awaitVersion(ctx context.Context, root, exe, v string) error {
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("the running host did not confirm version %s at /health: %w", v, ctx.Err())
+		case <-ticker.C:
+			live, err := host.ReadLock(root)
+			if err != nil {
+				return err
+			}
+			if live.Held && program.Same(exe, live.Executable) && healthy(live, v) {
+				return nil
+			}
+		}
+	}
 }
 
 // Keep the lock with the installation across accounts, cache directories and
@@ -180,7 +277,8 @@ func installationLock(exe, method string) *flock.Flock {
 	return flock.New(filepath.Join(dir, ".n2n-nexus-host-update.lock"))
 }
 
-func inspect(ctx context.Context, exe string) (Build, error) {
+// Inspect asks the program exe which build it is.
+func Inspect(ctx context.Context, exe string) (Build, error) {
 	var result Build
 	cmd := exec.CommandContext(ctx, exe, "auto-update", "info")
 	b, err := cmd.Output()
@@ -260,21 +358,9 @@ func activate(ctx context.Context, root, exe string, target Build, before host.L
 	defer os.Remove(file)
 	wait, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	ticker := time.NewTicker(250 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-wait.Done():
-			return fmt.Errorf("installed host %s, but the running host did not confirm that version at /health: %w", target.Version, wait.Err())
-		case <-ticker.C:
-			live, err := host.ReadLock(root)
-			if err != nil {
-				return err
-			}
-			if live.Held && program.Same(exe, live.Executable) && healthy(live, target.Version) {
-				fmt.Fprintf(out, "Host %s is running.\n", target.Version)
-				return nil
-			}
-		}
+	if err := awaitVersion(wait, root, exe, target.Version); err != nil {
+		return fmt.Errorf("installed host %s, but %w", target.Version, err)
 	}
+	fmt.Fprintf(out, "Host %s is running.\n", target.Version)
+	return nil
 }

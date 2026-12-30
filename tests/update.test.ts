@@ -101,22 +101,22 @@ it("uses Homebrew paths on macOS without probing Windows program directories", (
     }
 });
 
-it.each(["win32", "darwin"])("recognizes the bundled Nexus Next Host on %s when PATH has an incompatible host", platform => {
+it.each(["win32", "darwin"])("finds the host in its install folder on %s when PATH has an incompatible host", platform => {
     const local = path.resolve("Local");
     const other = path.resolve("other");
     const name = platform === "win32" ? "n2n-nexus-host.exe" : "n2n-nexus-host";
     const programs = platform === "win32" ? path.join(local, "Programs") : path.join(os.homedir(), "Applications");
-    const bundled = path.join(programs, "Nexus Next", name);
+    const installed = path.join(programs, "N2N Nexus", name);
     const custom = path.join(other, name);
     vi.stubEnv("LOCALAPPDATA", local);
     vi.stubEnv("PATH", other);
-    vi.spyOn(fs, "statSync").mockImplementation(file => ({ isFile: () => file === bundled || file === custom }) as fs.Stats);
-    vi.mocked(spawnSync).mockImplementation(file => file === custom ? statusResult("Another Host") : statusResult("Nexus Next Host dev"));
+    vi.spyOn(fs, "statSync").mockImplementation(file => ({ isFile: () => file === installed || file === custom }) as fs.Stats);
+    vi.mocked(spawnSync).mockImplementation(file => file === custom ? statusResult("Another Host") : statusResult("N2N Nexus Host 1.2.3"));
     const original = process.platform;
     try {
         Object.defineProperty(process, "platform", { value: platform });
-        expect(localHostCommand()).toEqual({ exe: bundled, args: ["auto-update", "run"] });
-        expect(spawnSync).toHaveBeenCalledWith(bundled, ["auto-update", "status"], expect.anything());
+        expect(localHostCommand()).toEqual({ exe: installed, args: ["auto-update", "run"] });
+        expect(spawnSync).toHaveBeenCalledWith(installed, ["auto-update", "status"], expect.anything());
     } finally {
         Object.defineProperty(process, "platform", { value: original });
     }

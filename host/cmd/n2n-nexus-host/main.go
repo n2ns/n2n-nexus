@@ -20,7 +20,6 @@ import (
 	"nexus/host/internal/service"
 	"nexus/host/internal/testhooks"
 	"nexus/host/internal/tray"
-	"nexus/host/internal/update"
 )
 
 // version is set at build time: -ldflags "-X main.version=0.9.0".
@@ -31,10 +30,9 @@ const usage = `usage:
   n2n-nexus-host serve [--host <addr>] [--port <port>] [--root <dir>] [--supervise [--log-dir <dir>]]
   n2n-nexus-host service install|uninstall|status [--host <addr>] [--port <port>] [--root <dir>]
   n2n-nexus-host autostart on|off [--root <dir>]
-  n2n-nexus-host install [--dir <dir>]             Windows: install or upgrade from this release folder
-  n2n-nexus-host relay pair|status [--root <dir>]   pair reads the pairing code of one relay from standard input
-  n2n-nexus-host relay off [--root <dir>] [<address of the relay>]   without the address: all relays
-  n2n-nexus-host control status|lan|autostart|relay-pair|relay-off|update-check|update-install [--root <dir>]
+  n2n-nexus-host install [--dir <dir>]             Windows, macOS: install or upgrade from this release folder
+  n2n-nexus-host install --if-absent [--dir <dir>] install unless this computer has a host; prints one line of JSON
+  n2n-nexus-host control status|lan|autostart|update-check|update-install [--root <dir>]
   n2n-nexus-host auto-update check|off|status
   n2n-nexus-host auto-update run|on [--root <dir>]
   n2n-nexus-host version
@@ -59,12 +57,6 @@ func main() {
 	attachConsole()
 	cmd, args := args[0], args[1:]
 	switch cmd {
-	case "tray":
-		root, code := parseTrayArgs(args)
-		if code != 0 {
-			os.Exit(code)
-		}
-		os.Exit(runTray(root))
 	case "auto-update":
 		os.Exit(autoUpdate(args))
 	case "serve":
@@ -75,10 +67,8 @@ func main() {
 		os.Exit(autostart(args))
 	case "install":
 		os.Exit(install(args))
-	case "relay":
-		os.Exit(relayCmd(args, os.Stdin, os.Stdout, os.Stderr))
 	case "control":
-		os.Exit(controlCmd(args, os.Stdin, os.Stdout, os.Stderr))
+		os.Exit(controlCmd(args, os.Stdout, os.Stderr))
 	case "version":
 		fmt.Println(version)
 	case "help", "-h", "--help":
@@ -137,7 +127,6 @@ func runTray(root string) int {
 		DataDir:                dataDir,
 		LogDir:                 config.LogDir(),
 		Exe:                    trayExecutable(executable()),
-		BundleVersion:          installedBundle(),
 		AutostartRoot:          autostartRoot,
 		ServiceUpdateRequested: trayServiceUpdateRecovery(),
 	}, startHostUpdate)
@@ -214,7 +203,7 @@ func serve(args []string) int {
 		}
 		// The conformance harness reads the port from this line.
 		logger.Print(host.ReadyLine(version, h))
-		if firstStart && !config.Bundled() {
+		if firstStart {
 			if dispatchServiceUpdate(supervisor) {
 				launchUpdateWorker("service-start", dataDir, logger)
 			} else {
@@ -227,7 +216,6 @@ func serve(args []string) int {
 		done := make(chan struct{})
 		upgrade := make(chan struct{})
 		h.WatchUpgrade(dataDir, done, func() { close(upgrade) })
-		update.WatchHost(launchPath, dataDir, done, logger)
 		host.WatchRestart(dataDir, started, time.Second, done, func() { close(restart) })
 		select {
 		case <-stop:
@@ -324,14 +312,40 @@ func serviceCmd(args []string) int {
 	return 0
 }
 
-// install installs or upgrades the programs next to this one (Windows).
+// installAnswer is the one line that `install --if-absent` prints on standard output.
+type installAnswer struct {
+	OK         bool   `json:"ok"`
+	Result     string `json:"result"` // installed or present
+	Version    string `json:"version"`
+	Executable string `json:"executable"`
+}
+
+// install installs or upgrades the programs next to this one.
 func install(args []string) int {
 	fs := flag.NewFlagSet("install", flag.ContinueOnError)
-	dir := fs.String("dir", "", `where to install (default: %LOCALAPPDATA%\Programs\N2N Nexus)`)
+	dir := fs.String("dir", "", `where to install (default: %LOCALAPPDATA%\Programs\N2N Nexus on Windows, ~/Applications/N2N Nexus on macOS)`)
+	ifAbsent := fs.Bool("if-absent", false, "do nothing when this computer has a host; print one line of JSON")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if err := service.SelfInstall(service.SelfInstallOptions{Exe: executable(), Dir: *dir, Out: os.Stdout, MigrateUpdateRoot: migrateUpdateRoot}); err != nil {
+	if fs.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "install: unexpected argument %q\n", fs.Arg(0))
+		return 2
+	}
+	o := service.SelfInstallOptions{Exe: executable(), Dir: *dir, Out: os.Stdout, MigrateUpdateRoot: migrateUpdateRoot}
+	if *ifAbsent {
+		o.Out = os.Stderr
+		found, installed, err := service.InstallIfAbsent(o)
+		if err != nil {
+			return writeControlErr(os.Stdout, err)
+		}
+		result := "present"
+		if installed {
+			result = "installed"
+		}
+		return writeControlJSON(os.Stdout, 0, installAnswer{true, result, found.Version, found.Executable})
+	}
+	if err := service.SelfInstall(o); err != nil {
 		fmt.Fprintf(os.Stderr, "install: %v\n", err)
 		return 1
 	}
@@ -355,7 +369,7 @@ func autostart(args []string) int {
 		}
 	}
 	on := pos[0] == "on"
-	where, err := service.SetAutostartChoiceWithRoot(trayExecutable(executable()), root, on)
+	where, err := service.SetAutostartChoice(trayExecutable(executable()), root, on)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "autostart %s: %v\n", pos[0], err)
 		return 1

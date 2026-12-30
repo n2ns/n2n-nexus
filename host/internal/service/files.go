@@ -16,7 +16,7 @@ const (
 )
 
 // Names of what install and autostart register.
-var (
+const (
 	TaskName         = config.AppDir + "-host" // Windows scheduled task
 	RunValue         = config.AppDir + "-host" // Windows HKCU\...\Run value
 	DaemonLabel      = "io.n2ns." + TaskName   // macOS LaunchDaemon
@@ -243,11 +243,8 @@ func LaunchDaemonPlist(exe, dataDir, logDir, user, home string) string {
 		"</dict>\n</plist>\n"
 }
 
-// TrayLaunchAgentPlist is ~/Library/LaunchAgents/io.n2ns.n2n-nexus-host.tray.plist: the tray at login.
-func TrayLaunchAgentPlist(exe string) string { return TrayLaunchAgentPlistWithRoot(exe, "") }
-
-// TrayLaunchAgentPlistWithRoot is the macOS LaunchAgent plist for the tray, with --root when root is non-empty.
-func TrayLaunchAgentPlistWithRoot(exe, root string) string {
+// TrayLaunchAgentPlist is ~/Library/LaunchAgents/io.n2ns.n2n-nexus-host.tray.plist: the tray at login, with --root when root is non-empty.
+func TrayLaunchAgentPlist(exe, root string) string {
 	args := []string{exe}
 	if root != "" {
 		args = append(args, "--root", root)
@@ -299,11 +296,8 @@ func desktopExecQuote(s string) string {
 	return `"` + strings.ReplaceAll(s, `\`, `\\`) + `"`
 }
 
-// DesktopEntry is ~/.config/autostart/n2n-nexus-host.desktop: the tray at login.
-func DesktopEntry(exe string) string { return DesktopEntryWithRoot(exe, "") }
-
-// DesktopEntryWithRoot is the XDG autostart desktop entry for the tray, with --root when root is non-empty.
-func DesktopEntryWithRoot(exe, root string) string {
+// DesktopEntry is ~/.config/autostart/n2n-nexus-host.desktop: the tray at login, with --root when root is non-empty.
+func DesktopEntry(exe, root string) string {
 	execLine := desktopExecQuote(exe)
 	if root != "" {
 		execLine += " " + desktopExecQuote("--root") + " " + desktopExecQuote(root)
@@ -318,11 +312,8 @@ X-GNOME-Autostart-enabled=true
 `, execLine)
 }
 
-// WindowsRunValue is the HKCU Run value: the quoted executable (the tray).
-func WindowsRunValue(exe string) string { return WindowsRunValueWithRoot(exe, "") }
-
-// WindowsRunValueWithRoot is the HKCU Run value: the quoted executable, with --root when root is non-empty.
-func WindowsRunValueWithRoot(exe, root string) string {
+// WindowsRunValue is the HKCU Run value: the quoted executable (the tray), with --root when root is non-empty.
+func WindowsRunValue(exe, root string) string {
 	v := `"` + exe + `"`
 	if root != "" {
 		v += ` --root "` + rootArg(root) + `"`

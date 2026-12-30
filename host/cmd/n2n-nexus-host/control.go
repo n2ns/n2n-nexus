@@ -3,11 +3,9 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -20,7 +18,7 @@ import (
 	"nexus/host/internal/config"
 	"nexus/host/internal/discovery"
 	"nexus/host/internal/host"
-	"nexus/host/internal/relay"
+	"nexus/host/internal/program"
 	"nexus/host/internal/service"
 	"nexus/host/internal/tray"
 	"nexus/host/internal/update"
@@ -38,80 +36,24 @@ var controlRemoveLAN = tray.RemoveLAN
 // controlChinese reports whether control messages should be in Chinese; tests may replace it.
 var controlChinese = tray.SystemChinese
 
-type controlTexts struct {
-	HostNotRunning     string
-	NotConnectedYet    string
-	RelayNotPaired     string
-	RestartTimeout     string // %d: seconds waited
-	InvalidPairingCode string
-	InvalidRelayAddr   string
-	StateConnecting    string
-	StateReconnecting  string
-	StateDisconnected  string
-	StateRejected      string
-}
-
-var controlEnglish = controlTexts{
-	HostNotRunning:     "the host is not running",
-	NotConnectedYet:    "not connected yet",
-	RelayNotPaired:     "this host is not paired with a relay at that address",
-	RestartTimeout:     "the running host did not restart with the new LAN setting within %d s",
-	InvalidPairingCode: "this is not a pairing code: expected nexus://pair?url=...&token=...&name=...",
-	InvalidRelayAddr:   "the relay's address must begin with wss:// (or ws://127.0.0.1 for a test on this computer)",
-	StateConnecting:    "connecting",
-	StateReconnecting:  "reconnecting",
-	StateDisconnected:  "disconnected",
-	StateRejected:      "rejected by relay",
-}
-
-var controlChineseTexts = controlTexts{
-	HostNotRunning:     "Host 未运行",
-	NotConnectedYet:    "尚未连接",
-	RelayNotPaired:     "尚未与该地址的中枢配对",
-	RestartTimeout:     "运行中的 Host 在 %d 秒内没有按新的局域网设置重启",
-	InvalidPairingCode: "配对码格式不正确，应为 nexus://pair?url=...&token=...&name=...",
-	InvalidRelayAddr:   "中枢地址必须以 wss:// 开头（本机测试可用 ws://127.0.0.1）",
-	StateConnecting:    "正在连接",
-	StateReconnecting:  "正在重连",
-	StateDisconnected:  "已断开",
-	StateRejected:      "中枢拒绝了连接",
-}
-
-func controlTextsFor(zh bool) controlTexts {
+func restartTimeout(zh bool) error {
+	format := "the running host did not restart with the new LAN setting within %d s"
 	if zh {
-		return controlChineseTexts
+		format = "运行中的 Host 在 %d 秒内没有按新的局域网设置重启"
 	}
-	return controlEnglish
+	return fmt.Errorf(format, int(controlRestartWait/time.Second))
 }
 
-func localizeControlError(err error, t controlTexts) string {
-	if err == nil {
-		return ""
+// updateError says which update command failed, for the user.
+func updateError(command string, err error, zh bool) error {
+	texts := map[string][2]string{
+		"update-check":   {"could not look for a newer host", "没能检查 Host 的新版本"},
+		"update-install": {"the host update did not complete", "Host 升级没有完成"},
+	}[command]
+	if zh {
+		return fmt.Errorf("%s：%w", texts[1], err)
 	}
-	msg := err.Error()
-	switch {
-	case strings.Contains(msg, "this is not a pairing code"):
-		return t.InvalidPairingCode
-	case strings.Contains(msg, "the relay's address must begin with wss://"):
-		return t.InvalidRelayAddr
-	default:
-		return msg
-	}
-}
-
-func localizeRelayState(state string, t controlTexts) string {
-	switch state {
-	case "connecting":
-		return t.StateConnecting
-	case "reconnecting":
-		return t.StateReconnecting
-	case "disconnected":
-		return t.StateDisconnected
-	case "rejected":
-		return t.StateRejected
-	default:
-		return state
-	}
+	return fmt.Errorf("%s: %w", texts[0], err)
 }
 
 type controlStatus struct {
@@ -122,26 +64,16 @@ type controlStatus struct {
 	Address      string           `json:"address"`
 	LAN          bool             `json:"lan"`
 	Autostart    bool             `json:"autostart"`
-	HostID       string           `json:"hostId"`
 	Computer     string           `json:"computer"`
 	LANAddresses []string         `json:"lanAddresses"`
-	Relays       []controlRelay   `json:"relays"`
 	Sessions     []controlSession `json:"sessions"`
-	Update       controlUpdate    `json:"update"`
 }
 
+// controlUpdate answers update-check and update-install.
 type controlUpdate struct {
-	State   string `json:"state"`
-	Version string `json:"version"`
-	Notes   string `json:"notes"`
-	Error   string `json:"error"`
-	update.Details
-}
-
-type controlRelay struct {
-	Address   string `json:"address"`
-	Connected bool   `json:"connected"`
-	Problem   string `json:"problem"`
+	OK        bool   `json:"ok"`
+	Version   string `json:"version"`
+	Available string `json:"available"`
 }
 
 type controlSession struct {
@@ -173,7 +105,7 @@ func extractRootFlag(args []string) (pos []string, root string, err error) {
 }
 
 // controlCmd implements `n2n-nexus-host control <command> [--root <dir>]` (contract/control.json).
-func controlCmd(args []string, in *os.File, out, errOut io.Writer) int {
+func controlCmd(args []string, out, errOut io.Writer) int {
 	pos, rootFlag, err := extractRootFlag(args)
 	if err != nil || len(pos) == 0 {
 		if err != nil {
@@ -185,7 +117,7 @@ func controlCmd(args []string, in *os.File, out, errOut io.Writer) int {
 	}
 	cmd, rest := pos[0], pos[1:]
 	switch cmd {
-	case "status", "relay-pair", "update-check", "update-install":
+	case "status", "update-check", "update-install":
 		if len(rest) != 0 {
 			fmt.Fprintf(errOut, "control %s: unexpected argument\n", cmd)
 			return 2
@@ -195,31 +127,25 @@ func controlCmd(args []string, in *os.File, out, errOut io.Writer) int {
 			fmt.Fprintf(errOut, "control %s: expected on or off\n", cmd)
 			return 2
 		}
-	case "relay-off":
-		if len(rest) != 1 || rest[0] == "" {
-			fmt.Fprintln(errOut, "control relay-off: expected <address>")
-			return 2
-		}
 	default:
 		fmt.Fprintln(errOut, "control: unknown command")
 		return 2
 	}
 
 	zh := controlChinese()
-	t := controlTextsFor(zh)
 	root := rootFlag
 	explicitRoot := ""
 	if root != "" {
 		abs, err := filepath.Abs(root)
 		if err != nil {
-			return writeControlErr(out, err, t)
+			return writeControlErr(out, err)
 		}
 		root = abs
 		explicitRoot = abs
 	} else {
 		root, err = service.UpdateRoot(executable())
 		if err != nil {
-			return writeControlErr(out, err, t)
+			return writeControlErr(out, err)
 		}
 	}
 
@@ -227,45 +153,46 @@ func controlCmd(args []string, in *os.File, out, errOut io.Writer) int {
 	case "status":
 		// Read-only.
 	case "lan":
-		if err := controlSetLAN(root, rest[0] == "on", t); err != nil {
-			return writeControlErr(out, err, t)
+		if err := controlSetLAN(root, rest[0] == "on", zh); err != nil {
+			return writeControlErr(out, err)
 		}
 	case "autostart":
 		on := rest[0] == "on"
-		if _, err := service.SetAutostartChoiceWithRoot(trayExecutable(executable()), explicitRoot, on); err != nil {
-			return writeControlErr(out, err, t)
-		}
-	case "relay-pair":
-		if _, err := pairRelay(root, in, nil, false); err != nil {
-			return writeControlErr(out, err, t)
-		}
-	case "relay-off":
-		had, err := removeRelay(root, rest[0])
-		if err != nil {
-			return writeControlErr(out, err, t)
-		}
-		if !had {
-			return writeControlErr(out, errors.New(t.RelayNotPaired), t)
+		if _, err := service.SetAutostartChoice(trayExecutable(executable()), explicitRoot, on); err != nil {
+			return writeControlErr(out, err)
 		}
 	case "update-check":
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		_, _ = update.CheckAndSave(ctx, root, installedBundle(), zh)
-	case "update-install":
-		if _, err := update.Install(context.Background(), root, installedBundle(), zh); err != nil {
-			return writeControlJSON(out, 1, controlError{OK: false, Error: update.LocalizeError(err, zh)})
+		next, err := update.Available(ctx, version)
+		if err != nil {
+			return writeControlErr(out, updateError(cmd, err, zh))
 		}
+		return writeControlJSON(out, 0, controlUpdate{OK: true, Version: version, Available: next})
+	case "update-install":
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Minute)
+		defer cancel()
+		exe := program.Console(executable())
+		// Progress and the package manager's output go to standard error.
+		if err := runUpdate(ctx, explicitRoot, false, errOut); err != nil {
+			return writeControlErr(out, updateError(cmd, err, zh))
+		}
+		installed, err := update.Inspect(ctx, exe)
+		if err != nil {
+			return writeControlErr(out, updateError(cmd, err, zh))
+		}
+		return writeControlJSON(out, 0, controlUpdate{OK: true, Version: installed.Version})
 	}
 
-	st, err := buildControlStatus(root, t, zh)
+	st, err := buildControlStatus(root)
 	if err != nil {
-		return writeControlErr(out, err, t)
+		return writeControlErr(out, err)
 	}
 	return writeControlJSON(out, 0, st)
 }
 
-func writeControlErr(out io.Writer, err error, t controlTexts) int {
-	return writeControlJSON(out, 1, controlError{OK: false, Error: localizeControlError(err, t)})
+func writeControlErr(out io.Writer, err error) int {
+	return writeControlJSON(out, 1, controlError{OK: false, Error: err.Error()})
 }
 
 func writeControlJSON(out io.Writer, code int, v any) int {
@@ -275,7 +202,7 @@ func writeControlJSON(out io.Writer, code int, v any) int {
 	return code
 }
 
-func controlSetLAN(root string, on bool, t controlTexts) error {
+func controlSetLAN(root string, on, zh bool) error {
 	if on && !tray.LANNeedsNotice() {
 		cur, err := config.LoadSettings(root)
 		if err != nil {
@@ -298,7 +225,7 @@ func controlSetLAN(root string, on bool, t controlTexts) error {
 			return err
 		}
 		if !awaitControlRestart(root, s, on, controlRestartWait) {
-			return fmt.Errorf(t.RestartTimeout, int(controlRestartWait/time.Second))
+			return restartTimeout(zh)
 		}
 	}
 	if !on {
@@ -334,7 +261,7 @@ func awaitControlRestart(root string, s config.Settings, wantLAN bool, wait time
 	return false
 }
 
-func buildControlStatus(root string, t controlTexts, zh bool) (controlStatus, error) {
+func buildControlStatus(root string) (controlStatus, error) {
 	s, err := config.LoadSettings(root)
 	if err != nil {
 		return controlStatus{}, err
@@ -357,7 +284,6 @@ func buildControlStatus(root string, t controlTexts, zh bool) (controlStatus, er
 	running := false
 	runs := "none"
 	ver := version
-	hostID := readHostID(root)
 	var sessions []controlSession
 
 	if lock.Held {
@@ -366,9 +292,6 @@ func buildControlStatus(root string, t controlTexts, zh bool) (controlStatus, er
 			runs = controlRuns(lock.Role)
 			if info.Version != "" {
 				ver = info.Version
-			}
-			if info.HostID != "" {
-				hostID = info.HostID
 			}
 			if info.Online > 0 {
 				sessions = fetchOnlineSessions(addr)
@@ -385,15 +308,8 @@ func buildControlStatus(root string, t controlTexts, zh bool) (controlStatus, er
 		lanAddrs = localLANAddresses(s.Port)
 	}
 
-	relays, err := controlRelays(root, lock.Held, t)
-	if err != nil {
-		return controlStatus{}, err
-	}
-
 	computer, _ := os.Hostname()
 	computer = strings.TrimSuffix(computer, ".local")
-
-	upd := update.LoadStatus(root, installedBundle(), zh)
 
 	return controlStatus{
 		OK:           true,
@@ -403,18 +319,9 @@ func buildControlStatus(root string, t controlTexts, zh bool) (controlStatus, er
 		Address:      addr,
 		LAN:          lan,
 		Autostart:    service.AutostartEnabled(trayExecutable(executable())),
-		HostID:       hostID,
 		Computer:     computer,
 		LANAddresses: lanAddrs,
-		Relays:       relays,
 		Sessions:     sessions,
-		Update: controlUpdate{
-			State:   upd.State,
-			Version: upd.Version,
-			Notes:   upd.Notes(zh),
-			Error:   upd.Error,
-			Details: upd.Details(),
-		},
 	}, nil
 }
 
@@ -440,14 +347,6 @@ func localAddressOf(lockAddr string, s config.Settings) string {
 		}
 	}
 	return service.HealthAddr(s.Host, s.Port)
-}
-
-func readHostID(root string) string {
-	raw, err := os.ReadFile(filepath.Join(root, "host-id"))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return ""
-	}
-	return strings.TrimSpace(string(raw))
 }
 
 func localLANAddresses(port int) []string {
@@ -486,38 +385,6 @@ func localLANAddresses(port int) []string {
 		return []string{}
 	}
 	return out
-}
-
-func controlRelays(root string, hostRunning bool, t controlTexts) ([]controlRelay, error) {
-	all, err := relay.Load(root)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]controlRelay, 0, len(all))
-	for _, p := range all {
-		item := controlRelay{Address: p.URL}
-		if !hostRunning {
-			item.Problem = t.HostNotRunning
-			out = append(out, item)
-			continue
-		}
-		state, err := relay.LoadState(root, p)
-		if err != nil {
-			return nil, err
-		}
-		switch {
-		case state == nil:
-			item.Problem = t.NotConnectedYet
-		case state.State == "connected":
-			item.Connected = true
-		case state.Detail != "":
-			item.Problem = state.Detail
-		default:
-			item.Problem = localizeRelayState(state.State, t)
-		}
-		out = append(out, item)
-	}
-	return out, nil
 }
 
 // fetchOnlineSessions reads the running host's online sessions via the read-only

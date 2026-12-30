@@ -15,6 +15,11 @@ import (
 
 const createNoWindow = 0x08000000
 
+// Detach lets cmd outlive the terminal and the process that start it; it opens no window.
+func Detach(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNoWindow | syscall.CREATE_NEW_PROCESS_GROUP}
+}
+
 // HideWindow keeps a console child (powershell.exe, netsh) of this GUI program from opening a window.
 func HideWindow(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}

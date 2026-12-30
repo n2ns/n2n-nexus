@@ -66,7 +66,7 @@ func TestControlLANOffRemovesTheFirewallRules(t *testing.T) {
 	if err := config.SaveSettings(root, s); err != nil {
 		t.Fatal(err)
 	}
-	if err := controlSetLAN(root, false, controlTextsFor(false)); err != nil {
+	if err := controlSetLAN(root, false, false); err != nil {
 		t.Fatal(err)
 	}
 	if s, err := config.LoadSettings(root); err != nil || tray.IsLAN(s) || len(ports) != 2 || ports[0] != 5799 || ports[1] != 5800 {

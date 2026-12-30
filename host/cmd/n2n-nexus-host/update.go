@@ -15,19 +15,12 @@ import (
 )
 
 func autoUpdate(args []string) int {
-	if config.Bundled() {
-		if err := componentUpdate(args, os.Stdout); err != nil {
-			fmt.Fprintln(os.Stderr, "auto-update:", err)
-			return 1
-		}
-		return 0
-	}
 	if len(args) > 0 && (args[0] == "status" || args[0] == "check") {
 		if len(args) != 1 {
 			fmt.Fprintf(os.Stderr, "auto-update %s: unexpected argument %q\n", args[0], args[1])
 			return 2
 		}
-		if err := standaloneQuery(args[0], os.Stdout); err != nil {
+		if err := updateQuery(args[0], os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, "auto-update:", err)
 			return 1
 		}
@@ -90,22 +83,14 @@ func autoUpdate(args []string) int {
 			return 0
 		}
 	}
-	if root == "" && os.Getenv("NEXUS_ROOT") == "" {
-		saved, err := savedUpdateRoot()
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "auto-update:", err)
-			return 1
-		}
-		root = saved
-	}
-	if err := update.Run(ctx, version, root, args[0] == "startup", out); err != nil {
+	if err := runUpdate(ctx, root, args[0] == "startup", out); err != nil {
 		fmt.Fprintln(errOut, "auto-update:", err)
 		return 1
 	}
 	return 0
 }
 
-func standaloneQuery(action string, out io.Writer) error {
+func updateQuery(action string, out io.Writer) error {
 	if action == "status" {
 		file, err := updateRootFile()
 		if err != nil {
@@ -121,5 +106,27 @@ func standaloneQuery(action string, out io.Writer) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	return update.CheckStandalone(ctx, version, out)
+	next, err := update.Available(ctx, version)
+	if err != nil {
+		return err
+	}
+	if next == "" {
+		fmt.Fprintf(out, "Host %s: no newer release.\n", version)
+	} else {
+		fmt.Fprintf(out, "Host %s available (installed %s).\n", next, version)
+	}
+	return nil
+}
+
+// runUpdate upgrades this installation. Without a data directory from the
+// command line or NEXUS_ROOT it uses the one recorded for this installation.
+func runUpdate(ctx context.Context, root string, startup bool, out io.Writer) error {
+	if root == "" && os.Getenv("NEXUS_ROOT") == "" {
+		saved, err := savedUpdateRoot()
+		if err != nil {
+			return err
+		}
+		root = saved
+	}
+	return update.Run(ctx, version, root, startup, out)
 }

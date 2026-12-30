@@ -19,6 +19,7 @@
 | Windows（发布的 zip） | 从 [Releases](https://github.com/n2ns/n2n-nexus/releases) 下载 `n2n-nexus-host_<版本>_windows_<amd64\|arm64>.zip`，解压后在该目录里运行 `n2n-nexus-host.exe install` |
 | Windows（winget） | 即将提供 |
 | macOS（Homebrew） | `brew install n2ns/tap/n2n-nexus-host` |
+| macOS（发布的压缩包） | 从 [Releases](https://github.com/n2ns/n2n-nexus/releases) 下载 `n2n-nexus-host_<版本>_darwin_<amd64\|arm64>.tar.gz`，解压后在该目录里运行 `./n2n-nexus-host install` |
 | Linux | 从 [Releases](https://github.com/n2ns/n2n-nexus/releases) 下载 `n2n-nexus-host_<版本>_linux_<amd64\|arm64>.tar.gz`，解压后把 `n2n-nexus-host` 放到 `PATH` 里 |
 
 [Releases](https://github.com/n2ns/n2n-nexus/releases)（标签 `host-v<版本>`）里有各平台的压缩包：Windows 为 `n2n-nexus-host_<版本>_<os>_<arch>.zip`，macOS 和 Linux 为 `.tar.gz`，均有 amd64 和 arm64。用 Release 里的 `SHA256SUMS` 和构建证明校验下载的文件：
@@ -30,10 +31,29 @@ gh attestation verify n2n-nexus-host_<版本>_<os>_<arch>.tar.gz --repo n2ns/n2n
 
 需要知道的：
 
-- 程序暂未做代码签名。Windows 上第一次运行 `n2n-nexus-host.exe` 或 `n2n-nexus-host-tray.exe` 可能弹出 SmartScreen 提示：点 **更多信息 → 仍要运行**。Homebrew 在你的 Mac 上从源码编译 host，所以不会有 Gatekeeper 提示。
-- `n2n-nexus-host.exe install`（Windows）把两个程序复制到 `%LOCALAPPDATA%\Programs\N2N Nexus`（`--dir` 指定别的目录），第一次安装时打开 **登录后自启**，启动托盘，并说明做了什么。升级也用它：从新版本的发布包里再运行一次；它会替换程序（正在运行的程序先改名为 `.old`，下次安装时删除），结束旧托盘并启动新托盘；后台服务运行的是已安装的程序时，经管理员确认后让服务改用新版本、按原来的数据目录重启。用 Scoop、Homebrew 安装的，用包管理器升级。
+- 程序暂未做代码签名。Windows 上第一次运行 `n2n-nexus-host.exe` 或 `n2n-nexus-host-tray.exe` 可能弹出 SmartScreen 提示：点 **更多信息 → 仍要运行**。Homebrew 在你的 Mac 上从源码编译 host，所以不会有 Gatekeeper 提示。macOS 拦下从压缩包里解压的程序时，在 **系统设置 → 隐私与安全性 → 仍要打开** 放行。
+- `n2n-nexus-host.exe install`（Windows）把两个程序复制到 `%LOCALAPPDATA%\Programs\N2N Nexus`（`--dir` 指定别的目录），第一次安装时打开 **登录后自启**，启动托盘，并说明做了什么。升级也用它：从新版本的发布包里再运行一次；它会替换程序（正在运行的程序先改名为 `.old`，下次安装时删除），结束旧托盘并启动新托盘；后台服务运行的是已安装的程序时，经管理员确认后让服务改用新版本、按原来的数据目录重启。用 Scoop、Homebrew 安装的，用包管理器升级。此前从解压目录启动过的托盘也会结束，登录后自启改为指向装好的程序；`autostart on --root` 指定的数据目录会保留。
+- macOS 上的 `n2n-nexus-host install` 作用相同：程序复制到 `~/Applications/N2N Nexus`；升级时替换程序、重启托盘，后台服务不用输入密码就换到新版本。
 - 旧版默认安装在 `%LOCALAPPDATA%\Programs\n2n-nexus-host`。从新发布包运行 `n2n-nexus-host.exe install` 即可迁移，已有后台服务时请确认管理员提示。如果服务已停止且托盘正在运行主机，请先退出托盘再重试。取消管理员授权后，命令行更新仍会使用旧安装，重新执行安装即可继续迁移。安装器会切换指向旧默认位置的后台服务、登录更新任务和托盘自启动项，保留旧文件以便恢复。如果之前手动把旧目录加入了 PATH，请改为新目录。自动更新仍在原目录执行。新旧默认目录同时存在时，命令行更新器优先选择新目录。
 - Windows 安装包里有两个程序：`n2n-nexus-host.exe` 用于命令，`n2n-nexus-host-tray.exe` 是托盘程序，不会打开控制台窗口。不带参数运行 `n2n-nexus-host` 会启动托盘程序后立即返回。
+
+### 由别的安装器安装 host
+
+需要 host 的程序，以用户自己的身份（不提升权限）运行解压后的发布包里的命令：
+
+```bash
+n2n-nexus-host install --if-absent [--dir <目录>]
+```
+
+它先找这台电脑上有没有 host：正在运行或在配置的端口上应答的、后台服务、登录后自启、默认安装目录、Homebrew 或 Scoop，以及 `PATH`。有就什么也不改，不管它现在是否在运行、是哪个版本；没有就安装、启动，并等到它应答。全程不提问。标准输出只有一行 JSON，其他内容都写到标准错误：
+
+| 退出码 | 输出 |
+|---|---|
+| 0 | `{"ok":true,"result":"installed","version":"…","executable":"…"}`，或 `"result":"present"`；有 host 应答但不知道是哪个程序时 `executable` 为空 |
+| 1 | `{"ok":false,"error":"…"}` |
+| 2 | 命令行写错，标准输出没有内容 |
+
+装好的 host 以后自己升级（见第 8 节）。`install` 不支持 Linux。
 
 ## 2. 启动 host
 
@@ -66,7 +86,6 @@ n2n-nexus install claude     # ~/.claude/settings.json 和 CLAUDE.md（或 $CLAU
 n2n-nexus install codex      # ~/.codex/hooks.json 和用户指令文件（或 $CODEX_HOME 下的）+ codex mcp add
 n2n-nexus install pi         # ~/.pi/agent/extensions/n2n-nexus.ts 和用户指令文件（或 $PI_CODING_AGENT_DIR 下的）+ pi mcp add
 n2n-nexus install antigravity  # ~/.gemini/config/hooks.json 和 rules/n2n-nexus.md、等待器的权限授权 + agy mcp add
-n2n-nexus install sixer     # Sixer 设置文件旁边的 hooks.json 和 mcp.json
 n2n-nexus doctor             # 全面检查，包括 host 是否应答
 ```
 
@@ -76,7 +95,7 @@ Claude Code 使用 `CLAUDE.md`。对 Codex，如果 `AGENTS.override.md` 不存�
 
 对 pi，`AGENTS.override.md` 和 `AGENTS.md` 都可读时两份都写，只有一份可读时就写那一份。两份都读不到时，pi 优先使用可读的 `CLAUDE.md`；普通 `AGENTS.md` 路径空缺时可以创建。卸载会跳过不可读的指令文件并移除 MCP 注册。pi 也识别扩展名为 `.MD` 的写法，切换模型共用同一份会话规则。重装 pi 时，旧安装器生成的纯默认 `AGENTS.md` 如果遮住了已有指令，会迁回原文件。
 
-除 Sixer 以外，`install` 还会给每个客户端复制两个 skill，对话只在需要时才读取：`nexus-meeting`（主持或参加会议）和 `nexus-launch-worker`（在独立的 git 工作树里启动工作会话，以及验收和合并工作会话做的工作）。Claude Code 从 `~/.claude/skills`（或 `$CLAUDE_CONFIG_DIR/skills`）读取；Codex、pi 和 Antigravity 共用 `~/.agents/skills` 里的一份。同名但不是 n2n-nexus 写的 skill 不会被改动。你可以修改或删除这些副本：自动更新会保留你的改动，再次 `install` 会重新写入。
+`install` 还会给每个客户端复制两个 skill，对话只在需要时才读取：`nexus-meeting`（主持或参加会议）和 `nexus-launch-worker`（在独立的 git 工作树里启动工作会话，以及验收和合并工作会话做的工作）。Claude Code 从 `~/.claude/skills`（或 `$CLAUDE_CONFIG_DIR/skills`）读取；Codex、pi 和 Antigravity 共用 `~/.agents/skills` 里的一份。同名但不是 n2n-nexus 写的 skill 不会被改动。你可以修改或删除这些副本：自动更新会保留你的改动，再次 `install` 会重新写入。
 
 MCP 服务器会自己更新：它通过 npm 的 npx 运行 `n2n-nexus@latest`，所以每次新开对话都会向 npm 查询最新版本并启动它（新版本只下载一次，之后从 npm 缓存启动）。hooks 使用全局安装的包，默认在每次已接入客户端开始会话时检查升级，也可立即升级（第 8 步）。
 
@@ -85,11 +104,10 @@ MCP 服务器会自己更新：它通过 npm 的 npx 运行 `n2n-nexus@latest`�
 - hooks 和 MCP 服务的命令里写的是 Node 的绝对路径，因为从 Dock 启动的 GUI 客户端（如 Claude 桌面版）不读取 shell 的 `PATH`。MCP 服务的命令是 `"<node>" "<npx>" -y n2n-nexus@latest mcp`，npx 取这个 Node 旁边的 npm 自带的那个（版本管理工具的 shim 则取它实际运行的 Node 旁边的）；同时把 `PATH` 设为一个其中 `node` 就是这个 Node 的目录，后面跟系统目录（`/usr/bin` 和 `/bin`；Windows 上是 `System32` 和 Windows 目录），让 npx 启动的包能找到 Node。默认情况下，`PATH` 上的 `node` 与运行 `install` 的 Node 是同一个文件时，`install` 写入 `PATH` 上的路径（例如 `/usr/local/bin/node`、`/opt/homebrew/bin/node`、`~/.local/bin/node` 或版本管理工具的稳定入口），否则写入当前运行的 Node 的真实路径。`install` 会打印一行 `Node: <path>` 显示实际写入的路径。
 - macOS 上用 Claude 桌面版：Code 标签页只需要 `n2n-nexus install claude`，它和 `claude` 命令行读同一份 `~/.claude.json` 和 hooks。不要再把 n2n-nexus 加进桌面版的 `claude_desktop_config.json`：桌面版会把那个服务器桥接进每个 Code 标签页、顶替 Claude Code 自己启动的那份，桥接会丢掉对话身份，直接消息全部报 "This call carries no agent session"。如果已经加了，删掉这一项、重启桌面版、再新开 Code 标签页对话（[用户手册第 2 节](USER_GUIDE_zh.md#2-claude-桌面版)）。
 - 用 `--node <path>` 手动指定 Node 路径。路径必须存在、可执行，且版本满足 package.json 的 `engines`（`^22.14.0 || >=23.6.0`），否则 `install` 以退出码 1 退出，不写任何配置。
-- 升级 Node 后：如果 `install` 提示 Node 路径位于带版本号的目录（Homebrew `Cellar`、nvm、fnm、Volta、asdf、`node-v<版本>`），每次升级 Node 后都要重新运行 `n2n-nexus install <claude|codex|pi|antigravity|sixer>`，或用 `--node` 指定稳定路径。
-- 支持 Linux、WSL 和 macOS；Codex、pi、Antigravity 和 Sixer 也支持 Windows。
+- 升级 Node 后：如果 `install` 提示 Node 路径位于带版本号的目录（Homebrew `Cellar`、nvm、fnm、Volta、asdf、`node-v<版本>`），每次升级 Node 后都要重新运行 `n2n-nexus install <claude|codex|pi|antigravity>`，或用 `--node` 指定稳定路径。
+- 支持 Linux、WSL 和 macOS；Codex、pi 和 Antigravity 也支持 Windows。
 - pi 没有 hook 配置：`install pi` 把扩展 `n2n-nexus.ts` 写进 pi 的全局扩展目录（`~/.pi/agent/extensions`，或 `$PI_CODING_AGENT_DIR/extensions`）。它在 pi 的会话开始、提交提示、工具结果（模型自己发起的调用；`codemode` 脚本里的调用由脚本自己的结果覆盖）、一轮运行结束和退出时运行 hook 命令，每轮运行结束后启动后台等待；叫醒时把通知作为下一条用户消息发给 pi。pi 调用 MCP 工具时不附带元数据，所以 pi 启动的 MCP 服务器报上它上面的各级进程（pi 经 npx 和 shell 启动它）和所在机器，host 从中找到最近的 pi 进程，取它最近报告的会话。装完后重新启动 pi（或执行 `/reload`）。用户中断的一轮不会被接着跑，`/reload` 不会结束会话。同名的扩展文件如果不是 n2n-nexus 写的，不会被改动：`install pi` 拒绝执行，`uninstall pi` 跳过它。
 - Google Antigravity（IDE 和 `agy` CLI）：`install antigravity` 需要 `PATH` 上有 `agy`。它把名为 `n2n-nexus` 的命名 hook 写进 `~/.gemini/config/hooks.json`（SessionStart、PreInvocation 和 Stop；其他命名 hook 保留），写入规则文件 `~/.gemini/config/rules/n2n-nexus.md`（`trigger: always_on`），并把权限授权 `command(n2n-nexus hook antigravity --wait)`（指定了 `--endpoint` 时带上 ` --endpoint <url>`）加进 IDE 的 `~/.gemini/config/config.json`（`userSettings.globalPermissionGrants.allow`）和 CLI 的 `~/.gemini/antigravity-cli/settings.json`（`permissions.allow`），其他授权和设置都保留；然后用 `agy mcp add` 注册 MCP 服务器。它不改沙箱、模型或权限模式，也不为 n2n-nexus 的 MCP 工具授权：权限策略要求审核时，在交互式 CLI 或 IDE 里 Antigravity 会在第一次调用时请你确认；在 print 模式（`agy -p`、`stream-json`）下它会拒绝这次调用，这一轮也无法结束。Antigravity 没有能在后台等待的 hook，所以由模型按规则启动消息等待器 `n2n-nexus hook antigravity --wait`：`[n2n-nexus]` 通知说等待器没有运行时，模型把它作为后台命令启动；等待器通过 `agy agentapi send-message` 叫醒空闲的对话。这条命令必须能在 `PATH` 上找到（全局 npm 安装）。空闲叫醒取决于模型是否遵守规则，以及权限策略是否允许这条授权运行该命令；没有运行中的等待器时，对话仍会在下一次提示、模型调用之间和一轮结束时收到消息。恢复的对话在下一次提示时重新启动等待器。Windows 上每条 hook 命令是 `powershell -NoProfile -NonInteractive -EncodedCommand …`，因为 Antigravity 通过 `cmd /c` 运行 hook。同名但不是 n2n-nexus 写的规则文件不会被动：`install antigravity` 拒绝执行，`uninstall antigravity` 跳过它。安装后新开一个 Antigravity 对话。
-- Sixer（语音助手“老六”；需要比 0.23.0 更新的 host，更早的 host 拒绝它的 hook，hook 就什么也不做）：它内置的干活模型每做一件任务就是一个会话 `sixer:<会话 ID>`，随任务开始和结束，可以同时有几个。Sixer 没有可以用来注册的命令，所以 `install sixer` 自己把两个文件写到它的设置文件旁边，Sixer 有没有运行过都一样：Windows 是 `%APPDATA%\nexus`，Linux 是 `~/.config/nexus`（设了 `$XDG_CONFIG_HOME` 时是 `$XDG_CONFIG_HOME/nexus`），macOS 是 `~/Library/Application Support/nexus`，设了 `NEXUS_CONFIG` 时是它所指文件所在的目录。`hooks.json` 的格式和 Claude Code 的 `hooks` 一样，写入 SessionStart、UserPromptSubmit、PostToolUse、Stop 和 SessionEnd，Stop 上还有叫醒等待中任务的 hook（`asyncRewake`）：任务的模型说在等别的会话回话时 Sixer 才启动它，到达的回报或消息只交给那一件任务。`mcp.json` 里写入服务 `n2n-nexus`，放在文件原本放服务的位置（`mcpServers`、`servers` 或顶层）。你自己的 hook、其他服务和其他字段都原样保留，两个文件的内容都不会被打印。Sixer 每件任务开始时重新读 `hooks.json`；它会把服务环境变量的值移进系统的密钥库，`mcp.json` 里只留名字，这之后 `doctor` 从 hooks 里取 endpoint。在 Windows 上 Sixer 用 `cmd.exe` 运行 hook，Node 路径、全局 npm 安装的路径和 endpoint 必须能原样通过它：其中含有 `"`、`%`、`$`、反引号、连续两个或结尾的反斜杠（网络路径），或者 endpoint 含有字母、数字和 `._:/@+-` 以外的字符时，`install` 拒绝执行。它不写指令文件，也不复制 skill：任务照不照别的会话发来的消息做，由 Sixer 给干活模型的指令决定。任务的会话没有进程心跳监视，所以 Sixer 被强行结束时，它的任务要等 30 分钟没有活动后才从 `peers` 里消失。
 
 如果编辑器通过同一条 ACP 连接启动多个 Antigravity 会话，且本机命令行支持该参数，请用 `agy acp --process-per-session` 启动。这样每个会话都有独立进程，Nexus 能分别监测退出。共用进程时，关闭的会话可能在过期前仍留在名单里。刷新只能重新读取 host 已知的状态。对方回复或接单后，才能确认它能响应。
 
@@ -138,10 +156,11 @@ Claude Code 不需要这一步：`install claude` 写入 `settings.json` 后，h
 
 ### 直连客户端
 
-Host 可以独立运行，无需启动 npm 适配器、老六或 AI Worker。先启动 host，用 `GET /health` 查看 `hostId` 和 `contractVersion`。长连接需要支持 `/api/link` 的版本。
+Host 可以独立运行，无需启动 npm 适配器、老六或 AI Worker。先启动 host，用 `GET /health` 查看 `contractVersion`。长连接需要支持 `/api/link` 的版本。
 
-- **老六（Sixer）**可以直接连 host。上面的 `install sixer` 只给它的内置任务配置 hooks 和 MCP 工具。语音程序和 AI Worker 各自单独安装。
-- **AI Worker** 独立运行。配置好模型后，用 `nexus-worker --host 127.0.0.1:5688 --root <Worker状态目录>` 指向本机 host。为它指定独立的状态目录，显式写出 host 的端口。连接成功后在 `peers` 里能找到 `sixer:worker`。Worker 的工具能在所在机器执行命令，只连接可信的 host。
+- **老六（Sixer）**是语音助手，直接连 host，单独安装。
+- **AI Worker** 独立运行。配置好模型后，用 `nexus-worker --host 127.0.0.1:5688 --root <Worker状态目录>` 指向本机 host。为它指定独立的状态目录，显式写出 host 的端口。连接成功后在 `peers` 里能找到 `ai-worker:worker`。Worker 的工具能在所在机器执行命令，只连接可信的 host。
+- **你自己的程序**用同样的方式接入，见[接入你自己的程序](TOOLS_REFERENCE_zh.md#接入你自己的程序)。
 - **Chrome 扩展**支持 ChatGPT 和 DeepSeek。在源码的 `adapters/chrome/` 目录依次运行 `npm ci` 和 `npm run build`。在 Chrome 扩展程序页打开开发者模式，选择“加载已解压的扩展程序”，选中 `adapters/chrome/dist/`。默认连接 `127.0.0.1:5688`，可在扩展选项中修改。打开对话，点扩展图标接入，再点一次断开。发给这个会话的消息会交给网站，扩展会在助手回答完毕后执行其中的 `nexus` 代码块，只接入可信的对话。
 
 ## 6. 多台机器和多个环境
@@ -167,13 +186,9 @@ macOS 上第一次连接时，系统可能会为运行客户端的应用（Claud
 
 IPv6 发现会保持 HTTP 的地址族：本机监听 `::` 时使用 `[::1]`，具体 IPv6 监听地址则按应答中的地址连接。另一台机器的 IPv4 UDP 应答无法确定它的 IPv6 通配监听地址（`::`）；这种情况请配置具体可达的 IPv6 监听地址，或显式指定 `http://[IPv6]:端口`。
 
-### 在局域网外连接
-
-给 host 配对[自己管理的中枢](../relay/deploy/README.md)。每台中枢运行一次 `n2n-nexus-host relay pair`，从标准输入传入配对码。用 `n2n-nexus-host relay status` 查看状态。host 主动连出去，本机可以继续只监听回环地址。`n2n-nexus-host relay off <地址>` 解除一台的配对，省略地址会解除全部配对。中枢能看到转发的消息内容。
-
 ## 7. 检查安装
 
-`n2n-nexus doctor [claude|codex|pi|antigravity|sixer]` 检查已安装的 hook 命令里的 Node 路径与入口脚本、MCP 命令里的 Node 路径与 npx 是否仍然存在、能否运行，Claude Code 的后台等待和唤醒 hook 是否与当前客户端写入的一致（旧版 install 写入的不同），Codex 是否信任 Codex 的 hooks（直接问 Codex），Claude Code、Codex 和 pi 由 `install` 写入的指令文件里是否有 n2n-nexus 的那一段（缺了它，会话可能不照别的会话派来的任务做；报告为 `FAIL n2n-nexus instructions in <文件>: missing`，重新运行 `n2n-nexus install <client>` 即可补上），Antigravity 是否有写着等待器命令的 n2n-nexus 规则、两个设置文件里是否有等待器的授权、`PATH` 上能否找到 `n2n-nexus`，Sixer 是否有叫醒等待中任务的 Stop hook，以及它们连接的 host 是否应答、协议版本是否与客户端一致，有检查失败时以退出码 1 退出。检查会同时读取 hooks 的地址和 MCP 注册中的 `env.NEXUS_ENDPOINT`，一方连接正常不会掩盖另一方的连接故障。使用 `discover` 时，缓存地址连不上会重新查找一次。
+`n2n-nexus doctor [claude|codex|pi|antigravity]` 检查已安装的 hook 命令里的 Node 路径与入口脚本、MCP 命令里的 Node 路径与 npx 是否仍然存在、能否运行，Claude Code 的后台等待和唤醒 hook 是否与当前客户端写入的一致（旧版 install 写入的不同），Codex 是否信任 Codex 的 hooks（直接问 Codex），Claude Code、Codex 和 pi 由 `install` 写入的指令文件里是否有 n2n-nexus 的那一段（缺了它，会话可能不照别的会话派来的任务做；报告为 `FAIL n2n-nexus instructions in <文件>: missing`，重新运行 `n2n-nexus install <client>` 即可补上），Antigravity 是否有写着等待器命令的 n2n-nexus 规则、两个设置文件里是否有等待器的授权、`PATH` 上能否找到 `n2n-nexus`，以及它们连接的 host 是否应答、协议版本是否与客户端一致，有检查失败时以退出码 1 退出。检查会同时读取 hooks 的地址和 MCP 注册中的 `env.NEXUS_ENDPOINT`，一方连接正常不会掩盖另一方的连接故障。使用 `discover` 时，缓存地址连不上会重新查找一次。
 
 ## 8. 升级
 
@@ -198,7 +213,7 @@ n2n-nexus-host auto-update off  # 本机 host
 
 Windows 后台服务在无人登录时也能启动。升级检查由安装服务的用户在登录会话中以普通权限运行，可以使用该用户的网络凭据。用户尚未登录时，检查会等到登录后执行；登录托盘也能补查待处理的请求。
 
-host 会识别原来的 Scoop、Homebrew 或压缩包安装。压缩包升级需要 PATH 上有可用的 GitHub CLI（`gh attestation verify`）以验证发布来源。多个 host 使用同一程序、不同数据目录同时启动时，会等待安装完成，各自重启并验证实际运行版本。已停止的 host 会保持停止。统一命令从 PATH 和标准安装位置查找本机程序，自定义安装目录应在 PATH 上。它会读取主机启动时或执行 `auto-update on --root <目录>` 时记录的数据目录；关闭启动检查不会清除这个位置，也可通过 `NEXUS_ROOT` 指定。
+host 会识别原来的 Scoop、Homebrew 或压缩包安装。压缩包升级需要 PATH 上有可用的 GitHub CLI（`gh attestation verify`）以验证发布来源。压缩包安装的新版本启动不了时，升级程序换回原来的程序并重新启动。还有任务没做完的 host 继续运行旧版本，下次重启后用新版本。多个 host 使用同一程序、不同数据目录同时启动时，会等待安装完成，各自重启并验证实际运行版本。已停止的 host 会保持停止。统一命令从 PATH 和标准安装位置查找本机程序，自定义安装目录应在 PATH 上。它会读取主机启动时或执行 `auto-update on --root <目录>` 时记录的数据目录；关闭启动检查不会清除这个位置，也可通过 `NEXUS_ROOT` 指定。
 
 如果 npm 全局安装目录不可写，`install` 会发出警告，`doctor` 会报告问题。此项检查会跳过项目依赖。
 
@@ -218,7 +233,7 @@ host 会识别原来的 Scoop、Homebrew 或压缩包安装。压缩包升级需
 - host：更新日志要求时，先停止 host 并备份数据目录，再按安装方式升级：
   - Homebrew：运行 `brew update` 和 `brew upgrade n2n-nexus-host`，然后在托盘点**重启**，启动的就是新程序。后台服务在运行 host 时，托盘的**重启**会让服务的 host 换成新程序。
   - Scoop：先退出托盘，因为 Scoop 会跳过正在运行的程序。运行 `scoop update` 和 `scoop update n2n-nexus-host`，再启动 `n2n-nexus-host`。如果 Scoop 仍提示程序正在运行，那是后台服务在用：在管理员终端运行 `n2n-nexus-host service uninstall`，升级后再运行 `n2n-nexus-host service install`。
-  - Windows 发布包：在新版发布包里运行 `n2n-nexus-host.exe install`。
+  - Windows 和 macOS 的发布包：在新版发布包里运行 `n2n-nexus-host.exe install` 或 `./n2n-nexus-host install`。
   - 其他压缩包安装：替换程序后在托盘点**重启**，或按原启动方式重启。
 
 新版本因协议或数据库变化不能自动安装时，托盘会显示**有新版本 X，需手动升级**。
@@ -227,7 +242,7 @@ host 会识别原来的 Scoop、Homebrew 或压缩包安装。压缩包升级需
 
 先退出托盘（菜单里的**退出**）：托盘还在运行时，host 和程序文件都在使用中。在 Windows 上开启过局域网访问的，退出前先取消勾选**允许局域网访问**，经 UAC 确认后会删除防火墙规则。
 
-`n2n-nexus uninstall <claude|codex|pi|antigravity|sixer>` 删除 `install` 写入的 hooks（pi 是它的扩展文件）、MCP 服务（Sixer 的是从它的 `mcp.json` 里删；`hooks.json` 或 `mcp.json` 里没有别的内容时连文件一起删），以及 Claude Code、Codex、pi 用户级指令文件里的标记段落（文件里没有别的内容时连文件一起删）；Antigravity 先删除规则文件、命名 hook 和等待器的授权（授权列表、设置文件、`hooks.json` 或 `rules` 目录里没有别的内容时连同它们一起删）；配置里的其他内容不动。它复制的两个 skill 也会删除；`~/.agents/skills` 里的副本要到 Codex、pi、Antigravity 中最后一个卸载时才删除。如果其他已注册客户端（包括 Claude Code）通过链接共用同一份技能，卸载时会保留它。已打开的 Antigravity 对话会保留它们的消息等待器，直到对话关闭。
+`n2n-nexus uninstall <claude|codex|pi|antigravity>` 删除 `install` 写入的 hooks（pi 是它的扩展文件）、MCP 服务，以及 Claude Code、Codex、pi 用户级指令文件里的标记段落（文件里没有别的内容时连文件一起删）；Antigravity 先删除规则文件、命名 hook 和等待器的授权（授权列表、设置文件、`hooks.json` 或 `rules` 目录里没有别的内容时连同它们一起删）；配置里的其他内容不动。它复制的两个 skill 也会删除；`~/.agents/skills` 里的副本要到 Codex、pi、Antigravity 中最后一个卸载时才删除。如果其他已注册客户端（包括 Claude Code）通过链接共用同一份技能，卸载时会保留它。已打开的 Antigravity 对话会保留它们的消息等待器，直到对话关闭。 `n2n-nexus uninstall sixer` 清掉旧版（`install sixer` 或 `install mr-six`）写进老六 `hooks.json` 和 `mcp.json` 的内容；老六现在直接连 host。
 
 ```bash
 n2n-nexus uninstall claude

@@ -4,7 +4,7 @@
 
 n2n-nexus 的 host：一个 Go 可执行文件，保存全部协调数据，并向 `n2n-nexus` npm 客户端（MCP 适配器和 hooks）提供 [`contract/`](../contract/README.md) 中定义的 HTTP 协议。使用方法见[使用手册](../docs/USER_GUIDE_zh.md)，设计见 [docs/ARCHITECTURE_zh.md](../docs/ARCHITECTURE_zh.md)。
 
-host 还提供 `GET /api/sessions` 和直连客户端用的 `/api/link` WebSocket。老六、AI Worker 和 Chrome 扩展按需接入。host 保存模块数据，也能连接独立部署的[中枢](../relay/deploy/README.md)。
+host 还提供 `GET /api/sessions` 和直连客户端用的 `/api/link` WebSocket。老六、AI Worker 和 Chrome 扩展按需接入。host 保存模块数据。
 
 ## 安装
 
@@ -16,15 +16,13 @@ Go 模块是仓库根目录的 `nexus`（`go.mod` 在根目录），所以 host 
 
 ```
 host/
-├── cmd/n2n-nexus-host/   命令行：托盘（默认）、serve、service、autostart、install（Windows）、auto-update、relay、control、version
+├── cmd/n2n-nexus-host/   命令行：托盘（默认）、serve、service、autostart、install（Windows、macOS）、auto-update、control、version
 ├── internal/             config、protocol、store（+ migrations/）、core、cursors、agents、
-│                         taskdispatch、api、modules、relay、discovery、host、tray、service、update、clock、testhooks
+│                         taskdispatch、api、modules、discovery、host、tray、service、update、clock、testhooks
 └── release/render.mjs    生成一次发布的 Homebrew formula、Scoop manifest 和 winget manifest
 ```
 
 ## 构建和运行
-
-老六的桌面构建给 `host/release/component.sh` 设置 `NEXUS_DESKTOP_UPDATER=1`，额外生成 `sixer-update`，单独安装老六也能更新。独立 Host 默认不构建它。它输出的就是 [`contract/control.json`](../contract/control.json) 里的 `update` 对象。两者都把下载文件、更新状态和安装日志放在各自数据目录的 `updates` 里。
 
 需要 `go.mod` 中指定的 Go 版本。
 

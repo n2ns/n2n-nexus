@@ -1,5 +1,5 @@
 // Package modules keeps the data of modules: small programs such as a memory or
-// reminders, which Sixer's worker and client load. The host knows none of them;
+// reminders, which the programs that connect to the host load. The host knows none of them;
 // it stores JSON values under the module's keys and tells the links that watch
 // them about every change (GET /api/link, frame "data").
 package modules

@@ -31,7 +31,7 @@ Each conversation appears in `peers`. A new direct message is announced to the r
 
 ### Direct clients and web conversations
 
-Use `peers` to find connected clients. You can also inspect `GET /api/sessions` on the host for the IDs, names and clients of online sessions. Sixer can participate directly. To give the separate AI Worker a task, use `assign_task({ to: "sixer:worker", brief: "Report the working directory" })` and check its report. This requires a running worker with a model configured.
+Use `peers` to find connected clients. You can also inspect `GET /api/sessions` on the host for the IDs, names and clients of online sessions. Sixer can participate directly. To give the separate AI Worker a task, use `assign_task({ to: "ai-worker:worker", brief: "Report the working directory" })` and check its report. This requires a running worker with a model configured.
 
 A connected Chrome chat appears as `web:<site>/<conversation id>`. The extension delivers messages through the chat box when the page is ready. It processes tool requests in fenced `nexus` code blocks after the assistant finishes replying. See [direct client setup](INSTALL.md#direct-clients).
 
@@ -85,23 +85,19 @@ n2n-nexus-host service status [--host <addr>] [--port <port>] [--root <dir>]
 # Start the tray at login, or stop doing so
 n2n-nexus-host autostart on|off [--root <dir>]
 
-# Windows: install or upgrade from the folder of an extracted release (default %LOCALAPPDATA%\Programs\N2N Nexus)
+# Windows, macOS: install or upgrade from the folder of an extracted release
+# (default %LOCALAPPDATA%\Programs\N2N Nexus, ~/Applications/N2N Nexus)
 n2n-nexus-host install [--dir <dir>]
 
-# Reach this host from outside through relays on your own servers. pair reads the pairing
-# code (nexus://pair?...) of one relay from standard input; run it again for the next relay.
-# The first one paired is the main one. A running host follows within seconds.
-n2n-nexus-host relay pair|status [--root <dir>]
-n2n-nexus-host relay off [--root <dir>] [<address of the relay>]   # without the address: all
+# For other installers: install and start the host unless this computer has one; prints one line of JSON
+n2n-nexus-host install --if-absent [--dir <dir>]
 
 # JSON control interface for other programs on this computer (contract/control.json; exit 0 ok, 1 error, 2 bad CLI)
 n2n-nexus-host control status [--root <dir>]
 n2n-nexus-host control lan on|off [--root <dir>]
 n2n-nexus-host control autostart on|off [--root <dir>]
-n2n-nexus-host control relay-pair [--root <dir>]      # reads pairing code from stdin
-n2n-nexus-host control relay-off <address> [--root <dir>]
-n2n-nexus-host control update-check [--root <dir>]
-n2n-nexus-host control update-install [--root <dir>]
+n2n-nexus-host control update-check [--root <dir>]     # the newer release, if any
+n2n-nexus-host control update-install [--root <dir>]   # upgrade as auto-update run does, answer in JSON
 
 n2n-nexus-host auto-update check|status|off
 n2n-nexus-host auto-update on|run [--root <dir>]
@@ -110,8 +106,6 @@ n2n-nexus-host version
 
 Under `sudo`, the service uses the default data and log directories of the user who ran `sudo`, unless `--root` names another data directory. Only one host runs per data directory: a second one exits with "another n2n-nexus-host is running".
 
-For a standalone host installed through an archive, Homebrew or Scoop, use `auto-update`. The `control update-check` and `control update-install` commands are for bundles built with a signed update feed.
-
 ### n2n-nexus commands
 
 ```bash
@@ -119,14 +113,14 @@ For a standalone host installed through an archive, Homebrew or Scoop, use `auto
 NEXUS_ENDPOINT=http://127.0.0.1:5688 n2n-nexus mcp [--id <instance id>]
 
 # Install / remove the hooks and MCP server for Claude Code, Codex, pi or Antigravity (and the block in the client's user-level instructions; for pi the hooks are an extension file; for Antigravity also its rule file and the waiter's permission grants)
-n2n-nexus install <claude|codex|pi|antigravity|sixer> [--endpoint <url>] [--node <path>]
-n2n-nexus uninstall <claude|codex|pi|antigravity|sixer>
+n2n-nexus install <claude|codex|pi|antigravity> [--endpoint <url>] [--node <path>]
+n2n-nexus uninstall <claude|codex|pi|antigravity>
 n2n-nexus update
 n2n-nexus auto-update check|run|on|off|status
 
 # Check that the installed hook and MCP commands still run and that the host answers
 # with the client's contract version (exit 1 when not)
-n2n-nexus doctor [claude|codex|pi|antigravity|sixer]
+n2n-nexus doctor [claude|codex|pi|antigravity]
 
 # Start a worker conversation for a task in its own worktree and tmux server; end it again
 n2n-nexus launch --repo <path> --base <branch> --client <claude|codex|pi|antigravity> --task <taskId> --prompt <text>
@@ -186,8 +180,6 @@ Override the data directory with `--root <path>` or `NEXUS_ROOT`.
 <data directory>/
 ├── nexus.db          # module data, projects, assets, docs, meetings, global chat, events, tasks, read cursors, conversations, direct messages
 ├── settings.json     # host settings (see above)
-├── host-id           # random ID of this host, by which paired devices know it
-├── relay.json        # the pairings with relays and their tokens, readable by you only (relay-state.json: how they stand)
 └── host.lock         # one host per data directory
 ```
 

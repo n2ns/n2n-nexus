@@ -301,7 +301,7 @@ func TestTrayInProcessRestartsOnRequest(t *testing.T) {
 	logDir := t.TempDir()
 	s := config.Defaults()
 	s.Host = "127.0.0.1"
-	s.Port = 0
+	s.Port = freePort(t)
 	if err := config.SaveSettings(dataDir, s); err != nil {
 		t.Fatal(err)
 	}
@@ -313,16 +313,12 @@ func TestTrayInProcessRestartsOnRequest(t *testing.T) {
 		a.mu.Unlock()
 		t.Fatalf("tray did not start in-process host: %v", a.lastErr)
 	}
-	s.Port = a.h.Addr.Port
 	a.mu.Unlock()
 	defer func() {
 		a.mu.Lock()
 		a.stopHost()
 		a.mu.Unlock()
 	}()
-	if err := config.SaveSettings(dataDir, s); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := SetLAN(dataDir, true); err != nil {
 		t.Fatal(err)
 	}
@@ -336,6 +332,8 @@ func TestTrayInProcessRestartsOnRequest(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	info, _ := host.ReadLock(dataDir)
-	t.Fatalf("in-process tray host did not restart onto 0.0.0.0: lock=%+v", info)
+	a.mu.Lock()
+	err := a.lastErr
+	a.mu.Unlock()
+	t.Fatalf("in-process tray host did not restart onto 0.0.0.0: %v", err)
 }
