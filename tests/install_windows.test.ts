@@ -64,7 +64,7 @@ it("reinstalls and removes hooks from a checkout whose path omits the package na
 describe("Codex Windows hooks", () => {
     it("writes a PowerShell command for every Codex lifecycle event", () => {
         const entries = install("codex");
-        expect(entries).toHaveLength(6);
+        expect(entries).toHaveLength(8);
         for (const hook of entries) {
             expect(hook.commandWindows).toMatch(/^& '/);
             expect(hook.commandWindows).toContain("$user''s-");

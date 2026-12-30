@@ -130,6 +130,30 @@ export function cachedEndpoint(): { endpoint: string; ageMs: number } | null {
     }
 }
 
+const unreachableFile = () => path.join(os.homedir(), ".n2n-nexus", "unreachable-endpoint");
+
+/** Remember that nothing answered at `endpoint` just now. */
+export function markUnreachable(endpoint: string): void {
+    try {
+        fs.mkdirSync(path.dirname(unreachableFile()), { recursive: true });
+        fs.writeFileSync(unreachableFile(), endpoint + "\n");
+    } catch { /* best effort, as the cache above */ }
+}
+
+/** How long ago `endpoint` was found not to answer, or undefined when it has answered since. */
+export function unreachableFor(endpoint: string): number | undefined {
+    try {
+        if (fs.readFileSync(unreachableFile(), "utf8").trim() !== endpoint) return undefined;
+        return Math.max(0, Date.now() - fs.statSync(unreachableFile()).mtimeMs);
+    } catch {
+        return undefined;
+    }
+}
+
+export function clearUnreachable(): void {
+    fs.rmSync(unreachableFile(), { force: true });
+}
+
 /**
  * The endpoint to use for a configured value: anything but `discover` as is.
  * For `discover`: the cached result unless `fresh`, else a lookup. A found

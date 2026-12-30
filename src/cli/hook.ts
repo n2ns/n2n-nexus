@@ -20,7 +20,7 @@ import {
     isHookClient, type HookClient, type HookResponse
 } from "../contract.js";
 import { NexusClient, NexusTransportError, REQUEST_TIMEOUT_CODE } from "../client/nexus-client.js";
-import { DISCOVER_ENDPOINT, configuredEndpoint, resolveEndpoint } from "../client/discovery.js";
+import { DISCOVER_ENDPOINT, clearUnreachable, configuredEndpoint, markUnreachable, resolveEndpoint, unreachableFor } from "../client/discovery.js";
 import { deliverWake, removeWakeFile, takeWake, watchPaths } from "./claude-wake.js";
 import { SHELL_NAMES, hookClientPid, parsePid, processAlive } from "./client-process.js";
 import { machineInfo } from "./machine.js";
@@ -28,6 +28,13 @@ import { cleanTitle, readTitle } from "./title.js";
 
 /** Errors after which a discovered daemon is looked up again: it was never reached, so resending is safe. */
 const UNREACHABLE_CODES = new Set(["ECONNREFUSED", "EHOSTUNREACH", "ENETUNREACH", "ETIMEDOUT", "EADDRNOTAVAIL"]);
+/** Errors that take seconds to show: the address does not answer at all. */
+const SILENT_CODES = new Set(["ETIMEDOUT", "EHOSTUNREACH"]);
+/** How long the hooks of tool calls leave an address alone that did not answer. */
+const UNREACHABLE_TTL_MS = 60_000;
+/** How long a connection to such an address may take when it is tried again. */
+const RETRY_CONNECT_MS = 1000;
+const TOOL_EVENTS = new Set(["PreToolUse", "PermissionRequest", "PostToolUse", "PostToolUseFailure", "PostToolBatch"]);
 /** Events whose forwarded input carries the conversation's title. */
 const TITLE_EVENTS = new Set(["SessionStart", "UserPromptSubmit", "Stop"]);
 
@@ -142,8 +149,10 @@ async function forwardEvent(argv: string[], client: HookClient, configured: stri
         input = mapped;
     } else {
         for (const field of HOOK_INPUT_FIELDS) {
-            if (field !== "tool_input_digest" && Object.prototype.hasOwnProperty.call(stdin, field)) input[field] = stdin[field];
+            if (Object.prototype.hasOwnProperty.call(stdin, field)) input[field] = stdin[field];
         }
+        // Codex names the turn of an event where Claude Code names the prompt.
+        if (client === "codex" && typeof stdin.turn_id === "string") input.prompt_id = stdin.turn_id;
         if (client === "claude" && (input.hook_event_name === "PreToolUse" || input.hook_event_name === "PermissionRequest")
             && isPlainObject(stdin.tool_input)) {
             try {
@@ -170,19 +179,28 @@ async function forwardEvent(argv: string[], client: HookClient, configured: stri
         const pid = parsePid(argValue(argv, "--client-pid"));
         if (pid !== undefined) input.client_pid = pid;
     }
-    // SessionEnd must finish within Codex's 3 s hook limit (discovery included): a short budget and a single attempt.
-    const sessionEnd = event === "SessionEnd";
+    // These must finish within Codex's 3 s hook limit (discovery included): a short budget and a single attempt.
+    const single = event === "SessionEnd" || (client === "codex" && event === "Interrupt");
     // Not for Sixer: the host takes a pulse of that client for the presence of its program, which calls the
     // host itself and listens for as long as it runs; a task at work must not be turned into listening.
     const offer = (event === "SessionStart" || event === "UserPromptSubmit") && !input.agent_id && input.session_id && client !== "sixer";
     if (offer) input.monitor_id = randomUUID();
-    const timeoutMs = sessionEnd ? SESSION_END_REQUEST_TIMEOUT_MS : HOOK_REQUEST_TIMEOUT_MS;
+    const timeoutMs = single ? SESSION_END_REQUEST_TIMEOUT_MS : HOOK_REQUEST_TIMEOUT_MS;
 
     /** Send to `endpoint`; nothing listening there is reported with what to do about it. */
     const send = async (endpoint: string): Promise<HookResponse> => {
+        // A computer that is off or in another network answers nothing, and each of the hooks around a tool
+        // call would wait for it. What begins or ends a turn is still tried, so the host is used once it is back.
+        const silentMs = unreachableFor(endpoint);
+        if (silentMs !== undefined && silentMs < UNREACHABLE_TTL_MS && typeof event === "string" && TOOL_EVENTS.has(event)) {
+            throw new Error(`${endpoint} did not answer ${Math.round(silentMs / 1000)} s ago; ${event} was not sent.`);
+        }
         try {
-            return await new NexusClient({ endpoint }).hook({ client, input }, timeoutMs);
+            const answer = await new NexusClient({ endpoint }).hook({ client, input }, timeoutMs, silentMs === undefined ? undefined : RETRY_CONNECT_MS);
+            if (silentMs !== undefined) clearUnreachable();
+            return answer;
         } catch (error) {
+            if (error instanceof NexusTransportError && SILENT_CODES.has(error.code ?? "")) markUnreachable(endpoint);
             if (!(error instanceof NexusTransportError && error.code === "ECONNREFUSED")) throw error;
             throw new NexusTransportError(`No n2n-nexus-host at ${endpoint}. ${noDaemonHint(endpoint)}`, error.code);
         }
@@ -196,7 +214,7 @@ async function forwardEvent(argv: string[], client: HookClient, configured: stri
         // The cached daemon is gone: look again, and fall back to the local endpoint if none answers.
         const code = error instanceof NexusTransportError ? error.code ?? "" : "";
         const unreachable = UNREACHABLE_CODES.has(code) || code === REQUEST_TIMEOUT_CODE;
-        if (configured !== DISCOVER_ENDPOINT || !unreachable || sessionEnd) throw error;
+        if (configured !== DISCOVER_ENDPOINT || !unreachable || single) throw error;
         const found = await resolveEndpoint(configured, { fresh: true });
         if (found === target) throw error;
         target = found;
@@ -244,6 +262,8 @@ const WAIT_DEADLINE_MS = (WAIT_HOOK_TIMEOUT_SEC - 10) * 1000;
 /** A wake from the host: the notification text and the id its delivery is reported under. */
 type Wake = { text: string; dispatchId: string; endpoint: string };
 
+/** The longest pause before a wait asks a host again that it could not reach: an idle conversation is back online that soon. */
+const RECONNECT_MAX_DELAY_MS = 30_000;
 const WAIT_RETRY_CODES = new Set([...UNREACHABLE_CODES, "ECONNRESET", "EPIPE", "ENOTFOUND", "EAI_AGAIN", REQUEST_TIMEOUT_CODE]);
 
 /** waitForWake's answer when the host says the session has ended (SessionEnd or go_offline). */
@@ -268,12 +288,12 @@ export async function waitForWake(client: HookClient, sessionId: string, configu
         if (remaining <= 0 || stop()) return null;
         let response: HookResponse;
         try {
-            response = await new NexusClient({ endpoint }).hook({ client, input: { hook_event_name: BACKGROUND_WAIT_EVENT, session_id: sessionId, ...(promptId ? { prompt_id: promptId } : {}), ...(turnWait ? { turn_wait: true } : {}) } }, Math.min(WAIT_REQUEST_TIMEOUT_MS, remaining));
+            response = await new NexusClient({ endpoint }).hook({ client, input: { hook_event_name: BACKGROUND_WAIT_EVENT, session_id: sessionId, ...(promptId ? { prompt_id: promptId } : {}), ...(turnWait ? { turn_wait: true } : {}) } }, Math.min(WAIT_REQUEST_TIMEOUT_MS, remaining), Math.min(HOOK_REQUEST_TIMEOUT_MS, remaining));
         } catch (error) {
             if (!(error instanceof NexusTransportError) || !WAIT_RETRY_CODES.has(error.code ?? "")) throw error;
             if (Date.now() + delay >= deadline) return null;
             await new Promise((resolve) => setTimeout(resolve, delay));
-            delay = Math.min(delay * 2, WAKE_RETRY_MAX_DELAY_MS);
+            delay = Math.min(delay * 2, RECONNECT_MAX_DELAY_MS);
             fresh = true;
             continue;
         }
@@ -304,7 +324,7 @@ export function nextQueueRetry(delay: number): number | null {
  * `--wait`, started by a Stop hook when a turn ends. Claude runs it as an
  * asyncRewake hook: exit code 2 with the notification on stderr wakes the
  * conversation. Sixer does the same for a task whose model says it waits
- * for an answer, and ends the hook when the task goes on or ends. Codex has no such hook, so its Stop hook starts a detached copy
+ * for an answer, and ends the hook when the task goes on or ends. Codex has no such hook, so its Stop hook, and its Interrupt hook for a turn that the user stopped, starts a detached copy
  * (`--session <id>`) and returns at once; the copy hands the notification (one
  * line; the started turn's UserPromptSubmit hook brings the texts) to
  * `codex queue` (NEXUS_CODEX_COMMAND, default `codex`), which starts a turn,
@@ -342,7 +362,6 @@ async function runWait(argv: string[]): Promise<number> {
         if (typeof stdin.prompt_id === "string") promptId = stdin.prompt_id;
         turnWait = client === "claude" && stdin.hook_event_name === "UserPromptSubmit";
         if (client === "codex" || turnWait) {
-            const { entryScript } = await import("./entry.js");
             const args = [entryScript(), "hook", client, "--wait", "--session", sessionId, ...(turnWait ? ["--turn-wait"] : []), ...(promptId ? ["--prompt-id", promptId] : []), ...(argValue(argv, "--endpoint") ? ["--endpoint", configured] : [])];
             // A Claude copy reads CLAUDE_PID from the environment it inherits.
             await startDetached(process.execPath, args, client === "codex" ? hookClientPid : undefined);
