@@ -26,7 +26,7 @@ import (
 //go:embed schema.sql
 var schema string
 
-const schemaVersion = 1
+const schemaVersion = 2
 
 // Store is the open database.
 type Store struct{ db *sql.DB }
@@ -62,6 +62,12 @@ func Open(path string) (*Store, error) {
 		}
 		if version > schemaVersion {
 			return fmt.Errorf("the database has version %d, this program knows only %d", version, schemaVersion)
+		}
+		if version == 1 {
+			// Old registrations were for a desktop proxy. Only the admin login survives.
+			if _, err := tx.Exec("DROP TABLE calls; DROP TABLE answers; DROP TABLE devices;"); err != nil {
+				return err
+			}
 		}
 		_, err := tx.Exec(schema)
 		return err
@@ -216,6 +222,9 @@ func revoke(tx *sql.Tx, device, at int64) error {
 	}
 	if n == 0 {
 		return ErrNoDevice
+	}
+	if _, err := tx.Exec("DELETE FROM hosts WHERE device = ?", device); err != nil {
+		return err
 	}
 	if _, err := tx.Exec("DELETE FROM calls WHERE device = ?", device); err != nil {
 		return err
