@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -19,6 +18,7 @@ import (
 	"nexus/host/internal/discovery"
 	"nexus/host/internal/host"
 	"nexus/host/internal/program"
+	"nexus/host/internal/relay"
 	"nexus/host/internal/service"
 	"nexus/host/internal/tray"
 	"nexus/host/internal/update"
@@ -117,7 +117,7 @@ func controlCmd(args []string, out, errOut io.Writer) int {
 	}
 	cmd, rest := pos[0], pos[1:]
 	switch cmd {
-	case "status", "update-check", "update-install":
+	case "pair", "status", "update-check", "update-install":
 		if len(rest) != 0 {
 			fmt.Fprintf(errOut, "control %s: unexpected argument\n", cmd)
 			return 2
@@ -150,6 +150,12 @@ func controlCmd(args []string, out, errOut io.Writer) int {
 	}
 
 	switch cmd {
+	case "pair":
+		pairing, err := requestPairing(root, zh)
+		if err != nil {
+			return writeControlErr(out, err)
+		}
+		return writeControlJSON(out, 0, pairing)
 	case "status":
 		// Read-only.
 	case "lan":
@@ -305,7 +311,7 @@ func buildControlStatus(root string) (controlStatus, error) {
 	lan := tray.IsLAN(s)
 	lanAddrs := []string{}
 	if lan && s.Port > 0 {
-		lanAddrs = localLANAddresses(s.Port)
+		lanAddrs = relay.LANAddresses(s.Port)
 	}
 
 	computer, _ := os.Hostname()
@@ -347,44 +353,6 @@ func localAddressOf(lockAddr string, s config.Settings) string {
 		}
 	}
 	return service.HealthAddr(s.Host, s.Port)
-}
-
-func localLANAddresses(port int) []string {
-	ifaces, err := net.Interfaces()
-	if err != nil {
-		return []string{}
-	}
-	var out []string
-	seen := map[string]bool{}
-	for _, iface := range ifaces {
-		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
-			continue
-		}
-		addrs, err := iface.Addrs()
-		if err != nil {
-			continue
-		}
-		for _, a := range addrs {
-			ipNet, ok := a.(*net.IPNet)
-			if !ok {
-				continue
-			}
-			ip := ipNet.IP.To4()
-			if ip == nil || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsMulticast() {
-				continue
-			}
-			hp := net.JoinHostPort(ip.String(), strconv.Itoa(port))
-			if !seen[hp] {
-				seen[hp] = true
-				out = append(out, hp)
-			}
-		}
-	}
-	sort.Strings(out)
-	if out == nil {
-		return []string{}
-	}
-	return out
 }
 
 // fetchOnlineSessions reads the running host's online sessions via the read-only

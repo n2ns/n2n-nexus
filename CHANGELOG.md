@@ -12,6 +12,7 @@ Upgrade the standalone Host manually; it does not upgrade to this release by its
 
 ### Added
 
+- Use `n2n-nexus-host pair` to display a QR code and a link for a phone on the same LAN. `control pair` returns the same link for other programs.
 - LAN discovery and `/health` now include the computer name and a stable Host ID. The ID stays the same when the Host restarts with the same data directory.
 - The Host connects to paired relays. Use `n2n-nexus-host relay pair|status|off` to manage them. The `relays` request on `/api/link` lists their addresses in pairing order.
 - Clients can subscribe to the task list on a link with `watchTasks`. The Host sends the tasks once and then every change, so clients no longer have to call `list_tasks` repeatedly. Changes do not wake a model.
