@@ -67,8 +67,7 @@
     "notifyListLimit": 5,
     "notifyTextChars": 5000,
     "maxHostnameChars": 80,
-    "maxTurnTextChars": 32000,
-    "maxApprovalInputBytes": 65536
+    "maxTurnTextChars": 32000
   },
   "texts": {
     "noticePrefix": "[n2n-nexus]",
@@ -404,7 +403,7 @@
                 "type": "string"
               },
               "type": {
-                "description": "sessionDone: the session finished its turn, or went offline (notifyWhenIdle). taskNotAccepted: the session has not accepted the task in time. taskCancelled: the session, which assigned the task, cancelled it. taskReassigned: the session gave the task to another one; dispatchId is the assignment that ended. taskExpired: the task, which the session assigned, passed its deadline. messageExpired: the session did not read the message in time. meetingEnded. stanceNeeded: the draft waits for the stance of this session. stanceMissing: others have not endorsed this session's draft yet. stanceTaken: the session took the stance on this session's draft. \"\": a notice stored by a host of version 0.23.0 or older, only its text is known",
+                "description": "sessionDone: the session finished its turn, or went offline (notifyWhenIdle). taskNotAccepted: the session has not accepted the task in time. taskCancelled: the session cancelled the task, either as its owner or on behalf of the user. taskReassigned: the session gave the task to another one; dispatchId is the assignment that ended. taskExpired: the task, which the session assigned, passed its deadline. messageExpired: the session did not read the message in time. meetingEnded. stanceNeeded: the draft waits for the stance of this session. stanceMissing: others have not endorsed this session's draft yet. stanceTaken: the session took the stance on this session's draft. \"\": a notice stored by a host of version 0.23.0 or older, only its text is known",
                 "type": "string",
                 "enum": [
                   "sessionDone",
@@ -762,7 +761,7 @@
         },
         "input": {
           "type": "object",
-          "description": "Tool input. Omit when it exceeds maxApprovalInputBytes."
+          "description": "Full tool input, including long plans and file contents."
         },
         "truncated": {
           "type": "boolean"

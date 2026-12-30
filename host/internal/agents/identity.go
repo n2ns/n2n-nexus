@@ -44,7 +44,8 @@ func (a *Agents) Identity(c api.Call) (api.Identity, error) {
 					return api.Identity{}, err
 				}
 			}
-			return api.Identity{Kind: api.IdentitySession, ID: s.ID, Name: s.Name, Instance: c.Actor(), Subagent: subagent && named == s.ID}, nil
+			return api.Identity{Kind: api.IdentitySession, ID: s.ID, Name: s.Name, Instance: c.Actor(),
+				Subagent: subagent && named == s.ID, UserClient: a.isDirect(s.Client) && s.Client != web && !s.TasksOnly}, nil
 		}
 	}
 	if c.InstanceID != "" {

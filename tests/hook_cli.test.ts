@@ -61,7 +61,7 @@ async function startFakeDaemon(): Promise<FakeDaemon> {
     const replies = new Set<NodeJS.Timeout>();
     const { server, endpoint } = await listen((req, res) => {
         let raw = "";
-        req.on("data", (chunk) => { raw += chunk; });
+        req.setEncoding("utf8").on("data", (chunk) => { raw += chunk; });
         req.on("end", () => {
             const body = JSON.parse(raw) as Record<string, unknown>;
             fake.requests!.push({ url: req.url ?? "", body });
@@ -260,8 +260,10 @@ describe("n2n-nexus hook, forwarding", () => {
         expect(plan.decision).toEqual(decided({ behavior: "deny", message: "smaller" }));
         const agreed = await ask("ExitPlanMode", { plan: "p" }, { approval: { allow: true } });
         expect(agreed.decision).toEqual(decided({ behavior: "allow", updatedInput: { plan: "p" } }));
-        const long = await ask("Write", { content: "界".repeat(30_000) }, { gone: true });
-        expect(long).toEqual({ count: 1, approval: { kind: "permission", via: "approve", tool: "Write", truncated: true }, decision: "" });
+        const input = { content: "界".repeat(30_000) };
+        const long = await ask("Write", input, { approval: { allow: true } });
+        expect(long).toEqual({ count: 1, approval: { kind: "permission", via: "approve", tool: "Write", input, truncated: false },
+            decision: decided({ behavior: "allow" }) });
     });
 
     it("takes what Codex asks from its tool call, and what a prompt answers", async () => {

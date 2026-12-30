@@ -226,7 +226,7 @@ HTTP 客户端：hooks 调用 `POST /api/hook`，请求体为 `{ client: "claude
 ```
 
 - `messages`：`answers` 是这条消息回答的、你发出的那条消息或广播。你派出的任务有汇报时带 `report`，派给你的任务带 `assignment`（`taskId`、`dispatchId`、`revision`、`brief`）；请用它们，不要用写给模型看的 `text`。
-- `notices`：`type` 有 `sessionDone`（会话做完了一轮，`offline` 为 true 时是离线了；用 `notifyWhenIdle` 要求的）、`taskNotAccepted`（没人接活）、`taskCancelled`、`taskReassigned`、`taskExpired`（`dispatchId` 那次派给你的活已经结束：派活方取消了任务、改派给了别的会话，或任务到了截止时间）、`messageExpired`（带 `messageId`）、`meetingEnded`（带 `meetingId`）、`stanceNeeded`、`stanceMissing`、`stanceTaken`（带 `meetingId` 和 `draft`，最后一种还带 `stance`），旧版 host 留下的通知是 `""`。`session` 和 `name` 是通知所说的会话。
+- `notices`：`type` 有 `sessionDone`（会话做完了一轮，`offline` 为 true 时是离线了；用 `notifyWhenIdle` 要求的）、`taskNotAccepted`（没人接活）、`taskCancelled`、`taskReassigned`、`taskExpired`（`dispatchId` 那次派给你的活已经结束：用户或派活方取消了任务、派活方改派给了别的会话，或任务到了截止时间）、`messageExpired`（带 `messageId`）、`meetingEnded`（带 `meetingId`）、`stanceNeeded`、`stanceMissing`、`stanceTaken`（带 `meetingId` 和 `draft`，最后一种还带 `stance`），旧版 host 留下的通知是 `""`。`session` 和 `name` 是通知所说的会话。
 - 这里的正文从不截断；`cut` 表示 `wake` 没有完整显示这一条。`wake` 最多列五条消息、5000 个字符，只有它完整显示的消息才会标为已读：它没有全部显示时请调用 `read`，否则 24 小时后发送方会收到“消息已过期”的通知。
 
 钩子客户端只得到 `wake` 和 `dispatchId`。host 不验证调用方身份：走 HTTP 时，它分不出适配器和冒用其名字的其他程序（见 [SECURITY_zh.md](SECURITY_zh.md) 的本机信任模型）。
@@ -542,7 +542,7 @@ HTTP 客户端：hooks 调用 `POST /api/hook`，请求体为 `{ client: "claude
 
 ### `cancel_task`
 
-取消待处理或运行中的任务。已派工的任务由发起派工的会话调用此工具。
+取消待处理或运行中的任务。已派工的任务可以由发起派工的会话取消，用户也可以在连着同一台 Host 的设备上取消。
 
 | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |

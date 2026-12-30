@@ -124,6 +124,8 @@ type Identity struct {
 	Instance string
 	// Subagent: the call comes from a sub-agent of the session, not the conversation itself.
 	Subagent bool
+	// UserClient is a direct application through which the user answers sessions.
+	UserClient bool
 }
 
 // Identity kinds.
@@ -197,7 +199,7 @@ const (
 	NoticeTaskNotAccepted = "taskNotAccepted"
 	// NoticeMessageExpired: a message expired before its recipient, the session, read it.
 	NoticeMessageExpired = "messageExpired"
-	// NoticeTaskCancelled: the session, which assigned the task to the recipient, cancelled it.
+	// NoticeTaskCancelled: the session cancelled the task as its owner or on behalf of the user.
 	NoticeTaskCancelled = "taskCancelled"
 	// NoticeTaskReassigned: the session, which assigned the task to the recipient, gave it to another one.
 	NoticeTaskReassigned = "taskReassigned"
