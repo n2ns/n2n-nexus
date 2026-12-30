@@ -33,7 +33,10 @@
     "source",
     "reason",
     "agent_id",
-    "prompt_id"
+    "prompt_id",
+    "last_assistant_message",
+    "approval",
+    "approval_id"
   ],
   "backgroundWaitEvent": "BackgroundWait",
   "wakeResultEvent": "WakeResult",
@@ -63,7 +66,9 @@
     "previewChars": 100,
     "notifyListLimit": 5,
     "notifyTextChars": 5000,
-    "maxHostnameChars": 80
+    "maxHostnameChars": 80,
+    "maxTurnTextChars": 32000,
+    "maxApprovalInputBytes": 65536
   },
   "texts": {
     "noticePrefix": "[n2n-nexus]",
@@ -145,6 +150,20 @@
             "confirm": {
               "description": "A direct client confirms the output of this event with WakeResult when the output has a dispatchId. Then the output also has the fields of wakeOutput except wake. Until it is confirmed it counts as not delivered: its news comes again when the link ends or the host starts anew. Without it the news of an output that is lost on the way does not come again",
               "type": "boolean"
+            },
+            "last_assistant_message": {
+              "type": "string"
+            },
+            "approval": {
+              "$ref": "#/schemas/approval"
+            },
+            "approval_id": {
+              "type": "string",
+              "description": "Continue a PermissionRequest after a timeout."
+            },
+            "tasks_only": {
+              "type": "boolean",
+              "description": "On a direct client SessionStart, receive assigned tasks but skip broadcasts."
             }
           }
         }
@@ -161,7 +180,40 @@
           "type": [
             "object",
             "null"
-          ]
+          ],
+          "description": "A PermissionRequest with approval waits up to listenWaitMs for an approval answer. On timeout repeat with approval_id. On gone exit without a decision.",
+          "properties": {
+            "approval": {
+              "type": "object",
+              "properties": {
+                "allow": {
+                  "type": "boolean"
+                },
+                "message": {
+                  "type": "string"
+                },
+                "answers": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "allow"
+              ],
+              "additionalProperties": false
+            },
+            "approval_id": {
+              "type": "string"
+            },
+            "timeout": {
+              "type": "boolean"
+            },
+            "gone": {
+              "type": "boolean"
+            }
+          }
         }
       },
       "required": [
@@ -667,6 +719,85 @@
         "environment",
         "utcOffset"
       ]
+    },
+    "approval": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "permission",
+            "plan",
+            "question"
+          ]
+        },
+        "via": {
+          "enum": [
+            "approve",
+            "say"
+          ]
+        },
+        "tool": {
+          "type": "string"
+        },
+        "input": {
+          "type": "object",
+          "description": "Tool input. Omit when it exceeds maxApprovalInputBytes."
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "questions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "question": {
+                "type": "string"
+              },
+              "header": {
+                "type": "string"
+              },
+              "options": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string"
+                    },
+                    "description": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "label",
+                    "description"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "multiSelect": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "question",
+              "header",
+              "options",
+              "multiSelect"
+            ],
+            "additionalProperties": false
+          },
+          "description": "Only for kind question."
+        }
+      },
+      "required": [
+        "kind",
+        "via",
+        "tool",
+        "truncated"
+      ],
+      "additionalProperties": false
     }
   }
 }

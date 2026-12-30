@@ -1,5 +1,5 @@
 // Package api is the host's HTTP server: GET /health, GET /api/tools,
-// POST /api/tools/call, POST /api/hook (contract/errors.json) and the WebSocket
+// POST /api/pairing, POST /api/pair, POST /api/tools/call, POST /api/hook and the WebSocket
 // GET /api/link that carries the same requests (link.go), behind the
 // Host / browser-origin guard, the body limit and the rate limits. Tools and
 // the hook handler are registered by the core and agents packages.
@@ -261,7 +261,7 @@ func Errorf(format string, args ...any) error {
 	return &ToolError{Message: fmt.Sprintf(format, args...)}
 }
 
-// Options configure a Server; every function and Modules are required.
+// Options configure a Server. Pairing handlers are optional.
 type Options struct {
 	Version      string
 	Contract     *protocol.Contract
@@ -270,7 +270,7 @@ type Options struct {
 	RateLimit    float64
 	RateBurst    float64
 	Logger       *log.Logger
-	// Health adds fields to GET /health (the agents' session count).
+	// Health adds the computer identity and session count to GET /health.
 	Health func() map[string]any
 	// Sessions lists the online sessions for GET /api/sessions (read-only).
 	Sessions func() ([]OnlineSession, error)
@@ -281,19 +281,34 @@ type Options struct {
 	LinkClosed func(link int64)
 	// Modules keeps the data of modules, reached on a link.
 	Modules *modules.Data
+
+	// Relays lists the paired addresses in pairing order. Paired acknowledges
+	// that a device saved the pairing, by the SHA-256 of its token.
+	Relays func() []string
+	Paired func(tokenHash string)
+	// Pairing issues a device pairing on the local computer. Redeem exchanges
+	// a short code. Both return the HTTP status and response body.
+	Pairing func(context.Context) (int, any)
+	Redeem  func(code string) (int, any)
+	LAN     bool
+	// LeftBehind follows a delayed call by a device that may have disconnected.
+	LeftBehind func(sessionID string)
 }
 
 // Server routes requests to the registered tools and hook handler.
 type Server struct {
-	opts       Options
-	mu         sync.RWMutex
-	tools      map[string]ToolFunc
-	hook       HookFunc
-	watchPeers PeerWatchFunc
-	watchTasks TaskWatchFunc
-	instances  *RateLimiter
-	addresses  *RateLimiter
-	hooks      *RateLimiter
+	opts           Options
+	mu             sync.RWMutex
+	tools          map[string]ToolFunc
+	hook           HookFunc
+	watchPeers     PeerWatchFunc
+	watchTasks     TaskWatchFunc
+	watchTurns     WatchFunc
+	watchApprovals WatchFunc
+	approve        ApproveFunc
+	instances      *RateLimiter
+	addresses      *RateLimiter
+	hooks          *RateLimiter
 	// hookAddresses bounds hooks per client address apart from tool calls (many sessions from one address).
 	hookAddresses *RateLimiter
 	allowed       map[string]bool
@@ -431,6 +446,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		maps.Copy(body, s.opts.Health())
 		maps.Copy(body, map[string]any{"ok": true, "service": "n2n-nexus", "version": s.opts.Version, "contractVersion": s.opts.Contract.Version})
 		writeJSON(w, 200, body, nil)
+	case r.Method == http.MethodPost && (path == "/api/pairing" || path == "/api/pair"):
+		s.servePair(w, r)
 	case r.Method == http.MethodGet && path == "/api/tools":
 		writeJSON(w, 200, s.toolList(), map[string]string{"X-Nexus-Tools": toolsRevision})
 	case r.Method == http.MethodGet && path == "/api/sessions":
@@ -453,6 +470,43 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeCloseError(w, &httpError{status: http.StatusNotFound, message: fmt.Sprintf("Not found: %s %s", r.Method, path)})
 	}
+}
+
+// Pairing issues a device credential, so only a local program may ask for
+// it. A phone on the LAN can only exchange a short code.
+func (s *Server) servePair(w http.ResponseWriter, r *http.Request) {
+	issue := r.URL.Path == "/api/pairing"
+	if !net.ParseIP(remoteIP(r)).IsLoopback() && (issue || !s.opts.LAN) {
+		writeCloseError(w, &httpError{status: http.StatusForbidden, message: "Local requests only"})
+		return
+	}
+	body, e := readBody(w, r)
+	if e != nil {
+		writeError(w, e)
+		return
+	}
+	if issue {
+		if s.opts.Pairing == nil {
+			writeError(w, &httpError{status: http.StatusNotImplemented, message: "Pairing unavailable"})
+			return
+		}
+		status, answer := s.opts.Pairing(r.Context())
+		writeJSON(w, status, answer, nil)
+		return
+	}
+	var req struct {
+		Code string `json:"code"`
+	}
+	if json.Unmarshal(body, &req) != nil || len(req.Code) != 6 || strings.Trim(req.Code, "0123456789") != "" {
+		writeError(w, &httpError{status: http.StatusBadRequest, message: "Expected a six-digit code"})
+		return
+	}
+	if s.opts.Redeem == nil {
+		writeError(w, &httpError{status: http.StatusNotImplemented, message: "Pairing unavailable"})
+		return
+	}
+	status, answer := s.opts.Redeem(req.Code)
+	writeJSON(w, status, answer, nil)
 }
 
 func (s *Server) toolList() map[string]any {

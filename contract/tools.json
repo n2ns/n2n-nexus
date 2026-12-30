@@ -977,6 +977,10 @@
                   ],
                   "additionalProperties": false
                 }
+              },
+              "tasksOnly": {
+                "type": "boolean",
+                "description": "Receives assignments but does not receive broadcasts."
               }
             },
             "required": [
@@ -1089,6 +1093,10 @@
                     ],
                     "additionalProperties": false
                   }
+                },
+                "tasksOnly": {
+                  "type": "boolean",
+                  "description": "Receives assignments but does not receive broadcasts."
                 }
               },
               "required": [
@@ -1202,6 +1210,10 @@
                     ],
                     "additionalProperties": false
                   }
+                },
+                "tasksOnly": {
+                  "type": "boolean",
+                  "description": "Receives assignments but does not receive broadcasts."
                 }
               },
               "required": [
@@ -1566,6 +1578,25 @@
           "broadcastId": {
             "type": "string",
             "description": "Names this broadcast: its recipients see it as the broadcast's messageId, and their replies name it in replyTo"
+          },
+          "recipients": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ],
+              "additionalProperties": false
+            }
           }
         },
         "required": [
@@ -1704,6 +1735,10 @@
                   ],
                   "additionalProperties": false
                 }
+              },
+              "tasksOnly": {
+                "type": "boolean",
+                "description": "Receives assignments but does not receive broadcasts."
               }
             },
             "required": [

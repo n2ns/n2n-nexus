@@ -1,0 +1,30 @@
+[Unit]
+Description=Nexus relay: connects the phone with the host away from home
+After=network.target
+
+[Service]
+User=nexus-relay
+Group=nexus-relay
+ExecStart=/opt/nexus-relay/current/nexus-relay serve --db /var/lib/nexus-relay/relay.db --listen 127.0.0.1:27608
+Restart=always
+RestartSec=2
+TimeoutStopSec=10
+StateDirectory=nexus-relay
+StateDirectoryMode=0700
+UMask=0077
+MemoryMax=512M
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

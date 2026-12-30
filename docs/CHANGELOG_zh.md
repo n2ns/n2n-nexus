@@ -12,6 +12,8 @@
 
 ### 新增
 
+- 局域网查找结果和 `/health` 现在带有电脑名和 Host 编号。用同一份数据目录重启 Host，编号保持不变。
+- Host 会连接已配对的中枢。用 `n2n-nexus-host relay pair|status|off` 管理配对，通过 `/api/link` 的 `relays` 请求按配对先后查询中枢地址。
 - 客户端可以在连接上用 `watchTasks` 订阅任务列表。Host 先发送一次全部列表，之后只推送变化，客户端不必再反复调用 `list_tasks`。变化不会唤醒模型。
 - macOS 上可以用 `n2n-nexus-host install` 从解压后的发布包安装或升级，装在 `~/Applications/N2N Nexus`。
 - 别的安装器可以用 `n2n-nexus-host install --if-absent` 装好 Host：电脑上没有时才安装并启动，全程不提问，用一行 JSON 回答结果。
@@ -69,8 +71,7 @@
 
 - 去掉工具 `upload_project_asset`：它只能存文件，从来取不出来。已存的文件在数据库 `nexus.db` 的 `project_assets` 表里，升级时会一并删除。还需要的话，请在升级前备份数据目录，再从备份中取出。
 - 托盘菜单去掉“设置…”，它打开的程序早已不再附带。
-- Host 不再连接手机和中枢：去掉 `n2n-nexus-host relay`、`control relay-pair` 和 `relay-off`、`/api/link` 的 `relays` 请求，以及 `GET /health` 里的 `hostId`。**以前经 Host 连接手机的，请改用电脑版老六配对。** 已有的 `relay.json` 和 `host-id` 文件保留，供老六接手。局域网内其他电脑的访问不受影响。
-- 中枢程序（`relay/`）、桌面更新程序 `sixer-update` 和老六整包专用的 Host 构建移到老六项目。Host 只剩一种：端口 5688，数据目录 `n2n-nexus`。
+- 桌面更新程序 `sixer-update` 和老六整包专用的 Host 构建移到老六项目。Host 只剩一种：端口 5688，数据目录 `n2n-nexus`。
 - `n2n-nexus install mr-six` 和 `doctor mr-six`：老六和 AI Worker 都直接连 Host。`n2n-nexus uninstall sixer`（或 `mr-six`）会清掉旧版写进 `hooks.json` 和 `mcp.json` 的内容。
 - `SessionPulse` 不再让老六的会话变为正在监听；和所有直连客户端一样，由开着的 `BackgroundWait` 决定。
 - `n2n-nexus-host auto-update` 去掉 `--method`；`check`、`status` 和 `off` 去掉不起作用的 `--root`。

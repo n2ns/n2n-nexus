@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -21,6 +22,7 @@ import (
 	"nexus/host/internal/modules"
 	"nexus/host/internal/program"
 	"nexus/host/internal/protocol"
+	"nexus/host/internal/relay"
 	"nexus/host/internal/store"
 	"nexus/host/internal/testhooks"
 )
@@ -62,6 +64,7 @@ type Host struct {
 	lock   *Lock
 	// stopDiscovery closes the discovery socket.
 	stopDiscovery func()
+	stopRelay     func()
 }
 
 // Start takes the data directory's single-instance lock, opens the database
@@ -91,6 +94,11 @@ func start(o Options, lock *Lock) (*Host, error) {
 	if err != nil {
 		return nil, err
 	}
+	id, err := hostID(o.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	name, _ := os.Hostname()
 	st, err := store.Open(o.DataDir)
 	if err != nil {
 		return nil, err
@@ -110,11 +118,21 @@ func start(o Options, lock *Lock) (*Host, error) {
 	if o.Settings.Host != "" && net.ParseIP(o.Settings.Host) == nil {
 		allowed = append(append([]string{}, allowed...), o.Settings.Host)
 	}
-	srv := api.New(api.Options{
+	serverOpts := api.Options{
+		LAN:     discovery.AnswersDiscovery(o.Settings.Host),
 		Version: o.Version, Contract: contract, Clock: clk,
 		AllowedHosts: allowed, RateLimit: o.Settings.RateLimit, RateBurst: o.Settings.RateBurst,
-		Logger: o.Logger, Health: ag.Health, Sessions: ag.ListOnlineSessions, SessionOf: ag.SessionOf, LinkClosed: ag.LinkClosed, Modules: modules.New(st, clk),
-	})
+		Logger: o.Logger,
+		Health: func() map[string]any {
+			body := map[string]any{"hostId": id, "name": name}
+			maps.Copy(body, ag.Health())
+			return body
+		},
+		Sessions: ag.ListOnlineSessions, SessionOf: ag.SessionOf,
+		LinkClosed: ag.LinkClosed, LeftBehind: ag.LeftBehind, Modules: modules.New(st, clk),
+	}
+	relays := relay.New(relay.Options{DataDir: o.DataDir, HostID: id, Name: name, Logger: o.Logger}, &serverOpts)
+	srv := api.New(serverOpts)
 	c := core.New(core.Deps{Store: st, Clock: clk, Contract: contract, Logger: o.Logger, Identities: ag, Confirms: ag, SessionExpiry: ag.SessionExpiry, Meetings: ag, Sessions: ag,
 		Cleaner: ag, MeetingRetentionDays: o.Settings.MeetingRetentionDays, RetentionDays: o.Settings.RetentionDays})
 	c.Register(srv)
@@ -171,7 +189,7 @@ func start(o Options, lock *Lock) (*Host, error) {
 		}()
 	}
 	h.stopDiscovery = func() {}
-	if stop, err := discovery.Start(ctx, discovery.Options{Query: contract.Hook.DiscoveryDatagram(), Host: o.Settings.Host, HTTPPort: h.Addr.Port, DiscoveryPort: o.Settings.DiscoveryPort, Version: o.Version, Logger: o.Logger}); err != nil {
+	if stop, err := discovery.Start(ctx, discovery.Options{Query: contract.Hook.DiscoveryDatagram(), HostID: id, Name: name, Host: o.Settings.Host, HTTPPort: h.Addr.Port, DiscoveryPort: o.Settings.DiscoveryPort, Version: o.Version, Logger: o.Logger}); err != nil {
 		o.Logger.Printf("LAN discovery unavailable: %v", err)
 	} else {
 		h.stopDiscovery = stop
@@ -185,6 +203,7 @@ func start(o Options, lock *Lock) (*Host, error) {
 	}
 	every(AssignmentCheckInterval, "assignment reminders", ag.RemindAssignments)
 	every(AssignmentCheckInterval, "task deadlines", c.ExpireTasks)
+	h.stopRelay = relays.Start(srv, h.Addr)
 	go func() {
 		defer close(h.done)
 		if err := h.server.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -216,6 +235,7 @@ func (h *Host) OnlineSessions() (int, error) { return h.agents.OnlineSessions() 
 func (h *Host) Stop() {
 	// Answer held hooks before closing: background waits retry.
 	h.agents.Close()
+	h.stopRelay()
 	h.api.CloseLinks()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

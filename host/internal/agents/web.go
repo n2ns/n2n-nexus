@@ -54,13 +54,28 @@ func (a *Agents) LinkClosed(link int64) {
 			continue
 		}
 		delete(a.frames, id)
-		s, err := getSession(a.storage.db(), id)
-		if err != nil {
-			a.logErr("link closed", err)
-		}
-		if s == nil || s.Status == "offline" {
-			continue
-		}
+		a.leaveGrace(id)
+	}
+}
+
+// LeftBehind gives a device that left a call at the relay time to reconnect.
+// A delayed call must never disconnect the session on its new link.
+func (a *Agents) LeftBehind(id string) {
+	a.mu.Lock()
+	defer a.unlockAndNotifyPeers()
+	if a.frames[id].Link == 0 {
+		a.leaveGrace(id)
+	}
+}
+
+// leaveGrace runs with mu held.
+func (a *Agents) leaveGrace(id string) {
+	s, err := getSession(a.storage.db(), id)
+	if err != nil {
+		a.logErr("link closed", err)
+		return
+	}
+	if s != nil && s.Status != "offline" {
 		a.disconnected[id] = a.o.Clock.Now().Add(linkGrace)
 	}
 }

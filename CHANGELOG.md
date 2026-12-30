@@ -12,6 +12,8 @@ Upgrade the standalone Host manually; it does not upgrade to this release by its
 
 ### Added
 
+- LAN discovery and `/health` now include the computer name and a stable Host ID. The ID stays the same when the Host restarts with the same data directory.
+- The Host connects to paired relays. Use `n2n-nexus-host relay pair|status|off` to manage them. The `relays` request on `/api/link` lists their addresses in pairing order.
 - Clients can subscribe to the task list on a link with `watchTasks`. The Host sends the tasks once and then every change, so clients no longer have to call `list_tasks` repeatedly. Changes do not wake a model.
 - `n2n-nexus-host install` works on macOS: it installs or upgrades from an extracted release in `~/Applications/N2N Nexus`.
 - `n2n-nexus-host install --if-absent` lets another installer set up the Host. It installs and starts it only when the computer has none, asks nothing and answers with one line of JSON.
@@ -69,8 +71,7 @@ Upgrade the standalone Host manually; it does not upgrade to this release by its
 
 - `upload_project_asset`: files could be stored with it but never read back. The files are in the database `nexus.db` (table `project_assets`) and the upgrade deletes them. If you still need one, back up the data directory before you upgrade and take the file from the backup.
 - The tray no longer has **Settings…**, which opened a program that is not shipped any more.
-- The Host no longer connects phones and relays: `n2n-nexus-host relay`, `control relay-pair` and `relay-off`, the `relays` request of `/api/link` and `hostId` in `GET /health` are gone. **If your phone was connected through the Host, pair it with Sixer on the computer.** Existing `relay.json` and `host-id` files stay for Sixer to take over. Access from other computers in the local network is unchanged.
-- The relay server (`relay/`), the desktop updater `sixer-update` and the Host build for the Sixer desktop bundle moved to Sixer. There is one Host: port 5688 and the data directory `n2n-nexus`.
+- The desktop updater `sixer-update` and the Host build for the Sixer desktop bundle moved to Sixer. There is one Host: port 5688 and the data directory `n2n-nexus`.
 - `n2n-nexus install mr-six` and `doctor mr-six`: Sixer and AI Worker connect directly. `n2n-nexus uninstall sixer` (or `mr-six`) removes what an earlier version wrote into `hooks.json` and `mcp.json`.
 - `SessionPulse` no longer makes a session of Sixer listen; an open `BackgroundWait` does, as for every direct client.
 - `n2n-nexus-host auto-update` no longer takes `--method`, and `check`, `status` and `off` no longer take `--root`, which had no effect.

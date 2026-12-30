@@ -3,12 +3,14 @@ package api
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -31,15 +33,20 @@ var linkSilence = 45 * time.Second
 // program. One that falls further behind loses its link and watches again.
 const linkBacklog = 1024
 
-// linkRequest is one frame to the host. Exactly one of Hook, Call, Data, WatchPeers, WatchTasks, Tools and Beat is set.
+// linkRequest is one frame to the host. Each frame carries one request.
 type linkRequest struct {
 	ID   int64           `json:"id"`
 	Hook json.RawMessage `json:"hook"`
 	Call json.RawMessage `json:"call"`
 	// Data is an operation on the data of a module (internal/modules).
-	Data       json.RawMessage `json:"data"`
-	WatchPeers json.RawMessage `json:"watchPeers"`
-	WatchTasks json.RawMessage `json:"watchTasks"`
+	Data           json.RawMessage `json:"data"`
+	WatchPeers     json.RawMessage `json:"watchPeers"`
+	WatchTasks     json.RawMessage `json:"watchTasks"`
+	WatchTurns     json.RawMessage `json:"watchTurns"`
+	WatchApprovals json.RawMessage `json:"watchApprovals"`
+	Approve        json.RawMessage `json:"approve"`
+	Relays         bool            `json:"relays"`
+	Paired         json.RawMessage `json:"paired"`
 	// Tools asks for the body of GET /api/tools.
 	Tools bool `json:"tools"`
 	Beat  bool `json:"beat"`
@@ -90,6 +97,30 @@ func (s *Server) SetTaskWatch(fn TaskWatchFunc) {
 	s.watchTasks = fn
 }
 
+// WatchFunc starts a snapshot and delta subscription without filters.
+type WatchFunc func(*Watch) (func(), error)
+
+// ApproveFunc answers a pending request and returns the status and body.
+type ApproveFunc func(approval string, allow bool, message string, answers map[string]string) (int, any)
+
+func (s *Server) SetTurnWatch(fn WatchFunc) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.watchTurns = fn
+}
+
+func (s *Server) SetApprovalWatch(fn WatchFunc) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.watchApprovals = fn
+}
+
+func (s *Server) SetApprove(fn ApproveFunc) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.approve = fn
+}
+
 // Frame says which frame of which link a request came in: links count up as
 // they open, frames as they arrive. Zero: a request over HTTP.
 type Frame struct{ Link, N int64 }
@@ -114,11 +145,13 @@ type Link struct {
 	address string
 	write   func(ctx context.Context, frame any) error
 	// queue: answers and notifications leave in their order.
-	queue     chan any
-	watcher   *modules.Watcher
-	stopPeers func()
-	stopTasks func()
-	requests  sync.WaitGroup
+	queue         chan any
+	watcher       *modules.Watcher
+	stopPeers     func()
+	stopTurns     func()
+	stopApprovals func()
+	stopTasks     func()
+	requests      sync.WaitGroup
 	// mu: no request begins once Close waits for them.
 	mu     sync.Mutex
 	closed bool
@@ -145,6 +178,9 @@ func (s *Server) OpenLink(address string, write func(ctx context.Context, frame 
 	}()
 	return l
 }
+
+// Done closes when the link ends.
+func (l *Link) Done() <-chan struct{} { return l.ctx.Done() }
 
 // End ends the link without waiting for its requests.
 func (l *Link) End() { l.cancel() }
@@ -202,6 +238,28 @@ func (l *Link) Receive(raw []byte) error {
 		l.send(map[string]any{"beat": true})
 	case req.Tools:
 		l.run(req.ID, func() (map[string]any, *httpError) { return s.toolList(), nil })
+	case req.Relays:
+		l.run(req.ID, func() (map[string]any, *httpError) {
+			addresses := []string{}
+			if s.opts.Relays != nil {
+				addresses = append(addresses, s.opts.Relays()...)
+			}
+			return map[string]any{"relays": addresses}, nil
+		})
+	case req.Paired != nil:
+		l.paired(req.ID, req.Paired)
+	case req.WatchTurns != nil:
+		s.mu.RLock()
+		fn := s.watchTurns
+		s.mu.RUnlock()
+		l.subscribe(req.ID, req.WatchTurns, "turnDelta", fn, &l.stopTurns)
+	case req.WatchApprovals != nil:
+		s.mu.RLock()
+		fn := s.watchApprovals
+		s.mu.RUnlock()
+		l.subscribe(req.ID, req.WatchApprovals, "approvalDelta", fn, &l.stopApprovals)
+	case req.Approve != nil:
+		l.approve(req.ID, req.Approve)
 	case req.Hook != nil:
 		var hook struct {
 			Client string `json:"client"`
@@ -239,9 +297,67 @@ func (l *Link) Receive(raw []byte) error {
 	case req.Data != nil:
 		s.opts.Modules.Do(l.watcher, req.Data, func(status int, body map[string]any) { l.push(linkAnswer{req.ID, status, body}) })
 	default:
-		l.send(linkAnswer{req.ID, http.StatusBadRequest, errorBody("Expected one of hook, call, data, watchPeers, watchTasks, tools and beat")})
+		l.send(linkAnswer{req.ID, http.StatusBadRequest, errorBody("Expected one of hook, call, data, watchPeers, watchTasks, watchTurns, watchApprovals, approve, relays, paired, tools and beat")})
 	}
 	return nil
+}
+
+func (l *Link) paired(id int64, raw json.RawMessage) {
+	var hash string
+	if json.Unmarshal(raw, &hash) != nil || len(hash) != 64 {
+		l.push(linkAnswer{id, 400, errorBody("Expected a SHA-256 digest")})
+		return
+	}
+	if _, err := hex.DecodeString(hash); err != nil {
+		l.push(linkAnswer{id, 400, errorBody("Expected a SHA-256 digest")})
+		return
+	}
+	if l.s.opts.Paired == nil {
+		l.push(linkAnswer{id, 501, errorBody("Pairing unavailable")})
+		return
+	}
+	l.s.opts.Paired(hash)
+	l.push(linkAnswer{id, 200, map[string]bool{"ok": true}})
+}
+
+func (l *Link) subscribe(id int64, raw json.RawMessage, delta string, fn WatchFunc, stop *func()) {
+	var params map[string]json.RawMessage
+	switch {
+	case fn == nil:
+		l.push(linkAnswer{id, 501, errorBody("Subscription unavailable")})
+	case *stop != nil:
+		l.push(linkAnswer{id, 400, errorBody("Already watching on this link")})
+	case json.Unmarshal(raw, &params) != nil || params == nil || len(params) != 0:
+		l.push(linkAnswer{id, 400, errorBody("Expected an empty object")})
+	default:
+		w := l.watch(id, delta)
+		end, err := fn(&w)
+		*stop = l.watching(id, end, err)
+	}
+}
+
+func (l *Link) approve(id int64, raw json.RawMessage) {
+	var req struct {
+		Approval string            `json:"approval"`
+		Allow    *bool             `json:"allow"`
+		Message  string            `json:"message"`
+		Answers  map[string]string `json:"answers"`
+	}
+	strict := json.NewDecoder(bytes.NewReader(raw))
+	strict.DisallowUnknownFields()
+	if strict.Decode(&req) != nil || req.Approval == "" || req.Allow == nil {
+		l.push(linkAnswer{id, 400, errorBody("Invalid approval answer")})
+		return
+	}
+	l.s.mu.RLock()
+	fn := l.s.approve
+	l.s.mu.RUnlock()
+	if fn == nil {
+		l.push(linkAnswer{id, 501, errorBody("Approval unavailable")})
+		return
+	}
+	status, body := fn(req.Approval, *req.Allow, req.Message, req.Answers)
+	l.push(linkAnswer{id, status, body})
 }
 
 // refuse answers a frame that speaks for a session of a hook client: those
@@ -331,9 +447,64 @@ func (l *Link) Close() {
 	if l.stopTasks != nil {
 		l.stopTasks()
 	}
+	if l.stopTurns != nil {
+		l.stopTurns()
+	}
+	if l.stopApprovals != nil {
+		l.stopApprovals()
+	}
 	l.requests.Wait()
 	l.s.opts.Modules.Leave(l.watcher)
 	l.s.opts.LinkClosed(l.id)
+}
+
+// CallLater runs a tool call that a device left at the relay and returns the
+// status and body of its answer. Its answer is final, so it waits where the
+// rate limits would refuse it. When ctx ends first, the status is 0.
+func (s *Server) CallLater(ctx context.Context, address string, call json.RawMessage) (int, any) {
+	for {
+		var body map[string]any
+		var e *httpError
+		if wait := s.addresses.Take(address); wait > 0 {
+			e = rateLimited(wait, "this client address")
+		} else {
+			body, e = s.toolCall(ctx, call)
+		}
+		if e == nil {
+			s.leftBehind(call)
+			return http.StatusOK, body
+		}
+		if e.status != http.StatusTooManyRequests {
+			s.leftBehind(call)
+			return e.status, errorBody(e.message)
+		}
+		wait, _ := strconv.Atoi(e.headers["Retry-After"])
+		select {
+		case <-time.After(time.Duration(wait) * time.Second):
+		case <-ctx.Done():
+			return 0, nil
+		}
+	}
+}
+
+// leftBehind: a tool call brings its session back online. The device that left
+// this one may be gone, so without a link the session has the time that the end
+// of a link leaves it.
+func (s *Server) leftBehind(call json.RawMessage) {
+	var req struct {
+		Caller json.RawMessage `json:"caller"`
+	}
+	if s.opts.LeftBehind == nil || s.opts.SessionOf == nil || json.Unmarshal(call, &req) != nil {
+		return
+	}
+	caller := s.parseCaller(req.Caller)
+	if caller == nil || slices.Contains(s.opts.Contract.Hook.Clients, caller.Client) {
+		return
+	}
+	session := s.opts.SessionOf(caller)
+	if session != "" {
+		s.opts.LeftBehind(session)
+	}
 }
 
 // CloseLinks ends every link and waits until their requests are done.

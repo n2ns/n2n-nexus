@@ -115,6 +115,8 @@ export const WAKE_RETRY_MAX_DELAY_MS: number = contract.timing.wakeRetryMaxDelay
  * the input it forwards as `title` (at most this many characters).
  */
 export const MAX_TITLE_CHARS: number = contract.limits.maxTitleChars;
+export const MAX_TURN_TEXT_CHARS: number = contract.limits.maxTurnTextChars;
+export const MAX_APPROVAL_INPUT_BYTES: number = contract.limits.maxApprovalInputBytes;
 
 /** Name the MCP server is installed under. */
 export const MCP_SERVER_NAME: string = contract.mcpServerName;

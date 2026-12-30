@@ -24,7 +24,9 @@
         "contractVersion": 6,
         "sessions": {
           "online": "<number of agent sessions not offline>"
-        }
+        },
+        "hostId": "<persistent host ID>",
+        "name": "<computer name>"
       }
     },
     "GET /api/tools": {
@@ -45,10 +47,40 @@
       "400": "invalid hook request"
     },
     "GET /api/link": {
-      "101": "WebSocket of JSON text frames. To the host: { id, hook: <body of POST /api/hook> }, { id, call: <body of POST /api/tools/call> }, { id, data: { module, op, key, value } }, { id, tools: true } or { beat: true }. From the host: { id, status, body } with the status and body of the HTTP endpoint, { beat: true }, { changed: { module, key, value } or { module, key, deleted: true } } for module data the link watches, and { hostname } first when the program runs on the host's computer. Either side ends a link that was silent for 45 seconds",
+      "101": "WebSocket of JSON text frames. To the host: { id, hook: <body of POST /api/hook> }, { id, call: <body of POST /api/tools/call> }, { id, data: { module, op, key, value } }, { id, tools: true }, { beat: true }, or one of the requests below. From the host: { id, status, body } with the status and body of the HTTP endpoint, { beat: true }, { changed: { module, key, value } or { module, key, deleted: true } } for module data the link watches, and { hostname } first when the program runs on the host's computer. Either side ends a link that was silent for 45 seconds",
       "watchPeers": "Send { id, watchPeers: { ids: [<optional known session IDs>] } } once per link. In order on the same link receive { id, status: 200, body: { peers, known } } (all online sessions, including this client, and the requested known profiles even if offline), then { peerDelta: { upsert: [<online profiles>], removed: [<session IDs>], known: [<requested known profiles>] } } on presence, status or profile changes. Profiles have the same discovery fields as peers. Each delta replaces known. Subscribe again for a fresh snapshot after reconnect. One-shot peers remains available.",
       "watchTasks": "Send { id, watchTasks: { limit: <optional, as in list_tasks> } } once per link. In order on the same link receive { id, status: 200, body: { tasks } } (what list_tasks returns with this limit, newest first), then { taskDelta: { upsert: [<new or changed tasks, newest first>], removed: [<task IDs>] } } on any change to them. Applying a delta and ordering by created_at, newest first, gives the list that list_tasks returns with this limit: removed also names a task that newer ones pushed past the limit, and upsert also brings one that moves up when another is deleted. Changes in quick succession can share a delta, which has the latest state. Every link receives the same tasks, whoever is connected. Subscribe again for a fresh snapshot after reconnect. A host without this request answers status 400. list_tasks remains available.",
-      "data": "The values of a module (name: a-z, 0-9, hyphen), any JSON under keys of up to 300 bytes. get { found, value }; put and delete {}; list { items: [{ key, value }] } of the keys that begin with key; watch answers like list and then sends every later change as a changed frame, in order, the link's own included. On live- channels publish delivers a value only to current watchers without storing it"
+      "data": "The values of a module (name: a-z, 0-9, hyphen), any JSON under keys of up to 300 bytes. get { found, value }; put and delete {}; list { items: [{ key, value }] } of the keys that begin with key; watch answers like list and then sends every later change as a changed frame, in order, the link's own included. On live- channels publish delivers a value only to current watchers without storing it",
+      "relays": "Send { id, relays: true } for { relays: [<relay URL>] } in pairing order.",
+      "paired": "Send { id, paired: <hex SHA-256 of the device token> } after saving the pairing. A 200 reply with { ok: true } acknowledges it so the next pairing can use a new token.",
+      "watchTurns": "Send { id, watchTurns: {} } once per link. Receive { id, status: 200, body: { turns: [Turn] } } with the last completed turn per session, then { turnDelta: { turn: Turn } } or { turnDelta: { gone: <session ID> } } on a new user prompt. Subscribe again after reconnect.",
+      "Turn": "{ id, session, name, title, machine: { hostname, platform, environment }, cwd, endedAt, outcome, text, sent }. A fresh string ID per turn, endedAt in local time with UTC offset, outcome stopped or failed, the last 32000 characters of text and sent as an array of message IDs (strings, empty if none).",
+      "watchApprovals": "Send { id, watchApprovals: {} } once per link. Receive { id, status: 200, body: { approvals: [Approval] } } oldest first, then { approvalDelta: { upsert: [Approval], removed: [{ id, reason }] } }. Reasons: answered, computer, expired, gone. Subscribe again after reconnect.",
+      "Approval": "{ id, session, name, title, machine, cwd, askedAt, kind, via, tool, input, truncated, questions }. String id, machine as in Turn and askedAt in local time with UTC offset. For kind through questions see schemas.approval in hook.json.",
+      "approve": "Send { id, approve: { approval: <ID>, allow: <boolean>, message?: <string>, answers?: { <question>: <answer> } } }. Join multiple choices with comma and space. Reply 200 { ok: true }, 410 for an answered, withdrawn, expired or unknown request, 400 for malformed input or via=say."
+    },
+    "POST /api/pairing": {
+      "200": {
+        "ok": true,
+        "id": "<hostId>",
+        "name": "<computer name>",
+        "addresses": [
+          "<LAN address>"
+        ],
+        "url": "<relay URL when available>",
+        "token": "<device token when available>",
+        "short": "<six digits>",
+        "shortExpiresAt": "<local timestamp with UTC offset>",
+        "problem": "<reason or empty string>"
+      },
+      "403": "Only a local program can request device pairing."
+    },
+    "POST /api/pair": {
+      "200": "Send { code: <six digits> } to receive { link: <device pairing code> }. Remote requests require LAN access.",
+      "400": "Invalid short-code request",
+      "403": "LAN access disabled",
+      "404": "Unknown, used or expired short code",
+      "429": "Too many attempts"
     }
   },
   "guards": {
