@@ -122,7 +122,16 @@ func (a *Agents) pulse(id string, input map[string]any, now time.Time) (map[stri
 	}
 	// Losing a sibling session does not prove the surviving one is live.
 	m.shared = m.shared || input["shared"] == true
-	if input["exited"] == true {
+	ended := input["exited"] == true
+	if !ended && input["restarted"] == true {
+		// The Codex daemon has a successor, which loads the conversation again but not a turn that was cut off.
+		s, err := getSession(a.storage.db(), id)
+		if err != nil {
+			return nil, err
+		}
+		ended = s != nil && s.Status == "working"
+	}
+	if ended {
 		return map[string]any{"active": false}, a.endSession(m.client, id, now)
 	}
 	if m.reaper != nil {
