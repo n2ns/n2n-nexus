@@ -22,6 +22,7 @@ Upgrade Host, the npm client, Sixer and AI Worker together: the contract version
 ### Fixed
 
 - The desktop update no longer fails on a slow network: it gives up only after a minute without data, not after 15 minutes in all. An interrupted download continues where it stopped.
+- A message that Sixer, AI Worker or a web conversation had received but not yet confirmed is delivered again after the Host was killed, instead of being lost. On Windows, installing another version ends the running Host that way.
 - A desktop update that was not installed is reported with its reason and the installation log, instead of leaving no trace. The tray shows a notice.
 
 ### Removed

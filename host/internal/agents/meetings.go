@@ -113,12 +113,12 @@ func (a *Agents) earlierNews(sessionID string) ([]earlierMeeting, error) {
 
 // memberState is a member's notification and read state, kept to undo a wake whose delivery failed.
 type memberState struct {
-	meetingID string
-	notified  int64
-	wakes     int64
-	wokenAt   sql.NullString
-	// cursor is the member's read cursor, NULL when it had none.
-	cursor sql.NullInt64
+	MeetingID string
+	Notified  int64
+	Wakes     int64
+	WokenAt   sql.NullString
+	// Cursor is the member's read cursor, NULL when it had none.
+	Cursor sql.NullInt64
 }
 
 // countMeetingWakes counts active meeting wakes and saves every announced
@@ -127,13 +127,13 @@ func (a *Agents) countMeetingWakes(sessionID string, news []meetingNews) ([]memb
 	var before []memberState
 	now := store.ISO(a.o.Clock.Now())
 	for _, n := range news {
-		s := memberState{meetingID: n.meetingID}
+		s := memberState{MeetingID: n.meetingID}
 		if err := a.storage.db().QueryRowContext(bg, `SELECT mm.notified_id, mm.wakes, mm.last_woken_at,
 				(SELECT rc.last_read_id FROM current_read_cursors rc
 					WHERE rc.instance_id = mm.member_id AND rc.context_type = 'meeting' AND rc.context_id = mm.meeting_id)
 			FROM meeting_members mm
 			WHERE mm.meeting_id = ? AND mm.member_id = ?`,
-			n.meetingID, sessionID).Scan(&s.notified, &s.wakes, &s.wokenAt, &s.cursor); err != nil {
+			n.meetingID, sessionID).Scan(&s.Notified, &s.Wakes, &s.WokenAt, &s.Cursor); err != nil {
 			return nil, err
 		}
 		if n.active {
@@ -196,17 +196,17 @@ func (a *Agents) restoreMembers(sessionID string, states []memberState) error {
 	return a.storage.tx(func(tx *sql.Tx) error {
 		for _, s := range states {
 			if _, err := tx.ExecContext(bg, "UPDATE meeting_members SET notified_id = ?, wakes = ?, last_woken_at = ? WHERE meeting_id = ? AND member_id = ?",
-				s.notified, s.wakes, s.wokenAt, s.meetingID, sessionID); err != nil {
+				s.Notified, s.Wakes, s.WokenAt, s.MeetingID, sessionID); err != nil {
 				return err
 			}
 			if n, err := store.Affected(tx.ExecContext(bg, "UPDATE interrupted_reads SET last_read_id = ? WHERE instance_id = ? AND context_id = ?",
-				s.cursor.Int64, sessionID, s.meetingID)); err != nil {
+				s.Cursor.Int64, sessionID, s.MeetingID)); err != nil {
 				return err
 			} else if n != 0 {
 				continue
 			}
 			if _, err := tx.ExecContext(bg, "UPDATE read_cursors SET last_read_id = ? WHERE instance_id = ? AND context_type = 'meeting' AND context_id = ?",
-				s.cursor.Int64, sessionID, s.meetingID); err != nil {
+				s.Cursor.Int64, sessionID, s.MeetingID); err != nil {
 				return err
 			}
 		}

@@ -99,6 +99,8 @@ type dispatch struct {
 	counted bool
 	// prevWokenAt is the session's wokenAt before this wake (zero: none).
 	prevWokenAt wakeMark
+	// kept: the database has it too, for the next host (keepWake).
+	kept bool
 }
 
 // A brief wake consuming the last automatic turn still owes its prompt
@@ -130,7 +132,7 @@ func New(o Options) (*Agents, error) {
 	if o.Logger == nil {
 		o.Logger = log.Default()
 	}
-	return &Agents{
+	a := &Agents{
 		o:             o,
 		started:       o.Clock.Now(),
 		storage:       conversationStore{store: o.Store, hook: &o.Contract.Hook},
@@ -148,7 +150,8 @@ func New(o Options) (*Agents, error) {
 		toolAnnounced: map[string][]string{},
 		toolMeetings:  map[string]map[string]int64{},
 		goingOffline:  map[string]bool{},
-	}, nil
+	}
+	return a, a.undoKeptWakes()
 }
 
 // Register adds the direct-message tools and the hook handler to srv.
@@ -437,6 +440,7 @@ func (a *Agents) backgroundWait(ctx context.Context, sessionID string, turnWait 
 				}
 			}
 			out["messageIds"], out["noticeIds"] = ids, d.noticeIDs
+			a.logErr("background wait", a.keepWake(sessionID, d))
 		}
 		finish(out)
 	}
@@ -465,13 +469,16 @@ func (a *Agents) wakeResult(sessionID, dispatchID string, ok bool) error {
 	}
 	delete(a.dispatches, sessionID)
 	if ok {
-		return nil
+		return a.forgetWake(sessionID, d)
 	}
 	a.o.Logger.Printf("agents: wake %s of %s was not delivered (the client reported the wake failed): its %d message(s) and %d notice(s) count as not announced and are delivered again", dispatchID, sessionID, len(d.messageIDs), len(d.noticeIDs))
 	if err := a.storage.unmarkNotified(sessionID, d.messageIDs, d.noticeIDs); err != nil {
 		return err
 	}
 	if err := a.restoreMembers(sessionID, d.members); err != nil {
+		return err
+	}
+	if err := a.forgetWake(sessionID, d); err != nil {
 		return err
 	}
 	if d.counted {

@@ -309,6 +309,9 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		unconfirmed = nil
 	}
 	if unconfirmed == nil {
+		if err := a.forgetWake(id, a.dispatches[id]); err != nil {
+			return nil, nil, err
+		}
 		delete(a.dispatches, id)
 	}
 	m, err := a.machineOf(input)
