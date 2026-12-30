@@ -1,0 +1,4 @@
+interface:
+  display_name: "Nexus Clean Test"
+  short_description: "Test real sessions with installer-only rules"
+  default_prompt: "Use $nexus-clean-test to verify both directions between clean Codex and Claude Code sessions."

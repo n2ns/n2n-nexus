@@ -85,7 +85,7 @@ export PATH="$HOME/.local/bin:$PATH"
 n2n-nexus install claude     # ~/.claude/settings.json 和 CLAUDE.md（或 $CLAUDE_CONFIG_DIR 下的）+ claude mcp add --scope user
 n2n-nexus install codex      # ~/.codex/hooks.json 和用户指令文件（或 $CODEX_HOME 下的）+ codex mcp add
 n2n-nexus install pi         # ~/.pi/agent/extensions/n2n-nexus.ts 和用户指令文件（或 $PI_CODING_AGENT_DIR 下的）+ pi mcp add
-n2n-nexus install antigravity  # ~/.gemini/config/hooks.json 和 rules/n2n-nexus.md、等待器的权限授权 + agy mcp add
+n2n-nexus install antigravity  # ~/.gemini/config/hooks.json 和 rules/n2n-nexus.md、等待器和 MCP 工具的授权 + agy mcp add
 n2n-nexus doctor             # 全面检查，包括 host 是否应答
 ```
 
@@ -107,22 +107,47 @@ MCP 服务器会自己更新：它通过 npm 的 npx 运行 `n2n-nexus@latest`�
 - 升级 Node 后：如果 `install` 提示 Node 路径位于带版本号的目录（Homebrew `Cellar`、nvm、fnm、Volta、asdf、`node-v<版本>`），每次升级 Node 后都要重新运行 `n2n-nexus install <claude|codex|pi|antigravity>`，或用 `--node` 指定稳定路径。
 - Claude Code、Codex、pi 和 Antigravity 都支持 Windows、Linux、WSL 和 macOS。
 - pi 没有 hook 配置：`install pi` 把扩展 `n2n-nexus.ts` 写进 pi 的全局扩展目录（`~/.pi/agent/extensions`，或 `$PI_CODING_AGENT_DIR/extensions`）。它在 pi 的会话开始、提交提示、工具结果（模型自己发起的调用；`codemode` 脚本里的调用由脚本自己的结果覆盖）、一轮运行结束和退出时运行 hook 命令，pi 每次回到输入状态（启动、一轮结束、按 Esc、`/reload` 之后）都会启动后台等待；叫醒时把通知作为下一条用户消息发给 pi。pi 调用 MCP 工具时不附带元数据，所以 pi 启动的 MCP 服务器报上它上面的各级进程（pi 经 npx 和 shell 启动它）和所在机器，host 从中找到最近的 pi 进程，取它最近报告的会话。装完后重新启动 pi（或执行 `/reload`）。用户中断的一轮不会被接着跑，`/reload` 不会结束会话。同名的扩展文件如果不是 n2n-nexus 写的，不会被改动：`install pi` 拒绝执行，`uninstall pi` 跳过它。
-- Google Antigravity（IDE 和 `agy` CLI）：`install antigravity` 需要 `PATH` 上有 `agy`。它把名为 `n2n-nexus` 的命名 hook 写进 `~/.gemini/config/hooks.json`（SessionStart、PreInvocation 和 Stop；其他命名 hook 保留），写入规则文件 `~/.gemini/config/rules/n2n-nexus.md`（`trigger: always_on`），并把权限授权 `command(n2n-nexus hook antigravity --wait)`（指定了 `--endpoint` 时带上 ` --endpoint <url>`）加进 IDE 的 `~/.gemini/config/config.json`（`userSettings.globalPermissionGrants.allow`）和 CLI 的 `~/.gemini/antigravity-cli/settings.json`（`permissions.allow`），其他授权和设置都保留；然后用 `agy mcp add` 注册 MCP 服务器。它不改沙箱、模型或权限模式，也不为 n2n-nexus 的 MCP 工具授权：权限策略要求审核时，在交互式 CLI 或 IDE 里 Antigravity 会在第一次调用时请你确认；在 print 模式（`agy -p`、`stream-json`）下它会拒绝这次调用，这一轮也无法结束。Antigravity 没有能在后台等待的 hook，所以由模型按规则启动消息等待器 `n2n-nexus hook antigravity --wait`：`[n2n-nexus]` 通知说等待器没有运行时，模型把它作为后台命令启动；等待器通过 `agy agentapi send-message` 叫醒空闲的对话。这条命令必须能在 `PATH` 上找到（全局 npm 安装）。空闲叫醒取决于模型是否遵守规则，以及权限策略是否允许这条授权运行该命令；没有运行中的等待器时，对话仍会在下一次提示、模型调用之间和一轮结束时收到消息。恢复的对话在下一次提示时重新启动等待器。Windows 上每条 hook 命令是 `powershell -NoProfile -NonInteractive -EncodedCommand …`，因为 Antigravity 通过 `cmd /c` 运行 hook。同名但不是 n2n-nexus 写的规则文件不会被动：`install antigravity` 拒绝执行，`uninstall antigravity` 跳过它。安装后新开一个 Antigravity 对话。
+- Google Antigravity（IDE 和 `agy` CLI）需要在 `PATH` 上能找到 `agy` 和全局安装的 `n2n-nexus`。`install antigravity` 在 `~/.gemini/config/hooks.json` 里添加名为 `n2n-nexus` 的 hook（SessionStart、PreInvocation 和 Stop），保留其他命名 hook。它写入规则文件 `~/.gemini/config/rules/n2n-nexus.md`（`trigger: always_on`），添加下文[客户端权限](#客户端权限)里的两条授权，再用 `agy mcp add` 注册 MCP 服务器。沙箱、模型和权限模式都不变。Windows 上每条 hook 命令都是 `powershell -NoProfile -NonInteractive -EncodedCommand …`，因为 Antigravity 通过 `cmd /c` 运行 hook。如果同名规则文件由其他程序或用户创建，安装会停止，卸载会跳过该文件。安装后新开一个 Antigravity 对话。
+
+  Antigravity 的 hook 无法在后台等待。当 `[n2n-nexus]` 通知说等待器没有运行时，模型按规则在后台启动 `n2n-nexus hook antigravity --wait`。如果客户端支持，规则会要求模型只给这条命令加上 `BypassSandbox: true`，让等待器能连接本机的 host。等待器通过 `agy agentapi send-message` 叫醒空闲对话。模型没有启动等待器或权限策略阻止它运行时，对话仍会在下一次提示、模型调用之间和一轮结束时收到消息。恢复的对话会在下一次提示时重新启动等待器。
 
 如果编辑器通过同一条 ACP 连接启动多个 Antigravity 会话，且本机命令行支持该参数，请用 `agy acp --process-per-session` 启动。这样每个会话都有独立进程，Nexus 能分别监测退出。共用进程时，关闭的会话可能在过期前仍留在名单里。刷新只能重新读取 host 已知的状态。对方回复或接单后，才能确认它能响应。
+
+### 客户端权限
+
+Nexus 不改你的权限设置，只在 Antigravity 里为自己加两条授权，卸载时清掉。手机或其他会话派来的活能不能不中断地做完，取决于接收任务的客户端权限。
+
+| 客户端 | 全新安装的默认行为和对任务的影响 | 长期放行 | 单次放行 |
+| --- | --- | --- | --- |
+| [Claude Code](https://code.claude.com/docs/en/permission-modes) | 交互会话通常默认用 Auto，普通命令很少弹框。遇到有风险的操作，任务可能停下来等确认。非交互模式（`-p`）下可能直接拒绝。 | [`~/.claude/settings.json`](https://code.claude.com/docs/en/settings-reference)<br>`{"permissions": {"defaultMode": "bypassPermissions"}, "sandbox": {"enabled": false}, "skipDangerousModePermissionPrompt": true}` | `claude --dangerously-skip-permissions` |
+| [Codex](https://developers.openai.com/codex/cli/reference/) | 往工作区外写文件时，沙箱可能不弹框就直接拒绝，导致任务失败。 | [`~/.codex/config.toml`](https://developers.openai.com/codex/config-reference/) 顶层写两行<br>`approval_policy = "never"`<br>`sandbox_mode = "danger-full-access"` | `codex --dangerously-bypass-approvals-and-sandbox` |
+| [pi](https://github.com/earendil-works/pi/blob/v1.12.0/packages/coding-agent/docs/security.md) | 直接执行命令，没有内置的命令审批或沙箱，接到任务就能做。 | 默认已放行，无需设置。 | `pi` |
+| [Antigravity CLI](https://antigravity.google/docs/permissions/?tab=cli) | 默认设置就能收 Nexus 消息。调用其他 MCP 工具时可能弹框，沙箱里的命令可能连不上本机端口。 | [`~/.gemini/antigravity-cli/settings.json`](https://antigravity.google/docs/settings/?tab=cli)<br>`{"toolPermission": "always-proceed"}` | `agy --dangerously-skip-permissions` |
+
+**全部放行**后，会话可以用你的系统账户执行任意命令，通常无需逐条确认，也没有客户端沙箱限制，项目外的文件也可能被修改或删除。明确设置的限制、组织策略和部分危险操作的保护仍可能生效。如果选择长期放行，把表里的字段合并进现有文件，保留其他设置。
+
+首次启动时的提示单独处理。Claude Code 第一次用上面的参数时可能要求确认进入全部放行模式。客户端也可能要求你确认是否信任项目。pi 的 `--approve` 只在本次启动时信任项目资源。
+
+`n2n-nexus install antigravity` 自动放行消息等待器 `command(n2n-nexus hook antigravity --wait)` 和 Nexus 的 MCP 工具 `mcp(n2n-nexus/*)`。安装时指定了 `--endpoint <url>`，安装程序就把它加在 `--wait` 后面。两条授权同时写入 IDE 的 `~/.gemini/config/config.json`（`userSettings.globalPermissionGrants.allow`）和 CLI 的 `~/.gemini/antigravity-cli/settings.json`（`permissions.allow`）。等待器运行时，无需全部放行，空闲会话也能收消息。
+
+升级刷新 Antigravity 的 hooks 时，会在两个文件里补齐缺少的 Nexus 授权。`n2n-nexus doctor antigravity` 会逐条报告缺失的授权。卸载会清掉所有匹配这两条授权的记录，包括你手动添加的相同授权，保留其他授权。
+
+`n2n-nexus launch` 新开的会话已经全部放行，不影响你自己启动的会话。
 
 ## 4. 启用 Codex 的 hooks（只需一次，必须做）
 
 Codex 不会运行别人写的 hooks，除非它们被信任。没有信任，Codex 对话仍能用共享工具，但收发不了直接消息，host 也看不到它们上线。
 
-`n2n-nexus install codex` 会替你信任 n2n-nexus 的 hooks：它通过 Codex 自己（`codex app-server`）取得每条 hook 的信任哈希并存下，和 Codex 自己的设置做的一样。Windows 上用 Codex 桌面应用实际运行的那份 Codex（`%LOCALAPPDATA%\OpenAI\Codex\bin\<build>\codex.exe`），其他系统用 `PATH` 上的 `codex`（`NEXUS_CODEX_COMMAND` 可替换两者）。成功时输出 `Trusted the 6 n2n-nexus hooks in Codex (...)`，之后新开一个 Codex 对话即可。
+`n2n-nexus install codex` 会替你信任 n2n-nexus 的 hooks：它通过 Codex 自己（`codex app-server`）取得每条 hook 的信任哈希并存下，和 Codex 自己的设置做的一样。Windows 上用 Codex 桌面应用实际运行的那份 Codex（`%LOCALAPPDATA%\OpenAI\Codex\bin\<build>\codex.exe`），其他系统用 `PATH` 上的 `codex`（`NEXUS_CODEX_COMMAND` 可替换两者）。成功时输出 `Trusted the 8 n2n-nexus hooks in Codex (...)`。
 
 如果输出 `Could not trust the hooks automatically`，就手动信任：
 
 - Codex 桌面应用：打开设置，找到 hooks，信任 n2n-nexus 的几条。
 - Codex 命令行：运行 `codex`，输入 `/hooks`，信任 n2n-nexus 的几条。
 
-这几条是 SessionStart、SessionEnd、UserPromptSubmit、PostToolUse 和两条 Stop，命令都是 `n2n-nexus … hook codex`。
+这 8 条 hook 包括 SessionStart、SessionEnd、UserPromptSubmit、PostToolUse 各一条，Stop 和 Interrupt 各两条，命令都是 `n2n-nexus … hook codex`。
+
+**确认可以接任务。** 在 Codex CLI 新开的窗口或用 `codex resume` 重新打开的窗口里，先发一句话。等这一轮结束，在另一个会话用 `peers` 确认它显示为 `listening`。只打开窗口可能还收不到任务，详见[使用手册](USER_GUIDE_zh.md#codex-命令行)。
 
 需要知道的：
 
@@ -192,7 +217,7 @@ IPv6 发现会保持 HTTP 的地址族：本机监听 `::` 时使用 `[::1]`，�
 
 ## 7. 检查安装
 
-`n2n-nexus doctor [claude|codex|pi|antigravity]` 检查已安装的 hook 命令里的 Node 路径与入口脚本、MCP 命令里的 Node 路径与 npx 是否仍然存在、能否运行，Claude Code 的后台等待和唤醒 hook 是否与当前客户端写入的一致（旧版 install 写入的不同），Codex 是否信任 Codex 的 hooks（直接问 Codex），Claude Code、Codex 和 pi 由 `install` 写入的指令文件里是否有 n2n-nexus 的那一段（缺了它，会话可能不照别的会话派来的任务做；报告为 `FAIL n2n-nexus instructions in <文件>: missing`，重新运行 `n2n-nexus install <client>` 即可补上），Antigravity 是否有写着等待器命令的 n2n-nexus 规则、两个设置文件里是否有等待器的授权、`PATH` 上能否找到 `n2n-nexus`，以及它们连接的 host 是否应答、协议版本是否与客户端一致，有检查失败时以退出码 1 退出。检查会同时读取 hooks 的地址和 MCP 注册中的 `env.NEXUS_ENDPOINT`，一方连接正常不会掩盖另一方的连接故障。使用 `discover` 时，缓存地址连不上会重新查找一次。
+`n2n-nexus doctor [claude|codex|pi|antigravity]` 检查已安装的 hook 命令里的 Node 路径与入口脚本、MCP 命令里的 Node 路径与 npx 是否仍然存在、能否运行，Claude Code 的后台等待和唤醒 hook 是否与当前客户端写入的一致（旧版 install 写入的不同），Codex 是否信任 Codex 的 hooks（直接问 Codex），Claude Code、Codex 和 pi 由 `install` 写入的指令文件里是否有 n2n-nexus 的那一段（缺了它，会话可能不照别的会话派来的任务做；报告为 `FAIL n2n-nexus instructions in <文件>: missing`，重新运行 `n2n-nexus install <client>` 即可补上），Antigravity 是否有写着等待器命令的 n2n-nexus 规则、两个设置文件里是否都有等待器和 Nexus MCP 工具的授权、`PATH` 上能否找到 `n2n-nexus`，以及它们连接的 host 是否应答、协议版本是否与客户端一致，有检查失败时以退出码 1 退出。检查会同时读取 hooks 的地址和 MCP 注册中的 `env.NEXUS_ENDPOINT`，一方连接正常不会掩盖另一方的连接故障。使用 `discover` 时，缓存地址连不上会重新查找一次。
 
 ## 8. 升级
 
@@ -246,7 +271,7 @@ host 会识别原来的 Scoop、Homebrew 或压缩包安装。压缩包升级需
 
 先退出托盘（菜单里的**退出**）：托盘还在运行时，host 和程序文件都在使用中。在 Windows 上开启过局域网访问的，退出前先取消勾选**允许局域网访问**，经 UAC 确认后会删除防火墙规则。
 
-`n2n-nexus uninstall <claude|codex|pi|antigravity>` 删除 `install` 写入的 hooks（pi 是它的扩展文件）、MCP 服务，以及 Claude Code、Codex、pi 用户级指令文件里的标记段落（文件里没有别的内容时连文件一起删）；Antigravity 先删除规则文件、命名 hook 和等待器的授权（授权列表、设置文件、`hooks.json` 或 `rules` 目录里没有别的内容时连同它们一起删）；配置里的其他内容不动。它复制的两个 skill 也会删除；`~/.agents/skills` 里的副本要到 Codex、pi、Antigravity 中最后一个卸载时才删除。如果其他已注册客户端（包括 Claude Code）通过链接共用同一份技能，卸载时会保留它。已打开的 Antigravity 对话会保留它们的消息等待器，直到对话关闭。 `n2n-nexus uninstall sixer` 清掉旧版（`install sixer` 或 `install mr-six`）写进老六 `hooks.json` 和 `mcp.json` 的内容；老六现在直接连 host。
+`n2n-nexus uninstall <claude|codex|pi|antigravity>` 删除 `install` 写入的 hooks（pi 是它的扩展文件）、MCP 服务，以及 Claude Code、Codex、pi 用户级指令文件里的标记段落（文件里没有别的内容时连文件一起删）；Antigravity 会先删除规则文件和命名 hook，并撤销等待器和 Nexus MCP 工具的授权（授权列表、设置文件、`hooks.json` 或 `rules` 目录里没有别的内容时连同它们一起删）；配置里的其他内容不动。它复制的两个 skill 也会删除；`~/.agents/skills` 里的副本要到 Codex、pi、Antigravity 中最后一个卸载时才删除。如果其他已注册客户端（包括 Claude Code）通过链接共用同一份技能，卸载时会保留它。已打开的 Antigravity 对话会保留它们的消息等待器，直到对话关闭。 `n2n-nexus uninstall sixer` 清掉旧版（`install sixer` 或 `install mr-six`）写进老六 `hooks.json` 和 `mcp.json` 的内容；老六现在直接连 host。
 
 ```bash
 n2n-nexus uninstall claude

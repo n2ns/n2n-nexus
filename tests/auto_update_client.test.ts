@@ -382,18 +382,27 @@ it("updates only the original Antigravity rule while independently refreshing it
     const digest = createHash("sha256").update(previous).digest("hex");
     const pending = path.join(home, "pending.json");
     const version = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).version;
+    const cliSettings = path.join(home, ".gemini/antigravity-cli/settings.json");
+    fs.mkdirSync(path.dirname(cliSettings), { recursive: true });
     for (const [original, hash, expected] of [
         [previous, digest, current], [previous + "Ask first.\n", digest, previous + "Ask first.\n"],
         [undefined, digest, undefined], [previous, undefined, previous], ["My replacement.\n", digest, "My replacement.\n"],
     ] as const) {
         if (original === undefined) fs.rmSync(rule, { force: true }); else fs.writeFileSync(rule, original);
         const settings = path.join(config, "config.json");
-        fs.rmSync(settings, { force: true });
+        // Simulate an older 0.23.0 installation that had only the waiter grant alongside user grants.
+        fs.writeFileSync(settings, JSON.stringify({ userSettings: { globalPermissionGrants: { allow: ["command(ls)", "command(n2n-nexus hook antigravity --wait --endpoint discover)"] } } }));
+        fs.writeFileSync(cliSettings, JSON.stringify({ permissions: { allow: ["mcp(other/tool)", "command(n2n-nexus hook antigravity --wait --endpoint discover)"] } }));
         fs.writeFileSync(pending, JSON.stringify({ version, templates: { antigravity: "older" }, antigravityRuleHash: hash }));
         const result = await runCli([pending], { env: { ...env, HOME: home, USERPROFILE: home }, entry: path.join(root, "build/cli/refresh-hooks.js") });
         expect(result.code, result.stderr).toBe(0);
         expect(fs.existsSync(rule) ? fs.readFileSync(rule, "utf8") : undefined).toBe(expected);
-        expect(fs.readFileSync(settings, "utf8")).toContain("--endpoint discover");
+        expect(JSON.parse(fs.readFileSync(settings, "utf8"))).toEqual({
+            userSettings: { globalPermissionGrants: { allow: ["command(ls)", "command(n2n-nexus hook antigravity --wait --endpoint discover)", "mcp(n2n-nexus/*)"] } }
+        });
+        expect(JSON.parse(fs.readFileSync(cliSettings, "utf8"))).toEqual({
+            permissions: { allow: ["mcp(other/tool)", "command(n2n-nexus hook antigravity --wait --endpoint discover)", "mcp(n2n-nexus/*)"] }
+        });
     }
 });
 
