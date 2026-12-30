@@ -45,15 +45,19 @@ describe("cleanup", () => {
         await host.setClock(t0 + 2 * DAY + 1);
         const dry = await cleanup(true);
         const name = nameOf("codex", "proj", s("w"));
-        expect(dry).toMatchObject({ dryRun: true, meetings: [{ id, topic: "Silent", action: "expire" }], sessions: [{ id: `codex:${s("w")}`, name }] });
+        expect(dry).toMatchObject({ dryRun: true, meetings: [{ id, topic: "Silent", action: "expire" }] });
+        expect(dry.sessions).toEqual([]);                                        // a member of an active meeting stays
         expect(dry.counts.meetingsExpired).toBe(1);
         expect(await meetingStatus(id)).toMatchObject({ status: "active" });
 
         const done = await cleanup();
-        expect(done).toMatchObject({ dryRun: false, meetings: dry.meetings, sessions: dry.sessions });
+        expect(done).toMatchObject({ dryRun: false, meetings: dry.meetings, sessions: [] });
         expect(await meetingStatus(id)).toMatchObject({ status: "closed", endReason: "expired" });
         const events = await host.callTool<{ events: { action: string }[] }>("list_events", { action: "maintenance" }, "admin");
         expect(events.payload.result!.events.map((e) => e.action)).toContain("maintenance.cleanup");
+
+        // The meeting has ended, so the next cleanup removes the session.
+        expect(await cleanup()).toMatchObject({ meetings: [], sessions: [{ id: `codex:${s("w")}`, name }] });
 
         // The session is gone; its message still says who wrote it and where.
         const history = await host.callTool<{ messages: { text: string; senderName: string; senderMachine: string; senderBackfilled: boolean }[] }>(

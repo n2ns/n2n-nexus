@@ -13,16 +13,15 @@ const count = async (action: string) => (await events({ action, limit: 500 })).c
 describe("activity events", () => {
     it("records state changes as events instead of chat lines", async () => {
         await host.callTool("sync_project_assets", { manifest: manifest("web_evt"), internalDocs: "# doc" }, "ide-a");
-        await host.callTool("upload_project_asset", { projectId: "web_evt", fileName: "a.txt", base64Content: Buffer.from("x").toString("base64") }, "ide-a");
         await host.callTool("rename_project", { oldId: "web_evt", newId: "web_evt2" }, "ide-a");
 
         const chat = await host.callTool<{ count: number }>("read_messages", { count: 50 }, "chat-reader");
         expect(chat.payload.result?.count).toBe(0);
 
-        const newest = (await events({ limit: 3 })).events;
-        expect(newest.map((e) => e.action)).toEqual(["project.rename", "project.asset", "project.sync"]);
+        const newest = (await events({ limit: 2 })).events;
+        expect(newest.map((e) => e.action)).toEqual(["project.rename", "project.sync"]);
         expect(newest[0]).toMatchObject({ actor: "ide-a", target: "web_evt2", detail: { oldId: "web_evt" } });
-        expect(await count("project")).toBe(3);
+        expect(await count("project")).toBe(2);
     });
 
     it("records meeting events with their details", async () => {

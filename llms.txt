@@ -22,7 +22,7 @@ The host runs independently. Sixer and AI Worker are separate clients, and the C
 ## Core positioning
 
 - Local MCP coordination hub for multi-AI assistant collaboration.
-- Shared project context, meetings, messages, tasks, project manifests, docs, and assets.
+- Shared project context, meetings, messages, tasks, project manifests, and docs.
 - Designed for Claude Desktop, Claude Code, Cursor, VS Code, Windsurf, JetBrains, and other MCP-enabled clients.
 - Useful when several AI assistants or IDEs need to coordinate around the same local project state.
 

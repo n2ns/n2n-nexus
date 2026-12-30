@@ -118,9 +118,6 @@ func (c *Core) RemindStances(ctx context.Context, after time.Duration) (string, 
 		if r.author != "" {
 			authors++
 		}
-		if c.d.Meetings == nil {
-			continue
-		}
 		if len(r.to) > 0 {
 			c.d.Meetings.MeetingNotice(r.meetingID, r.to, fmt.Sprintf(texts.StanceReminder, r.topic, r.meetingID, r.seq, r.seq),
 				api.NoticeData{Type: api.NoticeStanceNeeded, Draft: r.seq})

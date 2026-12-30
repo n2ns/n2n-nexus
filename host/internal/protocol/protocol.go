@@ -151,6 +151,7 @@ type Hook struct {
 		PeersHint               string `json:"peersHint"`
 		AssignedNotListening    string `json:"assignedNotListening"`
 		AssignmentNotAccepted   string `json:"assignmentNotAccepted"`
+		TaskCancelled           string `json:"taskCancelled"`
 		MessageHeader           string `json:"messageHeader"`
 		MessageEnd              string `json:"messageEnd"`
 		MessageReplyTo          string `json:"messageReplyTo"`

@@ -15,7 +15,7 @@ import (
 // direct messages and broadcast deliveries (a broadcast with its last
 // delivery), delivered notices, adapter instances not seen and sessions not
 // active (with their notices, idle subscriptions, bindings and read cursors)
-// that no direct message, broadcast or delivery references and that hold no wait. With dryRun it changes nothing and reports what it would do.
+// that nothing still needs (oldSessions). With dryRun it changes nothing and reports what it would do.
 func (a *Agents) Cleanup(ctx context.Context, dryRun bool) (api.Cleanup, error) {
 	a.mu.Lock()
 	defer a.unlockAndNotifyPeers()
@@ -134,7 +134,7 @@ func (a *Agents) Cleanup(ctx context.Context, dryRun bool) (api.Cleanup, error) 
 
 // oldSessions lists the sessions not active since cutoff that no direct
 // message, broadcast or broadcast delivery references, that own no unfinished
-// dispatched task, and that hold no wait (mu held).
+// dispatched task, take part in no active meeting and hold no wait (mu held).
 func (a *Agents) oldSessions(ctx context.Context, tx *sql.Tx, cutoff string) ([]api.CleanedSession, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT s.id, s.name FROM session_states s
@@ -144,6 +144,8 @@ func (a *Agents) oldSessions(ctx context.Context, tx *sql.Tx, cutoff string) ([]
 			AND NOT EXISTS (SELECT 1 FROM broadcast_deliveries d WHERE d.to_id = s.id)
 			AND NOT EXISTS (SELECT 1 FROM task_dispatches d JOIN tasks t ON t.id = d.task_id
 				WHERE d.owner_id = s.id AND t.status IN ('pending', 'running'))
+			AND NOT EXISTS (SELECT 1 FROM meeting_members mm JOIN meetings m ON m.id = mm.meeting_id
+				WHERE mm.member_id = s.id AND mm.left_at IS NULL AND m.status = 'active')
 		ORDER BY s.last_active_at, s.id`, cutoff)
 	if err != nil {
 		return nil, err

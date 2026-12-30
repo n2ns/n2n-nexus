@@ -11,10 +11,10 @@ Parameter tables below are derived from `contract/tools.json`, the JSON Schema t
 - Every successful result is returned twice: as `structuredContent` (a JSON object) and as the same JSON in a text block for clients that only read text. Tools that return data (`search_projects`, `get_global_topology`, `get_project`, `read_messages`, `list_events`, `get_global_strategy`, `list_global_docs`, `get_global_doc`, `list_meetings`, `stance`, `get_task`, `list_tasks`, `peers`, `read`, `set_profile`, `assign_task`, `report_task`) also publish an `outputSchema`; acknowledgement-only tools do not publish one, to keep `tools/list` small. The result shapes are the `outputSchema` entries in `contract/tools.json`; the host validates every result against them.
 - Calls are rate limited per conversation, per instance without the hooks (default 20 per second, burst 60; `rateLimit` and `rateBurst` in the host's `settings.json`). Over the limit a call fails with "Rate limit exceeded ... retry after Ns"; retry after that delay.
 - Every tool has a display `title` (for example "Delete Project") for client UIs.
-- Every tool carries MCP annotations: `readOnlyHint`, `destructiveHint`, `idempotentHint` and `openWorldHint: false` (all tools act only on the host). Per the MCP definition a tool is non-destructive only when its updates are purely additive. Read tools are marked read-only. `start_meeting`, `join_meeting`, `create_task`, `send_message`, `send`, `reply` and `broadcast` only add data and are non-destructive (`join_meeting` is also idempotent); `update_task` is marked non-destructive and idempotent too, and `assign_task` and `report_task` are marked non-destructive as well, although they move a task's status, so that handing work over and reporting it asks for no more confirmation than a direct message. `set_profile`, `sync_project_assets`, `update_project`, `upload_project_asset`, `rename_project`, `sync_global_doc`, `update_global_strategy`, `end_meeting`, `archive_meeting`, `reopen_meeting`, `leave_meeting`, `stance`, `cancel_task`, `host_maintenance` and `host_delete_project` rewrite or remove existing state and are marked destructive, so clients can ask for confirmation. `read_messages` and `read` are not read-only because they advance the caller's own unread state, but they are non-destructive since no shared data changes.
+- Every tool carries MCP annotations: `readOnlyHint`, `destructiveHint`, `idempotentHint` and `openWorldHint: false` (all tools act only on the host). Per the MCP definition a tool is non-destructive only when its updates are purely additive. Read tools are marked read-only. `start_meeting`, `join_meeting`, `create_task`, `send_message`, `send`, `reply` and `broadcast` only add data and are non-destructive (`join_meeting` is also idempotent); `update_task` is marked non-destructive and idempotent too, and `assign_task` and `report_task` are marked non-destructive as well, although they move a task's status, so that handing work over and reporting it asks for no more confirmation than a direct message. `set_profile`, `sync_project_assets`, `update_project`, `rename_project`, `sync_global_doc`, `update_global_strategy`, `end_meeting`, `archive_meeting`, `reopen_meeting`, `leave_meeting`, `stance`, `cancel_task`, `host_maintenance` and `host_delete_project` rewrite or remove existing state and are marked destructive, so clients can ask for confirmation. `read_messages` and `read` are not read-only because they advance the caller's own unread state, but they are non-destructive since no shared data changes.
 - Every adapter has an instance ID (`NEXUS_INSTANCE_ID`, `--id`, or `mcp-<hostname>-<hash of the working directory>-<IDE name>` by default, where the host name is the machine's name as in `Profile` (on macOS the computer name set in System Settings, elsewhere the host name without `.local`), the hash also covers the WSL distribution, since distributions on one Windows machine share its host name, and the IDE name is the MCP client name from the request's `io.modelcontextprotocol/clientInfo` or, for 2025-era clients, from `initialize`). It stays the same across restarts of the same IDE in the same workspace while two IDEs on one workspace stay distinct. The adapter sends it as `instanceId` with every call. Several conversations of one IDE in one workspace share it, so chat and meeting tools identify the conversation instead when the n2n-nexus hooks are installed (see the next item); a client without the hooks is identified by its instance, and `read_messages` then fails without `instanceId`.
 - Two kinds of id appear in results: conversation session ids, `claude:<id>`, `codex:<id>`, `pi:<id>` or `antigravity:<id>`, and adapter instance ids (`mcp-…`). The direct-message tools (`peers`, `send`, `read`, `reply`, `broadcast`, `set_profile`, `go_offline`) use session ids. Chat and meetings use the calling conversation's session id when the hooks are installed, else its instance id: the sender and `from` of `send_message` / `read_messages`, the unread cursor, a meeting's `initiator` and `participants` and the `actor` of `meeting.*` events; results say which with `identity` (`session` or `instance`). A session id there can be used with `send`; an instance id cannot. If an instance has had a conversation identified within the last 30 minutes and one of its calls cannot be identified, the call fails with a retry message instead of using the instance's shared cursor. Other events and `updatedBy` of global docs keep the instance id.
-- Every time in results and notification texts (`lastActiveAt`, `createdAt`, `timestamp`, `lastUpdated`, `startTime`, `endTime`, `joinedAt`, `lastWokenAt`, `created_at`, `updated_at`, the message headers and meeting exports) is the host's local time with its UTC offset, such as `2026-12-20T01:51:12.829+07:00`; none is given in UTC. The time in meeting and task IDs is the host's local time too. A manifest's `lastUpdated` that is not a timestamp is returned as it was written.
+- Every time in results and notification texts (`lastActive`, `lastActiveAt`, `createdAt`, `timestamp`, `lastUpdated`, `startTime`, `endTime`, `joinedAt`, `lastWokenAt`, `created_at`, `updated_at`, the message headers and meeting exports) is the host's local time with its UTC offset, such as `2026-12-20T01:51:12.829+07:00`; none is given in UTC. The time in meeting and task IDs is the host's local time too. A manifest's `lastUpdated` that is not a timestamp is returned as it was written.
 - Project IDs conventionally follow `[prefix]_[name]` (the schema accepts `[a-zA-Z0-9._-]+`); the recommended prefixes are listed in the [Assistant guide](ASSISTANT_GUIDE.md#2-project-ids).
 - All project write tools run synchronously and return their result directly. The task tools (`create_task`, `get_task`, `list_tasks`, `update_task`, `cancel_task`) track self-managed work. `assign_task` and `report_task` hand it off between registered conversations.
 - Project tools take `projectId` explicitly.
@@ -44,7 +44,7 @@ Used by `sync_project_assets` and partially by `update_project`.
 | `api_versions` | object | no | Optional feature-level API version map. |
 | `feature_tier` | string | no | Optional `standard`, `advanced`, or `team`. |
 
-## Project asset management
+## Project management
 
 ### `sync_project_assets`
 
@@ -59,21 +59,6 @@ Behavior:
 
 - Saves the manifest and project docs.
 - Returns `{ ok: true, projectId }`.
-
-### `upload_project_asset`
-
-Upload a binary or text asset into a project's asset store.
-
-| Parameter | Type | Required | Notes |
-| --- | --- | --- | --- |
-| `projectId` | string | yes | Target project. Must exist. |
-| `fileName` | string | yes | Filename only. Unsafe path characters are replaced; `.` is rejected. |
-| `base64Content` | string | yes | Base64-encoded file content. |
-
-Behavior:
-
-- Stores the file with the project in the host database, replacing an asset with the same name. Renaming or deleting the project renames or deletes its assets too.
-- Returns `{ ok: true, projectId, fileName }` with the sanitized file name.
 
 ### `update_project`
 
@@ -233,7 +218,7 @@ A wake holds the news twice: `wake` is text for a model, whose wording can chang
 ```
 
 - `messages`: `answers` is the message or broadcast of yours that this one answers. `report` comes with the report of a task you assigned, `assignment` (`taskId`, `dispatchId`, `revision`, `brief`) with a task for you; use them instead of `text`, which is written for a model.
-- `notices`: `type` is `sessionDone` (the session finished its turn, or went offline when `offline` is true; asked for with `notifyWhenIdle`), `taskNotAccepted`, `messageExpired` (`messageId`), `meetingEnded` (`meetingId`), `stanceNeeded`, `stanceMissing` or `stanceTaken` (`meetingId`, `draft`, and `stance` for the last), or `""` for a notice that an older host left. `session` and `name` are the session it is about.
+- `notices`: `type` is `sessionDone` (the session finished its turn, or went offline when `offline` is true; asked for with `notifyWhenIdle`), `taskNotAccepted`, `taskCancelled` (the owner cancelled a task that you work on), `messageExpired` (`messageId`), `meetingEnded` (`meetingId`), `stanceNeeded`, `stanceMissing` or `stanceTaken` (`meetingId`, `draft`, and `stance` for the last), or `""` for a notice that an older host left. `session` and `name` are the session it is about.
 - Texts are never cut here. `wake` lists five messages and 5000 characters at most, and only what it shows whole is marked read: call `read` when it did not show everything, or the sender is told after 24 hours that the message expired.
 
 Hook clients get `wake` and `dispatchId` only. The host does not authenticate callers: over HTTP it cannot tell an adapter from another program that uses its name (see the local trust model in [SECURITY.md](../SECURITY.md)).
@@ -292,7 +277,7 @@ Read the structured activity log.
 
 Behavior:
 
-- Every state change made through the host's tools is recorded: `project.sync`, `project.update`, `project.rename`, `project.delete`, `project.asset`, `doc.sync`, `strategy.update`, `meeting.start`, `meeting.end`, `meeting.archive`, `meeting.reopen`, `meeting.join`, `meeting.leave`, `meeting.seat`, `meeting.seat_endorse`, `meeting.seat_object`, `maintenance.prune`, `maintenance.clear`, `maintenance.cleanup`.
+- Every state change made through the host's tools is recorded: `project.sync`, `project.update`, `project.rename`, `project.delete`, `doc.sync`, `strategy.update`, `meeting.start`, `meeting.end`, `meeting.archive`, `meeting.reopen`, `meeting.join`, `meeting.leave`, `meeting.seat`, `meeting.seat_endorse`, `meeting.seat_object`, `maintenance.prune`, `maintenance.clear`, `maintenance.cleanup`.
 - Each event carries `timestamp`, `actor`, `action`, optional `target` and `detail`. `actor` of `meeting.*` events is the calling conversation's session ID (its adapter instance ID without hooks); other events record the adapter instance ID.
 
 ### `update_global_strategy`
@@ -483,7 +468,7 @@ Create a task record to track with `update_task` or hand to another conversation
 | `source_meeting_id` | string | no | Link the task to a meeting for traceability. The meeting must exist. |
 | `metadata` | object | no | Arbitrary metadata object. |
 | `project` | string | no | Shared project key, such as a repository name, up to 128 characters. |
-| `ttl` | integer | no | Time to live in milliseconds. A pending or running task past its TTL is marked `failed` (`TTL expired`) by the hourly cleanup; finished tasks are purged `retentionDays` after their last update (host `settings.json`, default 7). |
+| `ttl` | integer | no | Time to live in milliseconds. A pending or running task that reaches its TTL is marked `failed` (`TTL expired`) by the hourly cleanup; finished tasks are purged `retentionDays` after their last update (host `settings.json`, default 7). |
 
 Behavior:
 
@@ -548,6 +533,8 @@ Cancel a pending or running task. For assigned work, the conversation that assig
 | --- | --- | --- | --- |
 | `taskId` | string | yes | Task to cancel. |
 
+- An assignment that the assignee has not seen yet is taken out of its inbox. An assignee that has seen it or accepted the task gets a notice that it was cancelled, which wakes it.
+
 ## Maintenance
 
 ### `host_maintenance`
@@ -569,7 +556,7 @@ Behavior:
 
 ### `host_delete_project`
 
-Permanently delete a project and its assets.
+Permanently delete a project.
 
 | Parameter | Type | Required | Notes |
 | --- | --- | --- | --- |

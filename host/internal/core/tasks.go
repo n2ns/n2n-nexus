@@ -3,6 +3,7 @@ package core
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -107,17 +108,10 @@ func loadTask(tx *sql.Tx, id string, now time.Time) (task, error) {
 	return t, err
 }
 
-// expireTasks marks pending / running tasks past their TTL as failed.
+// expireTasks marks pending / running tasks whose TTL has passed as failed.
 func expireTasks(tx *sql.Tx, now time.Time) (int64, error) {
-	return exec(tx, `
-		WITH deadlines AS (
-			SELECT id, `+taskdispatch.Deadline+` AS deadline
-			FROM tasks t WHERE status IN ('pending', 'running') AND ttl IS NOT NULL
-		)
-		UPDATE tasks SET status = 'failed', error_message = 'TTL expired', updated_at = :at
-		WHERE id IN (SELECT id FROM deadlines
-			WHERE deadline < :now OR (deadline = :now AND EXISTS (
-				SELECT 1 FROM task_dispatches d WHERE d.task_id = deadlines.id)))`,
+	return exec(tx, `UPDATE tasks AS t SET status = 'failed', error_message = 'TTL expired', updated_at = :at
+		WHERE t.status IN ('pending', 'running') AND `+taskdispatch.Deadline+` <= :now`,
 		sql.Named("at", store.ISO(now)), sql.Named("now", now.UnixMilli()))
 }
 
@@ -298,26 +292,41 @@ func (c *Core) updateTask(call api.Call, a updateTaskArgs) (any, error) {
 	return t, nil
 }
 
+// cancelTask cancels a task. An assignee that knows of it is told; an assignment
+// that it has not seen is taken out of its inbox instead.
 func (c *Core) cancelTask(call api.Call, a taskIDArgs) (any, error) {
-	const ownerQuery = `SELECT d.owner_id, d.message_id FROM tasks t JOIN task_dispatches d ON ` + taskdispatch.Current + ` WHERE t.id = ?`
-	var owner, messageID string
-	err := c.d.Store.DB.QueryRowContext(call.Ctx, ownerQuery, a.TaskID).Scan(&owner, &messageID)
-	if err != nil && err != sql.ErrNoRows {
+	// known: the assignee has reported on the task or was shown the assignment, whole or cut.
+	type dispatch struct {
+		id, owner, assignee, message string
+		known                        bool
+	}
+	load := func(row *sql.Row) (dispatch, error) {
+		var d dispatch
+		err := row.Scan(&d.id, &d.owner, &d.assignee, &d.message, &d.known)
+		if err == sql.ErrNoRows {
+			err = nil // never assigned
+		}
+		return d, err
+	}
+	const query = `SELECT d.id, d.owner_id, d.assignee_id, d.message_id,
+		d.status <> 'assigned' OR EXISTS (SELECT 1 FROM agent_messages m WHERE m.id = d.message_id AND (m.status = 'read' OR m.notified_at IS NOT NULL))
+		FROM tasks t JOIN task_dispatches d ON ` + taskdispatch.Current + ` WHERE t.id = ?`
+	d, err := load(c.d.Store.DB.QueryRow(query, a.TaskID))
+	if err != nil {
 		return nil, err
 	}
+	// Identities uses the database too, so it is asked before the transaction.
 	var caller api.Identity
-	if owner != "" && c.d.Identities != nil {
-		caller, err = c.d.Identities.Identity(call)
-		if err != nil {
+	if d.owner != "" {
+		if caller, err = c.d.Identities.Identity(call); err != nil {
 			return nil, err
 		}
 	}
 	err = c.tx(call, func(tx *sql.Tx) error {
-		owner, messageID = "", ""
-		if err := tx.QueryRow(ownerQuery, a.TaskID).Scan(&owner, &messageID); err != nil && err != sql.ErrNoRows {
+		if d, err = load(tx.QueryRow(query, a.TaskID)); err != nil {
 			return err
 		}
-		if owner != "" && (caller.Kind != api.IdentitySession || caller.Subagent || caller.ID != owner) {
+		if d.owner != "" && (caller.Kind != api.IdentitySession || caller.Subagent || caller.ID != d.owner) {
 			return api.Errorf("Only the conversation that assigned this task can cancel it.")
 		}
 		now := c.d.Clock.Now()
@@ -331,10 +340,14 @@ func (c *Core) cancelTask(call api.Call, a taskIDArgs) (any, error) {
 		if _, err := tx.Exec(`UPDATE tasks SET status = 'cancelled', updated_at = ? WHERE id = ?`, store.ISO(now), a.TaskID); err != nil {
 			return err
 		}
-		return taskdispatch.InvalidateMessage(tx, messageID)
+		return taskdispatch.InvalidateMessage(tx, d.message)
 	})
 	if err != nil {
 		return nil, err
+	}
+	if d.known {
+		c.d.Sessions.SessionNotice(d.assignee, fmt.Sprintf(c.d.Contract.Hook.Texts.TaskCancelled, caller.Name, a.TaskID, d.id),
+			api.NoticeData{Type: api.NoticeTaskCancelled, TaskID: a.TaskID, DispatchID: d.id, Session: d.owner, Name: caller.Name})
 	}
 	return map[string]any{"ok": true, "taskId": a.TaskID, "message": "Task cancelled."}, nil
 }

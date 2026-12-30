@@ -56,20 +56,18 @@ type cleanupReport struct {
 // actor. With dryRun nothing changes and the report says what would.
 func (c *Core) Cleanup(ctx context.Context, actor string, dryRun bool) (cleanupReport, error) {
 	r := cleanupReport{DryRun: dryRun, Meetings: []cleanedMeeting{}, Sessions: []api.CleanedSession{}}
-	if c.d.Cleaner != nil {
-		ag, err := c.d.Cleaner.Cleanup(ctx, dryRun)
-		if err != nil {
-			return r, err
-		}
-		r.Counts.MessagesExpired, r.Counts.Messages, r.Counts.Notices = ag.MessagesExpired, ag.Messages, ag.Notices
-		r.Counts.ToolUseBindings, r.Counts.Instances = ag.ToolUseBindings, ag.Instances
-		r.Counts.Sessions = int64(len(ag.Sessions))
-		r.Sessions = append(r.Sessions, ag.Sessions...)
+	ag, err := c.d.Cleaner.Cleanup(ctx, dryRun)
+	if err != nil {
+		return r, err
 	}
+	r.Counts.MessagesExpired, r.Counts.Messages, r.Counts.Notices = ag.MessagesExpired, ag.Messages, ag.Notices
+	r.Counts.ToolUseBindings, r.Counts.Instances = ag.ToolUseBindings, ag.Instances
+	r.Counts.Sessions = int64(len(ag.Sessions))
+	r.Sessions = append(r.Sessions, ag.Sessions...)
 	now := c.d.Clock.Now()
 	cutoff := store.ISO(now.AddDate(0, 0, -c.d.RetentionDays))
 	meetingCutoff := store.ISO(now.AddDate(0, 0, -c.d.MeetingRetentionDays))
-	err := c.d.Store.Tx(ctx, func(tx *sql.Tx) error {
+	err = c.d.Store.Tx(ctx, func(tx *sql.Tx) error {
 		var err error
 		if r.Counts.TasksExpired, err = expireTasks(tx, now); err != nil {
 			return err

@@ -42,6 +42,11 @@ Host、npm 客户端、老六和 AI Worker 要一起升级：协议版本升到 
 - 网络慢时桌面更新不再失败：连续一分钟收不到数据才算失败，不再限制总共 15 分钟。下载中断后，下次从断开处继续。
 - 老六、AI Worker 或网页对话已经收到但还没确认的消息，在 Host 被强制结束后会重新送达，不再丢失。Windows 上安装新版本时就是这样结束正在运行的 Host 的。
 - 桌面更新没有装上时，会报告原因和安装日志的位置，不再毫无痕迹。托盘会弹出通知。
+- 客户端在请求（如 `cancel_task`）进行到一半时断开，不再让所有会话一起变成离线。
+- 任务取消后，正在做它的会话会收到通知并被唤醒。以前它毫不知情，会继续做下去。
+- 仍在参加进行中会议的会话，7 天没有活动也不再被清理，会议的已读位置得以保留。
+- `get_global_topology` 的 `lastActive` 改为本地时间，与其他时间一致。
+- 没有派出的任务也在到期的那一刻过期，与已派出的任务一致。
 - 会议草案的作者是网页对话等直连客户端的会话时，现在也会收到别人的表决通知。
 
 ### 移除
@@ -49,6 +54,7 @@ Host、npm 客户端、老六和 AI Worker 要一起升级：协议版本升到 
 - Host 不再连接手机和中枢：去掉 `n2n-nexus-host relay`、`control relay-pair` 和 `relay-off`、`/api/link` 的 `relays` 请求，以及 `GET /health` 里的 `hostId`。**以前经 Host 连接手机的，请改用电脑版老六配对。** 已有的 `relay.json` 和 `host-id` 文件保留，供老六接手。局域网内其他电脑的访问不受影响。
 - 中枢程序（`relay/`）、桌面更新程序 `sixer-update` 和老六整包专用的 Host 构建移到老六项目。Host 只剩一种：端口 5688，数据目录 `n2n-nexus`。
 - 托盘菜单去掉“设置…”，它打开的程序早已不再附带。
+- 去掉工具 `upload_project_asset`：它只能存文件，从来取不出来。已存的文件在数据库 `nexus.db` 的 `project_assets` 表里，升级时会一并删除。还需要的话，请在升级前备份数据目录，再从备份中取出。
 - `n2n-nexus install mr-six` 和 `doctor mr-six`：老六和 AI Worker 都直接连 Host。`n2n-nexus uninstall sixer`（或 `mr-six`）会清掉旧版写进 `hooks.json` 和 `mcp.json` 的内容。
 - `SessionPulse` 不再让老六的会话变为正在监听；和所有直连客户端一样，由开着的 `BackgroundWait` 决定。
 

@@ -6,9 +6,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"log"
-	"math/rand/v2"
-	"strings"
-	"time"
 
 	"nexus/host/internal/api"
 	"nexus/host/internal/clock"
@@ -16,19 +13,21 @@ import (
 	"nexus/host/internal/store"
 )
 
-// Deps are what the core tools need.
+// Deps are what the core tools need; every field is required.
 type Deps struct {
 	Store    *store.Store
 	Clock    clock.Clock
 	Contract *protocol.Contract
 	Logger   *log.Logger
-	// Identities resolves who a chat or meeting call acts as; nil = always the instance.
+	// Identities resolves who a chat or meeting call acts as.
 	Identities api.IdentityResolver
-	// Meetings is told about meeting changes after they are committed; nil = nobody.
+	// Meetings is told about meeting changes after they are committed.
 	Meetings api.MeetingNotifier
+	// Sessions gives a conversation a notice, such as that its task was cancelled.
+	Sessions api.SessionNotifier
 	// SessionExpiry snapshots live monitors and disconnected sessions before a meeting read.
 	SessionExpiry func() store.SessionExpiry
-	// Cleaner cleans up the conversations' rows with the core's; nil = nothing.
+	// Cleaner cleans up the conversations' rows with the core's.
 	Cleaner api.Cleaner
 	// MeetingRetentionDays and RetentionDays are the settings of the same names.
 	MeetingRetentionDays, RetentionDays int
@@ -36,17 +35,23 @@ type Deps struct {
 
 // Core holds the core tools.
 type Core struct {
-	coreStore
 	d     Deps
 	tasks taskWatches
 }
 
 // New returns the core tools.
-func New(d Deps) *Core { return &Core{coreStore: coreStore{store: d.Store, clock: d.Clock}, d: d} }
+func New(d Deps) *Core { return &Core{d: d} }
 
 // Register adds every core tool to srv.
 func (c *Core) Register(srv *api.Server) {
-	projectTools{c.coreStore}.register(srv)
+	// Projects
+	srv.Register("sync_project_assets", api.Tool(syncArgs{}, c.syncProjectAssets))
+	srv.Register("update_project", api.Tool(updateProjectArgs{}, c.updateProject))
+	srv.Register("rename_project", api.Tool(renameArgs{}, c.renameProject))
+	srv.Register("search_projects", api.Tool(searchArgs{Limit: 10}, c.searchProjects))
+	srv.Register("get_global_topology", api.Tool(topologyArgs{}, c.getGlobalTopology))
+	srv.Register("get_project", api.Tool(getProjectArgs{IncludeDocs: true}, c.getProject))
+	srv.Register("host_delete_project", api.Tool(projectIDArgs{}, c.deleteProject))
 	// Chat and events
 	srv.Register("send_message", api.Tool(sendMessageArgs{}, c.sendMessage))
 	srv.Register("read_messages", api.Tool(readMessagesArgs{Count: 10}, c.readMessages))
@@ -77,24 +82,19 @@ func (c *Core) Register(srv *api.Server) {
 	srv.SetTaskWatch(c.watchTasks)
 }
 
-type coreStore struct {
-	store *store.Store
-	clock clock.Clock
-}
-
 // tx runs fn in one transaction of the call.
-func (c coreStore) tx(call api.Call, fn func(tx *sql.Tx) error) error {
-	return c.store.Tx(call.Ctx, fn)
+func (c *Core) tx(call api.Call, fn func(tx *sql.Tx) error) error {
+	return c.d.Store.Tx(call.Ctx, fn)
 }
 
-func (c coreStore) now() string { return store.ISO(c.clock.Now()) }
+func (c *Core) now() string { return store.ISO(c.d.Clock.Now()) }
 
 func exec(tx *sql.Tx, query string, args ...any) (int64, error) {
 	return store.Affected(tx.Exec(query, args...))
 }
 
 // recordEvent appends to the activity log; target "" and detail nil are stored as NULL.
-func (c coreStore) recordEvent(tx *sql.Tx, actor, action, target string, detail any) error {
+func (c *Core) recordEvent(tx *sql.Tx, actor, action, target string, detail any) error {
 	var t, d any
 	if target != "" {
 		t = target
@@ -109,21 +109,6 @@ func (c coreStore) recordEvent(tx *sql.Tx, actor, action, target string, detail 
 	_, err := tx.Exec(`INSERT INTO events (timestamp, actor, action, target, detail) VALUES (?, ?, ?, ?, ?)`,
 		c.now(), actor, action, t, d)
 	return err
-}
-
-// randomSuffix is like JavaScript's Math.random().toString(36).substring(2, 6).
-func randomSuffix() string {
-	const digits = "0123456789abcdefghijklmnopqrstuvwxyz"
-	var b strings.Builder
-	for range 4 {
-		b.WriteByte(digits[rand.IntN(len(digits))])
-	}
-	return b.String()
-}
-
-// compactTime is the host's local time without separators, to the second: 20261023123456.
-func compactTime(t time.Time) string {
-	return t.In(time.Local).Format("20060102150405")
 }
 
 func nullString(s string) any {

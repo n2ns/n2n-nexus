@@ -51,7 +51,7 @@ func (c *Core) stance(call api.Call, a stanceArgs) (any, error) {
 	if out.refused != nil {
 		return out.refused, nil
 	}
-	if c.d.Meetings != nil && c.isSession(out.author) && out.author != who.ID {
+	if c.isSession(out.author) && out.author != who.ID {
 		name := who.Name
 		if name == "" {
 			name = who.ID

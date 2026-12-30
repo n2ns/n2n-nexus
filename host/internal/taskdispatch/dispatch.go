@@ -3,9 +3,9 @@ package taskdispatch
 
 import (
 	"database/sql"
-	"math/rand/v2"
-	"strings"
 	"time"
+
+	"nexus/host/internal/store"
 )
 
 // These SQL expressions use t for the task and d for a dispatch.
@@ -15,13 +15,7 @@ const Current = "d.seq = " + LatestSeq
 
 // NewTaskID returns a task ID: "task_", the host's local time to the second and four random characters.
 func NewTaskID(now time.Time) string {
-	const digits = "0123456789abcdefghijklmnopqrstuvwxyz"
-	var b strings.Builder
-	b.WriteString("task_" + now.In(time.Local).Format("20060102150405") + "_")
-	for range 4 {
-		b.WriteByte(digits[rand.IntN(len(digits))])
-	}
-	return b.String()
+	return "task_" + store.CompactTime(now) + "_" + store.RandomSuffix()
 }
 
 // InvalidateMessage revokes the unread assignment in the caller's transaction.
