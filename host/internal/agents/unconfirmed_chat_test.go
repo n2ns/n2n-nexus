@@ -185,8 +185,15 @@ func TestTakenBackReadingKeepsWhatWasConfirmedLater(t *testing.T) {
 	h.confirms(answers[3])
 	h.hook(direct, "WakeResult", "app", wakeResult(answers[0]["dispatchId"].(string), false))
 	h.hook(direct, "WakeResult", "app", wakeResult(answers[2]["dispatchId"].(string), false))
+	h.postInMeeting("m", "codex:s", "4")
+	// Reading past them is taken back too, twice.
+	for range 2 {
+		again := h.chat("read_messages", read, true)
+		eq(t, textsOf(again, "messages"), "0,2,4")
+		h.hook(direct, "WakeResult", "app", wakeResult(again["dispatchId"].(string), false))
+	}
 	out := h.hook(direct, "PostToolUse", "app", confirmed)
-	if ids := fmt.Sprint(out["messageIds"]); ids != "[m/1 m/3]" {
+	if ids := fmt.Sprint(out["messageIds"]); ids != "[m/1 m/3 m/5]" {
 		t.Fatalf("told again: %v", ids)
 	}
 	h.confirms(out)

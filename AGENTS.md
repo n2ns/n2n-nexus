@@ -39,6 +39,8 @@ go run ./host/cmd/n2n-nexus-host serve --port 5799 --root /tmp/x
 NEXUS_ENDPOINT=http://127.0.0.1:5799 node build/index.js mcp
 ```
 
+Never run the whole test suites, except for a release. Otherwise it has to compile, and the few tests of what you changed have to pass once; the same holds for a merge. Do not run the same code again.
+
 Hooks (lefthook): pre-commit runs `npm run lint`; pre-push runs `go vet ./... && npm run lint && npm run build`, which takes seconds. The tests run in CI after the push.
 
 CI (`.github/workflows/host.yml`) runs `go vet`, `go test ./...`, lint, build, `npm test`, the Chrome adapter build and tests, the test-host build and the conformance tests on Ubuntu and Windows for main pushes and pull requests. After every push to main that changes code, start the macOS check for it (see ci/README.md): a release goes by these results and runs no tests of its own. Releases: `v*` tags publish the npm client (`publish.yml`, only when the tag is `v` + the `package.json` version); `host-v*` tags build and release the host (`host-release.yml`, see `host/README.md`).

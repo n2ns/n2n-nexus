@@ -110,3 +110,33 @@ func TestBoundNameAllowed(t *testing.T) {
 		t.Fatalf("GET /health as %s: %d, want 200", name, res.StatusCode)
 	}
 }
+
+func TestHealthIdentitySurvivesRestart(t *testing.T) {
+	dir := t.TempDir()
+	settings := config.Defaults()
+	settings.Port = 0
+	identity := func() string {
+		h, err := Start(Options{Version: "test", DataDir: dir, Settings: settings, Logger: NewLogger(io.Discard)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer h.Stop()
+		res, err := http.Get("http://" + h.Addr.String() + "/health")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var body struct{ HostID, Name string }
+		if err := json.NewDecoder(res.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		name, _ := os.Hostname()
+		if body.HostID == "" || body.Name != name {
+			t.Fatalf("unexpected host identity: %+v", body)
+		}
+		return body.HostID
+	}
+	if identity() != identity() {
+		t.Fatal("restart changed hostId")
+	}
+}

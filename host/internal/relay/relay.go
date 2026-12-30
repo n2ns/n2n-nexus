@@ -70,6 +70,29 @@ type client struct {
 // Start supplies the actual listener address after the port is assigned.
 func New(o Options, opts *api.Options) *relays {
 	r := &relays{o: o, states: map[string]State{}, devices: newDevices()}
+	lan, clk := opts.LAN, opts.Clock
+	var codes shortCodes
+	opts.Pairing = func(ctx context.Context) (int, any) {
+		p := DevicePairing{OK: true, ID: r.o.HostID, Name: r.o.Name, Addresses: []string{}}
+		if !lan {
+			p.Problem = LANDisabled
+			return http.StatusOK, p
+		}
+		if addr := r.o.Addr; addr.IP.IsUnspecified() {
+			p.Addresses = LANAddresses(addr.Port)
+		} else {
+			p.Addresses = []string{addr.String()}
+		}
+		if len(p.Addresses) == 0 {
+			p.Problem = NoLANAddress
+			return http.StatusOK, p
+		}
+		if err := codes.issue(&p, clk.Now()); err != nil {
+			return http.StatusInternalServerError, map[string]any{"ok": false, "error": "Cannot generate a short code"}
+		}
+		return http.StatusOK, p
+	}
+	opts.Redeem = func(code string) (int, any) { return codes.redeem(code, clk.Now()) }
 	opts.Relays = func() []string { return Addresses(r.o.DataDir) }
 	return r
 }
