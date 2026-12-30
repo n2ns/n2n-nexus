@@ -145,6 +145,15 @@ async function forward(argv: string[]): Promise<string> {
 async function forwardEvent(argv: string[], client: HookClient, configured: string, stdin: Record<string, unknown>): Promise<string> {
     // Antigravity reads `{}` as "nothing to add".
     const nothing = client === "antigravity" ? "{}\n" : "";
+    if (client === "codex" && stdin.hook_event_name === "SessionEnd" && typeof stdin.session_id === "string" && !argv.includes("--ended")) {
+        const { codexDaemonFile } = await import("./codex-daemon.js");
+        const pid = hookClientPid();
+        if (pid !== undefined && codexDaemonFile(pid)) {
+            // Perhaps the daemon only restarts: a detached copy sees whether the conversation comes back.
+            await startDetached(process.execPath, [entryScript(), "hook", client, "--ended", stdin.session_id, "--endpoint", configured]);
+            return nothing;
+        }
+    }
     let input: Record<string, unknown> = {};
     if (client === "antigravity") {
         const mapped = antigravityInput(argv, stdin);
@@ -621,6 +630,14 @@ async function runWake(): Promise<number> {
     return 2;
 }
 
+/** `hook codex --ended <session>`: report the SessionEnd of a conversation that its daemon has not loaded again. */
+async function runEnded(argv: string[], session: string): Promise<void> {
+    const { client, configured } = clientAndEndpoint(argv);
+    const { RELOAD_MS, codexLoaded } = await import("./codex-daemon.js");
+    await new Promise((resolve) => setTimeout(resolve, RELOAD_MS));
+    if (!codexLoaded(session)) await forwardEvent(argv, client, configured, { hook_event_name: "SessionEnd", session_id: session });
+}
+
 /** Run the hook command; resolves to exit code 0, or 2 when a background wait or its wake file wakes a Claude conversation. */
 export async function runHook(argv: string[]): Promise<number> {
     process.stdout.on("error", () => { /* the client stopped reading: nothing left to do */ });
@@ -633,6 +650,15 @@ export async function runHook(argv: string[]): Promise<number> {
         const { client, configured } = clientAndEndpoint(argv);
         const { monitorSession } = await import("./session-monitor.js");
         await monitorSession(configured, { client, session, token: monitor, pid, stamp: argValue(argv, "--stamp"), daemon: argValue(argv, "--daemon") });
+        return 0;
+    }
+    const ended = argValue(argv, "--ended");
+    if (ended) {
+        try {
+            await runEnded(argv, ended);
+        } catch (error) {
+            note("hook --ended", error);
+        }
         return 0;
     }
     if (argv.includes("--wait")) {

@@ -1262,6 +1262,25 @@ describe("n2n-nexus hook, Codex daemon restarted", () => {
         expect(inputs()[2]).toMatchObject({ dispatch_id: "d1", ok: true });
     }, 15000);
 
+    // The parent stands in for the daemon that runs the hook; on Windows Codex has no daemon.
+    it.skipIf(process.platform === "win32").each([true, false])("reports a SessionEnd of the daemon only for a conversation that is not loaded again (%s)", async (loaded) => {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, JSON.stringify({ pid: process.pid }));
+        const lock = path.join(home, "thread-writer-locks", "c1.lock");
+        fs.rmSync(lock, { force: true });
+        const result = await runHook(["codex", "--endpoint", fake.endpoint], JSON.stringify({ hook_event_name: "SessionEnd", session_id: "c1", reason: "other" }), { CODEX_HOME: home });
+        expect(result).toMatchObject({ code: 0, stdout: "", stderr: "" });
+        expect(inputs()).toEqual([]);
+        if (loaded) {
+            fs.mkdirSync(path.dirname(lock), { recursive: true });
+            fs.writeFileSync(lock, "");
+            await new Promise((resolve) => setTimeout(resolve, 12000));
+            expect(inputs()).toEqual([]);
+        } else {
+            await vi.waitFor(() => expect(inputs()).toEqual([expect.objectContaining({ hook_event_name: "SessionEnd", session_id: "c1" })]), { timeout: 14000 });
+        }
+    }, 25000);
+
     it("keeps the session of the old daemon and reports the exit of the new one", async () => {
         const old = daemon();
         let next: ReturnType<typeof daemon> | undefined;

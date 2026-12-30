@@ -3,6 +3,10 @@
  * sessions and outlives their windows. It restarts by itself after an upgrade: once the turns in progress
  * have ended, a new process takes over and loads the same conversations again. So what follows such a
  * process goes on with its successor instead of taking the conversations for ended.
+ *
+ * SessionEnd says little here (Codex 0.180.0): it runs when a conversation is unloaded, which the restart
+ * does to each of them, and once more when the window connects to the new process. Closing a window or /new
+ * does not run it. A conversation has its lock file exactly while it is loaded.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -31,6 +35,14 @@ export function codexDaemonFile(pid: number): string | undefined {
 export function codexSuccessor(file: string, gone: number): number | undefined {
     const pid = recorded(file);
     return pid !== undefined && pid !== gone && processAlive(pid) ? pid : undefined;
+}
+
+/** How long after its SessionEnd a conversation may take to be loaded again. A restart takes about two seconds. */
+export const RELOAD_MS = 10_000;
+
+/** Whether a Codex has the conversation loaded. */
+export function codexLoaded(session: string): boolean {
+    return fs.existsSync(path.join(codexHome(), "thread-writer-locks", `${path.basename(session)}.lock`));
 }
 
 /** Wait up to SUCCESSOR_MS for the daemon that takes the place of `gone`. */
