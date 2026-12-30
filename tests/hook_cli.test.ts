@@ -166,6 +166,44 @@ describe("n2n-nexus hook, forwarding", () => {
         expect(fs.existsSync(mark)).toBe(false);
     });
 
+    it("tries a silent address again for our own tools, whose calls need their PreToolUse", async () => {
+        const mark = path.join(HOME, ".n2n-nexus", "unreachable-endpoint");
+        fs.mkdirSync(path.dirname(mark), { recursive: true });
+        fs.writeFileSync(mark, fake.endpoint + "\n");
+        const event = { hook_event_name: "PreToolUse", session_id: "s1", cwd: "/work", tool_use_id: "t1" };
+        await runHook(["claude", "--endpoint", fake.endpoint], JSON.stringify({ ...event, tool_name: "mcp__other__peers" }));
+        expect(fake.requests).toEqual([]);
+        await runHook(["claude", "--endpoint", fake.endpoint], JSON.stringify({ ...event, tool_name: "mcp__n2n-nexus__peers" }));
+        expect(fake.requests).toHaveLength(1);
+        expect(fs.existsSync(mark)).toBe(false);
+    });
+
+    it("sends the hooks of tool calls again once anything has reached the address: a wait, a heartbeat, the MCP adapter", async () => {
+        const mark = path.join(HOME, ".n2n-nexus", "unreachable-endpoint");
+        // The mark holds the address as it was configured, with or without a scheme.
+        const silent = (address = fake.endpoint) => { fs.mkdirSync(path.dirname(mark), { recursive: true }); fs.writeFileSync(mark, address + "\n"); };
+        const env = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+        Object.assign(process.env, { HOME, USERPROFILE: HOME });
+        try {
+            const client = new NexusClient({ endpoint: fake.endpoint });
+            silent();
+            fake.respond = () => ({ raw: JSON.stringify({ tools: [] }) });
+            await client.callTool("peers", {}).catch(() => { });
+            expect(fs.existsSync(mark)).toBe(false);
+            silent(new URL(fake.endpoint).host);
+            await client.hook({ client: "claude", input: { hook_event_name: "SessionPulse" } });
+            expect(fs.existsSync(mark)).toBe(false);
+            // A wait is answered only when a message comes: the connection counts.
+            silent();
+            fake.respond = () => ({ delayMs: 60_000, raw: "{}" });
+            const wait = client.hook({ client: "claude", input: { hook_event_name: "BackgroundWait" } }, 5000).catch(() => { });
+            await vi.waitFor(() => expect(fs.existsSync(mark)).toBe(false), 2000);
+            await wait;
+        } finally {
+            for (const [key, value] of Object.entries(env)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
+        }
+    }, 15_000);
+
     it("waits once, not at every tool call, for a computer that is off", async () => {
         // TEST-NET-1: nobody answers there. A network that refuses it at once leaves nothing to wait for.
         const send = (event: string) => runHook(["claude", "--endpoint", "http://192.0.2.1:5688"], JSON.stringify({ hook_event_name: event, session_id: "s1", cwd: "/work", tool_name: "Bash", tool_use_id: "t1" }));

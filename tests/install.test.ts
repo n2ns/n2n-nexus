@@ -5,7 +5,7 @@ import path from "node:path";
 import { ENTRY, REPO, runCliSync } from "./helpers/cli.js";
 import { cleanupExecutables, executablePath, writeExecutable } from "./helpers/executable.js";
 
-import { INSTRUCTIONS, instructionsFor, runInstall } from "../src/cli/install.js";
+import { INSTRUCTIONS, instructionsFor, refreshHooks, runInstall } from "../src/cli/install.js";
 import { npxFor, satisfiesEngines } from "../src/cli/node-runtime.js";
 import { antigravityHookCommand, isOurCodexHook, parseAntigravityHookCommand } from "../src/cli/hook-command.js";
 import { RULE_MARK } from "../src/cli/antigravity.js";
@@ -520,6 +520,40 @@ describe("install codex", () => {
         expect(run(["uninstall", "codex"]).code).toBe(0);
         expect(readJson(codexHooks())).toEqual(original);
         expect(calls()).toEqual([["codex", "mcp", "remove", "n2n-nexus"]]);
+    });
+
+    it("installs and refreshes in place: Codex trusts a hook by its position, so the user's own keep theirs", () => {
+        expect(run(["install", "codex", "--endpoint", "http://127.0.0.1:5799"]).code).toBe(0);
+        const hooks = readJson(codexHooks()).hooks as Record<string, Array<{ hooks: object[] }>>;
+        const own = (name: string) => ({ type: "command", command: name });
+        // After ours, between ours and in the same group as ours; the wait of an older release is missing.
+        hooks.PostToolUse.push({ hooks: [own("after")] });
+        hooks.Stop.splice(1, 0, { hooks: [own("between")] });
+        hooks.UserPromptSubmit[0].hooks.push(own("same group"));
+        hooks.Interrupt = [hooks.Interrupt[0], { hooks: [own("before the new one")] }];
+        fs.writeFileSync(codexHooks(), JSON.stringify({ hooks }));
+        const positions = () => Object.entries(readJson(codexHooks()).hooks as typeof hooks).flatMap(([event, groups]) =>
+            groups.flatMap((group, g) => group.hooks.map((hook, h) => [event, g, h, (hook as { command: string }).command] as const)));
+        const users = () => positions().filter(([, , , c]) => !c.includes(" hook codex"));
+        const before = users();
+        expect(before).toHaveLength(4);
+
+        expect(run(["install", "codex", "--endpoint", "http://127.0.0.1:5800"]).code).toBe(0);
+        expect(users()).toEqual(before);
+        const home = process.env.CODEX_HOME;
+        process.env.CODEX_HOME = codexHome;
+        try {
+            expect(refreshHooks("codex", { node: NODE, entry: ENTRY, endpoint: "http://127.0.0.1:5801" })).toBe(true);
+            expect(refreshHooks("codex", { node: NODE, entry: ENTRY, endpoint: "http://127.0.0.1:5801" })).toBe(false);
+        } finally {
+            if (home === undefined) delete process.env.CODEX_HOME;
+            else process.env.CODEX_HOME = home;
+        }
+        expect(users()).toEqual(before);
+        const ours = positions().filter(([, , , c]) => c.includes(" hook codex"));
+        expect(ours.every(([, , , c]) => c.includes("http://127.0.0.1:5801"))).toBe(true);
+        expect(ours.map(([event, g]) => [event, g])).toEqual(expect.arrayContaining([["PostToolUse", 0], ["Stop", 0], ["Stop", 2], ["Interrupt", 0], ["Interrupt", 2]]));
+        expect(ours).toHaveLength(8);
     });
 
     it("uninstall without codex on PATH removes the hooks and says how to remove the MCP server", () => {

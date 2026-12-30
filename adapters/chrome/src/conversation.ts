@@ -25,6 +25,8 @@ export type Saved = {
     ran: string[];
     /** The messages typed into the page last: one the host did not hear about does not arrive twice. */
     delivered: string[];
+    /** Messages the host handed over that were not typed when the link or the wait went away. The host may deliver them again or not. */
+    kept: Wake[];
 };
 export interface Store {
     get(session: string): Promise<Saved | undefined>;
@@ -52,7 +54,7 @@ type Wake = Receipt & { text: string };
 export class Conversation {
     private conversation: string | null = null;
     private session: string | null = null;
-    private saved: Saved = { introduced: false, ran: [], delivered: [] };
+    private saved: Saved = { introduced: false, ran: [], delivered: [], kept: [] };
     private armed = false;
     private linked = false;
     private stuck = "";
@@ -75,8 +77,6 @@ export class Conversation {
     /** The messages that the tool results in the outbox bring. */
     private receipts: Receipt[] = [];
     private wake: Wake | null = null;
-    /** Messages the host handed over that were not typed when the link or the wait went away. The host may deliver them again or not. */
-    private kept: Wake[] = [];
     /** When the present background wait was opened; the host delivers again at once what it still has. */
     private waitingSince = Infinity;
     /** Counts the background waits; the answer to an earlier one is not acted on. */
@@ -106,7 +106,8 @@ export class Conversation {
         this.session = session;
         const saved = await this.store.get(session);
         if (this.session !== session) return;
-        this.saved = saved ?? { introduced: false, ran: [this.blocksKey()], delivered: [] };
+        // Up to 0.23.0 nothing was saved as kept.
+        this.saved = saved ? { ...saved, kept: saved.kept ?? [] } : { introduced: false, ran: [this.blocksKey()], delivered: [], kept: [] };
         if (!saved) await this.save();
         this.link.own(session);
         this.show();
@@ -126,7 +127,7 @@ export class Conversation {
         this.outbox = this.stuck = "";
         this.receipts = [];
         this.wake = null;
-        this.kept = [];
+        this.saved = { ...this.saved, kept: [] };
         this.link.own(null, ended);
         this.show();
     }
@@ -365,7 +366,7 @@ export class Conversation {
             const wake = out?.wake ? { text: out.wake, dispatchId: out.dispatchId!, keys: [...(out.messageIds ?? []), ...(out.noticeIds ?? []).map((n) => `notice ${n}`)] } : null;
             if (wait !== this.waits) {
                 // It came as a turn began or the link went away.
-                if (wake && this.session === session) this.kept.push(wake);
+                if (wake && this.session === session) this.retain(wake);
                 return;
             }
             if (wake) return this.woken(wake);
@@ -384,7 +385,7 @@ export class Conversation {
             await this.report(wake, true);
             return this.rest();
         }
-        this.kept = this.kept.filter((k) => !k.keys.length || !k.keys.every((key) => wake.keys.includes(key)));
+        this.saved.kept = this.saved.kept.filter((k) => !k.keys.length || !k.keys.every((key) => wake.keys.includes(key)));
         this.wake = wake;
         await this.flush();
     }
@@ -395,15 +396,20 @@ export class Conversation {
 
     /** The message that waits to be typed stays here, also when the host has no more of it. */
     private keep(): void {
-        if (this.wake) this.kept.push(this.wake);
+        if (this.wake) this.retain(this.wake);
         this.wake = null;
+    }
+
+    private retain(wake: Wake): void {
+        this.saved.kept.push(wake);
+        void this.save();
     }
 
     /** Tell the host that the message was not typed; it stays here when the host does not hear it. */
     private async giveBack(wake: Wake): Promise<void> {
         const session = this.session;
         const { status } = await this.report(wake, false);
-        if (status === 0 && this.session === session) this.kept.push(wake);
+        if (status === 0 && this.session === session) this.retain(wake);
     }
 
     private report(receipt: Receipt, ok: boolean): Promise<Answer> {
@@ -414,8 +420,10 @@ export class Conversation {
 
     /** Type what is waiting, unless the user is using the box. */
     private async flush(): Promise<void> {
-        this.kept = this.kept.filter((k) => !this.delivered(k));
-        const waiting = this.outbox ? [] : [...(this.wake || Date.now() - this.waitingSince >= REDELIVERY_MS ? this.kept : []), ...(this.wake ? [this.wake] : [])];
+        this.saved.kept = this.saved.kept.filter((k) => !this.delivered(k));
+        const wake = this.outbox ? null : this.wake;
+        const kept = !this.outbox && (wake || Date.now() - this.waitingSince >= REDELIVERY_MS) ? this.saved.kept : [];
+        const waiting = wake ? [...kept, wake] : kept;
         const text = this.outbox || waiting.map((w) => w.text).join("\n\n");
         if (!text || !this.session || !this.linked || this.turn || this.finishing || this.sending || this.stuck) return;
         const box = this.site.input();
@@ -426,23 +434,23 @@ export class Conversation {
             const receipts = this.outbox ? this.receipts : [];
             this.receipts = [];
             if (waiting.length) {
-                this.kept = [];
                 this.wake = null;
                 // The limits are for the answers to one message.
                 this.rounds = this.malformed = 0;
             }
             const before = this.saved;
-            this.saved = { ...before, introduced: true, delivered: [...before.delivered, ...[...receipts, ...waiting].flatMap((r) => r.keys)].slice(-DELIVERED_KEPT) };
+            this.saved = { ...before, kept: waiting.length ? [] : before.kept, introduced: true, delivered: [...before.delivered, ...[...receipts, ...waiting].flatMap((r) => r.keys)].slice(-DELIVERED_KEPT) };
             await this.save();
             const session = this.session;
             const sent = await this.submit(box, text);
             if (this.session !== session) return;
             if (!sent) {
-                this.saved = before;
+                this.saved = { ...before, kept: [...kept, ...this.saved.kept] };
                 await this.save();
                 // The page will not show these results any more: the host brings their messages again.
                 for (const receipt of receipts) await this.report(receipt, false);
-                for (const wake of waiting) await this.giveBack(wake);
+                // It brings the message of this wait again too, but may no longer have those kept from an earlier one.
+                if (wake) await this.giveBack(wake);
                 if (!introduction) this.outbox = "";
                 return this.halt("消息没有发出去，请看一下页面（登录、用量限制或人机验证）。你发一条消息就继续。");
             }

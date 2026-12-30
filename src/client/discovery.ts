@@ -130,28 +130,35 @@ export function cachedEndpoint(): { endpoint: string; ageMs: number } | null {
     }
 }
 
+/** An endpoint as it is requested: `http` when the configured value names no scheme. */
+export const withScheme = (endpoint: string): string => /^https?:\/\//i.test(endpoint) ? endpoint : `http://${endpoint}`;
+
 const unreachableFile = () => path.join(os.homedir(), ".n2n-nexus", "unreachable-endpoint");
 
 /** Remember that nothing answered at `endpoint` just now. */
 export function markUnreachable(endpoint: string): void {
     try {
         fs.mkdirSync(path.dirname(unreachableFile()), { recursive: true });
-        fs.writeFileSync(unreachableFile(), endpoint + "\n");
+        fs.writeFileSync(unreachableFile(), withScheme(endpoint) + "\n");
     } catch { /* best effort, as the cache above */ }
 }
 
 /** How long ago `endpoint` was found not to answer, or undefined when it has answered since. */
 export function unreachableFor(endpoint: string): number | undefined {
     try {
-        if (fs.readFileSync(unreachableFile(), "utf8").trim() !== endpoint) return undefined;
+        if (withScheme(fs.readFileSync(unreachableFile(), "utf8").trim()) !== withScheme(endpoint)) return undefined;
         return Math.max(0, Date.now() - fs.statSync(unreachableFile()).mtimeMs);
     } catch {
         return undefined;
     }
 }
 
-export function clearUnreachable(): void {
-    fs.rmSync(unreachableFile(), { force: true });
+/** `endpoint` has just answered: the hooks of tool calls are sent there again. */
+export function clearUnreachable(endpoint: string): void {
+    if (unreachableFor(endpoint) === undefined) return;
+    try {
+        fs.rmSync(unreachableFile(), { force: true });
+    } catch { /* best effort, as the cache above */ }
 }
 
 /**

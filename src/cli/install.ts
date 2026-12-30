@@ -69,8 +69,8 @@ type InstallOptions = {
     node?: string;
 };
 
-/** Remove our entries; groups and event arrays emptied by the removal go too. Returns whether anything was removed. */
-export function removeOurEntries(config: HooksFile, client: string, file: string): boolean {
+/** Remove our entries but those in `keep`; groups and event arrays emptied by the removal go too. Returns whether anything was removed. */
+export function removeOurEntries(config: HooksFile, client: string, file: string, keep = new Set<unknown>()): boolean {
     const hooks = config.hooks;
     if (!hooks) return false;
     let changed = false;
@@ -80,7 +80,7 @@ export function removeOurEntries(config: HooksFile, client: string, file: string
         const kept = groups.filter((group: unknown) => {
             const entries = (group as HookGroup | null)?.hooks;
             if (!Array.isArray(entries)) return true;
-            const remaining = entries.filter((entry) => !isOurs(entry, client));
+            const remaining = entries.filter((entry) => keep.has(entry) || !isOurs(entry, client));
             if (remaining.length === entries.length) return true;
             removed = true;
             (group as HookGroup).hooks = remaining;
@@ -123,6 +123,40 @@ function addOurEntries(config: HooksFile, client: HookClient, command: string, c
     const wake: HookGroup = { hooks: [{ type: "command", command: `${command} --wake`, asyncRewake: true, timeout: HOOK_TIMEOUT_SEC } satisfies HookEntry] };
     if (Array.isArray(hooks.FileChanged)) hooks.FileChanged.push(wake);
     else hooks.FileChanged = [wake];
+}
+
+/** What an entry of ours is for: the event itself, or the background wait or wake. */
+const entryKind = (entry: HookEntry): string => / --(wait|wake)$/.exec(entry.command)?.[1] ?? "";
+
+/**
+ * Write our entries, each in the place of the one that is there already; only a missing one is added, at the
+ * end. Codex trusts a hook by its position: the user's own must keep theirs. Returns whether any was there.
+ */
+function setOurEntries(config: HooksFile, client: HookClient, file: string, command: string, commandWindows?: string): boolean {
+    const ours: HooksFile = {};
+    addOurEntries(ours, client, command, commandWindows);
+    const hooks = (config.hooks ??= {});
+    const placed = new Set<unknown>();
+    const missing: Array<[string, HookGroup]> = [];
+    for (const [event, wanted] of Object.entries(ours.hooks!) as Array<[string, Array<{ hooks: HookEntry[] }>]>) {
+        const groups: unknown[] = Array.isArray(hooks[event]) ? hooks[event] : [];
+        for (const group of wanted) {
+            const [entry] = group.hooks;
+            const same = (old: unknown) => !placed.has(old) && isOurs(old, client) && entryKind(old as HookEntry) === entryKind(entry);
+            const at = groups.findIndex((old) => Array.isArray((old as HookGroup | null)?.hooks) && (old as { hooks: unknown[] }).hooks.some(same));
+            if (at < 0) {
+                missing.push([event, group]);
+                continue;
+            }
+            const { hooks: entries } = groups[at] as { hooks: unknown[] };
+            if (entries.length === 1) groups[at] = group;
+            else entries[entries.findIndex(same)] = entry;
+            placed.add(entry);
+        }
+    }
+    const removed = removeOurEntries(config, client, file, placed);
+    for (const [event, group] of missing) hooks[event] = [...(hooks[event] as unknown[] ?? []), group];
+    return removed || placed.size > 0;
 }
 
 /** The clients whose user-level instructions get our block. */
@@ -451,12 +485,9 @@ export function runInstall(options: InstallOptions): number {
         } else {
             const file = configFile(client);
             const config = readConfig(file);
-            removed = removeOurEntries(config, client, file);
-            if (action === "install") {
-                const command = hookCommand(node!, entry, client, endpoint);
-                const commandWindows = client === "codex" ? windowsHookCommand(node!, entry, client, endpoint) : undefined;
-                addOurEntries(config, client, command, commandWindows);
-            }
+            removed = action === "install"
+                ? setOurEntries(config, client, file, hookCommand(node!, entry, client, endpoint), client === "codex" ? windowsHookCommand(node!, entry, client, endpoint) : undefined)
+                : removeOurEntries(config, client, file);
             if (action === "install" || removed) {
                 writeConfig(file, config);
                 process.stdout.write(`${action === "install" ? "Wrote hooks to" : "Removed hooks from"} ${file}\n`);
@@ -543,8 +574,7 @@ export function refreshHooks(client: HookClient, installed: PiExtensionCommand, 
     const config = readConfig(file);
     const before = JSON.stringify(config);
     const { node, entry, endpoint } = installed;
-    removeOurEntries(config, client, file);
-    addOurEntries(config, client, hookCommand(node, entry, client, endpoint),
+    setOurEntries(config, client, file, hookCommand(node, entry, client, endpoint),
         client === "codex" ? windowsHookCommand(node, entry, client, endpoint) : undefined);
     const changed = JSON.stringify(config) !== before;
     if (changed) writeConfig(file, config);

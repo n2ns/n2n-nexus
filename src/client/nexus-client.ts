@@ -3,7 +3,7 @@ import https from "node:https";
 import { URL } from "node:url";
 
 import type { Caller, HookRequest, HookResponse } from "../contract.js";
-import { configuredEndpoint } from "./discovery.js";
+import { clearUnreachable, configuredEndpoint, withScheme } from "./discovery.js";
 
 type ToolDefinition = {
     name: string;
@@ -42,9 +42,7 @@ export class NexusToolError extends Error {
 }
 
 function normalizeEndpoint(endpoint?: string): string {
-    const raw = configuredEndpoint(endpoint);
-    if (/^https?:\/\//i.test(raw)) return raw;
-    return `http://${raw}`;
+    return withScheme(configuredEndpoint(endpoint));
 }
 
 export class NexusClient {
@@ -120,7 +118,11 @@ export class NexusClient {
             // An address that nothing answers at is told apart from a host that takes long.
             const silent = () => req.destroy(new NexusTransportError(`No connection to ${this.endpoint}`, "ETIMEDOUT"));
             const connecting = setTimeout(silent, connectTimeoutMs);
-            req.on("socket", (socket) => socket.connecting ? socket.once("connect", () => clearTimeout(connecting)) : clearTimeout(connecting));
+            const connected = () => {
+                clearTimeout(connecting);
+                clearUnreachable(this.endpoint);
+            };
+            req.on("socket", (socket) => socket.connecting ? socket.once("connect", connected) : connected());
             req.on("close", () => clearTimeout(connecting));
             req.on("error", (e: NodeJS.ErrnoException) => reject(e instanceof NexusTransportError ? e : new NexusTransportError(e.message, e.code)));
             req.on("timeout", () => req.socket?.connecting ? silent() : req.destroy(new NexusTransportError(`Request to ${this.endpoint} timed out after ${timeoutMs} ms`, REQUEST_TIMEOUT_CODE)));

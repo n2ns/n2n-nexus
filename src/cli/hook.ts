@@ -16,11 +16,11 @@ import path from "node:path";
 import { entryScript } from "./entry.js";
 
 import {
-    BACKGROUND_WAIT_EVENT, WAKE_RESULT_EVENT, HOOK_INPUT_FIELDS, HOOK_REQUEST_TIMEOUT_MS, WAIT_REQUEST_TIMEOUT_MS, SESSION_END_REQUEST_TIMEOUT_MS, WAIT_HOOK_TIMEOUT_SEC, WAKE_RETRY_FIRST_DELAY_MS, WAKE_RETRY_MAX_DELAY_MS, noDaemonHint,
+    MCP_SERVER_NAME, BACKGROUND_WAIT_EVENT, WAKE_RESULT_EVENT, HOOK_INPUT_FIELDS, HOOK_REQUEST_TIMEOUT_MS, WAIT_REQUEST_TIMEOUT_MS, SESSION_END_REQUEST_TIMEOUT_MS, WAIT_HOOK_TIMEOUT_SEC, WAKE_RETRY_FIRST_DELAY_MS, WAKE_RETRY_MAX_DELAY_MS, noDaemonHint,
     isHookClient, type HookClient, type HookResponse
 } from "../contract.js";
 import { NexusClient, NexusTransportError, REQUEST_TIMEOUT_CODE } from "../client/nexus-client.js";
-import { DISCOVER_ENDPOINT, clearUnreachable, configuredEndpoint, markUnreachable, resolveEndpoint, unreachableFor } from "../client/discovery.js";
+import { DISCOVER_ENDPOINT, configuredEndpoint, markUnreachable, resolveEndpoint, unreachableFor } from "../client/discovery.js";
 import { deliverWake, removeWakeFile, takeWake, watchPaths } from "./claude-wake.js";
 import { SHELL_NAMES, hookClientPid, parsePid, processAlive } from "./client-process.js";
 import { machineInfo } from "./machine.js";
@@ -188,15 +188,15 @@ async function forwardEvent(argv: string[], client: HookClient, configured: stri
     /** Send to `endpoint`; nothing listening there is reported with what to do about it. */
     const send = async (endpoint: string): Promise<HookResponse> => {
         // A computer that is off or in another network answers nothing, and each of the hooks around a tool
-        // call would wait for it. What begins or ends a turn is still tried, so the host is used once it is back.
+        // call would wait for it. What begins or ends a turn is still tried, so the host is used once it is back,
+        // and so is what comes before a call of our own tools: the host knows the calling session by it.
         const silentMs = unreachableFor(endpoint);
-        if (silentMs !== undefined && silentMs < UNREACHABLE_TTL_MS && typeof event === "string" && TOOL_EVENTS.has(event)) {
+        const ownCall = event === "PreToolUse" && typeof input.tool_name === "string" && input.tool_name.startsWith(`mcp__${MCP_SERVER_NAME}__`);
+        if (silentMs !== undefined && silentMs < UNREACHABLE_TTL_MS && typeof event === "string" && TOOL_EVENTS.has(event) && !ownCall) {
             throw new Error(`${endpoint} did not answer ${Math.round(silentMs / 1000)} s ago; ${event} was not sent.`);
         }
         try {
-            const answer = await new NexusClient({ endpoint }).hook({ client, input }, timeoutMs, silentMs === undefined ? undefined : RETRY_CONNECT_MS);
-            if (silentMs !== undefined) clearUnreachable();
-            return answer;
+            return await new NexusClient({ endpoint }).hook({ client, input }, timeoutMs, silentMs === undefined ? undefined : RETRY_CONNECT_MS);
         } catch (error) {
             if (error instanceof NexusTransportError && SILENT_CODES.has(error.code ?? "")) markUnreachable(endpoint);
             if (!(error instanceof NexusTransportError && error.code === "ECONNREFUSED")) throw error;

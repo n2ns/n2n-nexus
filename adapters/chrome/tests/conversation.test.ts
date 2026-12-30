@@ -374,6 +374,55 @@ describe("a connected conversation", () => {
         expect(asked).toContainEqual(["WakeResult", true]);
     });
 
+    it("keeps it when the page does not take it, and gives back only what came on the present link", async () => {
+        await restarted();
+        wake!({ wake: "another", dispatchId: "d2", messageIds: ["m2"] });
+        await pass();
+        page.accepts = false;
+        page.input()!.value = "";
+        await pass(15_000);
+        expect(states.at(-1)![0]).toBe("stuck");
+        // The host does not know the earlier dispatch any more: it would not bring that message again.
+        expect(reports).toEqual({ d2: false });
+        page.accepts = true;
+        page.take("solved it");
+        await pass(500);
+        page.answer("<p>good</p>");
+        await pass(2500);
+        wake!({ wake: "another", dispatchId: "d3", messageIds: ["m2"] });
+        await pass(6000);
+        page.answer("<p>done</p>");
+        await pass(6000);
+        const typed = page.prompts.slice(2).join("\n");
+        expect(typed.split("message")).toHaveLength(2);
+        expect(typed.split("another")).toHaveLength(2);
+    });
+
+    it("keeps it across a reload of the page", async () => {
+        await restarted();
+        page.input()!.value = "";
+        open();
+        await pass(500);
+        void conversation.linkChanged(true);
+        await pass(6000);
+        expect(page.prompts.slice(1)).toEqual(["message"]);
+        expect(saved.get("test/one")!.kept).toEqual([]);
+    });
+
+    it("goes on from what an earlier version of the extension saved", async () => {
+        await restarted();
+        const { kept: _, ...earlier } = saved.get("test/one")!;
+        saved.set("test/one", earlier as Saved);
+        open();
+        await pass(500);
+        void conversation.linkChanged(true);
+        page.input()!.value = "";
+        await pass(6000);
+        wake!({ wake: "message", dispatchId: "d2", messageIds: ["m1"] });
+        await pass();
+        expect(page.prompts.slice(1)).toEqual(["message"]);
+    });
+
     it("does not lose a message that arrives as the user sends", async () => {
         await connected();
         const deliver = wake!;
