@@ -2,7 +2,9 @@ package core
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -304,4 +306,32 @@ func TestWatchTasksRequest(t *testing.T) {
 	if status := ask(`{}`); status != 400 {
 		t.Fatalf("second watch: %v", status)
 	}
+}
+
+// A transaction that is rolled back has told of its writes already: nothing is
+// sent for them, and the next change is not lost.
+func TestWatchTasksRolledBack(t *testing.T) {
+	h := newHarness(t)
+	id := h.newTask(map[string]any{})
+	v := h.watchTasks(0)
+	failed := errors.New("no")
+	for range 3 {
+		err := h.core.d.Store.Tx(t.Context(), func(tx *sql.Tx) error {
+			if _, err := tx.Exec("UPDATE tasks SET progress = 0.9"); err != nil {
+				return err
+			}
+			if _, err := tx.Exec("DELETE FROM tasks"); err != nil {
+				return err
+			}
+			// The refresh is under way before the end of the transaction.
+			time.Sleep(20 * time.Millisecond)
+			return failed
+		})
+		if !errors.Is(err, failed) {
+			t.Fatal(err)
+		}
+	}
+	v.quiet()
+	h.ok("update_task", map[string]any{"taskId": id, "status": "running", "progress": 0.1}, "")
+	v.expect([]string{id}, nil)
 }
