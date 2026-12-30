@@ -138,14 +138,16 @@ When an upgrade refreshes the Antigravity hooks, it fills in missing Nexus grant
 
 Codex does not run hooks that someone else wrote until they are trusted. Without trust, Codex conversations still get the shared tools, but they cannot send or receive direct messages, and the host never sees them come online.
 
-`n2n-nexus install codex` trusts the n2n-nexus hooks for you: it asks Codex itself for each hook's trust hash (`codex app-server`) and stores it, as Codex's own settings do. On Windows it uses the copy of Codex that the Codex app runs (`%LOCALAPPDATA%\OpenAI\Codex\bin\<build>\codex.exe`), elsewhere `codex` on `PATH` (`NEXUS_CODEX_COMMAND` overrides both). It prints `Trusted the 6 n2n-nexus hooks in Codex (...)`; then start a new Codex conversation.
+`n2n-nexus install codex` trusts the n2n-nexus hooks for you: it asks Codex itself for each hook's trust hash (`codex app-server`) and stores it, as Codex's own settings do. On Windows it uses the copy of Codex that the Codex app runs (`%LOCALAPPDATA%\OpenAI\Codex\bin\<build>\codex.exe`), elsewhere `codex` on `PATH` (`NEXUS_CODEX_COMMAND` overrides both). It prints `Trusted the 8 n2n-nexus hooks in Codex (...)`.
 
 If it prints `Could not trust the hooks automatically`, trust them by hand:
 
 - Codex app: open its settings, find the hooks, and trust the n2n-nexus entries.
 - Codex CLI: run `codex`, type `/hooks`, and trust the n2n-nexus entries.
 
-The entries are SessionStart, SessionEnd, UserPromptSubmit, PostToolUse and two Stop hooks; their commands run `n2n-nexus … hook codex`.
+The eight hooks run `n2n-nexus … hook codex`. There is one each for SessionStart, SessionEnd, UserPromptSubmit and PostToolUse, and two each for Stop and Interrupt.
+
+**Check that the session can receive work.** Send a prompt in a new Codex CLI window or one you reopened with `codex resume`. When the turn ends, use `peers` from another session to check for `listening`. Opening the window alone may leave the session unreachable. See [Codex CLI in the user guide](USER_GUIDE.md#codex-cli).
 
 Good to know:
 

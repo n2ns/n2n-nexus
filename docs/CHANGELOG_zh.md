@@ -26,6 +26,7 @@
 
 ### 变更
 
+- 文档说明了新开或恢复的 Codex 命令行会话何时能自动接任务，以及离开电脑前如何用 `peers` 确认。
 - `n2n-nexus-host control` 供任何程序管理 Host，命令有 `status`、`lan`、`autostart`、`update-check` 和 `update-install`。后两条现在升级 Host 自己，做法和 `auto-update run` 相同，回答 `{ ok, version, available }`。`status` 不再包含 `update`、`hostId` 和 `relays`。
 - 客户端 `mr-six` 改名为 `sixer`；AI Worker 用自己的名字 `ai-worker`（会话 `ai-worker:worker`，原来是 `mr-six:worker`）。Host 首次启动时会把已保存的会话、消息、任务和会议里的旧名一起改过来。
 - 长连接（`/api/link`）拒绝钩子客户端的名字 `claude`、`codex`、`pi` 和 `antigravity`。
