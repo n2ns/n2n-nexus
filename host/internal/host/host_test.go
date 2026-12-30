@@ -130,7 +130,7 @@ func TestHealthIdentitySurvivesRestart(t *testing.T) {
 		if err := json.NewDecoder(res.Body).Decode(&body); err != nil {
 			t.Fatal(err)
 		}
-		name, _ := os.Hostname()
+		name := config.ComputerName()
 		if body.HostID == "" || body.Name != name {
 			t.Fatalf("unexpected host identity: %+v", body)
 		}

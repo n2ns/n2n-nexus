@@ -98,7 +98,7 @@ func start(o Options, lock *Lock) (*Host, error) {
 	if err != nil {
 		return nil, err
 	}
-	name, _ := os.Hostname()
+	name := config.ComputerName()
 	st, err := store.Open(o.DataDir)
 	if err != nil {
 		return nil, err

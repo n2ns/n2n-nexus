@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 
 	"nexus/host/internal/config"
@@ -343,8 +342,7 @@ func buildControlStatus(root string, zh bool) (controlStatus, error) {
 		lanAddrs = relay.LANAddresses(s.Port)
 	}
 
-	computer, _ := os.Hostname()
-	computer = strings.TrimSuffix(computer, ".local")
+	computer := config.ComputerName()
 
 	relays, err := relayStates(root, running, zh)
 	if err != nil {

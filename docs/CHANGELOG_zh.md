@@ -15,7 +15,7 @@
 - `broadcast` 返回每位收件人的 ID 和名称。群发跳过 `peers` 中标有 `tasksOnly` 的会话，仍可用 `assign_task` 给它们派活。
 
 - 在同一局域网内，用 `n2n-nexus-host pair` 显示手机配对二维码和可复制的链接。其他程序可通过 `control pair` 获取同一链接。两条命令也给出 6 位短码，10 分钟后、兑换一次或输错 5 次即失效。
-- 局域网查找结果和 `/health` 现在带有电脑名和 Host 编号。用同一份数据目录重启 Host，编号保持不变。
+- 局域网查找结果和 `/health` 现在带有电脑名和 Host 编号。用同一份数据目录重启 Host，编号保持不变。Mac 上用系统设置里的名字，和会话显示的一致。
 - 配了中枢以后，手机的配对码出门也能用：Host 在中枢登记这台手机，把中枢地址和令牌写进配对码。短码也可以经中枢兑换。
 - 其他程序可以用 `control relay-pair` 和 `control relay-off` 管理中枢，`control status` 列出中枢和 Host 编号。
 - Host 会连接已配对的中枢。用 `n2n-nexus-host relay pair|status|off` 管理配对，通过 `/api/link` 的 `relays` 请求按配对先后查询中枢地址。
