@@ -12,7 +12,7 @@
 
 ### 新增
 
-- 在同一局域网内，用 `n2n-nexus-host pair` 显示手机配对二维码和可复制的链接。其他程序可通过 `control pair` 获取同一链接。
+- 在同一局域网内，用 `n2n-nexus-host pair` 显示手机配对二维码和可复制的链接。其他程序可通过 `control pair` 获取同一链接。两条命令也给出 6 位短码，10 分钟后、兑换一次或输错 5 次即失效。
 - 局域网查找结果和 `/health` 现在带有电脑名和 Host 编号。用同一份数据目录重启 Host，编号保持不变。
 - Host 会连接已配对的中枢。用 `n2n-nexus-host relay pair|status|off` 管理配对，通过 `/api/link` 的 `relays` 请求按配对先后查询中枢地址。
 - 客户端可以在连接上用 `watchTasks` 订阅任务列表。Host 先发送一次全部列表，之后只推送变化，客户端不必再反复调用 `list_tasks`。变化不会唤醒模型。

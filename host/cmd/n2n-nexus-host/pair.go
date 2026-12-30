@@ -57,7 +57,7 @@ func requestPairing(root string, zh bool) (controlPair, error) {
 			p.Problem = "请先让电脑连上局域网。"
 		}
 	}
-	return controlPair{OK: true, Name: p.Name, Addresses: p.Addresses, Code: p.Code(), Problem: p.Problem}, nil
+	return controlPair{OK: true, Name: p.Name, Addresses: p.Addresses, Code: p.Code(), Short: p.Short, ShortExpiresAt: p.ShortExpiresAt, Problem: p.Problem}, nil
 }
 
 func pairCmd(args []string, out, errOut io.Writer) int {
@@ -107,6 +107,13 @@ func pairCmd(args []string, out, errOut io.Writer) int {
 		image.WriteByte('\n')
 	}
 	fmt.Fprint(out, image.String())
+	if expires, err := time.Parse(time.RFC3339, p.ShortExpiresAt); err == nil && p.Short != "" {
+		if zh {
+			fmt.Fprintf(out, "短码 %s，%s 过期。\n", p.Short, expires.Local().Format("15:04:05"))
+		} else {
+			fmt.Fprintf(out, "Short code %s expires at %s.\n", p.Short, expires.Local().Format("15:04:05"))
+		}
+	}
 	fmt.Fprintln(out, p.Code)
 	return 0
 }
