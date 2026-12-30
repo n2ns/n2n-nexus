@@ -3,6 +3,10 @@
 ## Backlog
 
 ### Near-term
+- [ ] Reduce attachment traffic on slow home uplinks and mobile networks. Keep the AI's `send_file` call unchanged.
+  - Use binary chunks for direct and relayed transfers. Compress each chunk losslessly at the sender only when it saves bytes. Forward the encoded bytes through the relay and reconstruct the original at the receiver.
+  - Resume interrupted uploads and downloads from the first missing chunk. Verify the final size and SHA-256 against the original.
+  - Test both routes with a home Host and a phone, including a remote relay and a connection drop in each direction. Compare bytes transferred on each hop with the current implementation for text, images and video.
 - [ ] Deferred: AGY sessions sharing one ACP process can stay on the online list after closing. With two sessions open, closing one left both visible after 63 seconds. With `agy acp --process-per-session`, both subscription and direct queries tracked each exit. When revisited, verify that closing one session in shared mode removes only that session, the other still answers, and closing the last clears the list.
 - [ ] Leads dispatch with tasks by default: steps 1–5 of [docs/plans/task-dispatch-by-default.md](docs/plans/task-dispatch-by-default.md) shipped in 0.18.0; its real-client run (section 3) is still to do
 - [ ] Once `N2NS.n2n-nexus-host` appears in the WinGet catalog, replace “coming soon” in docs/INSTALL.md and docs/INSTALL_zh.md with `winget install N2NS.n2n-nexus-host`. The first two submissions (microsoft/winget-pkgs#460226 and #511740) closed without merging. The release script submits future stable Host versions.
