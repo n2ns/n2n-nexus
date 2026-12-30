@@ -6,7 +6,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-Replace Sixer and AI Worker together with the Host. An older Host refuses the new ones. The new Host lets the older ones connect only under their old name `mr-six`, without the messages and tasks it moved to the new names. The hooks of Claude Code, Codex, pi and Antigravity, the MCP server and the Chrome extension of 0.23.0 go on working with the new Host (a call of the removed tool `upload_project_asset` is answered with "Unknown tool"), and the npm client updates itself as usual. The Host has to be upgraded by hand, because its database changes. Do it soon: the fixes for pressing Esc in Codex and pi need the new Host and the new client.
+Replace Sixer and AI Worker together with the Host. An older Host refuses the new ones. The new Host lets the older ones connect only under their old name `mr-six`, without the messages and tasks it moved to the new names. The hooks of Claude Code, Codex, pi and Antigravity, the MCP server and the Chrome extension of 0.23.0 go on working with the new Host (a call of the removed tool `upload_project_asset` is answered with "Unknown tool"), and the npm client updates itself as usual. Upgrade soon: the fixes for pressing Esc in Codex and pi need the new Host and the new client.
+
+Upgrade the standalone Host manually; it does not upgrade to this release by itself. The database schema has changed. Stop the Host and back up its data directory before upgrading. To roll back, restore the matching backup before starting the older Host, which cannot open the upgraded database.
 
 ### Added
 
@@ -15,61 +17,58 @@ Replace Sixer and AI Worker together with the Host. An older Host refuses the ne
 - `n2n-nexus-host install --if-absent` lets another installer set up the Host. It installs and starts it only when the computer has none, asks nothing and answers with one line of JSON.
 - Any program can connect under a client name of its own: the Host no longer has a list of clients. `docs/TOOLS_REFERENCE.md` has a short guide, "Connect your own program".
 - A background wait gives a program that calls the Host itself the news as data, too: `messages`, `notices` and `meetings`, with whole texts and the task, status and text of a report. The text in `wake` is unchanged.
+- A program that calls the Host itself can confirm the messages it gets with `read` and with the output of an event (`confirm`). Until then the Host delivers them again when the connection breaks or the Host restarts.
+- `create_task` takes a `requestId`, like `assign_task`: repeating a call whose answer was lost creates no second task.
+- The first frame of a link has the `contractVersion` of the Host. The Chrome extension shows on its icon when the two do not match and which one to update.
+- The tray shows the version and where the Host runs: in this tray, in the background service, in a terminal or in another tray.
+- The tray shows when a new version needs a manual upgrade.
+- `n2n-nexus-host auto-update on|off` confirms what it did. Commands name the option or argument they do not know.
 
 ### Changed
 
 - `n2n-nexus-host control` manages the Host for any program: `status`, `lan`, `autostart`, `update-check` and `update-install`. The two update commands now upgrade the Host itself, as `auto-update run` does, and answer `{ ok, version, available }`. `status` no longer has `update`, `hostId` and `relays`.
 - The client `mr-six` is called `sixer`, and AI Worker has a name of its own, `ai-worker` (session `ai-worker:worker`, before `mr-six:worker`). The Host renames the saved sessions, messages, tasks and meetings when it first starts.
 - A link (`/api/link`) refuses the names of the hook clients `claude`, `codex`, `pi` and `antigravity`.
+- **Restart** in the tray starts the program on disk, so it also finishes a Homebrew upgrade.
+- Turning off LAN access on Windows removes the firewall rules after a confirmation by the administrator.
 
 ### Fixed
 
+- All sessions no longer go offline at once when a client disconnects in the middle of a request, such as `cancel_task`.
+- When a task is cancelled, given to another session or passes its deadline (`ttl`), the session that works on it is told and woken. Before, it went on working without knowing.
+- A session that takes part in an active meeting is no longer deleted after 7 days without activity, so it keeps what it has read of the meeting.
+- `get_global_topology` shows `lastActive` in local time, like every other time.
+- A task without an assignee expires at its deadline exactly, like an assigned one.
 - When a new version from a release archive does not start, the updater puts the previous version back and starts it again.
 - Windows: `install` takes over from a tray that was started in the extracted folder before, instead of leaving it running and starting at login.
 - Windows: `install` starts the new tray with the data directory given with `autostart on --root`, not with the default one.
 - macOS: `service install` waits until launchd has ended the previous service before it registers the new one.
-- Clients can subscribe to the task list on a link with `watchTasks`. The Host sends the tasks once and then every change, so clients no longer have to call `list_tasks` repeatedly. Phones connected through the relay can subscribe too. Changes do not wake a model.
-- Any program can connect under a client name of its own: the Host no longer has a list of clients. `docs/TOOLS_REFERENCE.md` has a short guide, "Connect your own program".
-- A background wait gives a program that calls the Host itself the news as data, too: `messages`, `notices` and `meetings`, with whole texts and the task, status and text of a report. The text in `wake` is unchanged.
-- A program that calls the Host itself can confirm the messages it gets with `read` and with the output of an event (`confirm`). Until then the Host delivers them again when the connection breaks or the Host restarts.
-- `create_task` takes a `requestId`, like `assign_task`: repeating a call whose answer was lost creates no second task.
-- The first frame of a link has the `contractVersion` of the Host. The Chrome extension shows on its icon when the two do not match and which one to update.
-
-### Changed
-
-- The client `mr-six` is called `sixer`, and AI Worker has a name of its own, `ai-worker` (session `ai-worker:worker`, before `mr-six:worker`). The Host renames the saved sessions, messages, tasks and meetings when it first starts.
-- A link (`/api/link`) refuses the names of the hook clients `claude`, `codex`, `pi` and `antigravity`.
-- The desktop updater is called `sixer-update` and the Mac app `Sixer.app`.
-- `control status` and `sixer-update` report the progress of a download (`downloaded`, `total`) and how the last installation ended (`lastInstall`).
-
-### Fixed
-
-- The desktop update no longer fails on a slow network: it gives up only after a minute without data, not after 15 minutes in all. An interrupted download continues where it stopped.
-- Chrome extension: a message is no longer lost when the connection breaks while the model reads it, or when it arrives just as you send a message of your own.
-- A message that Sixer, AI Worker or a web conversation had received but not yet confirmed is delivered again after the Host was killed, instead of being lost. On Windows, installing another version ends the running Host that way.
-- A desktop update that was not installed is reported with its reason and the installation log, instead of leaving no trace. The tray shows a notice.
 - A Codex conversation whose turn you stop with Esc no longer shows as working for half an hour. Codex itself may hold back turns that others start after Esc until you go on; new messages then come with your next prompt. The hooks update themselves; `n2n-nexus doctor` tells when the new one is missing, and `n2n-nexus install codex` adds it.
 - pi is woken by messages after Esc, after `/reload` and before its first prompt. Messages that waited when you pressed Esc stay for your next prompt.
 - A web conversation goes on receiving messages after about 25 of them were answered with tool calls.
 - The Chrome extension keeps a message that waits to be typed when the Host restarts, and types it once.
+- The Chrome extension no longer loses a message when the connection breaks while the model reads it with `read`.
+- A message that Sixer, AI Worker or a web conversation had received but not yet confirmed is delivered again after the Host was killed, instead of being lost. On Windows, installing another version ends the running Host that way.
 - When the Host's computer is off, a tool call is no longer held up by about 15 seconds each time. Once an address did not answer, tool calls leave it alone for a minute; your next prompt tries it again.
 - Idle conversations are back online at most 30 seconds after the Host, no longer up to 5 minutes.
 - A conversation that moved to another directory shows the new one, and `broadcast` with `project` reaches the right sessions.
-- All sessions no longer go offline at once when a client disconnects in the middle of a request, such as `cancel_task`.
-- When a task is cancelled, the session that works on it is told and woken. Before, it went on working without knowing.
-- A session that takes part in an active meeting is no longer deleted after 7 days without activity, so it keeps what it has read of the meeting.
-- `get_global_topology` shows `lastActive` in local time, like every other time.
-- A task without an assignee expires at its deadline exactly, like an assigned one.
 - The author of a meeting draft is told about the stances on it also when it is a session of a direct client, such as a web chat.
+- Starting a second tray shows a notice and ends, instead of leaving an icon that stays without a Host.
+- The tray starts the Host again by itself once the port is free or `settings.json` is corrected, and says what is wrong until then.
+- The tray no longer treats a Host of another data directory as its own. It names the program that uses the port.
+- **Restart** with an error in `settings.json` no longer stops the running Host.
+- Quitting the tray stops the Host properly on macOS and Windows, and when the session ends on Linux.
+- Automatic Host upgrades no longer fail on a slow network: they give up only after a minute without data, and the next check continues the download.
 
 ### Removed
 
+- `upload_project_asset`: files could be stored with it but never read back. The files are in the database `nexus.db` (table `project_assets`) and the upgrade deletes them. If you still need one, back up the data directory before you upgrade and take the file from the backup.
+- The tray no longer has **Settings…**, which opened a program that is not shipped any more.
 - The Host no longer connects phones and relays: `n2n-nexus-host relay`, `control relay-pair` and `relay-off`, the `relays` request of `/api/link` and `hostId` in `GET /health` are gone. **If your phone was connected through the Host, pair it with Sixer on the computer.** Existing `relay.json` and `host-id` files stay for Sixer to take over. Access from other computers in the local network is unchanged.
 - The relay server (`relay/`), the desktop updater `sixer-update` and the Host build for the Sixer desktop bundle moved to Sixer. There is one Host: port 5688 and the data directory `n2n-nexus`.
-- The tray no longer has **Settings…**, which opened a program that is not shipped any more.
-- `upload_project_asset`: files could be stored with it but never read back. The files are in the database `nexus.db` (table `project_assets`) and the upgrade deletes them. If you still need one, back up the data directory before you upgrade and take the file from the backup.
 - `n2n-nexus install mr-six` and `doctor mr-six`: Sixer and AI Worker connect directly. `n2n-nexus uninstall sixer` (or `mr-six`) removes what an earlier version wrote into `hooks.json` and `mcp.json`.
 - `SessionPulse` no longer makes a session of Sixer listen; an open `BackgroundWait` does, as for every direct client.
+- `n2n-nexus-host auto-update` no longer takes `--method`, and `check`, `status` and `off` no longer take `--root`, which had no effect.
 
 ## [Host 0.23.0 / Client 0.23.0] - 2026-12-30
 

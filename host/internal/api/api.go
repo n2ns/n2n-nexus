@@ -186,7 +186,11 @@ const (
 	NoticeMessageExpired = "messageExpired"
 	// NoticeTaskCancelled: the session, which assigned the task to the recipient, cancelled it.
 	NoticeTaskCancelled = "taskCancelled"
-	NoticeMeetingEnded  = "meetingEnded"
+	// NoticeTaskReassigned: the session, which assigned the task to the recipient, gave it to another one.
+	NoticeTaskReassigned = "taskReassigned"
+	// NoticeTaskExpired: a task that the session assigned to the recipient passed its deadline (ttl).
+	NoticeTaskExpired  = "taskExpired"
+	NoticeMeetingEnded = "meetingEnded"
 	// NoticeStanceNeeded: a draft waits for the stance of the recipient.
 	NoticeStanceNeeded = "stanceNeeded"
 	// NoticeStanceMissing: a draft of the recipient still waits for the stances of others.

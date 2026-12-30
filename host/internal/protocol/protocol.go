@@ -151,6 +151,8 @@ type Hook struct {
 		AssignedNotListening    string `json:"assignedNotListening"`
 		AssignmentNotAccepted   string `json:"assignmentNotAccepted"`
 		TaskCancelled           string `json:"taskCancelled"`
+		TaskReassigned          string `json:"taskReassigned"`
+		TaskExpired             string `json:"taskExpired"`
 		MessageHeader           string `json:"messageHeader"`
 		MessageEnd              string `json:"messageEnd"`
 		MessageReplyTo          string `json:"messageReplyTo"`

@@ -168,7 +168,7 @@ The host runs independently of the npm adapter, Sixer and AI Worker. Start the h
 By default the host listens on `127.0.0.1` only. To make it the host for other machines on a trusted network:
 
 1. On the host machine, turn LAN access on:
-   - Tray: check **Allow LAN access**. The tray writes `"host": "0.0.0.0"` to `settings.json` and restarts the host. On Windows it adds inbound firewall rules for the TCP port and the UDP discovery port (5688 and 5688 by default) on private and domain networks, not public ones, after a UAC prompt; on macOS and Linux it tells you which ports to allow in your firewall.
+   - Tray: check **Allow LAN access**. The tray writes `"host": "0.0.0.0"` to `settings.json` and restarts the host. On Windows it adds inbound firewall rules for the TCP port and the UDP discovery port (5688 and 5688 by default) on private and domain networks, not public ones, after a UAC prompt, and unchecking it removes them after another; on macOS and Linux it tells you which ports to allow in your firewall.
    - Service: `n2n-nexus-host service install --host 0.0.0.0` writes the address to `settings.json`; allow TCP 5688 and UDP 5688 in the firewall yourself.
 2. On the other machines, install the client with `--endpoint discover` (for example `n2n-nexus install claude --endpoint discover`), or with the host's address.
 
@@ -234,9 +234,17 @@ Automatic updates install compatible stable releases. The host also compares dat
 For the first upgrade from versions without these commands, or for a coordinated update, use the original installation method:
 
 - For the global client repeat the npm command from step 3 with the same prefix and follow the release notes to refresh the applicable registration.
-- For the host run `scoop update n2n-nexus-host`, `brew upgrade n2n-nexus-host`, or `n2n-nexus-host.exe install` from a new Windows release zip. For other archive installs, replace the program and restart it the way it was launched.
+- For the host, stop it and back up its data directory first when the release notes say so, then:
+  - Homebrew: run `brew update` and `brew upgrade n2n-nexus-host`, then choose **Restart** in the tray. It starts the new program. When the background service runs the host, **Restart** in the tray restarts the service's host on the new program.
+  - Scoop: quit the tray, because Scoop skips a program that is running. Run `scoop update` and `scoop update n2n-nexus-host`, then start `n2n-nexus-host` again. If Scoop still reports a running process, the background service runs it: run `n2n-nexus-host service uninstall` in an elevated terminal, update, then run `n2n-nexus-host service install`.
+  - Release archive on Windows and macOS: run `n2n-nexus-host.exe install` or `./n2n-nexus-host install` from the new release.
+  - Other archive installs: replace the program, then choose **Restart** in the tray, or restart it the way it was launched.
+
+When a release cannot be installed automatically because its protocol or database differs, the tray shows **Version X is available; upgrade manually**.
 
 ## 9. Uninstalling
+
+Quit the tray first (**Quit** in its menu); a tray that keeps running keeps the host and its program in use. If you allowed LAN access on Windows, uncheck **Allow LAN access** before you quit: this removes the firewall rules after a UAC prompt.
 
 `n2n-nexus uninstall <claude|codex|pi|antigravity>` removes the hooks (for pi, its extension file), the MCP server and, for Claude Code, Codex and pi, its marked blocks in the user-level instruction files (the file too when nothing else is in it), for Antigravity the rule file, the named hook and the waiter's grants first (with a grant list, a settings file, `hooks.json` or the `rules` folder that nothing else is left in), and leaves the rest of the configuration alone. It also removes the two skills it copied; the copies in `~/.agents/skills` stay until the last of Codex, pi and Antigravity is uninstalled. A linked skill used by another registered client, including Claude Code, is kept. Open Antigravity conversations keep their message waiter until they are closed. `n2n-nexus uninstall sixer` removes what an earlier version wrote into the `hooks.json` and `mcp.json` of Sixer (`install sixer` or `install mr-six`); Sixer now connects directly.
 
@@ -254,3 +262,13 @@ HOMEBREW_NO_AUTOREMOVE=1 brew uninstall n2n-nexus-host
 ```
 
 Since Homebrew 4.3, `brew uninstall` also runs `brew autoremove` by default, which removes every formula on the Mac that was installed as a dependency and is no longer needed, not only those of the formula you uninstall (for example a `python@3.13` another formula once pulled in). `HOMEBREW_NO_AUTOREMOVE=1` removes only `n2n-nexus-host`. `go`, which Homebrew installed to build the host, stays; run `brew autoremove --dry-run` to see what is no longer needed and decide yourself.
+
+Uninstalling keeps your data and logs. To delete them too, delete these folders once the tray and the service have stopped (a data directory you chose with `--root` or `NEXUS_ROOT` is where you put it):
+
+| Platform | Data directory | Log directory |
+| --- | --- | --- |
+| Windows | `%LOCALAPPDATA%\n2n-nexus` | `%LOCALAPPDATA%\n2n-nexus\logs` |
+| macOS | `~/Library/Application Support/n2n-nexus` | `~/Library/Logs/n2n-nexus` |
+| Linux | `~/.local/share/n2n-nexus` | `~/.local/state/n2n-nexus` |
+
+On Linux the npm client keeps its update state in the log directory too (`client-update`).

@@ -6,10 +6,13 @@ This guide covers using n2n-nexus once it is installed: the tray, which conversa
 
 ## 1. The tray
 
-The tray menu shows whether the host runs, the address it listens on and the number of online sessions, opens the log and data folders, switches LAN access on and off, restarts the host and turns **Start at login** on or off (`n2n-nexus-host autostart on|off` does the same). The menu is in Chinese on a Chinese system and in English otherwise.
+The tray menu shows whether the host runs, where (in this tray, in the background service, in a terminal or in another tray) and its version, the address it listens on and the number of online sessions, opens the log and data folders, switches LAN access on and off, restarts the host and turns **Start at login** on or off (`n2n-nexus-host autostart on|off` does the same). The menu is in Chinese on a Chinese system and in English otherwise.
 
 - **Allow LAN access** makes this host reachable from other machines: [Installation guide](INSTALL.md#6-several-machines-and-environments).
-- **Restart** applies an edited `settings.json`. While the background service runs the host, the tray only controls it: **Restart** restarts the service's host.
+- **Restart** applies an edited `settings.json`. While the background service runs the host, the tray only controls it: **Restart** restarts the service's host. When this tray runs the host, **Restart** starts the program on disk again, so it also finishes a Homebrew upgrade. If `settings.json` has an error, the tray says so and the running host goes on.
+- When the host cannot start, the menu shows why, for example which program uses the port. The tray tries again every 5 seconds.
+- **Version X is available; upgrade manually** appears when a release cannot be installed automatically: [Upgrading](INSTALL.md#8-upgrading).
+- Only one tray runs for a data directory. Starting a second one shows a notice and ends.
 
 ## 2. Claude desktop app
 
@@ -96,9 +99,8 @@ n2n-nexus-host control autostart on|off [--root <dir>]
 n2n-nexus-host control update-check [--root <dir>]     # the newer release, if any
 n2n-nexus-host control update-install [--root <dir>]   # upgrade as auto-update run does, answer in JSON
 
-n2n-nexus-host auto-update check|status|off [--root <dir>]
-n2n-nexus-host auto-update on|run [--root <dir>] [--method archive|brew|scoop]
-n2n-nexus-host auto-update info
+n2n-nexus-host auto-update check|status|off
+n2n-nexus-host auto-update on|run [--root <dir>]
 n2n-nexus-host version
 ```
 

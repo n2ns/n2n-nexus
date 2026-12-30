@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"flag"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -21,16 +21,20 @@ import (
 )
 
 func setHostStartupUpdates(action string, args []string) error {
-	fs := flag.NewFlagSet("auto-update "+action, flag.ContinueOnError)
-	root := fs.String("root", os.Getenv("NEXUS_ROOT"), "data directory of this host")
-	method := fs.String("method", "", "installation method: archive, brew or scoop")
-	if err := fs.Parse(args); err != nil {
+	pos, root, err := extractRootFlag(args)
+	if err != nil {
 		return err
 	}
-	if fs.NArg() != 0 || (action == "off" && *method != "") {
-		return fmt.Errorf("unexpected arguments to auto-update %s", action)
+	if len(pos) != 0 {
+		return fmt.Errorf("unexpected argument %q", pos[0])
 	}
-	_, err := prepareHostUpdate(context.Background(), action, *root, *method)
+	if action == "off" && root != "" {
+		return errors.New("off has no --root: it is for every data directory")
+	}
+	if root == "" {
+		root = os.Getenv("NEXUS_ROOT")
+	}
+	_, err = prepareHostUpdate(context.Background(), action, root)
 	return err
 }
 
@@ -66,7 +70,7 @@ func launchUpdateWorker(action, root string, logger *log.Logger) {
 
 // Serialize preference/root writes, not the network check. Run owns the
 // per-installation update lock shared with the manual command.
-func prepareHostUpdate(ctx context.Context, action, root, method string) (bool, error) {
+func prepareHostUpdate(ctx context.Context, action, root string) (bool, error) {
 	file, err := updateRootFile()
 	if err != nil {
 		return false, err
@@ -88,8 +92,8 @@ func prepareHostUpdate(ctx context.Context, action, root, method string) (bool, 
 		return false, fmt.Errorf("startup updates require a stable host release")
 	}
 	exe, installation := program.Stable(program.Console(executable()))
-	if installation == "" || (method != "" && method != installation) {
-		return false, fmt.Errorf("unsupported installation %s (detected %q, requested %q)", exe, installation, method)
+	if installation == "" {
+		return false, fmt.Errorf("unsupported installation %s", exe)
 	}
 	if root != "" {
 		root, err = filepath.Abs(root)

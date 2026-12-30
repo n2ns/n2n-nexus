@@ -6,10 +6,13 @@
 
 ## 1. 托盘
 
-托盘菜单显示 host 是否在运行、监听地址和在线会话数，可以打开日志目录和数据目录、切换局域网访问、重启 host、开关 **登录后自启**（`n2n-nexus-host autostart on|off` 效果相同）。中文系统显示中文菜单，其他系统显示英文。
+托盘菜单显示 host 是否在运行、在哪里运行（本托盘、后台服务、前台或另一个托盘）、版本号、监听地址和在线会话数，可以打开日志目录和数据目录、切换局域网访问、重启 host、开关 **登录后自启**（`n2n-nexus-host autostart on|off` 效果相同）。中文系统显示中文菜单，其他系统显示英文。
 
 - **允许局域网访问**让其他机器能连上这个 host：见[安装手册](INSTALL_zh.md#6-多台机器和多个环境)。
-- **重启**让改过的 `settings.json` 生效。后台服务在运行 host 时，托盘只做控制界面：**重启**会重启服务的 host。
+- **重启**让改过的 `settings.json` 生效。后台服务在运行 host 时，托盘只做控制界面：**重启**会重启服务的 host。host 由本托盘运行时，**重启**会重新启动磁盘上的程序，用 Homebrew 升级后点它就能换成新版。`settings.json` 有误时，托盘会提示，正在运行的 host 不受影响。
+- host 启动不了时，菜单会写明原因，例如端口被哪个程序占用。托盘每 5 秒重试一次。
+- 新版本不能自动安装时，会显示**有新版本 X，需手动升级**：见[升级](INSTALL_zh.md#8-升级)。
+- 每个数据目录只运行一个托盘。再启动一个时会弹出提示并退出。
 
 ## 2. Claude 桌面版
 
@@ -96,9 +99,8 @@ n2n-nexus-host control autostart on|off [--root <dir>]
 n2n-nexus-host control update-check [--root <dir>]     # 有没有新版本
 n2n-nexus-host control update-install [--root <dir>]   # 和 auto-update run 一样升级，用 JSON 回答
 
-n2n-nexus-host auto-update check|status|off [--root <dir>]
-n2n-nexus-host auto-update on|run [--root <dir>] [--method archive|brew|scoop]
-n2n-nexus-host auto-update info
+n2n-nexus-host auto-update check|status|off
+n2n-nexus-host auto-update on|run [--root <dir>]
 n2n-nexus-host version
 ```
 

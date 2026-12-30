@@ -6,7 +6,9 @@
 
 ## [未发布]
 
-老六和 AI Worker 要和 Host 一起换新版。旧 Host 会拒绝新版的它们；新 Host 只让旧版以旧名 `mr-six` 接入，看不到已经转到新名下的消息和任务。0.23.0 的 Claude Code、Codex、pi、Antigravity hooks、MCP 服务器和 Chrome 扩展可以继续配合新 Host（调用已删除的工具 `upload_project_asset` 会得到 "Unknown tool"），npm 客户端照常自动更新。Host 的数据库有变，需要手动升级。请尽快升级：在 Codex 和 pi 里按 Esc 的修复需要新 Host 和新客户端都到位。
+老六和 AI Worker 要和 Host 一起换新版。旧 Host 会拒绝新版的它们；新 Host 只让旧版以旧名 `mr-six` 接入，看不到已经转到新名下的消息和任务。0.23.0 的 Claude Code、Codex、pi、Antigravity hooks、MCP 服务器和 Chrome 扩展可以继续配合新 Host（调用已删除的工具 `upload_project_asset` 会得到 "Unknown tool"），npm 客户端照常自动更新。请尽快升级：在 Codex 和 pi 里按 Esc 的修复需要新 Host 和新客户端都到位。
+
+独立 Host 需要手动升级，不会自动升到这一版。本次数据库结构有变，升级前请先停止 Host 并备份数据目录。旧版 Host 打不开升级后的数据库，回退时请先恢复对应的备份，再启动旧版 Host。
 
 ### 新增
 
@@ -15,61 +17,58 @@
 - 别的安装器可以用 `n2n-nexus-host install --if-absent` 装好 Host：电脑上没有时才安装并启动，全程不提问，用一行 JSON 回答结果。
 - 任何程序都可以用自己的 client 名接入，Host 不再有固定的客户端名单。接法见 `docs/TOOLS_REFERENCE_zh.md` 的“接入你自己的程序”。
 - 直接调用 Host 的程序在后台等待的应答里还会得到结构化内容：`messages`、`notices` 和 `meetings`，正文完整，任务汇报带任务、状态和正文。`wake` 里的文字不变。
+- 直接调用 Host 的程序可以确认 `read` 和事件输出带来的消息（`confirm`）。确认之前，连接断开或 Host 重启时，Host 会重新送达这些消息。
+- `create_task` 和 `assign_task` 一样可以带 `requestId`：没收到应答而重复调用时，不会建出第二个任务。
+- 长连接的第一帧带有 Host 的协议版本 `contractVersion`。Chrome 扩展发现两边版本不同时，会在图标上提示该更新哪一边。
+- 托盘显示版本号，并写明 Host 在哪里运行：本托盘、后台服务、前台或另一个托盘。
+- 有新版本需要手动升级时，托盘会显示一行提示。
+- `n2n-nexus-host auto-update on|off` 执行后会确认结果。命令遇到不认识的选项或参数时会写明是哪一个。
 
 ### 变更
 
 - `n2n-nexus-host control` 供任何程序管理 Host，命令有 `status`、`lan`、`autostart`、`update-check` 和 `update-install`。后两条现在升级 Host 自己，做法和 `auto-update run` 相同，回答 `{ ok, version, available }`。`status` 不再包含 `update`、`hostId` 和 `relays`。
 - 客户端 `mr-six` 改名为 `sixer`；AI Worker 用自己的名字 `ai-worker`（会话 `ai-worker:worker`，原来是 `mr-six:worker`）。Host 首次启动时会把已保存的会话、消息、任务和会议里的旧名一起改过来。
 - 长连接（`/api/link`）拒绝钩子客户端的名字 `claude`、`codex`、`pi` 和 `antigravity`。
+- 托盘的**重启**会启动磁盘上的程序，用 Homebrew 升级后点它就能换成新版。
+- 在 Windows 上关闭局域网访问时，经管理员确认后会删除防火墙规则。
 
 ### 修复
 
+- 客户端在请求（如 `cancel_task`）进行到一半时断开，不再让所有会话一起变成离线。
+- 任务被取消、改派给别的会话或到了截止时间（`ttl`）后，正在做它的会话会收到通知并被唤醒。以前它毫不知情，会继续做下去。
+- 仍在参加进行中会议的会话，7 天没有活动也不再被清理，会议的已读位置得以保留。
+- `get_global_topology` 的 `lastActive` 改为本地时间，与其他时间一致。
+- 没有派出的任务也在到期的那一刻过期，与已派出的任务一致。
 - 从发布包升级后新版本启动不了时，升级程序会换回原来的版本并重新启动。
 - Windows：先在解压目录里启动过托盘再运行 `install` 时，会结束那个托盘并改掉登录后自启，不再继续用旧的那份。
 - Windows：用 `autostart on --root` 指定了数据目录时，`install` 启动的新托盘仍用这个目录，不再打开默认目录。
 - macOS：`service install` 等 launchd 结束原来的服务后再注册新的。
-- 客户端可以在连接上用 `watchTasks` 订阅任务列表。Host 先发送一次全部列表，之后只推送变化，客户端不必再反复调用 `list_tasks`。经中枢接入的手机也能订阅。变化不会唤醒模型。
-- 任何程序都可以用自己的 client 名接入，Host 不再有固定的客户端名单。接法见 `docs/TOOLS_REFERENCE_zh.md` 的“接入你自己的程序”。
-- 直接调用 Host 的程序在后台等待的应答里还会得到结构化内容：`messages`、`notices` 和 `meetings`，正文完整，任务汇报带任务、状态和正文。`wake` 里的文字不变。
-- 直接调用 Host 的程序可以确认 `read` 和事件输出带来的消息（`confirm`）。确认之前，连接断开或 Host 重启时，Host 会重新送达这些消息。
-- `create_task` 和 `assign_task` 一样可以带 `requestId`：没收到应答而重复调用时，不会建出第二个任务。
-- 长连接的第一帧带有 Host 的协议版本 `contractVersion`。Chrome 扩展发现两边版本不同时，会在图标上提示该更新哪一边。
-
-### 变更
-
-- 客户端 `mr-six` 改名为 `sixer`；AI Worker 用自己的名字 `ai-worker`（会话 `ai-worker:worker`，原来是 `mr-six:worker`）。Host 首次启动时会把已保存的会话、消息、任务和会议里的旧名一起改过来。
-- 长连接（`/api/link`）拒绝钩子客户端的名字 `claude`、`codex`、`pi` 和 `antigravity`。
-- 桌面更新程序改名为 `sixer-update`，Mac 上的应用改名为 `Sixer.app`。
-- `control status` 和 `sixer-update` 会报告下载进度（`downloaded`、`total`）和上次安装的结果（`lastInstall`）。
-
-### 修复
-
-- 网络慢时桌面更新不再失败：连续一分钟收不到数据才算失败，不再限制总共 15 分钟。下载中断后，下次从断开处继续。
-- Chrome 扩展：模型读取消息时连接断开，或者消息恰好在你自己发送时到达，消息都不再丢失。
-- 老六、AI Worker 或网页对话已经收到但还没确认的消息，在 Host 被强制结束后会重新送达，不再丢失。Windows 上安装新版本时就是这样结束正在运行的 Host 的。
-- 桌面更新没有装上时，会报告原因和安装日志的位置，不再毫无痕迹。托盘会弹出通知。
 - 在 Codex 里按 Esc 停止一轮后，对话不再半小时一直显示为工作中。按 Esc 之后，Codex 自己可能会扣住由别人发起的轮次，直到你继续对话，这时新消息随你的下一条输入送达。hooks 会自动更新；缺少新的 hook 时 `n2n-nexus doctor` 会提示，运行 `n2n-nexus install codex` 即可补上。
 - pi 在按 Esc、`/reload` 之后，以及第一次输入之前，都能被消息叫醒。按 Esc 时正在等待的消息留到你下次输入时送达。
 - 网页对话在约 25 条消息都用到工具调用之后，仍能继续接收消息。
 - Host 重启时，Chrome 扩展会保留正在等待送入的消息，之后只送入一次。
+- 网页对话用 `read` 读取消息时连接断开，Chrome 扩展不再丢失这些消息。
+- 老六、AI Worker 或网页对话已经收到但还没确认的消息，在 Host 被强制结束后会重新送达，不再丢失。Windows 上安装新版本时就是这样结束正在运行的 Host 的。
 - Host 所在的电脑关机时，每次工具调用不再都卡约 15 秒。地址没有回应后，工具调用一分钟内不再尝试它，你下次发消息时会重试。
 - Host 恢复后，空闲对话最多 30 秒就重新上线，不再要等最多 5 分钟。
 - 对话换了工作目录后会显示新目录，按 `project` 的 `broadcast` 能发给正确的会话。
-- 客户端在请求（如 `cancel_task`）进行到一半时断开，不再让所有会话一起变成离线。
-- 任务取消后，正在做它的会话会收到通知并被唤醒。以前它毫不知情，会继续做下去。
-- 仍在参加进行中会议的会话，7 天没有活动也不再被清理，会议的已读位置得以保留。
-- `get_global_topology` 的 `lastActive` 改为本地时间，与其他时间一致。
-- 没有派出的任务也在到期的那一刻过期，与已派出的任务一致。
 - 会议草案的作者是网页对话等直连客户端的会话时，现在也会收到别人的表决通知。
+- 再启动一个托盘时会弹出提示并退出，不再留下一个一直没有 Host 的图标。
+- 端口空出来或 `settings.json` 改正后，托盘会自动启动 Host；在此之前会写明问题所在。
+- 托盘不再把别的数据目录的 Host 当成自己的，会写明是哪个程序占用了端口。
+- `settings.json` 有误时点**重启**，不再停掉正在运行的 Host。
+- 在 macOS 和 Windows 上退出托盘，以及在 Linux 上结束会话时，会正常停止 Host。
+- 网络慢时 Host 自动升级不再失败：连续一分钟收不到数据才放弃，下次检查时接着下载。
 
 ### 移除
 
+- 去掉工具 `upload_project_asset`：它只能存文件，从来取不出来。已存的文件在数据库 `nexus.db` 的 `project_assets` 表里，升级时会一并删除。还需要的话，请在升级前备份数据目录，再从备份中取出。
+- 托盘菜单去掉“设置…”，它打开的程序早已不再附带。
 - Host 不再连接手机和中枢：去掉 `n2n-nexus-host relay`、`control relay-pair` 和 `relay-off`、`/api/link` 的 `relays` 请求，以及 `GET /health` 里的 `hostId`。**以前经 Host 连接手机的，请改用电脑版老六配对。** 已有的 `relay.json` 和 `host-id` 文件保留，供老六接手。局域网内其他电脑的访问不受影响。
 - 中枢程序（`relay/`）、桌面更新程序 `sixer-update` 和老六整包专用的 Host 构建移到老六项目。Host 只剩一种：端口 5688，数据目录 `n2n-nexus`。
-- 托盘菜单去掉“设置…”，它打开的程序早已不再附带。
-- 去掉工具 `upload_project_asset`：它只能存文件，从来取不出来。已存的文件在数据库 `nexus.db` 的 `project_assets` 表里，升级时会一并删除。还需要的话，请在升级前备份数据目录，再从备份中取出。
 - `n2n-nexus install mr-six` 和 `doctor mr-six`：老六和 AI Worker 都直接连 Host。`n2n-nexus uninstall sixer`（或 `mr-six`）会清掉旧版写进 `hooks.json` 和 `mcp.json` 的内容。
 - `SessionPulse` 不再让老六的会话变为正在监听；和所有直连客户端一样，由开着的 `BackgroundWait` 决定。
+- `n2n-nexus-host auto-update` 去掉 `--method`；`check`、`status` 和 `off` 去掉不起作用的 `--root`。
 
 ## [Host 0.23.0 / 客户端 0.23.0] - 2026-12-30
 

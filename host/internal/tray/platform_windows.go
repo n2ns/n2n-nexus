@@ -20,7 +20,16 @@ func notice(title, msg string) {
 // allowLAN adds the inbound firewall rules for TCP port and UDP discoveryPort
 // through a UAC prompt; it returns an error when they were not added.
 func allowLAN(port, discoveryPort int) error {
-	code, out, err := service.RunPowerShell(service.WindowsFirewallScript(port, discoveryPort))
+	return runFirewallScript(service.WindowsFirewallScript(port, discoveryPort))
+}
+
+// removeLAN deletes the rules of allowLAN, through a UAC prompt when there are any.
+func removeLAN(port, discoveryPort int) error {
+	return runFirewallScript(service.WindowsRemoveFirewallScript(port, discoveryPort))
+}
+
+func runFirewallScript(script string) error {
+	code, out, err := service.RunPowerShell(script)
 	if err != nil {
 		return err
 	}

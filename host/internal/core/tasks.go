@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -108,11 +109,51 @@ func loadTask(tx *sql.Tx, id string, now time.Time) (task, error) {
 	return t, err
 }
 
-// expireTasks marks pending / running tasks whose TTL has passed as failed.
-func expireTasks(tx *sql.Tx, now time.Time) (int64, error) {
-	return exec(tx, `UPDATE tasks AS t SET status = 'failed', error_message = 'TTL expired', updated_at = :at
-		WHERE t.status IN ('pending', 'running') AND `+taskdispatch.Deadline+` <= :now`,
-		sql.Named("at", store.ISO(now)), sql.Named("now", now.UnixMilli()))
+// expiredDispatch is the current dispatch of a task that expired, whose assignee knows of it.
+type expiredDispatch struct {
+	task, id, owner, ownerName, assignee string
+	ownerOffline                         bool
+}
+
+// expireTasks marks pending / running tasks whose TTL has passed as failed. The
+// caller tells the assignees with tellExpired after the commit.
+func expireTasks(tx *sql.Tx, now time.Time) (int64, []expiredDispatch, error) {
+	const due = `t.status IN ('pending', 'running') AND ` + taskdispatch.Deadline + ` <= :now`
+	rows, err := tx.Query(`SELECT t.id, d.id, d.owner_id, COALESCE(s.name, d.owner_name), d.assignee_id,
+			COALESCE(s.status, 'offline') = 'offline'
+		FROM tasks t JOIN task_dispatches d ON `+taskdispatch.Current+` LEFT JOIN session_states s ON s.id = d.owner_id
+		WHERE `+due+` AND `+taskdispatch.Known+` ORDER BY d.seq`, sql.Named("now", now.UnixMilli()))
+	known, err := store.Append(nil, rows, err, func(rows *sql.Rows) (expiredDispatch, error) {
+		var d expiredDispatch
+		return d, rows.Scan(&d.task, &d.id, &d.owner, &d.ownerName, &d.assignee, &d.ownerOffline)
+	})
+	if err != nil {
+		return 0, nil, err
+	}
+	n, err := exec(tx, `UPDATE tasks AS t SET status = 'failed', error_message = 'TTL expired', updated_at = :at
+		WHERE `+due, sql.Named("at", store.ISO(now)), sql.Named("now", now.UnixMilli()))
+	return n, known, err
+}
+
+func (c *Core) tellExpired(list []expiredDispatch) {
+	for _, d := range list {
+		c.d.Sessions.SessionNotice(d.assignee, fmt.Sprintf(c.d.Contract.Hook.Texts.TaskExpired, d.task, d.id, d.ownerName),
+			api.NoticeData{Type: api.NoticeTaskExpired, TaskID: d.task, DispatchID: d.id, Session: d.owner, Name: d.ownerName, Offline: d.ownerOffline})
+	}
+}
+
+// ExpireTasks is the host's periodic check for tasks whose TTL has passed; an
+// assignee that works on one is told, so it does not work on until the cleanup.
+func (c *Core) ExpireTasks(ctx context.Context) (string, error) {
+	var known []expiredDispatch
+	err := c.d.Store.Tx(ctx, func(tx *sql.Tx) (err error) {
+		_, known, err = expireTasks(tx, c.d.Clock.Now())
+		return err
+	})
+	if err == nil {
+		c.tellExpired(known)
+	}
+	return "", err
 }
 
 // ---------------------------------------------------------------------------
@@ -309,10 +350,9 @@ func (c *Core) updateTask(call api.Call, a updateTaskArgs) (any, error) {
 // cancelTask cancels a task. An assignee that knows of it is told; an assignment
 // that it has not seen is taken out of its inbox instead.
 func (c *Core) cancelTask(call api.Call, a taskIDArgs) (any, error) {
-	// known: the assignee has reported on the task or was shown the assignment, whole or cut.
 	type dispatch struct {
 		id, owner, assignee, message string
-		known                        bool
+		known                        bool // taskdispatch.Known
 	}
 	load := func(row *sql.Row) (dispatch, error) {
 		var d dispatch
@@ -322,8 +362,7 @@ func (c *Core) cancelTask(call api.Call, a taskIDArgs) (any, error) {
 		}
 		return d, err
 	}
-	const query = `SELECT d.id, d.owner_id, d.assignee_id, d.message_id,
-		d.status <> 'assigned' OR EXISTS (SELECT 1 FROM agent_messages m WHERE m.id = d.message_id AND (m.status = 'read' OR m.notified_at IS NOT NULL))
+	const query = `SELECT d.id, d.owner_id, d.assignee_id, d.message_id, ` + taskdispatch.Known + `
 		FROM tasks t JOIN task_dispatches d ON ` + taskdispatch.Current + ` WHERE t.id = ?`
 	d, err := load(c.d.Store.DB.QueryRow(query, a.TaskID))
 	if err != nil {
