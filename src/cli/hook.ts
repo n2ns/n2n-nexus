@@ -150,7 +150,7 @@ async function forwardEvent(argv: string[], client: HookClient, configured: stri
         const pid = hookClientPid();
         if (pid !== undefined && codexDaemonFile(pid)) {
             // Perhaps the daemon only restarts: a detached copy sees whether the conversation comes back.
-            await startDetached(process.execPath, [entryScript(), "hook", client, "--ended", stdin.session_id, "--endpoint", configured]);
+            await startDetached(process.execPath, [entryScript(), "hook", client, "--ended", stdin.session_id, "--endpoint", configured], () => pid);
             return nothing;
         }
     }
@@ -633,9 +633,9 @@ async function runWake(): Promise<number> {
 /** `hook codex --ended <session>`: report the SessionEnd of a conversation that its daemon has not loaded again. */
 async function runEnded(argv: string[], session: string): Promise<void> {
     const { client, configured } = clientAndEndpoint(argv);
-    const { RELOAD_MS, codexLoaded } = await import("./codex-daemon.js");
-    await new Promise((resolve) => setTimeout(resolve, RELOAD_MS));
-    if (!codexLoaded(session)) await forwardEvent(argv, client, configured, { hook_event_name: "SessionEnd", session_id: session });
+    const { codexReloaded } = await import("./codex-daemon.js");
+    const pid = parsePid(argValue(argv, "--client-pid"));
+    if (pid === undefined || !await codexReloaded(session, pid)) await forwardEvent(argv, client, configured, { hook_event_name: "SessionEnd", session_id: session });
 }
 
 /** Run the hook command; resolves to exit code 0, or 2 when a background wait or its wake file wakes a Claude conversation. */

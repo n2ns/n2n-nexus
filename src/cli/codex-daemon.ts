@@ -25,9 +25,11 @@ function recorded(file: string): number | undefined {
     }
 }
 
+const daemonFile = () => path.join(codexHome(), "app-server-daemon", "daemon.pid");
+
 /** The file that names the daemon, if `pid` is the daemon now; undefined for a Codex that runs without one. */
 export function codexDaemonFile(pid: number): string | undefined {
-    const file = path.join(codexHome(), "app-server-daemon", "daemon.pid");
+    const file = daemonFile();
     return recorded(file) === pid ? file : undefined;
 }
 
@@ -40,11 +42,6 @@ export function codexSuccessor(file: string, gone: number): number | undefined {
 /** How long after its SessionEnd a conversation may take to be loaded again. A restart takes about two seconds. */
 export const RELOAD_MS = 10_000;
 
-/** Whether a Codex has the conversation loaded. */
-export function codexLoaded(session: string): boolean {
-    return fs.existsSync(path.join(codexHome(), "thread-writer-locks", `${path.basename(session)}.lock`));
-}
-
 /** Wait up to SUCCESSOR_MS for the daemon that takes the place of `gone`. */
 export async function awaitCodexSuccessor(file: string, gone: number): Promise<number | undefined> {
     for (const end = Date.now() + SUCCESSOR_MS; ;) {
@@ -52,4 +49,15 @@ export async function awaitCodexSuccessor(file: string, gone: number): Promise<n
         if (pid !== undefined || Date.now() >= end) return pid;
         await new Promise((resolve) => setTimeout(resolve, 500));
     }
+}
+
+/** Whether the conversation is loaded again after the SessionEnd it got from the daemon `pid`. */
+export async function codexReloaded(session: string, pid: number): Promise<boolean> {
+    const lock = path.join(codexHome(), "thread-writer-locks", `${path.basename(session)}.lock`);
+    const reloaded = async () => {
+        await new Promise((resolve) => setTimeout(resolve, RELOAD_MS));
+        return fs.existsSync(lock);
+    };
+    if (await reloaded()) return true;
+    return !processAlive(pid) && await awaitCodexSuccessor(daemonFile(), pid) !== undefined && reloaded();
 }
