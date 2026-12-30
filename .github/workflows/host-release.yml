@@ -2,7 +2,7 @@ name: Host Release
 
 # Tag host-vX.Y.Z: build n2n-nexus-host for every platform, attach the archives,
 # SHA256SUMS and build provenance to a GitHub release, then update the Homebrew
-# tap and the Scoop bucket. winget manifests are attached for submission.
+# tap and the Scoop bucket. After verification, release.sh submits the attached WinGet manifests.
 on:
   push:
     tags:

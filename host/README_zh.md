@@ -21,7 +21,7 @@ host/
 ├── cmd/n2n-nexus-host/   命令行：托盘（默认）、serve、service、autostart、install（Windows、macOS）、auto-update、pair、relay、control、version
 ├── internal/             config、protocol、store（+ migrations/）、core、cursors、agents、
 │                         taskdispatch、api、modules、discovery、relay、host、tray、service、update、clock、testhooks
-└── release/render.mjs    生成一次发布的 Homebrew formula、Scoop manifest 和 winget manifest
+└── release/              render.mjs 生成各包管理器的清单，winget.mjs 提交 WinGet 清单
 ```
 
 ## 构建和运行
@@ -74,6 +74,6 @@ CI（`.github/workflows/host.yml`，在 ubuntu 和 windows 上）会运行以上
    - 创建 GitHub release `host-vX.Y.Z`，附上压缩包、`update.json`（内嵌协议版本与数据库迁移摘要）、`SHA256SUMS` 和 `winget-manifests.zip`（带 `-` 的标签，例如 `host-v0.9.0-rc.1`，会成为预发布版本）；重跑时如果 release 已经发布，不动它的文件，只有这次构建出的压缩包相同（`SHA256SUMS` 一致）才继续，遇到草稿则在原草稿上继续，不删除本地构建的压缩包；
    - 对不带 `-` 的标签，把 formula 推送到 `n2ns/homebrew-tap`（`Formula/n2n-nexus-host.rb`），把 manifest 推送到 `n2ns/scoop-bucket`（`bucket/n2n-nexus-host.json`）。
 2. 仓库 secrets：`HOMEBREW_TAP_DEPLOY_KEY` 和 `SCOOP_BUCKET_DEPLOY_KEY`，即对这两个仓库有写权限的 SSH 部署密钥。
-3. winget：解压 release 里的 `winget-manifests.zip`，手动把其中 `winget/` 下的 manifest（`N2NS.n2n-nexus-host`）提交到 [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs)。
+3. 正式版 Host 验证通过后，`release.sh` 用本机的 `gh` 和 `unzip` 核对已发布的清单和 Windows 安装包，向 [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs) 提交 PR。当前登录账号还没有 fork 时，脚本会自动创建。版本经微软审核后才能上架。手动推送正式版标签或单独重试这一步时，在仓库根目录运行 `node host/release/winget.mjs X.Y.Z`。加 `--dry-run` 只检查，不提交。
 
 npm 客户端用 `v*` 标签单独发布（`.github/workflows/publish.yml`）；标签必须是 `v` 加 `package.json` 里的版本号，在其他引用上手动运行什么也不发布。当某个改动会破坏旧版客户端或 host 时，把 `package.json` 的 `nexusContractVersion` 以及 `contract/hook.json`、`contract/errors.json` 的 `contractVersion` 加一，再用 `node contract/build-tools.mjs` 重新生成 `contract/tools.json`。

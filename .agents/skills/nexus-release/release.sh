@@ -180,7 +180,17 @@ host_pid="" client_pid=""
 if [ -n "$host" ]; then verify_host > "$tmp/host.log" 2>&1 & host_pid=$!; fi
 if [ -n "$client" ]; then verify_client > "$tmp/npm.log" 2>&1 & client_pid=$!; fi
 if [ -n "$host_pid" ]; then
-    if wait "$host_pid"; then step "Host $host is published and verified"; else status=1 && echo "release: Host $host:" >&2 && tail -20 "$tmp/host.log" >&2; fi
+    if wait "$host_pid"; then
+        step "Host $host is published and verified"
+        if ! node host/release/winget.mjs "$host"; then
+            status=1
+            echo "release: Host is published. Retry WinGet alone with: node host/release/winget.mjs $host" >&2
+        fi
+    else
+        status=1
+        echo "release: Host $host:" >&2
+        tail -20 "$tmp/host.log" >&2
+    fi
 fi
 if [ -n "$client_pid" ]; then
     if wait "$client_pid"; then step "client $client is on npm as latest, with provenance"; else status=1 && echo "release: client $client:" >&2 && tail -20 "$tmp/npm.log" >&2; fi

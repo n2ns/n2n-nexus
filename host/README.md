@@ -21,7 +21,7 @@ host/
 ├── cmd/n2n-nexus-host/   command line: tray (default), serve, service, autostart, install (Windows, macOS), auto-update, pair, relay, control, version
 ├── internal/             config, protocol, store (+ migrations/), core, cursors, agents,
 │                         taskdispatch, api, modules, discovery, relay, host, tray, service, update, clock, testhooks
-└── release/render.mjs    renders the Homebrew formula, Scoop manifest and winget manifests of a release
+└── release/              render.mjs generates package manifests and winget.mjs submits them to WinGet
 ```
 
 ## Build and run
@@ -74,6 +74,6 @@ CI (`.github/workflows/host.yml`, on ubuntu and windows) runs all of the above, 
    - creates the GitHub release `host-vX.Y.Z` with the archives, `update.json` (embedded contract version and database migration digest), `SHA256SUMS` and `winget-manifests.zip` (a tag with `-`, such as `host-v0.9.0-rc.1`, becomes a prerelease); when a rerun finds the release published, it leaves its files alone and goes on only if this run built the same archives (`SHA256SUMS` equal), and it resumes a draft in place without removing the local builds;
    - for tags without `-`, pushes the formula to `n2ns/homebrew-tap` (`Formula/n2n-nexus-host.rb`) and the manifest to `n2ns/scoop-bucket` (`bucket/n2n-nexus-host.json`).
 2. Repository secrets: `HOMEBREW_TAP_DEPLOY_KEY` and `SCOOP_BUCKET_DEPLOY_KEY`, SSH deploy keys with write access to those two repositories.
-3. winget: unpack `winget-manifests.zip` from the release and submit its `winget/` manifests (`N2NS.n2n-nexus-host`) to [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs) by hand.
+3. After verifying a stable Host release, `release.sh` uses local `gh` and `unzip` to check the published manifests against the Windows assets and submit a PR to [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs). It creates a fork under the signed-in account if needed. Microsoft reviews the PR before the version becomes available. For a manual stable tag or to retry just this step, run `node host/release/winget.mjs X.Y.Z` from the repository root. Append `--dry-run` to check without submitting.
 
 The npm client is released separately with `v*` tags (`.github/workflows/publish.yml`); the tag must be `v` followed by the version in `package.json`, and a manual run on anything else publishes nothing. When a change breaks an older client or host, bump `nexusContractVersion` in `package.json` and `contractVersion` in `contract/hook.json` and `contract/errors.json`, then regenerate `contract/tools.json` with `node contract/build-tools.mjs`.

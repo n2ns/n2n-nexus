@@ -46,7 +46,7 @@ jobs:
       # tests/session_launch.test.ts runs launch and end with a real tmux.
       - if: runner.os == 'Linux'
         run: sudo apt-get install -y tmux
-      - run: node --test ci/macos.test.mjs ci/same-code.test.mjs
+      - run: node --test ci/macos.test.mjs ci/same-code.test.mjs ci/winget.test.mjs
       - run: npm test
       - run: npm run host:build-test
       - run: npm run test:conformance

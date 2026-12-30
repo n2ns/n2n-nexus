@@ -4,6 +4,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+- The release script now submits stable Host versions to WinGet for Microsoft review.
+
 ## [Host 0.25.0 / Client 0.25.0] - 2026-12-31
 
 Upgrade the standalone Host manually, then install the npm client with `npm i -g n2n-nexus@0.25.0`. Contract 8 requires matching clients. Stop the Host and back up its data directory before the upgrade. There are no database migrations since 0.24.0. If you roll back, use matching versions of the Host and clients.
