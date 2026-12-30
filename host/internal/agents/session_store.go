@@ -422,6 +422,9 @@ func (a *Agents) expireStale(now time.Time) ([]string, error) {
 				}
 				a.wake(subscribers...)
 			}
+			if err := a.dropLostQuestions(); err != nil {
+				return nil, err
+			}
 			a.started = time.Time{}
 		}
 		for id, deadline := range a.disconnected {

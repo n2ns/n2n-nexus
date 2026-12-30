@@ -102,6 +102,7 @@ func (a *Agents) Cleanup(ctx context.Context, dryRun bool) (api.Cleanup, error) 
 				"DELETE FROM unconfirmed_deliveries WHERE session_id = ?1",
 				"DELETE FROM interruptions WHERE session_id = ?1",
 				"DELETE FROM session_turns WHERE session_id = ?1",
+				"DELETE FROM open_questions WHERE session_id = ?1",
 				"DELETE FROM agent_sessions WHERE id = ?1",
 			} {
 				if _, err := tx.ExecContext(ctx, q, s.ID); err != nil {

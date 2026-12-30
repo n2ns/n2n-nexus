@@ -189,6 +189,9 @@ func New(o Options) (*Agents, error) {
 	if err := a.undoKept(); err != nil {
 		return nil, err
 	}
+	if err := a.restoreQuestions(); err != nil {
+		return nil, err
+	}
 	return a, a.restoreInterruptions()
 }
 
