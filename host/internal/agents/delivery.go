@@ -2,6 +2,7 @@ package agents
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"slices"
 
@@ -27,26 +28,27 @@ type batch struct {
 
 // A cancelled turn's pending items stay unread until a manual prompt,
 // including during any intervening automatic turns. Keep IDs, not bodies.
+// The database has it as JSON for the next host (keepInterruption).
 type interruption struct {
-	armed    bool
-	messages map[string]bool
-	notices  map[int64]bool
-	meetings map[string]int64
+	Armed    bool
+	Messages map[string]bool
+	Notices  map[int64]bool
+	Meetings map[string]int64
 }
 
 func (b batch) interrupt() *interruption {
 	p := &interruption{true, map[string]bool{}, map[int64]bool{}, map[string]int64{}}
 	for _, m := range append(b.messages, b.earlier...) {
-		p.messages[m.ID] = true
+		p.Messages[m.ID] = true
 	}
 	for _, n := range b.notices {
-		p.notices[n.ID] = true
+		p.Notices[n.ID] = true
 	}
 	for _, n := range b.earlierNews {
-		p.meetings[n.meetingID] = n.notified
+		p.Meetings[n.meetingID] = n.notified
 	}
 	for _, n := range b.news {
-		p.meetings[n.meetingID] = n.upTo()
+		p.Meetings[n.meetingID] = n.upTo()
 	}
 	return p
 }
@@ -55,26 +57,70 @@ func (b batch) interrupt() *interruption {
 // interrupted turn's pending rows. The durable cursor stays where it was.
 func (a *Agents) interrupt(sessionID string, b batch) error {
 	p := b.interrupt()
-	if len(p.meetings) > 0 {
-		err := a.storage.tx(func(tx *sql.Tx) error {
-			for meetingID, through := range p.meetings {
-				if _, err := tx.Exec("INSERT INTO interrupted_reads (instance_id, context_id, after_id, last_read_id) VALUES (?, ?, ?3, ?3)", sessionID, meetingID, through); err != nil {
-					return err
-				}
-			}
-			return nil
-		})
-		if err != nil {
-			return err
-		}
+	if err := a.suspendReads(sessionID, p); err != nil {
+		return err
 	}
 	a.interrupted[sessionID] = p
+	return a.keepInterruption(sessionID, p)
+}
+
+// suspendReads gives the meetings of p their temporary cursors. After a restart
+// they go on where the session has read since (meeting_read_ranges).
+func (a *Agents) suspendReads(sessionID string, p *interruption) error {
+	if len(p.Meetings) == 0 {
+		return nil
+	}
+	return a.storage.tx(func(tx *sql.Tx) error {
+		for meetingID, through := range p.Meetings {
+			if _, err := tx.Exec(`INSERT INTO interrupted_reads (instance_id, context_id, after_id, last_read_id)
+				VALUES (?1, ?2, ?3, COALESCE((SELECT last_read_id FROM meeting_read_ranges WHERE instance_id = ?1 AND context_id = ?2 AND after_id = ?3), ?3))`,
+				sessionID, meetingID, through); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (a *Agents) keepInterruption(sessionID string, p *interruption) error {
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	_, err = a.storage.db().Exec("INSERT OR REPLACE INTO interruptions (session_id, held) VALUES (?, ?)", sessionID, string(raw))
+	return err
+}
+
+// restoreInterruptions takes over the interruptions that the last host kept.
+func (a *Agents) restoreInterruptions() error {
+	type row struct{ session, held string }
+	rows, err := a.storage.db().Query("SELECT session_id, held FROM interruptions")
+	list, err := store.Append(nil, rows, err, func(rows *sql.Rows) (row, error) {
+		var r row
+		return r, rows.Scan(&r.session, &r.held)
+	})
+	if err != nil {
+		return err
+	}
+	for _, r := range list {
+		p := new(interruption)
+		if err := json.Unmarshal([]byte(r.held), p); err != nil {
+			return err
+		}
+		if err := a.suspendReads(r.session, p); err != nil {
+			return err
+		}
+		a.interrupted[r.session] = p
+	}
 	return nil
 }
 
 func (a *Agents) clearInterruption(sessionID string) error {
-	if prior := a.interrupted[sessionID]; prior != nil && len(prior.meetings) > 0 {
-		if _, err := a.storage.db().Exec("DELETE FROM interrupted_reads WHERE instance_id = ?", sessionID); err != nil {
+	if a.interrupted[sessionID] == nil {
+		return nil
+	}
+	for _, table := range []string{"interrupted_reads WHERE instance_id", "interruptions WHERE session_id"} {
+		if _, err := a.storage.db().Exec("DELETE FROM "+table+" = ?", sessionID); err != nil {
 			return err
 		}
 	}
@@ -83,14 +129,14 @@ func (a *Agents) clearInterruption(sessionID string) error {
 }
 
 func (b *batch) excludePrior(p *interruption) {
-	old := func(m *message) bool { return p.messages[m.ID] }
+	old := func(m *message) bool { return p.Messages[m.ID] }
 	b.messages = slices.DeleteFunc(b.messages, old)
 	b.earlier = slices.DeleteFunc(b.earlier, old)
-	b.notices = slices.DeleteFunc(b.notices, func(n notice) bool { return p.notices[n.ID] })
+	b.notices = slices.DeleteFunc(b.notices, func(n notice) bool { return p.Notices[n.ID] })
 	for i := range b.news {
 		n := &b.news[i]
 		// Rows are ordered. Keep any later messages in this same meeting.
-		for len(n.messages) > 0 && n.messages[0].row <= p.meetings[n.meetingID] {
+		for len(n.messages) > 0 && n.messages[0].row <= p.Meetings[n.meetingID] {
 			n.messages = n.messages[1:]
 		}
 	}

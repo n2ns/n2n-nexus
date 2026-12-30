@@ -266,7 +266,7 @@ type replyArgs struct {
 // even if its prompt hook has not delivered the texts. Messages shown
 // before an interruption stay suspended even when the caller knows the ID.
 func (a *Agents) deferred(sessionID string, m *message) bool {
-	if prior := a.interrupted[sessionID]; prior != nil && prior.messages[m.ID] {
+	if prior := a.interrupted[sessionID]; prior != nil && prior.Messages[m.ID] {
 		return true
 	}
 	return !a.autoTurnAllowed(sessionID) && m.NotifiedAt == nil && !slices.Contains(a.wokenAt[sessionID].messageIDs, m.ID)

@@ -130,7 +130,7 @@ type waiter struct {
 }
 
 // New starts with offline profiles. Only fresh client activity establishes presence.
-// It undoes first what the last host could not (undoKept).
+// It undoes first what the last host could not (undoKept) and knows which turns the user stopped.
 func New(o Options) (*Agents, error) {
 	if o.Clock == nil {
 		o.Clock = clock.System{}
@@ -157,7 +157,10 @@ func New(o Options) (*Agents, error) {
 		toolMeetings:  map[string]map[string]int64{},
 		goingOffline:  map[string]bool{},
 	}
-	return a, a.undoKept()
+	if err := a.undoKept(); err != nil {
+		return nil, err
+	}
+	return a, a.restoreInterruptions()
 }
 
 // Register adds the direct-message tools and the hook handler to srv.
@@ -249,7 +252,7 @@ func (a *Agents) backgroundWaits(sessionID string) []*waiter {
 func (a *Agents) hasActiveWait(id string) bool {
 	prior := a.interrupted[id]
 	for _, w := range a.waiters[id] {
-		if !w.turnWait || (prior != nil && prior.armed) {
+		if !w.turnWait || (prior != nil && prior.Armed) {
 			return true
 		}
 	}
@@ -363,7 +366,7 @@ func (a *Agents) backgroundWait(ctx context.Context, sessionID string, turnWait 
 	stopWaiting := func() { finish(nil) }
 	w.onAbort = stopWaiting
 	w.onTimeout = func() {
-		if prior := a.interrupted[sessionID]; turnWait && (prior == nil || !prior.armed) {
+		if prior := a.interrupted[sessionID]; turnWait && (prior == nil || !prior.Armed) {
 			s, err := getSession(a.storage.db(), sessionID)
 			if err == nil && (s == nil || (s.HasRuntime && s.Status != "working" && s.StaleFrom != "working")) {
 				stopWaiting()
@@ -399,7 +402,7 @@ func (a *Agents) backgroundWait(ctx context.Context, sessionID string, turnWait 
 			return
 		}
 		before := a.interrupted[sessionID]
-		if turnWait && (before == nil || !before.armed) {
+		if turnWait && (before == nil || !before.Armed) {
 			return
 		}
 		if s.Status == "working" || a.inEvent == sessionID {
@@ -461,7 +464,7 @@ func (a *Agents) wakeResult(sessionID, dispatchID string, ok bool) error {
 		delete(a.dispatches, sessionID)
 	}
 	if ok {
-		if prior := a.interrupted[sessionID]; prior != nil && prior.armed && strings.HasPrefix(sessionID, "codex:") {
+		if prior := a.interrupted[sessionID]; prior != nil && prior.Armed && strings.HasPrefix(sessionID, "codex:") {
 			// After an interrupt Codex can hold the queued turn back until the user goes on: its
 			// UserPromptSubmit says when it begins.
 			return a.storage.setStatusIf(sessionID, "working", "idle")

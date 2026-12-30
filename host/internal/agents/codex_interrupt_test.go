@@ -94,3 +94,40 @@ func TestInterruptedCodexCountsAsWorkingOnceTheQueuedTurnBegins(t *testing.T) {
 	contains(t, h.hook("codex", "UserPromptSubmit", "r", turn("two")).context(), "after the interrupt")
 	eq(t, h.status("codex:r"), "working")
 }
+
+// The host restarts while a stopped conversation waits: what the user stopped is still held, and a wake
+// that Codex holds back still does not count as a turn.
+func TestInterruptOutlivesTheHost(t *testing.T) {
+	h := start(t, listenWait(time.Minute))
+	h.hook("codex", "SessionStart", "s")
+	h.hook("codex", "SessionStart", "r")
+	h.meeting("m", map[string]string{"codex:r": "active"})
+	h.hook("codex", "UserPromptSubmit", "r", turn("one"))
+	h.send("s", "codex:r", "before the interrupt", false)
+	h.postInMeeting("m", "codex:s", "old meeting news")
+	h.hook("codex", "Interrupt", "r", turn("one"))
+	h.restart()
+
+	h.hook("codex", "SessionStart", "s")
+	wait := h.openHook("codex", texts0BackgroundWait(), "r")
+	h.untilStatus("codex:r", "listening")
+	h.postInMeeting("m", "codex:s", "new meeting news")
+	h.send("s", "codex:r", "after the interrupt", false)
+	out := wait.wait(t)
+	h.hook("codex", testContract.Hook.WakeResultEvent, "r", wakeResult(out.str("dispatchId"), true))
+	eq(t, h.status("codex:r"), "idle")
+	h.restart()
+	text := h.hook("codex", "UserPromptSubmit", "r", turn("two")).context()
+	contains(t, text, "before the interrupt")
+	contains(t, text, "old meeting news")
+
+	// The prompt has ended the interruption, also for the next host.
+	h.hook("codex", "Stop", "r", stopActive)
+	h.restart()
+	h.hook("codex", "SessionStart", "s")
+	wait = h.openHook("codex", texts0BackgroundWait(), "r")
+	h.untilStatus("codex:r", "listening")
+	h.send("s", "codex:r", "later", false)
+	h.hook("codex", testContract.Hook.WakeResultEvent, "r", wakeResult(wait.wait(t).str("dispatchId"), true))
+	eq(t, h.status("codex:r"), "working")
+}

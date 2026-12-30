@@ -6,3 +6,11 @@ CREATE TABLE unconfirmed_deliveries (
     -- JSON: what the delivery marked (keptDelivery)
     delivery TEXT NOT NULL
 );
+
+-- What waited for a session when its user stopped the turn: it stays for the user's next
+-- prompt, also after a restart of the host (owned by internal/agents).
+CREATE TABLE interruptions (
+    session_id TEXT PRIMARY KEY,
+    -- JSON: interruption
+    held TEXT NOT NULL
+);

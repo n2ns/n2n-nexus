@@ -285,23 +285,29 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 	}
 	promptID, _ := input["prompt_id"].(string)
 	piInterrupt := client == "pi" && event == "Interrupt"
+	// So the extension opens the wait after an interrupt only at a host that holds what waited (0.23.0 does not).
+	var holds map[string]any
+	if piInterrupt {
+		holds = map[string]any{"holds": true}
+	}
 	interrupted := piInterrupt || (client == "claude" && (event == "Interrupt" || event == "StopFailure")) || (client == "codex" && event == "Interrupt")
 	if interrupted {
 		if agentID != "" {
-			return nil, nil, nil
+			return holds, nil, nil
 		}
-		// Pi always supplies a turn ID. A late interrupt cannot end another turn or a reloaded session.
-		if piInterrupt && (promptID == "" || a.prompts[id] != promptID) {
-			return nil, nil, nil
+		// Pi always supplies a turn ID. A late interrupt cannot end another turn or a reloaded session (whose
+		// entry is ""). Without an entry this host has not seen the turn begin: it started in the middle of it.
+		if current, known := a.prompts[id]; piInterrupt && (promptID == "" || known && current != promptID) {
+			return holds, nil, nil
 		}
 		// Interrupt runs without blocking Claude. It may arrive after SessionEnd
 		// or after the next prompt, whose turn must go on.
 		if current := a.prompts[id]; current != "" && promptID != "" && promptID != current {
-			return nil, nil, nil
+			return holds, nil, nil
 		}
 		s, err := getSession(a.storage.db(), id)
 		if err != nil || s == nil || (s.HasRuntime && s.Status == "offline" && s.StaleFrom != "working") {
-			return nil, nil, err
+			return holds, nil, err
 		}
 	}
 	source, _ := input["source"].(string)
@@ -378,7 +384,7 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		if event == "UserPromptSubmit" {
 			a.prompts[id] = promptID
 		} else if event == "SessionStart" && !compacted {
-			delete(a.prompts, id)
+			a.prompts[id] = ""
 		}
 	}
 	if client == "claude" && agentID == "" {
@@ -420,7 +426,7 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		}
 		delete(a.approvals, id)
 		if piInterrupt {
-			delete(a.prompts, id)
+			a.prompts[id] = ""
 		}
 		before, err := a.gather(id, true, false)
 		if err != nil {
@@ -430,7 +436,7 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 			return nil, nil, err
 		}
 		a.inEvent = ""
-		return nil, nil, a.idle(id, now)
+		return holds, nil, a.idle(id, now)
 	}
 	// The client reports the conversation's title with these events only;
 	// Antigravity's is the first prompt of its SessionStart, set once.
@@ -480,7 +486,10 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 				return nil, nil, err
 			}
 		} else if prior := a.interrupted[id]; prior != nil {
-			prior.armed = false
+			prior.Armed = false
+			if err := a.keepInterruption(id, prior); err != nil {
+				return nil, nil, err
+			}
 		}
 		if err := a.storage.setStatus(id, "working"); err != nil {
 			return nil, nil, err
@@ -597,7 +606,7 @@ func (a *Agents) stop(client, id string, input map[string]any, answer *dispatch)
 	delete(a.toolMeetings, id)
 	// An interrupted Codex turn does not go on, so its Stop holds nothing: the wait delivers what came since.
 	prior := a.interrupted[id]
-	stopped := client == "codex" && prior != nil && prior.armed
+	stopped := client == "codex" && prior != nil && prior.Armed
 	if active, _ := input["stop_hook_active"].(bool); !active && !stopped {
 		// Past the automatic-turn limit, direct messages wait for the user; meeting news still holds the Stop.
 		b, err := a.gather(id, true, !a.autoTurnAllowed(id))
