@@ -205,7 +205,7 @@ describe("direct-message tools: send, reply, read", () => {
 });
 
 describe("direct-message tools: broadcast", () => {
-    type Broadcast = { broadcastId: string };
+    type Broadcast = { broadcastId: string; recipients: { id: string; name: string }[] };
 
     it("goes to the sessions online now, the sender excepted, within project when given, also while a meeting is active", async () => {
         const s = ids();
@@ -219,7 +219,10 @@ describe("direct-message tools: broadcast", () => {
 
         const sent = await codex<Broadcast>(s("s"), "broadcast", { text: "only /work/bc", project: "/work/bc" });
         expect(sent.status).toBe(200);
-        expect(sent.payload.result).toEqual({ broadcastId: expect.any(String) });
+        expect(sent.payload.result).toEqual({
+            broadcastId: expect.any(String),
+            recipients: [{ id: `codex:${s("same")}`, name: nameOf("codex", "sub", s("same")) }],
+        });
         const id = sent.payload.result!.broadcastId;
 
         // In the project and online: announced at its next prompt, as a broadcast that needs no reply.
@@ -234,7 +237,7 @@ describe("direct-message tools: broadcast", () => {
         expect(await hook("codex", "UserPromptSubmit", s("off"))).toBeNull();
 
         // Nobody online in the project: still sent, to nobody.
-        expect((await codex<Broadcast>(s("s"), "broadcast", { text: "x", project: "/nowhere" })).payload.result).toEqual({ broadcastId: expect.any(String) });
+        expect((await codex<Broadcast>(s("s"), "broadcast", { text: "x", project: "/nowhere" })).payload.result).toEqual({ broadcastId: expect.any(String), recipients: [] });
         expect((await codex(s("s"), "end_meeting", { meetingId: meeting })).status).toBe(200);
     });
 

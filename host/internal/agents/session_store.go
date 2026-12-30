@@ -28,7 +28,8 @@ type session struct {
 	HasRuntime bool
 	RetainedAt string
 	// Gone: it said that it does not come back (the leaves of its SessionEnd). Any later activity clears it.
-	Gone bool
+	Gone      bool
+	TasksOnly bool
 }
 
 // machine is where a conversation runs, as its hooks report it: Platform is
@@ -59,11 +60,11 @@ func knownPlatform(platform string) bool {
 	return ok
 }
 
-const sessionColumns = "id, client, name, note, cwd, status, created_at, last_active_at, title, title_source, hostname, platform, environment, utc_offset, label, stale_from, has_runtime, retained_at, gone"
+const sessionColumns = "id, client, name, note, cwd, status, created_at, last_active_at, title, title_source, hostname, platform, environment, utc_offset, label, stale_from, has_runtime, retained_at, gone, tasks_only"
 
 func scanSession(row interface{ Scan(...any) error }) (*session, error) {
 	var s session
-	if err := row.Scan(&s.ID, &s.Client, &s.Name, &s.Note, &s.Cwd, &s.Status, &s.CreatedAt, &s.LastActiveAt, &s.Title, &s.TitleSource, &s.Hostname, &s.Platform, &s.Environment, &s.UTCOffset, &s.Label, &s.StaleFrom, &s.HasRuntime, &s.RetainedAt, &s.Gone); err != nil {
+	if err := row.Scan(&s.ID, &s.Client, &s.Name, &s.Note, &s.Cwd, &s.Status, &s.CreatedAt, &s.LastActiveAt, &s.Title, &s.TitleSource, &s.Hostname, &s.Platform, &s.Environment, &s.UTCOffset, &s.Label, &s.StaleFrom, &s.HasRuntime, &s.RetainedAt, &s.Gone, &s.TasksOnly); err != nil {
 		return nil, err
 	}
 	return &s, nil
@@ -130,7 +131,7 @@ func baseName(cwd string) string {
 // touch creates the session if it does not exist (named by autoName)
 // and refreshes its last activity time and where it runs; m is nil only for an
 // event the client sends on its behalf (BackgroundWait), which never creates a session.
-func (a *conversationStore) touch(id, client, cwd string, m *machine, now time.Time) error {
+func (a *conversationStore) touch(id, client, cwd string, m *machine, tasksOnly *bool, now time.Time) error {
 	return a.tx(func(tx *sql.Tx) error {
 		at := store.ISO(now)
 		existing, err := getSession(tx, id)
@@ -138,6 +139,11 @@ func (a *conversationStore) touch(id, client, cwd string, m *machine, now time.T
 			return err
 		}
 		if existing != nil {
+			if tasksOnly != nil && existing.TasksOnly != *tasksOnly {
+				if _, err = tx.ExecContext(bg, "UPDATE agent_sessions SET tasks_only = ? WHERE id = ?", *tasksOnly, id); err != nil {
+					return err
+				}
+			}
 			if m != nil && existing.machine != *m {
 				if _, err = tx.ExecContext(bg, "UPDATE agent_sessions SET hostname = ?, platform = ?, environment = ?, utc_offset = ? WHERE id = ?", m.Hostname, m.Platform, m.Environment, m.UTCOffset, id); err != nil {
 					return err
@@ -150,8 +156,8 @@ func (a *conversationStore) touch(id, client, cwd string, m *machine, now time.T
 			return err
 		}
 		_, err = tx.ExecContext(bg,
-			"INSERT INTO agent_sessions (id, client, name, cwd, created_at, retained_at, hostname, platform, environment, utc_offset) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-			id, client, name, cwd, at, retentionHour(now), m.Hostname, m.Platform, m.Environment, m.UTCOffset)
+			"INSERT INTO agent_sessions (id, client, name, cwd, created_at, retained_at, hostname, platform, environment, utc_offset, tasks_only) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			id, client, name, cwd, at, retentionHour(now), m.Hostname, m.Platform, m.Environment, m.UTCOffset, tasksOnly != nil && *tasksOnly)
 		if err != nil {
 			return err
 		}

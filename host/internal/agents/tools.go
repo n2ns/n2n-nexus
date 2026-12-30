@@ -23,6 +23,7 @@ type profile struct {
 	Note         string `json:"note"`
 	Status       string `json:"status"`
 	LastActiveAt string `json:"lastActiveAt"`
+	TasksOnly    bool   `json:"tasksOnly,omitempty"`
 	// Only peers reports whether a working Claude session has pending permissions.
 	WaitingForApproval bool `json:"waitingForApproval,omitempty"`
 	PendingApprovals   *int `json:"pendingApprovals,omitempty"`
@@ -37,7 +38,7 @@ type openTask struct {
 }
 
 func profileOf(s *session) profile {
-	return profile{ID: s.ID, Name: s.Name, Title: s.Title, Client: s.Client, Cwd: s.Cwd, Hostname: s.Hostname, Platform: s.Platform, Environment: s.Environment, UTCOffset: s.UTCOffset, Label: s.Label, Note: s.Note, Status: s.Status, LastActiveAt: store.Local(s.LastActiveAt)}
+	return profile{TasksOnly: s.TasksOnly, ID: s.ID, Name: s.Name, Title: s.Title, Client: s.Client, Cwd: s.Cwd, Hostname: s.Hostname, Platform: s.Platform, Environment: s.Environment, UTCOffset: s.UTCOffset, Label: s.Label, Note: s.Note, Status: s.Status, LastActiveAt: store.Local(s.LastActiveAt)}
 }
 
 type recipient struct {
@@ -227,9 +228,17 @@ func inProject(cwd, dir string) bool {
 	return cwd == dir || strings.HasPrefix(cwd, dir+"/") || strings.HasPrefix(cwd, dir+`\`)
 }
 
-// toolBroadcast sends one copy of a message to every session that is online
-// now (within project when given), the sender excepted; offline sessions get
-// none. Fire and forget: the sender learns nothing about who got or read it.
+type broadcastRecipient struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+type broadcastReceipt struct {
+	ID         string               `json:"broadcastId"`
+	Recipients []broadcastRecipient `json:"recipients"`
+}
+
+// toolBroadcast reports the selected recipients at send time, regardless of when they read it.
 // It wakes the recipients that are listening; a working or idle one is not
 // interrupted (its Stop is not held) and sees it at its next prompt or tool call.
 func (a *Agents) toolBroadcast(c api.Call, args broadcastArgs) (any, error) {
@@ -239,11 +248,8 @@ func (a *Agents) toolBroadcast(c api.Call, args broadcastArgs) (any, error) {
 	}
 	if args.RequestID != "" {
 		// Every tool call here holds a.mu, so of two that arrive together the second finds the broadcast.
-		if first, err := a.storage.requestedBroadcast(self.ID, args.RequestID); first != "" || err != nil {
-			if err != nil {
-				return nil, err
-			}
-			return map[string]any{"broadcastId": first}, nil
+		if first, err := a.storage.requestedBroadcast(self.ID, args.RequestID); first != nil || err != nil {
+			return first, err
 		}
 	}
 	online, err := a.storage.listPeers(self.ID)
@@ -252,11 +258,11 @@ func (a *Agents) toolBroadcast(c api.Call, args broadcastArgs) (any, error) {
 	}
 	to := []*session{}
 	for _, s := range online {
-		if args.Project == nil || inProject(s.Cwd, *args.Project) {
+		if !s.TasksOnly && (args.Project == nil || inProject(s.Cwd, *args.Project)) {
 			to = append(to, s)
 		}
 	}
-	broadcastID, err := a.storage.addBroadcast(self.ID, to, args.Text, args.Project, args.RequestID, args.ExpectsReply, a.o.Clock.Now())
+	receipt, err := a.storage.addBroadcast(self.ID, to, args.Text, args.Project, args.RequestID, args.ExpectsReply, a.o.Clock.Now())
 	if err != nil {
 		return nil, err
 	}
@@ -267,7 +273,7 @@ func (a *Agents) toolBroadcast(c api.Call, args broadcastArgs) (any, error) {
 		}
 	}
 	a.wake(listening...)
-	return map[string]any{"broadcastId": broadcastID}, nil
+	return receipt, nil
 }
 
 type replyArgs struct {

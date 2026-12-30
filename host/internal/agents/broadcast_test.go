@@ -64,7 +64,7 @@ func TestBroadcastGoesToOnlineSessionsOnly(t *testing.T) {
 	all := h.codex("s", "broadcast", map[string]any{"text": "rules changed"})
 	eq(t, all.status, 200)
 	id, _ := all.result["broadcastId"].(string)
-	if id == "" || len(all.result) != 1 {
+	if id == "" || len(all.result["recipients"].([]any)) != 2 {
 		t.Fatalf("result: %v", all.result)
 	}
 	// Every online session but the sender; the offline one gets nothing, not even when it comes back.
@@ -85,6 +85,7 @@ func TestBroadcastGoesToOnlineSessionsOnly(t *testing.T) {
 	// Nobody online in it: still sent, to nobody.
 	none := h.codex("s", "broadcast", map[string]any{"text": "x", "project": "/nowhere"})
 	eq(t, none.status, 200)
+	eq(t, len(none.result["recipients"].([]any)), 0)
 	eq(t, len(h.broadcastCopies(none.result["broadcastId"].(string))), 0)
 }
 
@@ -237,4 +238,38 @@ func TestBroadcastGoesBeforeItsReply(t *testing.T) {
 	}
 	eq(t, h.count("SELECT COUNT(*) FROM broadcasts"), 0)
 	eq(t, h.count("SELECT COUNT(*) FROM agent_messages WHERE text = 'a' AND reply_to_broadcast IS NULL"), 1)
+}
+
+func TestBroadcastReceiptSkipsTasksOnly(t *testing.T) {
+	h := start(t)
+	h.hook("codex", "SessionStart", "s")
+	h.hook("codex", "SessionStart", "ordinary")
+	h.hook("codex", "SessionStart", "worker", map[string]any{"tasks_only": true})
+	h.hook("codex", "UserPromptSubmit", "worker")
+	peers := h.codex("s", "peers", nil)
+	for _, value := range peers.result["peers"].([]any) {
+		p := value.(map[string]any)
+		eq(t, p["tasksOnly"] == true, p["id"] == "codex:worker")
+	}
+	args := map[string]any{"text": "hello", "requestId": "first"}
+	sent := h.codex("s", "broadcast", args)
+	eq(t, sent.status, 200)
+	want := []any{map[string]any{"id": "codex:ordinary", "name": "codex@proj#nary"}}
+	if !reflect.DeepEqual(sent.result["recipients"], want) {
+		t.Fatalf("unexpected recipients: %v", sent.result["recipients"])
+	}
+	if got := h.broadcastCopies(sent.result["broadcastId"].(string)); !reflect.DeepEqual(got, map[string]int{"codex:ordinary": 1}) {
+		t.Fatal(got)
+	}
+	eq(t, h.codex("s", "assign_task", map[string]any{"to": "codex:worker", "brief": "work"}).status, 200)
+	h.hook("codex", "SessionStart", "worker")
+	h.hook("codex", "SessionEnd", "ordinary")
+	again := h.codex("s", "broadcast", args)
+	if !reflect.DeepEqual(again.result, sent.result) {
+		t.Fatal("retry changed the receipt")
+	}
+	next := h.codex("s", "broadcast", map[string]any{"text": "another"})
+	if got := h.broadcastCopies(next.result["broadcastId"].(string)); !reflect.DeepEqual(got, map[string]int{"codex:worker": 1}) {
+		t.Fatal(got)
+	}
 }
