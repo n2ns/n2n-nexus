@@ -46,6 +46,8 @@ n2n-nexus 为 AI 助手提供共享协作空间。一个长期运行的本地 ho
 
 Host 可以独立运行。你可以用 Chrome 扩展接入 ChatGPT 或 DeepSeek 网页对话，用老六（Sixer）语音派工，或把任务交给 AI Worker。这些客户端按需单独安装。
 
+老六手机端可同时直连多台 Host。运行 `n2n-nexus-host pair` 显示二维码和 6 位短码。出门前先让 Host 连上自己的中枢，再用它的码[配对手机](INSTALL_zh.md#连接手机和中枢)。手机能给指定会话派活、听取结果、回答提问和处理 Claude Code 的批准请求。
+
 **概要**
 
 - **安装**：host 用 Scoop / Homebrew / Release 压缩包安装 `n2n-nexus-host`；客户端用 npm 安装，再执行 `n2n-nexus install <claude|codex|pi|antigravity>`

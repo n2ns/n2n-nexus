@@ -17,6 +17,8 @@
 │  │       /call      │  │  one transaction     │  │
 │  │  POST /api/hook  │  │  per write           │  │
 │  │ GET /api/sessions│  │                      │  │
+│  │ POST /api/pair   │  │                      │  │
+│  │ POST /api/pairing│  │                      │  │
 │  │ GET /api/link    │  │                      │  │
 │  └──────┬───────────┘  └──────────────────────┘  │
 │  Tools, conversations, LAN discovery, cleanup    │
@@ -218,6 +220,13 @@ A host takes an exclusive lock on `<data dir>/host.lock` before it opens the dat
 
 ---
 
+### Direct phone connections and relays
+
+- Each data directory has a stable `hostId` (`host/internal/host/hostid.go`). LAN discovery and `/health` return it with the computer name. Sixer opens a separate `/api/link` to each Host on the phone and verifies the ID. Desktop Sixer, the phone, Worker and the npm adapter run independently. The adapter’s `discover` follows one selected ID across address changes. The phone can follow several.
+- `host/internal/api/api.go` restricts `POST /api/pairing` to loopback. `host/internal/relay/` issues a `nexus://pair` link with the ID, name and available LAN addresses. It includes a relay address and device token only after registration is acknowledged. Once saved, the phone sends the token digest with `paired` so the Host can issue a new token for the next device. `POST /api/pair` redeems a six-digit code held in Host memory. It expires after ten minutes, one success or five misses.
+- Each Host connects out to `/api/host` on each relay. The relay’s `POST /api/pair` asks connected Hosts to redeem a short code. A phone uses its device token at `/api/link?host=<hostId>` and receives a `hosts` list from which it can open further connections. `relay/internal/relay/` routes by Host and channel. Both ends share `link/link.go` and samples in `link/messages/`. Hosts synchronize device registrations and revocations. Use only relays trusted with the contents.
+- `relay/internal/store/` can hold an assignment for an offline Host. The Host runs `assign_task` and allocates the task ID after delivery. Retries reuse the same `requestId`. The phone subscribes per Host to tasks, turns and approvals and sends replies to the originating session. The phone combines messages with final text, chooses what to read and recognizes speech. The Host selects no model.
+
 ## 🧩 Host internals
 
 ```
@@ -234,6 +243,7 @@ host/
     ├── taskdispatch/     shared SQL expressions and helpers for task dispatches and deadlines
     ├── modules/          JSON storage and subscriptions by module and key prefix
     ├── api/              HTTP server: the endpoints and the link, Host / Origin guard, body limit, rate limits
+    ├── relay/            phone pairing, device sync and relay connections
     ├── discovery/        UDP LAN discovery responder
     ├── host/             assembles one host: lock, database, tools, server, discovery, hourly cleanup, logs
     ├── tray/             tray menu and its English / Chinese texts
@@ -243,7 +253,7 @@ host/
     └── testhooks/        test-build only (`-tags testclock`): POST /test/clock, POST /test/shutdown, --test-listen-wait-ms
 ```
 
-`n2n-nexus-host`: tray by default, `serve` in the foreground, `service install|uninstall|status`, `autostart on|off`, `auto-update check|run|on|off|status`, `install` (Windows, macOS: install or upgrade from a release folder; `--if-absent` for other installers), `control`, `version` (`host/cmd/n2n-nexus-host/main.go`).
+`n2n-nexus-host`: tray by default, `serve` in the foreground, `service install|uninstall|status`, `autostart on|off`, `auto-update check|run|on|off|status`, `install` (Windows, macOS: install or upgrade from a release folder; `--if-absent` for other installers), `pair`, `relay pair|status|off`, `control`, `version` (`host/cmd/n2n-nexus-host/main.go`).
 
 Per package:
 
@@ -255,7 +265,7 @@ Per package:
 - `internal/agents` — conversations: the hook handler, the direct-message tools, their tables (`0002_agents.sql`). `agents.Agents` is the in-process coordinator holding all wait state behind one mutex.
 - `internal/taskdispatch` — shared SQL expressions and helpers for current task dispatches, deadlines and assignment message invalidation.
 - `internal/modules` — the data of modules, small programs loaded by clients such as AI Worker (`0021_module_data.sql`): JSON values under the keys of a module, with word of every change to the links that watch it. The host knows no module.
-- `internal/api` — HTTP server: `GET /health`, `GET /api/sessions`, `GET /api/tools`, `POST /api/tools/call`, `POST /api/hook`, and `GET /api/link`, one WebSocket that carries the same requests (`link.go`); Host / Origin guard, 16 MB body limit, rate limits per conversation (per instance when none is identified), per address and per hook session.
+- `internal/api` — HTTP server: `GET /health`, `POST /api/pairing`, `POST /api/pair`, `GET /api/sessions`, `GET /api/tools`, `POST /api/tools/call`, `POST /api/hook`, and `GET /api/link`, one WebSocket that carries the same requests (`link.go`); Host / Origin guard, 16 MB body limit, rate limits per conversation (per instance when none is identified), per address and per hook session.
 - `internal/discovery` — UDP LAN discovery responder. `internal/host` — assembles one host (single-instance `host.lock`, database, tools, server, discovery, hourly cleanup, `host.log` / `tray.log` rotation). `internal/tray` — tray menu and texts. `internal/service` — boot service and autostart files per OS, `serve --supervise`, Windows firewall script. `internal/update` — startup and on-demand host release verification and upgrade (archive, Homebrew, Scoop). `internal/clock`, `internal/testhooks` — the settable clock and `POST /test/clock` / `POST /test/shutdown` / `--test-listen-wait-ms`, compiled only with `-tags testclock`.
 
 The Go module is `nexus` at the repository root, so the host embeds `contract/` directly. A tool exists only if it is in `contract/tools.json`; the host registers one handler per tool and logs any tool without a handler at startup.
@@ -268,7 +278,7 @@ The Go module is `nexus` at the repository root, so the host embeds `contract/` 
 
 **The end of a turn**. Send `{ id, watchTurns: {} }` once on a link for what each Claude Code, Codex, pi and Antigravity session said at the end of its last turn (`Turn` in `contract/errors.json`), then `{ turnDelta: { turn } }` for each turn that ends and `{ turnDelta: { gone } }` when the user prompts that session. `host/internal/agents/turns.go` keeps one per session in `session_turns`, also over a restart of the host. A Stop held for a message is not an end, and neither is a turn the user stopped. A turn that a message began leaves the last one in place until it ends. Claude Code and Codex send the text with `Stop`. The pi extension takes it from `agent_end` and sends it once the run has settled. The Antigravity hook reads it from the end of `transcript_full.jsonl` beside the transcript it is given, which cuts long answers (`src/cli/turn-text.ts`).
 
-**What waits for the user**. Send `{ id, watchApprovals: {} }` once on a link for what Claude Code and Codex sessions ask their user (`Approval` in `contract/errors.json`), then `{ approvalDelta: { upsert, removed } }` for each change, and answer with `{ id, approve }`. Only the first answer counts; later ones get 410. `host/internal/agents/approvals.go` keeps the open requests in memory.
+**What waits for the user**. Send `{ id, watchApprovals: {} }` for open requests from Claude Code and Codex (`Approval` in `contract/errors.json`). A full list is followed by `{ approvalDelta: { upsert, removed } }` updates. For `via: "approve"`, send `{ id, approve }`. Only the first decision counts. Later attempts get 410. For `via: "say"`, send a message. `host/internal/agents/approvals.go` maintains the list in memory and persists open Codex questions in `open_questions` for recovery after a Host restart.
 
 - Claude Code: the `PermissionRequest` hook sends the tool, its input (up to `maxApprovalInputBytes`) and, for `AskUserQuestion`, the questions as `approval` (`src/cli/approval.ts`). The host holds the request for `listenWaitMs`, then the hook asks again under the same `approval_id`, for up to a day (`waitHookTimeoutSec`). After a restart the next host takes the request over. The dialog at the computer stays usable. Claude Code does not tell the hook that the user accepted there, so the host takes the request back when `PostToolUse` or `PostToolUseFailure` reports the call, or at `PostToolBatch` or `Stop`. When the user refuses there, Claude Code ends the hook and its connection closes. A `claude -p` run has nobody to ask, so its hook does not wait.
 - Codex: `PreToolUse` with the matcher `request_user_input_async` brings the questions. Codex goes on without the answers, so these are answered with `send` (`via: "say"`). A message to the session from a program other than an AI client takes them back. An answer at the computer comes as a prompt with `<send_user_message_question_reply>`, from which the hook sends the call and the number of each answered question. The terminal shows the questions only until the turn ends (Codex 0.180.0), so the user's next ordinary prompt after that takes them back as well. The host keeps the open ones in `open_questions`, because no hook brings them again after its restart, and drops those of a session it has not heard of for `staleSessionMs` since then.
@@ -320,10 +330,12 @@ Tests in `tests/mcp_proxy.test.ts` run the request and response cases and the to
 
 ## 📡 HTTP API
 
-The host has six endpoints (see `contract/errors.json`):
+The Host has eight endpoints (see `contract/errors.json`):
 
 ```
-GET  /health                 { ok, service: "n2n-nexus", version, contractVersion, sessions: { online } }
+GET  /health                 { ok, service: "n2n-nexus", version, contractVersion, hostId, name, sessions: { online } }
+POST /api/pairing            Issue phone pairing details and short code to a local program
+POST /api/pair               Exchange { code } for { link }, remote requests require LAN access
 GET  /api/sessions           { sessions: [{ id, name, client }] }  online sessions only
 GET  /api/tools              Tool definitions from contract/tools.json (JSON Schema)
 POST /api/tools/call         { tool, args, instanceId, caller? } → { ok: true, result }

@@ -19,6 +19,7 @@
 - 配了中枢以后，手机的配对码出门也能用：Host 在中枢登记这台手机，把中枢地址和令牌写进配对码。短码也可以经中枢兑换。
 - 其他程序可以用 `control relay-pair` 和 `control relay-off` 管理中枢，`control status` 列出中枢和 Host 编号。
 - Host 会连接已配对的中枢。用 `n2n-nexus-host relay pair|status|off` 管理配对，通过 `/api/link` 的 `relays` 请求按配对先后查询中枢地址。
+- 中枢和部署脚本归本仓库 `relay/` 维护。一个中枢能接多台 Host，按编号转发和暂存派活。管理页登记 Host，手机由 Host 登记。
 - 客户端可以在连接上用 `watchTurns` 订阅 Claude Code、Codex、pi 和 Antigravity 的会话停下时说的话。Host 为每个会话保留最近一段，直到用户在那里说了新的话。
 - 客户端可以在连接上用 `watchApprovals` 显示 Claude Code 正在问用户的事，用 `approve` 答复，包括要批准的操作、计划和选项框提问。电脑上的框照样能用，先答的算数。Codex 的提问也会列出，Host 重启后仍在，用 `send` 回答。需要更新 npm 客户端，或重新运行 `n2n-nexus install claude` 和 `install codex`，登记改过的 hooks。
 - 客户端可以在连接上用 `watchTasks` 订阅任务列表。Host 先发送一次全部列表，之后只推送变化，客户端不必再反复调用 `list_tasks`。变化不会唤醒模型。
@@ -37,7 +38,7 @@
 
 - `--endpoint discover` 只用你选定的那一台 Host，不再用第一个应答的。安装时列出局域网里的 Host 让你选，以后用 `n2n-nexus discover` 改选。那台 Host 换了地址，客户端能重新找到它；它关机时直接报错，不连别的，也不连本机的。以前用 `discover` 安装过的电脑，更新后要各运行一次 `n2n-nexus discover`，选定之前那里的会话连不上。Host 也要升到这一版。
 - 文档说明了新开或恢复的 Codex 命令行会话何时能自动接任务，以及离开电脑前如何用 `peers` 确认。
-- `n2n-nexus-host control` 供任何程序管理 Host，命令有 `status`、`lan`、`autostart`、`update-check` 和 `update-install`。后两条现在升级 Host 自己，做法和 `auto-update run` 相同，回答 `{ ok, version, available }`。`status` 不再包含 `update`、`hostId` 和 `relays`。
+- `n2n-nexus-host control` 的 `update-check` 和 `update-install` 管理 Host 自身的更新，返回 `{ ok, version, available }`。`status` 包含 `hostId` 和 `relays`，不再包含 `update`。
 - 客户端 `mr-six` 改名为 `sixer`；AI Worker 用自己的名字 `ai-worker`（会话 `ai-worker:worker`，原来是 `mr-six:worker`）。Host 首次启动时会把已保存的会话、消息、任务和会议里的旧名一起改过来。
 - 长连接（`/api/link`）拒绝钩子客户端的名字 `claude`、`codex`、`pi` 和 `antigravity`。
 - 托盘的**重启**会启动磁盘上的程序，用 Homebrew 升级后点它就能换成新版。

@@ -6,6 +6,8 @@ n2n-nexus 的 host：一个 Go 可执行文件，保存全部协调数据，并�
 
 host 还提供 `GET /api/sessions` 和直连客户端用的 `/api/link` WebSocket。老六、AI Worker 和 Chrome 扩展按需接入。host 保存模块数据。
 
+`n2n-nexus-host pair` 给手机显示配对码，`relay pair` 从标准输入接收给这台 Host 的中枢配对码。见[安装](../docs/INSTALL_zh.md#连接手机和中枢)。`../relay/` 里的中枢和 Host 共用 `../link/`，独立运行。
+
 ## 安装
 
 安装和启动 host：见[安装手册](../docs/INSTALL_zh.md#1-安装-host)。代码签名的计划见 [TODO.md](../TODO.md)。
@@ -16,9 +18,9 @@ Go 模块是仓库根目录的 `nexus`（`go.mod` 在根目录），所以 host 
 
 ```
 host/
-├── cmd/n2n-nexus-host/   命令行：托盘（默认）、serve、service、autostart、install（Windows、macOS）、auto-update、control、version
+├── cmd/n2n-nexus-host/   命令行：托盘（默认）、serve、service、autostart、install（Windows、macOS）、auto-update、pair、relay、control、version
 ├── internal/             config、protocol、store（+ migrations/）、core、cursors、agents、
-│                         taskdispatch、api、modules、discovery、host、tray、service、update、clock、testhooks
+│                         taskdispatch、api、modules、discovery、relay、host、tray、service、update、clock、testhooks
 └── release/render.mjs    生成一次发布的 Homebrew formula、Scoop manifest 和 winget manifest
 ```
 

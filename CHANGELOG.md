@@ -19,6 +19,7 @@ Upgrade the standalone Host manually; it does not upgrade to this release by its
 - With a paired relay, the pairing code of a phone also works away from home: the Host registers the phone at the relay and puts its address and token into the code. The short code works through the relay, too.
 - `control relay-pair` and `control relay-off` manage the relays for other programs, and `control status` lists them with the Host ID.
 - The Host connects to paired relays. Use `n2n-nexus-host relay pair|status|off` to manage them. The `relays` request on `/api/link` lists their addresses in pairing order.
+- The relay and its deployment scripts live in `relay/`. One relay serves multiple Hosts and routes connections and queued tasks by Host ID. Register Hosts on the admin page. Hosts register phones.
 - Clients can subscribe on a link with `watchTurns` to what Claude Code, Codex, pi and Antigravity conversations say when they stop. The Host keeps the last text of each until its user prompts it again.
 - Clients can show on a link what Claude Code asks its user, with `watchApprovals`, and answer it with `approve`: permission requests, plans and questions. The dialog at the computer stays usable, and the first answer counts. The questions of Codex are listed, too, also after a restart of the Host, and answered with `send`. Update the npm client or run `n2n-nexus install claude` and `install codex` again to register the changed hooks.
 - Clients can subscribe to the task list on a link with `watchTasks`. The Host sends the tasks once and then every change, so clients no longer have to call `list_tasks` repeatedly. Changes do not wake a model.
@@ -37,7 +38,7 @@ Upgrade the standalone Host manually; it does not upgrade to this release by its
 
 - `--endpoint discover` uses the one Host that you choose, no longer the first that answers. Install lists the Hosts on the LAN and asks; `n2n-nexus discover` chooses another one. Clients find that Host again when its address changes. While it is off they report it and use no other, not even one on the same computer. If you installed with `discover` before, run `n2n-nexus discover` once on each of those computers after the update: until then their sessions are not connected. The Host needs this release, too.
 - The guides explain when new and resumed Codex CLI sessions can receive work automatically and how to check with `peers` before leaving the computer.
-- `n2n-nexus-host control` manages the Host for any program: `status`, `lan`, `autostart`, `update-check` and `update-install`. The two update commands now upgrade the Host itself, as `auto-update run` does, and answer `{ ok, version, available }`. `status` no longer has `update`, `hostId` and `relays`.
+- `n2n-nexus-host control update-check` and `update-install` manage the Host’s own updates and return `{ ok, version, available }`. `status` includes `hostId` and `relays` and drops `update`.
 - The client `mr-six` is called `sixer`, and AI Worker has a name of its own, `ai-worker` (session `ai-worker:worker`, before `mr-six:worker`). The Host renames the saved sessions, messages, tasks and meetings when it first starts.
 - A link (`/api/link`) refuses the names of the hook clients `claude`, `codex`, `pi` and `antigravity`.
 - **Restart** in the tray starts the program on disk, so it also finishes a Homebrew upgrade.

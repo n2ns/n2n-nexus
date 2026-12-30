@@ -59,6 +59,16 @@ On macOS, run `launch` from the Terminal app, not over SSH (seen on macOS 26.7.3
 
 Records are kept in `~/.n2n-nexus/launches/`. The lead's procedure is in the [`nexus-launch-worker` skill](../skills/nexus-launch-worker/SKILL.md); the limits are in [Architecture](ARCHITECTURE.md#worker-conversations-launch-and-end).
 
+### Continue from a phone
+
+After [pairing](INSTALL.md#connect-a-phone-and-a-relay), tap the name at the top left of Sixer to select a session by computer. Speak or type directly, or use **My tasks** to assign work to a session or AI Worker. The phone prefers the last Host and default helper and prompts when a choice is needed. A relay may hold an assignment while the Host is offline. Only the Host assigns the task ID. Existing work stays on its original Host.
+
+**Sessions** keeps each session’s messages with its final paragraph. Your selected chat model decides what to read. For a question, completion or blocker, the phone names the session and reads one or two sentences. When the model is unavailable, it only announces which session stopped. Answers go back to that session. Another reading waits for a reply, cancellation or ten seconds of silence.
+
+Claude Code permissions, plans and questions can be answered from either device. The first decision counts. Speak, tap, select or type on the phone. Check truncated requests on the computer. Codex’s `request_user_input_async` receives a message and Codex can continue working. If requests are missing, update the npm client and reinstall the hooks for that client.
+
+Desktop Sixer and Worker can use a LAN Host chosen during installation. The npm adapter has its own selection, `n2n-nexus discover`, for clients configured with `--endpoint discover`. Run it again to switch Hosts.
+
 ## 4. Check that it works
 
 - `n2n-nexus doctor` checks the installed commands and host and reports the most recent client update failure. [Installation guide](INSTALL.md#7-check-the-installation).
@@ -104,6 +114,11 @@ n2n-nexus-host install [--dir <dir>]
 
 # For other installers: install and start the host unless this computer has one; prints one line of JSON
 n2n-nexus-host install --if-absent [--dir <dir>]
+
+n2n-nexus-host pair [--root <dir>]
+n2n-nexus-host relay pair [--root <dir>]
+n2n-nexus-host relay status [--root <dir>]
+n2n-nexus-host relay off [--root <dir>] [<address>]
 
 # JSON control interface for other programs on this computer (contract/control.json; exit 0 ok, 1 error, 2 bad CLI)
 n2n-nexus-host control status [--root <dir>]

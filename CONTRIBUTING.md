@@ -8,6 +8,16 @@ Thanks for helping improve n2n-nexus.
 
 Use Node.js 24, matching CI and the lint toolchain, and the Go version in `go.mod` for the host (`npm test` builds the Go test host too). The published client requires Node.js 22.14+ on the 22.x release line, or Node.js 23.6+.
 
+The Host and relay share the root Go module. See [direct phone connections](docs/ARCHITECTURE.md#direct-phone-connections-and-relays) before changing them. The phone uses `contract/errors.json`. The Host and relay share frames and samples in `link/`. Build both from this root in a fresh temporary directory.
+
+```bash
+T=$(mktemp -d)
+go build -o "$T/n2n-nexus-host" ./host/cmd/n2n-nexus-host
+go build -o "$T/nexus-relay" ./relay/cmd/nexus-relay
+```
+
+In Sixer, set `NEXUS_HOST_SOURCE` to this checkout’s absolute path and `NEXUS_TEST_WORKER_BIN` to the independent Worker executable. Run `scripts/test-integration.sh`. To use prebuilt binaries instead, supply both `NEXUS_TEST_HOST` and `NEXUS_TEST_RELAY`. Tests use isolated roots and free ports. Remove the temporary build directory afterwards.
+
 ```bash
 npm install
 npm run build

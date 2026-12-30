@@ -6,6 +6,8 @@ The host of n2n-nexus: one Go executable that owns all coordination data and ser
 
 The host also serves `GET /api/sessions` and the `/api/link` WebSocket for direct clients. Sixer, AI Worker and the Chrome extension are optional. The host stores module data.
 
+`n2n-nexus-host pair` displays the phone code. `relay pair` reads the relay code for this Host from standard input. See [installation](../docs/INSTALL.md#connect-a-phone-and-a-relay). The separate relay in `../relay/` shares `../link/` with the Host.
+
 ## Install
 
 Installing and starting the host: [Installation guide](../docs/INSTALL.md#1-install-the-host). Code signing is planned in [TODO.md](../TODO.md).
@@ -16,9 +18,9 @@ The Go module is `nexus` at the repository root (`go.mod` there), so the host ca
 
 ```
 host/
-├── cmd/n2n-nexus-host/   command line: tray (default), serve, service, autostart, install (Windows, macOS), auto-update, control, version
+├── cmd/n2n-nexus-host/   command line: tray (default), serve, service, autostart, install (Windows, macOS), auto-update, pair, relay, control, version
 ├── internal/             config, protocol, store (+ migrations/), core, cursors, agents,
-│                         taskdispatch, api, modules, discovery, host, tray, service, update, clock, testhooks
+│                         taskdispatch, api, modules, discovery, relay, host, tray, service, update, clock, testhooks
 └── release/render.mjs    renders the Homebrew formula, Scoop manifest and winget manifests of a release
 ```
 
