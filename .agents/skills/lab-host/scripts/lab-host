@@ -26,6 +26,17 @@ session_id() {
 window() { [ -f "$lab/$1/program" ] || die "There is no window $1, see lab-host status"; }
 phone() { NEXUS_LAB_HOST=127.0.0.1:$port node "$here/link.mjs" "$@"; }
 
+# What happens on this Host comes up on every phone that is connected with it: approvals, sentences read out, a lost
+# connection. So not while another session uses a phone; the one that uses it may.
+phones_free() {
+    local me used
+    me=$("$HOME/.claude/skills/android-device/hold.sh" me)
+    used=$({ "$HOME/.claude/skills/android-device/hold.sh" who; "$HOME/.claude/skills/iphone-device/iphone.sh" who; } 2>&1 |
+        grep ' in use by ' | grep -vF " in use by $me since " || true)
+    [ -z "$used" ] || die "$used
+Nothing was done: this would disturb that phone. Wait until it is given back, or ask that session."
+}
+
 # The pairing link of a phone. It has a token, so it goes only into files and pipes.
 link() { "$lab/host" pair --root "$lab/data" | grep -m1 '^nexus://'; }
 
@@ -257,14 +268,14 @@ case $action in
 status) status ;;
 pair) pair "$@" ;;
 start) start ;;
-update) update "$@" ;;
-session) session "$@" ;;
+update) phones_free; update "$@" ;;
+session) phones_free; session "$@" ;;
 window) window "${1:?window}"; tmux -S "$lab/$1/tmux.sock" capture-pane -p -t "$1" -S "-${2:-0}" ;;
-reopen) reopen "$@" ;;
-close) close "$@" ;;
-say) say "$@" ;;
+reopen) phones_free; reopen "$@" ;;
+close) phones_free; close "$@" ;;
+say) phones_free; say "$@" ;;
 approvals) phone approvals ;;
-approve) phone approve "${1:?ID or last}" "${2:?JSON}" ;;
+approve) phones_free; phone approve "${1:?ID or last}" "${2:?JSON}" ;;
 trace) trace "$@" ;;
 mac) mac "$@" ;;
 *) sed -n 's/^\.\/lab-host /lab-host /p' "$here/../SKILL.md" >&2; exit 2 ;;

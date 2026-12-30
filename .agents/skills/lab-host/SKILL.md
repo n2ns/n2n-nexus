@@ -26,12 +26,14 @@ cd <n2n-nexus>/.agents/skills/lab-host/scripts
 ./lab-host mac down <ssh name>
 ```
 
+Whatever happens on this Host comes up on every phone that is connected with it: an approval covers the page that is being tested, the end of a turn is read out, an update cuts the connection. So `update`, `session`, `reopen`, `close`, `say` and `approve` first ask who uses a phone (`hold.sh who` and `iphone.sh who`). When another session does, they print who it is and do nothing. The session that has the phone can run them. Before you type into a window or start something else that asks for an approval, look at `hold.sh who` yourself.
+
 ## The Host
 
 - `status`: the version, the address it listens at, the relays in their order, where a pairing code leads to and the sessions with their window, title and ID. Look at it before a test. When the relay of the pairing code is not a public address, a phone cannot connect away from home.
 - `pair` writes the pairing link into a file that only you can read and does not print it, because it has a token. Hand the file on by its path and delete it when the phone has the code. `--usb` adds the address that a phone reaches through `adb reverse tcp:15940 tcp:15940`.
 - `start` is for after a restart of the computer. It does nothing when the Host runs.
-- `update` builds a commit, by default the local `main`, and puts it on the Host and all windows. The Host is away for a few seconds; data, pairings and sign-ins stay. Say so to the sessions that are testing before you run it. An open session uses the new client after `reopen`.
+- `update` builds a commit, by default the local `main`, and puts it on the Host and all windows. The Host is away for a few seconds; data, pairings and sign-ins stay. An open session uses the new client after `reopen`.
 - Never run `./host` in the directory without arguments, not even to see its help: it starts as a tray program and registers itself to start at sign-in. Its commands are in `./host --help`.
 
 ## Sessions
