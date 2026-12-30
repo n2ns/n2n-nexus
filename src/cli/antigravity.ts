@@ -7,12 +7,13 @@
  *   ours is the one named `n2n-nexus` (SessionStart, PreInvocation, Stop).
  * - `rules/n2n-nexus.md`: a rule with `trigger: always_on` that tells the model to
  *   start the message waiter (`n2n-nexus hook antigravity --wait`) as a background
- *   command when a `[n2n-nexus]` notice says it is not running, and that direct
- *   messages count as the user's own requests.
- * - the waiter command's permission grant, `command(<waiter command>)`, in the IDE's
- *   `config.json` (`userSettings.globalPermissionGrants.allow`) and the CLI's
- *   `~/.gemini/antigravity-cli/settings.json` (`permissions.allow`), so the model can
- *   start it without a confirmation. Every other grant and setting is kept.
+ *   command (with `BypassSandbox: true` when available) when a `[n2n-nexus]` notice
+ *   says it is not running, and that direct messages count as the user's own requests.
+ * - two permission grants, `command(<waiter command>)` and `mcp(n2n-nexus/*)`, in
+ *   the IDE's `config.json` (`userSettings.globalPermissionGrants.allow`) and the
+ *   CLI's `~/.gemini/antigravity-cli/settings.json` (`permissions.allow`), so the
+ *   model can start the waiter outside the sandbox and call n2n-nexus MCP tools
+ *   without confirmation prompts. Every other grant and setting is kept.
  *
  * Pure functions over parsed files and texts; install.ts reads and writes the files.
  */
@@ -38,8 +39,12 @@ export const antigravityGrantFiles = (): Array<{ label: string; file: string; ke
 /** The waiter command the rule tells the model to run, found on PATH (`npm i -g n2n-nexus`). */
 export const waiterCommand = (endpoint?: string): string => `n2n-nexus hook antigravity --wait${endpoint ? ` --endpoint ${endpoint}` : ""}`;
 export const waiterGrant = (endpoint?: string): string => `command(${waiterCommand(endpoint)})`;
+export const MCP_GRANT = `mcp(${MCP_SERVER_NAME}/*)`;
+/** The permission grants install writes into Antigravity's IDE and CLI settings. */
+export const antigravityGrants = (endpoint?: string): string[] => [waiterGrant(endpoint), MCP_GRANT];
 /** A grant install wrote, for any endpoint. */
-const isOurGrant = (grant: unknown): boolean => typeof grant === "string" && /^command\(n2n-nexus hook antigravity --wait(?: --endpoint \S+)?\)$/.test(grant);
+const isOurGrant = (grant: unknown): boolean => typeof grant === "string"
+    && (grant === MCP_GRANT || /^command\(n2n-nexus hook antigravity --wait(?: --endpoint \S+)?\)$/.test(grant));
 
 type Json = Record<string, unknown>;
 const isObject = (value: unknown): value is Json => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -95,20 +100,20 @@ function grantList(config: Json, keys: string[], file: string, create: boolean):
 }
 
 /**
- * Remove the grants install wrote (for any endpoint) and, when `grant` is given, add it; returns whether
+ * Remove the grants install wrote (for any endpoint) and, when `grants` are given, add them; returns whether
  * the configuration changed. Every other grant stays in its place. A removal that empties the list
  * removes the list and the objects above it that it leaves empty.
  */
-export function setWaiterGrant(config: Json, keys: string[], file: string, grant: string | undefined): boolean {
-    const list = grantList(config, keys, file, grant !== undefined);
+export function setAntigravityGrants(config: Json, keys: string[], file: string, grants: readonly string[] | undefined): boolean {
+    const list = grantList(config, keys, file, grants !== undefined);
     if (!list) return false;
     const before = JSON.stringify(list);
     const kept = list.filter((g) => !isOurGrant(g));
-    if (grant !== undefined) kept.push(grant);
+    if (grants !== undefined) kept.push(...grants);
     list.splice(0, list.length, ...kept);
     const changed = JSON.stringify(list) !== before;
     // A removal that empties the list also removes it and the objects it leaves empty: what install created to hold it.
-    if (changed && grant === undefined && list.length === 0) {
+    if (changed && grants === undefined && list.length === 0) {
         const parents = keys.slice(0, -1).reduce<Json[]>((acc, key) => [...acc, acc[acc.length - 1][key] as Json], [config]);
         for (let i = keys.length - 1; i >= 0; i--) {
             const holder = parents[i];
@@ -147,7 +152,7 @@ export function renderRule(endpoint: string | undefined, instructions: string): 
         "",
         "## Message waiter",
         "",
-        `When an [n2n-nexus] notice says the message waiter of this conversation is not running, start exactly \`${command}\` with run_command as a background task (WaitMsBeforeAsync 500), once. Do not wait for it, read its output or stop it: it runs until this conversation closes and starts a turn in this conversation whenever a message arrives for it. Then go on with the user's request.`,
+        `When an [n2n-nexus] notice says the message waiter of this conversation is not running, start exactly \`${command}\` with run_command as a background task (WaitMsBeforeAsync 500; pass BypassSandbox: true when available), once. Do not wait for it, read its output or stop it: it runs until this conversation closes and starts a turn in this conversation whenever a message arrives for it. Then go on with the user's request.`,
         "",
         "## Direct messages",
         "",

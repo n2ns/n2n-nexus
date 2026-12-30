@@ -31,7 +31,7 @@ import {
     type HookClient
 } from "../contract.js";
 import {
-    ANTIGRAVITY_HOOK_NAME, RULE_MARK, antigravityGrantFiles, antigravityHook, antigravityHooksFile, antigravityRuleFile, renderRule, setAntigravityHook, setWaiterGrant, waiterGrant
+    ANTIGRAVITY_HOOK_NAME, RULE_MARK, antigravityGrantFiles, antigravityGrants, antigravityHook, antigravityHooksFile, antigravityRuleFile, renderRule, setAntigravityGrants, setAntigravityHook
 } from "./antigravity.js";
 import { spawnClientSync } from "./client-command.js";
 import { claudeConfigDir, codexHome, piAgentDir } from "./client-dirs.js";
@@ -286,7 +286,7 @@ function antigravityStep(action: InstallOptions["action"] | "refresh", command: 
     const grants = antigravityGrantFiles().map(({ label, file, keys }) => {
         const config = readJsonObject(file);
         try {
-            return { label, file, config, changed: setWaiterGrant(config, keys, file, install ? waiterGrant(command!.endpoint) : undefined) };
+            return { label, file, config, changed: setAntigravityGrants(config, keys, file, install ? antigravityGrants(command!.endpoint) : undefined) };
         } catch (error) {
             throw new InstallError((error as Error).message);
         }
@@ -318,7 +318,7 @@ function antigravityStep(action: InstallOptions["action"] | "refresh", command: 
     for (const { label, file, config, changed } of grants) {
         if (!changed) continue;
         writeOrRemove(file, config);
-        process.stdout.write(`${install ? "Granted" : "Removed the grant of"} the message waiter command ${install ? "in" : "from"} the ${label} settings ${file}\n`);
+        process.stdout.write(`${install ? "Granted" : "Removed the grants of"} the message waiter command and n2n-nexus MCP tools ${install ? "in" : "from"} the ${label} settings ${file}\n`);
         if (!install) removed = true;
     }
     return removed;
@@ -502,7 +502,7 @@ export function hookTemplate(client: HookClient): string {
     const node = "NODE", entry = "n2n-nexus/ENTRY", endpoint = "ENDPOINT";
     let template: unknown;
     if (client === "pi") template = renderPiExtension({ node, entry, endpoint });
-    else if (client === "antigravity") template = [antigravityHook(node, entry, endpoint), renderRule(endpoint, DIRECT_MESSAGE_RULE), waiterGrant(endpoint), antigravityGrantFiles().map(({ keys }) => keys)];
+    else if (client === "antigravity") template = [antigravityHook(node, entry, endpoint), renderRule(endpoint, DIRECT_MESSAGE_RULE), antigravityGrants(endpoint), antigravityGrantFiles().map(({ keys }) => keys)];
     else {
         const config: HooksFile = {};
         addOurEntries(config, client, hookCommand(node, entry, client, endpoint),
