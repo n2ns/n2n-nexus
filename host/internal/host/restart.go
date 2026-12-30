@@ -26,11 +26,7 @@ func RequestRestart(dataDir string) error {
 // earlier serve and is removed, a newer one (written while this serve started,
 // with settings it may not have loaded) restarts it.
 func WatchRestart(dataDir string, since time.Time, interval time.Duration, done <-chan struct{}, onRequest func()) {
-	WatchRequest(dataDir, RestartRequestFile, since, interval, done, onRequest)
-}
-
-func WatchRequest(dataDir, name string, since time.Time, interval time.Duration, done <-chan struct{}, onRequest func()) {
-	path := filepath.Join(dataDir, name)
+	path := filepath.Join(dataDir, RestartRequestFile)
 	if info, err := os.Stat(path); err == nil && info.ModTime().Before(since) {
 		_ = os.Remove(path)
 	}

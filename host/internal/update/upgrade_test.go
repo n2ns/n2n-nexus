@@ -112,7 +112,7 @@ func TestUpgradeRunningHostAndRollBack(t *testing.T) {
 			})
 			t.Cleanup(func() { http.DefaultTransport = real })
 
-			err = run(t.Context(), exe, "1.2.9", root, "", false, io.Discard)
+			err = run(t.Context(), exe, "1.2.9", root, false, io.Discard)
 			if works := tc.want == "1.2.10"; (err == nil) != works || (!works && !strings.Contains(err.Error(), "host 1.2.9 was restored")) {
 				t.Fatalf("run: %v", err)
 			}
