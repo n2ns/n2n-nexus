@@ -14,7 +14,6 @@ type texts struct {
 	OnlineSessions   string // %d: agent sessions not offline
 	ServiceDown      string
 	ServiceNotBack   string // %d: seconds waited
-	Settings         string
 	OpenLogs         string
 	OpenData         string
 	LAN              string
@@ -40,14 +39,13 @@ var english = texts{
 	OnlineSessions:   "Online sessions: %d",
 	ServiceDown:      "the background service does not answer",
 	ServiceNotBack:   "The background service did not answer within %d s of the restart; see the log folder.",
-	Settings:         "Settings…",
 	OpenLogs:         "Open log folder",
 	OpenData:         "Open data folder",
 	LAN:              "Allow LAN access",
 	Autostart:        "Start at login",
 	CheckUpdates:     "Check for updates",
 	UpdateTo:         "Update to %s",
-	UpdateAvailable:  "Version %s is available. Update from the tray menu or Settings.",
+	UpdateAvailable:  "Version %s is available. Update from the tray menu.",
 	UpdateUpToDate:   "You are already on the latest version (%s).",
 	UpdateFailed:     "Update failed: %s",
 	Restart:          "Restart",
@@ -66,14 +64,13 @@ var chinese = texts{
 	OnlineSessions:   "在线会话：%d",
 	ServiceDown:      "后台服务无响应",
 	ServiceNotBack:   "重启后后台服务在 %d 秒内没有响应，请查看日志目录。",
-	Settings:         "设置…",
 	OpenLogs:         "打开日志目录",
 	OpenData:         "打开数据目录",
 	LAN:              "允许局域网访问",
 	Autostart:        "登录后自启",
 	CheckUpdates:     "检查更新",
 	UpdateTo:         "更新到 %s",
-	UpdateAvailable:  "发现新版本 %s，可在托盘菜单或设置中更新。",
+	UpdateAvailable:  "发现新版本 %s，可在托盘菜单中更新。",
 	UpdateUpToDate:   "当前已是最新版本（%s）。",
 	UpdateFailed:     "更新失败：%s",
 	Restart:          "重启",

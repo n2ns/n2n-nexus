@@ -13,6 +13,16 @@ Host、npm 客户端、老六和 AI Worker 要一起升级：协议版本升到 
 - 客户端 `mr-six` 改名为 `sixer`，会话 ID（`sixer:worker`）、会话名和 `n2n-nexus install`、`uninstall`、`doctor` 命令都用新名字。Host 首次启动时会把已保存的会话、消息、任务和会议里的旧名一起改过来。
 - `n2n-nexus install sixer` 把 `hooks.json` 和 `mcp.json` 写到老六和 AI Worker 现在读取的设置文件旁边，即 `nexus` 目录。环境变量 `MR_SIX_CONFIG` 换成 `NEXUS_CONFIG`。
 - 桌面更新程序改名为 `sixer-update`，Mac 上的应用改名为 `Sixer.app`。
+- `control status` 和 `sixer-update` 会报告下载进度（`downloaded`、`total`）和上次安装的结果（`lastInstall`）。
+
+### 修复
+
+- 网络慢时桌面更新不再失败：连续一分钟收不到数据才算失败，不再限制总共 15 分钟。下载中断后，下次从断开处继续。
+- 桌面更新没有装上时，会报告原因和安装日志的位置，不再毫无痕迹。托盘会弹出通知。
+
+### 移除
+
+- 托盘菜单去掉“设置…”，它打开的程序早已不再附带。
 
 ## [Host 0.23.0 / 客户端 0.23.0] - 2026-12-30
 

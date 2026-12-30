@@ -99,12 +99,6 @@ func (a *app) ready() {
 	a.sessions = systray.AddMenuItem("…", "")
 	a.sessions.Disable()
 	systray.AddSeparator()
-	var settingsCh <-chan struct{}
-	settingsPath := SettingsExe(a.o.Exe)
-	if settingsPath != "" {
-		settingsItem := systray.AddMenuItem(a.t.Settings, "")
-		settingsCh = settingsItem.ClickedCh
-	}
 	logs := systray.AddMenuItem(a.t.OpenLogs, "")
 	data := systray.AddMenuItem(a.t.OpenData, "")
 	systray.AddSeparator()
@@ -125,7 +119,6 @@ func (a *app) ready() {
 
 	a.mu.Lock()
 	a.start()
-	a.updateStatus = update.LoadStatus(a.o.DataDir, a.bundle())
 	a.poll()
 	a.refresh()
 	if update.Enabled() {
@@ -146,8 +139,6 @@ func (a *app) ready() {
 	go func() {
 		for {
 			select {
-			case <-settingsCh:
-				a.openSettings(settingsPath)
 			case <-logs.ClickedCh:
 				a.open(a.o.LogDir)
 			case <-data.ClickedCh:
@@ -253,7 +244,7 @@ func (a *app) poll() {
 		a.o.ServiceUpdateRequested(a.logger)
 	}
 	if update.Enabled() {
-		a.updateStatus = update.LoadStatus(a.o.DataDir, a.bundle())
+		a.loadUpdateStatus()
 	}
 	switch {
 	case a.h != nil:
@@ -280,6 +271,16 @@ func (a *app) poll() {
 			}
 		}
 		a.lastErr = errors.New(a.t.ServiceDown)
+	}
+}
+
+// loadUpdateStatus (a.mu held) reads the update state, and tells the user once when an installation did not finish.
+func (a *app) loadUpdateStatus() {
+	before := a.updateStatus
+	a.updateStatus = update.LoadStatus(a.o.DataDir, a.bundle(), a.zh)
+	if a.updateStatus.InstallFailed() && !before.InstallFailed() {
+		a.logger.Printf("update install: %s", a.updateStatus.Error)
+		go notify(a.t.Tooltip, fmt.Sprintf(a.t.UpdateFailed, a.updateStatus.Error))
 	}
 }
 
@@ -401,10 +402,16 @@ func (a *app) checkForUpdate(manual bool) {
 		}
 		return
 	}
+	if st.State == update.StateDownloading || st.State == update.StateInstalling {
+		if manual {
+			go notify(a.t.Tooltip, fmt.Sprintf(a.t.UpdateFailed, update.LocalizeError(update.ErrInstallBusy, a.zh)))
+		}
+		return
+	}
 	if st.State == update.StateAvailable && st.Version != "" {
 		shouldNotify := manual || st.NotifiedVersion != st.Version
 		if st.NotifiedVersion != st.Version {
-			_ = update.MarkNotified(a.o.DataDir, a.bundle(), st.Version)
+			_ = update.MarkNotified(a.o.DataDir, a.bundle(), st.Version, a.zh)
 		}
 		if shouldNotify {
 			go notify(a.t.Tooltip, fmt.Sprintf(a.t.UpdateAvailable, st.Version))
@@ -420,9 +427,7 @@ func (a *app) installUpdate() {
 	if !update.Enabled() {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
-	defer cancel()
-	st, err := update.Install(ctx, a.o.DataDir, a.bundle(), a.zh)
+	st, err := update.Install(context.Background(), a.o.DataDir, a.bundle(), a.zh)
 
 	a.mu.Lock()
 	a.updateStatus = st
@@ -440,13 +445,6 @@ func (a *app) installUpdate() {
 func (a *app) open(dir string) {
 	if err := openFolder(dir); err != nil {
 		a.logger.Printf("open %s: %v", dir, err)
-		go notify(a.t.Tooltip, fmt.Sprintf(a.t.Error, err))
-	}
-}
-
-func (a *app) openSettings(path string) {
-	if err := LaunchSettings(path); err != nil {
-		a.logger.Printf("open settings %s: %v", path, err)
 		go notify(a.t.Tooltip, fmt.Sprintf(a.t.Error, err))
 	}
 }

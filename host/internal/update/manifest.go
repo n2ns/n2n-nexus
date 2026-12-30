@@ -38,8 +38,9 @@ var publicKeyOverride = ""
 // httpClient is used to fetch release.json and release.json.sig; tests may override it.
 var httpClient = &http.Client{Timeout: 30 * time.Second}
 
-// downloadClient is used to download the installer; tests may override it.
-var downloadClient = &http.Client{Timeout: 15 * time.Minute}
+// stallTimeout ends a download that receives no data for this long; tests may override it. There is no limit on
+// the whole download: the installer is large and the network can be slow.
+var stallTimeout = time.Minute
 
 const (
 	maxManifestBytes  = 1 << 20 // 1 MiB
@@ -55,6 +56,7 @@ var (
 	ErrHashMismatch     = errors.New("downloaded installer SHA-256 does not match release.json")
 	ErrUnsupportedOS    = errors.New("automatic installer launch is not supported on this platform")
 	ErrInstallBusy      = errors.New("an update is already in progress")
+	ErrStalled          = errors.New("the download stopped receiving data")
 )
 
 var (

@@ -21,11 +21,17 @@ type result struct {
 	Version string `json:"version"`
 	Notes   string `json:"notes"`
 	Error   string `json:"error"`
+	update.Details
 }
 
 func run(action, root string, zh bool) (result, error) {
 	if !update.Enabled() {
 		return result{State: update.StateDisabled}, nil
+	}
+	s := update.LoadStatus(root, version, zh)
+	if action == "status" && s.State != update.StateChecking {
+		// Answers during an installation too, which holds the lock.
+		return output(s, zh), nil
 	}
 	if err := os.MkdirAll(update.UpdatesDir(root), 0700); err != nil {
 		return result{}, err
@@ -35,16 +41,19 @@ func run(action, root string, zh bool) (result, error) {
 	if err != nil {
 		return result{}, err
 	}
+	if !ok && action == "status" {
+		return output(s, zh), nil
+	}
 	if !ok {
 		return result{}, update.ErrInstallBusy
 	}
 	defer lock.Unlock()
-	s := update.LoadStatus(root, version)
+	s = update.LoadStatus(root, version, zh)
 	switch action {
 	case "status":
-		// We hold the process lock: a prior check or download cannot still be in progress.
-		if s.State == update.StateChecking || s.State == update.StateDownloading || s.State == update.StateInstalling {
-			s = update.Status{State: update.StateIdle}
+		// We hold the process lock: a prior check cannot still be in progress.
+		if s.State == update.StateChecking {
+			s = update.Status{State: update.StateIdle, LastInstall: s.LastInstall}
 		}
 	case "check", "daily":
 		if action == "daily" && s.CheckedAt > 0 && time.Since(time.Unix(s.CheckedAt, 0)) >= 0 && time.Since(time.Unix(s.CheckedAt, 0)) < 24*time.Hour {
@@ -54,9 +63,7 @@ func run(action, root string, zh bool) (result, error) {
 		defer cancel()
 		s, err = update.CheckAndSave(ctx, root, version, zh)
 	case "install":
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
-		defer cancel()
-		s, err = update.Install(ctx, root, version, zh)
+		s, err = update.Install(context.Background(), root, version, zh)
 	default:
 		return result{}, errors.New("unknown updater command")
 	}
@@ -67,11 +74,15 @@ func run(action, root string, zh bool) (result, error) {
 		if s.NotifiedVersion == s.Version {
 			return result{State: update.StateIdle}, nil
 		}
-		if err := update.MarkNotified(root, version, s.Version); err != nil {
+		if err := update.MarkNotified(root, version, s.Version, zh); err != nil {
 			return result{}, err
 		}
 	}
-	return result{s.State, s.Version, s.Notes(zh), s.Error}, nil
+	return output(s, zh), nil
+}
+
+func output(s update.Status, zh bool) result {
+	return result{s.State, s.Version, s.Notes(zh), s.Error, s.Details()}
 }
 
 func main() {

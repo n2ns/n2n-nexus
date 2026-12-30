@@ -91,7 +91,7 @@ n2n-nexus-host install [--dir <dir>]
 n2n-nexus-host relay pair|status [--root <dir>]
 n2n-nexus-host relay off [--root <dir>] [<address of the relay>]   # without the address: all
 
-# JSON control interface for the settings program (contract/control.json; exit 0 ok, 1 error, 2 bad CLI)
+# JSON control interface for other programs on this computer (contract/control.json; exit 0 ok, 1 error, 2 bad CLI)
 n2n-nexus-host control status [--root <dir>]
 n2n-nexus-host control lan on|off [--root <dir>]
 n2n-nexus-host control autostart on|off [--root <dir>]

@@ -24,7 +24,7 @@ host/
 
 ## Build and run
 
-Desktop packaging sets `NEXUS_DESKTOP_UPDATER=1` for `host/release/component.sh` to also build `sixer-update` for installations without Host. Standalone Host builds omit the helper.
+Desktop packaging sets `NEXUS_DESKTOP_UPDATER=1` for `host/release/component.sh` to also build `sixer-update` for installations without Host. Standalone Host builds omit the helper. The helper prints the `update` object of [`contract/control.json`](../contract/control.json). Both keep the downloads, the state and the installation log in `updates` in their data directory.
 
 Requires the Go version in `go.mod`.
 

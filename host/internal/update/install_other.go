@@ -2,6 +2,8 @@
 
 package update
 
-func startPlatformInstaller(string) error {
-	return ErrUnsupportedOS
+func startPlatformInstaller(string) (int, error) {
+	return 0, ErrUnsupportedOS
 }
+
+func platformInstallerRunning(int, string) bool { return false }

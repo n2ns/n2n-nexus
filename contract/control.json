@@ -1,5 +1,5 @@
 {
-  "$comment": "How the settings program changes the settings of the host: it runs `n2n-nexus-host control <command> [--root <dir>]` on the same computer. The answer is one JSON object on standard output. It never contains a token or a pairing code. Exit code 0 with the answer, 1 with `error`, 2 for a wrong command line.",
+  "$comment": "How a program with settings for the host changes them: it runs `n2n-nexus-host control <command> [--root <dir>]` on the same computer. The answer is one JSON object on standard output. It never contains a token or a pairing code. Exit code 0 with the answer, 1 with `error`, 2 for a wrong command line.",
   "commands": {
     "status": {
       "answer": "status"
@@ -25,7 +25,7 @@
     },
     "update-install": {
       "answer": "status",
-      "does": "Downloads the newer installer into --root, verifies its size and SHA-256, and starts it silently."
+      "does": "Downloads the newer installer into --root, verifies its size and SHA-256, and starts it silently. Continues an interrupted download. Ask for the status meanwhile to show the progress."
     }
   },
   "answers": {
@@ -162,7 +162,7 @@
             },
             "version": {
               "type": "string",
-              "description": "newer version when available, downloading or installing, otherwise empty"
+              "description": "newer version when available, downloading or installing, or whose download or installation failed; otherwise empty"
             },
             "notes": {
               "type": "string",
@@ -171,6 +171,40 @@
             "error": {
               "type": "string",
               "description": "last update error for the user when state is error, otherwise empty"
+            },
+            "downloaded": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "bytes received so far; only when state is downloading"
+            },
+            "total": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "size of the installer in bytes; only when state is downloading"
+            },
+            "lastInstall": {
+              "type": "object",
+              "description": "how the last installation that the updater started ended; absent before the first one and while one runs",
+              "additionalProperties": false,
+              "required": [
+                "version",
+                "ok",
+                "error"
+              ],
+              "properties": {
+                "version": {
+                  "type": "string",
+                  "description": "the version that was to be installed"
+                },
+                "ok": {
+                  "type": "boolean",
+                  "description": "whether that version runs now"
+                },
+                "error": {
+                  "type": "string",
+                  "description": "for the user, empty when ok"
+                }
+              }
             }
           }
         }

@@ -18,6 +18,9 @@ import (
 // runInstaller starts the verified platform installer; tests may replace it.
 var runInstaller = startPlatformInstaller
 
+// installerRunning reports whether pid still runs the installer at path; tests may replace it.
+var installerRunning = platformInstallerRunning
+
 // LocalizeError converts known update errors into user-facing Chinese or English text.
 func LocalizeError(err error, zh bool) string {
 	if err == nil {
@@ -54,6 +57,11 @@ func LocalizeError(err error, zh bool) string {
 			return "下载的安装包 SHA-256 校验失败，已删除"
 		}
 		return "downloaded installer SHA-256 verification failed; removed"
+	case errors.Is(err, ErrStalled):
+		if zh {
+			return "下载中断：长时间没有收到数据。再次更新会从中断处继续"
+		}
+		return "the download stopped receiving data; updating again continues it"
 	case errors.Is(err, ErrInstallBusy):
 		if zh {
 			return "已有更新正在进行中"
@@ -73,12 +81,15 @@ func LocalizeError(err error, zh bool) string {
 }
 
 // CheckAndSave fetches and verifies release.json, updates <root>/updates/state.json,
-// and returns the resulting status.
+// and returns the resulting status. While an update is downloading or installing it only returns that status.
 func CheckAndSave(ctx context.Context, root, currentVersion string, zh bool) (Status, error) {
 	if !Enabled() {
 		return Status{State: StateDisabled}, nil
 	}
-	prev := LoadStatus(root, currentVersion)
+	prev := LoadStatus(root, currentVersion, zh)
+	if prev.State == StateDownloading || prev.State == StateInstalling {
+		return prev, nil
+	}
 	checking := prev
 	checking.State = StateChecking
 	checking.Error = ""
@@ -92,15 +103,18 @@ func CheckAndSave(ctx context.Context, root, currentVersion string, zh bool) (St
 			Error:           LocalizeError(err, zh),
 			CheckedAt:       now,
 			NotifiedVersion: prev.NotifiedVersion,
+			LastInstall:     prev.LastInstall,
 		}
 		_ = SaveStatus(root, st)
 		return st, err
 	}
 	if entry == nil {
+		removeParts(root, "")
 		st := Status{
 			State:           StateIdle,
 			CheckedAt:       now,
 			NotifiedVersion: prev.NotifiedVersion,
+			LastInstall:     prev.LastInstall,
 		}
 		_ = SaveStatus(root, st)
 		return st, nil
@@ -115,14 +129,16 @@ func CheckAndSave(ctx context.Context, root, currentVersion string, zh bool) (St
 		SHA256:          entry.SHA256,
 		CheckedAt:       now,
 		NotifiedVersion: prev.NotifiedVersion,
+		LastInstall:     prev.LastInstall,
 	}
 	_ = SaveStatus(root, st)
 	return st, nil
 }
 
-// Download fetches entry.File into <root>/updates/, verifies exact size and SHA-256,
-// and deletes the file on any mismatch or error.
-func Download(ctx context.Context, root string, entry Entry) (string, error) {
+// Download fetches entry.File into <root>/updates/ and verifies its exact size and SHA-256. An interrupted
+// download keeps what it received, and the next one continues it. A file that does not match is deleted.
+// progress, when set, gets the bytes received so far.
+func Download(ctx context.Context, root string, entry Entry, progress func(int64)) (string, error) {
 	if !Enabled() {
 		return "", ErrDisabled
 	}
@@ -134,52 +150,146 @@ func Download(ctx context.Context, root string, entry Entry) (string, error) {
 		return "", err
 	}
 	finalPath := filepath.Join(dir, entry.File)
-	partPath := finalPath + ".part"
-	_ = os.Remove(partPath)
+	// The hash in the name keeps parts of different versions apart: the installer has the same name in each.
+	partPath := finalPath + "." + entry.SHA256[:16] + partSuffix
+	removeParts(root, filepath.Base(partPath))
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, BaseURL()+"/"+entry.File, nil)
+	if err := fetchPart(ctx, partPath, entry, progress); err != nil {
+		if errors.Is(err, ErrSizeMismatch) {
+			_ = os.Remove(partPath)
+		}
+		return "", err
+	}
+	gotHash, err := fileSHA256(partPath)
 	if err != nil {
 		return "", err
 	}
-	resp, err := downloadClient.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("GET %s: %s", entry.File, resp.Status)
-	}
-
-	f, err := os.OpenFile(partPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
-	if err != nil {
-		return "", err
-	}
-	hasher := sha256.New()
-	n, copyErr := io.Copy(io.MultiWriter(f, hasher), io.LimitReader(resp.Body, entry.Size+1))
-	closeErr := f.Close()
-	if copyErr != nil {
-		_ = os.Remove(partPath)
-		return "", copyErr
-	}
-	if closeErr != nil {
-		_ = os.Remove(partPath)
-		return "", closeErr
-	}
-	if n != entry.Size {
-		_ = os.Remove(partPath)
-		return "", fmt.Errorf("%w: got %d bytes, expected %d", ErrSizeMismatch, n, entry.Size)
-	}
-	gotHash := hex.EncodeToString(hasher.Sum(nil))
 	if gotHash != entry.SHA256 {
 		_ = os.Remove(partPath)
 		return "", fmt.Errorf("%w: got %s, expected %s", ErrHashMismatch, gotHash, entry.SHA256)
 	}
 	_ = os.Remove(finalPath)
 	if err := os.Rename(partPath, finalPath); err != nil {
-		_ = os.Remove(partPath)
 		return "", err
 	}
 	return finalPath, nil
+}
+
+func fileSHA256(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	hasher := sha256.New()
+	if _, err := io.Copy(hasher, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(hasher.Sum(nil)), nil
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+// fetchPart downloads what is missing in partPath until it has entry.Size bytes.
+func fetchPart(ctx context.Context, partPath string, entry Entry, progress func(int64)) (err error) {
+	f, err := os.OpenFile(partPath, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closeErr := f.Close(); err == nil {
+			err = closeErr
+		}
+	}()
+	offset, err := f.Seek(0, io.SeekEnd)
+	if err != nil {
+		return err
+	}
+	if offset == entry.Size {
+		return nil
+	}
+	if offset > entry.Size {
+		offset = 0
+	}
+
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	stall := time.AfterFunc(stallTimeout, func() { cancel(ErrStalled) })
+	defer stall.Stop()
+	defer func() {
+		if err != nil && errors.Is(context.Cause(ctx), ErrStalled) {
+			err = ErrStalled
+		}
+	}()
+
+	resp, err := requestInstaller(ctx, entry, offset)
+	if err != nil {
+		return err
+	}
+	if offset > 0 && (resp.StatusCode == http.StatusRequestedRangeNotSatisfiable ||
+		resp.StatusCode == http.StatusPartialContent &&
+			resp.Header.Get("Content-Range") != fmt.Sprintf("bytes %d-%d/%d", offset, entry.Size-1, entry.Size)) {
+		// The file on the server is another one now.
+		_ = resp.Body.Close()
+		offset = 0
+		if resp, err = requestInstaller(ctx, entry, 0); err != nil {
+			return err
+		}
+	}
+	defer resp.Body.Close()
+	switch {
+	case resp.StatusCode == http.StatusOK:
+		offset = 0 // also from a server without ranges
+	case resp.StatusCode == http.StatusPartialContent && offset > 0:
+	default:
+		return fmt.Errorf("GET %s: %s", entry.File, resp.Status)
+	}
+	if resp.ContentLength >= 0 && offset+resp.ContentLength != entry.Size {
+		return fmt.Errorf("%w: got %d bytes, expected %d", ErrSizeMismatch, offset+resp.ContentLength, entry.Size)
+	}
+	if err := f.Truncate(offset); err != nil {
+		return err
+	}
+	if _, err := f.Seek(offset, io.SeekStart); err != nil {
+		return err
+	}
+	received := offset
+	if progress != nil {
+		progress(received)
+	}
+	count := writerFunc(func(p []byte) (int, error) {
+		stall.Reset(stallTimeout)
+		received += int64(len(p))
+		if progress != nil {
+			progress(received)
+		}
+		return len(p), nil
+	})
+	if _, err := io.Copy(io.MultiWriter(f, count), io.LimitReader(resp.Body, entry.Size-offset+1)); err != nil {
+		return err
+	}
+	if received > entry.Size {
+		return fmt.Errorf("%w: got more than %d bytes", ErrSizeMismatch, entry.Size)
+	}
+	if received < entry.Size {
+		return fmt.Errorf("GET %s: %w after %d of %d bytes", entry.File, io.ErrUnexpectedEOF, received, entry.Size)
+	}
+	return nil
+}
+
+func requestInstaller(ctx context.Context, entry Entry, offset int64) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, BaseURL()+"/"+entry.File, nil)
+	if err != nil {
+		return nil, err
+	}
+	// The length and the ranges must be those of the file itself.
+	req.Header.Set("Accept-Encoding", "identity")
+	if offset > 0 {
+		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
+	}
+	return http.DefaultClient.Do(req)
 }
 
 // Install verifies the latest release.json, downloads the installer into <root>/updates/,
@@ -187,6 +297,10 @@ func Download(ctx context.Context, root string, entry Entry) (string, error) {
 func Install(ctx context.Context, root, currentVersion string, zh bool) (Status, error) {
 	if !Enabled() {
 		return Status{State: StateDisabled}, ErrDisabled
+	}
+	prev := LoadStatus(root, currentVersion, zh)
+	if prev.State == StateInstalling {
+		return prev, ErrInstallBusy
 	}
 	dir := UpdatesDir(root)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -198,11 +312,10 @@ func Install(ctx context.Context, root, currentVersion string, zh bool) (Status,
 		return Status{}, err
 	}
 	if !ok {
-		return LoadStatus(root, currentVersion), ErrInstallBusy
+		return LoadStatus(root, currentVersion, zh), ErrInstallBusy
 	}
 	defer func() { _ = lock.Unlock() }()
 
-	prev := LoadStatus(root, currentVersion)
 	entry, err := Check(ctx, currentVersion)
 	if err != nil {
 		st := Status{
@@ -210,6 +323,7 @@ func Install(ctx context.Context, root, currentVersion string, zh bool) (Status,
 			Error:           LocalizeError(err, zh),
 			CheckedAt:       time.Now().Unix(),
 			NotifiedVersion: prev.NotifiedVersion,
+			LastInstall:     prev.LastInstall,
 		}
 		_ = SaveStatus(root, st)
 		return st, err
@@ -219,6 +333,7 @@ func Install(ctx context.Context, root, currentVersion string, zh bool) (Status,
 			State:           StateIdle,
 			CheckedAt:       time.Now().Unix(),
 			NotifiedVersion: prev.NotifiedVersion,
+			LastInstall:     prev.LastInstall,
 		}
 		_ = SaveStatus(root, st)
 		return st, ErrUpToDate
@@ -234,10 +349,18 @@ func Install(ctx context.Context, root, currentVersion string, zh bool) (Status,
 		SHA256:          entry.SHA256,
 		CheckedAt:       time.Now().Unix(),
 		NotifiedVersion: prev.NotifiedVersion,
+		LastInstall:     prev.LastInstall,
 	}
 	_ = SaveStatus(root, downloading)
 
-	installerPath, err := Download(ctx, root, *entry)
+	var saved time.Time
+	installerPath, err := Download(ctx, root, *entry, func(received int64) {
+		if time.Since(saved) >= time.Second {
+			saved = time.Now()
+			downloading.Downloaded = received
+			_ = SaveStatus(root, downloading)
+		}
+	})
 	if err != nil {
 		st := Status{
 			State:           StateError,
@@ -247,6 +370,7 @@ func Install(ctx context.Context, root, currentVersion string, zh bool) (Status,
 			Error:           LocalizeError(err, zh),
 			CheckedAt:       time.Now().Unix(),
 			NotifiedVersion: prev.NotifiedVersion,
+			LastInstall:     prev.LastInstall,
 		}
 		_ = SaveStatus(root, st)
 		return st, err
@@ -254,9 +378,13 @@ func Install(ctx context.Context, root, currentVersion string, zh bool) (Status,
 
 	installing := downloading
 	installing.State = StateInstalling
+	installing.Downloaded = 0
+	installing.LastInstall = nil
 	_ = SaveStatus(root, installing)
 
-	if err := runInstaller(installerPath); err != nil {
+	_ = os.Remove(filepath.Join(dir, installLogName))
+	pid, err := runInstaller(installerPath)
+	if err != nil {
 		st := Status{
 			State:           StateError,
 			Version:         entry.Version,
@@ -265,9 +393,12 @@ func Install(ctx context.Context, root, currentVersion string, zh bool) (Status,
 			Error:           LocalizeError(err, zh),
 			CheckedAt:       time.Now().Unix(),
 			NotifiedVersion: prev.NotifiedVersion,
+			LastInstall:     &LastInstall{Version: entry.Version, Error: LocalizeError(err, zh)},
 		}
 		_ = SaveStatus(root, st)
 		return st, err
 	}
+	installing.InstallerPID = pid
+	_ = SaveStatus(root, installing)
 	return installing, nil
 }

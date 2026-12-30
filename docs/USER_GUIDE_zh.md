@@ -90,7 +90,7 @@ n2n-nexus-host install [--dir <dir>]
 n2n-nexus-host relay pair|status [--root <dir>]
 n2n-nexus-host relay off [--root <dir>] [<中枢的地址>]   # 不写地址就是全部
 
-# 供设置程序调用的 JSON 控制接口（见 contract/control.json；退出码 0 成功、1 失败、2 参数错）
+# 供本机其他程序调用的 JSON 控制接口（见 contract/control.json；退出码 0 成功、1 失败、2 参数错）
 n2n-nexus-host control status [--root <dir>]
 n2n-nexus-host control lan on|off [--root <dir>]
 n2n-nexus-host control autostart on|off [--root <dir>]

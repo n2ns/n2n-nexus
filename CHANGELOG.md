@@ -13,6 +13,16 @@ Upgrade Host, the npm client, Sixer and AI Worker together: the contract version
 - The client `mr-six` is called `sixer`, in session ids (`sixer:worker`), names and the commands `n2n-nexus install`, `uninstall` and `doctor`. The Host renames the saved sessions, messages, tasks and meetings when it first starts.
 - `n2n-nexus install sixer` writes `hooks.json` and `mcp.json` beside the settings file that Sixer and AI Worker read now, in the folder `nexus`. `NEXUS_CONFIG` replaces `MR_SIX_CONFIG`.
 - The desktop updater is called `sixer-update` and the Mac app `Sixer.app`.
+- `control status` and `sixer-update` report the progress of a download (`downloaded`, `total`) and how the last installation ended (`lastInstall`).
+
+### Fixed
+
+- The desktop update no longer fails on a slow network: it gives up only after a minute without data, not after 15 minutes in all. An interrupted download continues where it stopped.
+- A desktop update that was not installed is reported with its reason and the installation log, instead of leaving no trace. The tray shows a notice.
+
+### Removed
+
+- The tray no longer has **Settings…**, which opened a program that is not shipped any more.
 
 ## [Host 0.23.0 / Client 0.23.0] - 2026-12-30
 

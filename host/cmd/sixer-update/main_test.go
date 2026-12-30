@@ -9,8 +9,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"nexus/host/internal/update"
+	"path/filepath"
 	"testing"
+
+	"github.com/gofrs/flock"
+	"nexus/host/internal/update"
 )
 
 func TestStandaloneDesktopUpdates(t *testing.T) {
@@ -66,5 +69,49 @@ func TestStandaloneDesktopUpdates(t *testing.T) {
 		if err != nil || got.State != step.state || (step.command == "install") != (launched != "") {
 			t.Fatalf("%s: %v, state %v, launched %t", step.command, err, got.State, launched != "")
 		}
+	}
+}
+
+func TestStatusAfterRestart(t *testing.T) {
+	old := version
+	defer func() { version = old }()
+	defer update.ConfigureForTest("http://127.0.0.1:1", "", "windows-x64", nil)()
+	for _, tc := range []struct {
+		running, state string
+		ok             bool
+	}{{"1.0.0", "error", false}, {"1.3.0", "idle", true}} {
+		version = tc.running
+		root := t.TempDir()
+		if err := update.SaveStatus(root, update.Status{State: update.StateInstalling, Version: "1.3.0", File: "nexus-next-setup.exe"}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := run("status", root, false)
+		if err != nil || got.State != tc.state || got.LastInstall == nil || got.LastInstall.OK != tc.ok || (got.Error == "") != tc.ok {
+			t.Fatalf("running %s: %+v, %v", tc.running, got, err)
+		}
+	}
+}
+
+// The window asks for the progress while another process downloads.
+func TestStatusDuringDownload(t *testing.T) {
+	defer update.ConfigureForTest("http://127.0.0.1:1", "", "windows-x64", nil)()
+	root := t.TempDir()
+	if err := update.SaveStatus(root, update.Status{State: update.StateDownloading, Version: "1.3.0", Size: 100, Downloaded: 40}); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"desktop.lock", "install.lock"} {
+		lock := flock.New(filepath.Join(update.UpdatesDir(root), name))
+		if ok, err := lock.TryLock(); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+		defer lock.Unlock()
+	}
+	got, err := run("status", root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(got)
+	if want := `{"state":"downloading","version":"1.3.0","notes":"","error":"","downloaded":40,"total":100}`; err != nil || string(raw) != want {
+		t.Fatalf("%s, %v, want %s", raw, err, want)
 	}
 }

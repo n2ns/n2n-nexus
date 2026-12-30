@@ -131,6 +131,7 @@ type controlUpdate struct {
 	Version string `json:"version"`
 	Notes   string `json:"notes"`
 	Error   string `json:"error"`
+	update.Details
 }
 
 type controlRelay struct {
@@ -255,9 +256,7 @@ func controlCmd(args []string, in *os.File, out, errOut io.Writer) int {
 		defer cancel()
 		_, _ = update.CheckAndSave(ctx, root, installedBundle(), zh)
 	case "update-install":
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
-		defer cancel()
-		if _, err := update.Install(ctx, root, installedBundle(), zh); err != nil {
+		if _, err := update.Install(context.Background(), root, installedBundle(), zh); err != nil {
 			return writeControlJSON(out, 1, controlError{OK: false, Error: update.LocalizeError(err, zh)})
 		}
 	}
@@ -393,7 +392,7 @@ func buildControlStatus(root string, t controlTexts, zh bool) (controlStatus, er
 	computer, _ := os.Hostname()
 	computer = strings.TrimSuffix(computer, ".local")
 
-	upd := update.LoadStatus(root, installedBundle())
+	upd := update.LoadStatus(root, installedBundle(), zh)
 
 	return controlStatus{
 		OK:           true,
@@ -413,6 +412,7 @@ func buildControlStatus(root string, t controlTexts, zh bool) (controlStatus, er
 			Version: upd.Version,
 			Notes:   upd.Notes(zh),
 			Error:   upd.Error,
+			Details: upd.Details(),
 		},
 	}, nil
 }

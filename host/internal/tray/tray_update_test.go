@@ -103,3 +103,28 @@ func TestTrayUpdateNotifiesOncePerVersion(t *testing.T) {
 		t.Fatal("expected notification for newer version 1.3.0")
 	}
 }
+
+func TestTrayTellsOnceThatAnInstallFailed(t *testing.T) {
+	defer update.ConfigureForTest("http://127.0.0.1:1", "", "windows-x64", nil)()
+	notified := make(chan string, 2)
+	oldNotify := notify
+	notify = func(_, msg string) { notified <- msg }
+	defer func() { notify = oldNotify }()
+	a, logs := newApp(Options{Version: "1.0.0", DataDir: t.TempDir(), LogDir: t.TempDir()})
+	defer logs.Close()
+	if err := update.SaveStatus(a.o.DataDir, update.Status{State: update.StateInstalling, Version: "1.3.0"}); err != nil {
+		t.Fatal(err)
+	}
+	a.loadUpdateStatus()
+	select {
+	case <-notified:
+	case <-time.After(2 * time.Second):
+		t.Fatal("no notification")
+	}
+	a.loadUpdateStatus()
+	select {
+	case msg := <-notified:
+		t.Fatalf("notified again: %s", msg)
+	case <-time.After(150 * time.Millisecond):
+	}
+}

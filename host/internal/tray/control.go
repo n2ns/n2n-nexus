@@ -2,9 +2,7 @@ package tray
 
 import (
 	"log"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"time"
 
@@ -45,41 +43,6 @@ func AllowLAN(port, discoveryPort int) error { return allowLAN(port, discoveryPo
 
 // LANNeedsNotice reports whether turning LAN on should tell the user which ports to open.
 func LANNeedsNotice() bool { return lanNeedsNotice }
-
-// settingsName is where the settings program is in the folder of the host. On macOS it is in an app.
-func settingsName(goos string) string {
-	switch goos {
-	case "windows":
-		return "nexus-settings.exe"
-	case "darwin":
-		return filepath.Join("Nexus Settings.app", "Contents", "MacOS", "nexus-settings")
-	}
-	return "nexus-settings"
-}
-
-// SettingsExe returns the path to nexus-settings next to hostExe, or "" when absent.
-func SettingsExe(hostExe string) string {
-	path := filepath.Join(filepath.Dir(hostExe), settingsName(runtime.GOOS))
-	info, err := os.Stat(path)
-	if err != nil || info.IsDir() {
-		return ""
-	}
-	return path
-}
-
-// LaunchSettings starts the settings program at path without waiting for it to exit.
-func LaunchSettings(path string) error {
-	cmd := exec.Command(path)
-	if runtime.GOOS == "darwin" {
-		// The app that contains it. A second start brings its window to the front.
-		cmd = exec.Command("open", filepath.Dir(filepath.Dir(filepath.Dir(path))))
-	}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	go func() { _ = cmd.Wait() }()
-	return nil
-}
 
 // probeAddrs are the addresses to look for a running host on: loopback, and
 // the configured host when it is a specific address.

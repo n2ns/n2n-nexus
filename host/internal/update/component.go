@@ -225,7 +225,7 @@ func InstallHost(ctx context.Context, exe, root string, current ComponentBuild, 
 		return err
 	}
 	defer os.RemoveAll(stage)
-	next, err := Download(ctx, stage, *e)
+	next, err := Download(ctx, stage, *e, nil)
 	if err != nil {
 		return err
 	}

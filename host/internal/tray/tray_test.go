@@ -5,10 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"image/png"
-	"os"
-	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -160,23 +157,5 @@ func TestIcons(t *testing.T) {
 		if w != size || err != nil || img.Bounds().Dx() != size {
 			t.Fatalf("ico entry %d: width %d, %v", i, w, err)
 		}
-	}
-}
-
-func TestSettingsExe(t *testing.T) {
-	dir := t.TempDir()
-	hostExe := filepath.Join(dir, "n2n-nexus-host")
-	if got := SettingsExe(hostExe); got != "" {
-		t.Fatalf("absent settings returned %q", got)
-	}
-	want := filepath.Join(dir, settingsName(runtime.GOOS))
-	if err := os.MkdirAll(filepath.Dir(want), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(want, []byte("bin"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if got := SettingsExe(hostExe); got != want {
-		t.Fatalf("present settings = %q, want %q", got, want)
 	}
 }

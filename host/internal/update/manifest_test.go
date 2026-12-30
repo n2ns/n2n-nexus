@@ -1,6 +1,7 @@
 package update
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -15,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 type testReleaseServer struct {
@@ -26,7 +28,9 @@ type testReleaseServer struct {
 	sig         string
 	installer   []byte
 	fileName    string
-	truncateAt  int // > 0 hijacks and closes the connection mid-download
+	truncateAt  int      // > 0 hijacks and closes the connection mid-download
+	ranges      []string // the Range header of each download
+	noRanges    bool     // answers a Range request with the whole file
 	statusCode  int
 	requestHits int
 }
@@ -57,6 +61,10 @@ func newTestReleaseServer(t *testing.T, ver, fileName string, installer []byte) 
 		case "/release.json.sig":
 			_, _ = w.Write([]byte(s.sig))
 		case "/" + s.fileName:
+			s.ranges = append(s.ranges, r.Header.Get("Range"))
+			if s.noRanges {
+				r.Header.Del("Range")
+			}
 			if s.truncateAt > 0 {
 				hj, ok := w.(http.Hijacker)
 				if !ok {
@@ -73,7 +81,7 @@ func newTestReleaseServer(t *testing.T, ver, fileName string, installer []byte) 
 				_ = conn.Close()
 				return
 			}
-			_, _ = w.Write(s.installer)
+			http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(s.installer))
 		default:
 			http.NotFound(w, r)
 		}
@@ -117,7 +125,7 @@ func TestDisabledWithoutReleaseURL(t *testing.T) {
 		t.Fatal("expected Enabled() == false when releaseURL is empty")
 	}
 	root := t.TempDir()
-	st := LoadStatus(root, "1.0.0")
+	st := LoadStatus(root, "1.0.0", true)
 	if st.State != StateDisabled {
 		t.Fatalf("LoadStatus = %q, want %q", st.State, StateDisabled)
 	}
@@ -233,26 +241,115 @@ func TestDownloadSizeAndHashMismatchDeleted(t *testing.T) {
 	assertNoDownloadedFiles(t, root)
 }
 
-func TestDownloadInterruptedMidwayDeleted(t *testing.T) {
+func TestInterruptedDownloadContinues(t *testing.T) {
 	payload := []byte(strings.Repeat("installer-chunk-", 1024))
-	srv := newTestReleaseServer(t, "1.2.0", "nexus-next-setup.exe", payload)
-	srv.truncateAt = len(payload) / 2
+	other := []byte(strings.Repeat("another-version-", 1024))
+	half := len(payload) / 2
+	for _, tc := range []struct {
+		name   string
+		before func(*testing.T, *testReleaseServer)
+		ranges string
+	}{
+		{"continues", func(*testing.T, *testReleaseServer) {}, "bytes=8192-"},
+		{"new version", func(t *testing.T, s *testReleaseServer) {
+			s.installer = other
+			s.setManifest(t, "1.3.0", s.fileName, int64(len(other)), sha256Hex(other))
+		}, ""},
+		{"server without ranges", func(_ *testing.T, s *testReleaseServer) {
+			s.noRanges = true
+		}, "bytes=8192-"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newTestReleaseServer(t, "1.2.0", "nexus-next-setup.exe", payload)
+			srv.truncateAt = half
+			var launched string
+			defer ConfigureForTest(srv.server.URL, srv.pub, "windows-x64", func(path string) error {
+				launched = path
+				return nil
+			})()
+			root := t.TempDir()
+			st, err := Install(t.Context(), root, "1.0.0", false)
+			if err == nil || st.State != StateError || st.Error == "" || launched != "" {
+				t.Fatalf("truncated download: %+v, %v, launched %q", st, err, launched)
+			}
+			srv.truncateAt, srv.ranges = 0, nil
+			tc.before(t, srv)
+			if st, err = Install(t.Context(), root, "1.0.0", false); err != nil {
+				t.Fatalf("second download: %+v, %v", st, err)
+			}
+			if got := strings.Join(srv.ranges, ","); got != tc.ranges {
+				t.Fatalf("ranges %q, want %q", got, tc.ranges)
+			}
+			if got, err := os.ReadFile(launched); err != nil || !bytes.Equal(got, srv.installer) {
+				t.Fatalf("launched a wrong installer: %d bytes, %v", len(got), err)
+			}
+			if parts, _ := filepath.Glob(filepath.Join(UpdatesDir(root), "*.part")); len(parts) != 0 {
+				t.Fatalf("left %v", parts)
+			}
+		})
+	}
+}
 
-	restore := ConfigureForTest(srv.server.URL, srv.pub, "windows-x64", func(string) error {
-		t.Fatal("installer must not be launched after truncated download")
-		return nil
-	})
-	defer restore()
+// The limit is on the time without data, not on the whole download.
+func TestSlowAndStalledDownload(t *testing.T) {
+	old := stallTimeout
+	defer func() { stallTimeout = old }()
+	stallTimeout = 300 * time.Millisecond
+	payload := []byte("0123456789")
+	stallAt := -1
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for i := range payload {
+			if i == stallAt {
+				<-r.Context().Done()
+				return
+			}
+			_, _ = w.Write(payload[i : i+1])
+			w.(http.Flusher).Flush()
+			time.Sleep(60 * time.Millisecond)
+		}
+	}))
+	defer srv.Close()
+	defer ConfigureForTest(srv.URL, "", "windows-x64", nil)()
+	entry := Entry{Version: "1.2.0", File: "nexus-next-setup.exe", Size: int64(len(payload)), SHA256: sha256Hex(payload)}
+	var received int64
+	if _, err := Download(t.Context(), t.TempDir(), entry, func(n int64) { received = n }); err != nil || received != entry.Size {
+		t.Fatalf("slow download: %d bytes, %v", received, err)
+	}
+	stallAt = 4
+	if _, err := Download(t.Context(), t.TempDir(), entry, func(n int64) { received = n }); !errors.Is(err, ErrStalled) || received != 4 {
+		t.Fatalf("stalled download: %d bytes, %v", received, err)
+	}
+}
 
+func TestFailedInstallIsRecorded(t *testing.T) {
+	srv := newTestReleaseServer(t, "1.2.0", "nexus-next-setup.exe", []byte("installer-bytes"))
+	defer ConfigureForTest(srv.server.URL, srv.pub, "windows-x64", func(path string) error {
+		return os.WriteFile(filepath.Join(filepath.Dir(path), installLogName), []byte("installer: Installing\ninstaller: The disk is full.\n"), 0600)
+	})()
 	root := t.TempDir()
-	st, err := Install(context.Background(), root, "1.0.0", false)
-	if err == nil {
-		t.Fatal("expected error for truncated download")
+	if _, err := Install(t.Context(), root, "1.0.0", false); err != nil {
+		t.Fatal(err)
 	}
-	if st.State != StateError || st.Error == "" {
-		t.Fatalf("unexpected status: %+v", st)
+	// While the installer runs, a check must not hide it and a second one must not start.
+	if st, err := CheckAndSave(t.Context(), root, "1.0.0", false); err != nil || st.State != StateInstalling {
+		t.Fatalf("check while installing: %+v, %v", st, err)
 	}
-	assertNoDownloadedFiles(t, root)
+	if _, err := Install(t.Context(), root, "1.0.0", false); !errors.Is(err, ErrInstallBusy) {
+		t.Fatalf("second install: %v", err)
+	}
+	installerRunning = func(int, string) bool { return false }
+	st := LoadStatus(root, "1.0.0", false)
+	if !st.InstallFailed() || st.LastInstall.Version != "1.2.0" || !strings.Contains(st.Error, "The disk is full.") {
+		t.Fatalf("after the failure: %+v, %+v", st, st.LastInstall)
+	}
+	// The next check offers the version again and keeps the result.
+	st, err := CheckAndSave(t.Context(), root, "1.0.0", false)
+	if err != nil || st.State != StateAvailable || st.LastInstall == nil || st.LastInstall.OK {
+		t.Fatalf("check after the failure: %+v, %v", st, err)
+	}
+	if st = LoadStatus(root, "1.2.0", false); st.State != StateIdle || st.LastInstall != nil {
+		t.Fatalf("installed in another way: %+v", st)
+	}
 }
 
 func TestInstallSuccessAndPostUpgradeCleanup(t *testing.T) {
@@ -294,14 +391,18 @@ func TestInstallSuccessAndPostUpgradeCleanup(t *testing.T) {
 	if err := os.WriteFile(setting, []byte("{}"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	after := LoadStatus(root, "1.10.0")
+	if running := LoadStatus(root, "1.10.0", true); running.State != StateInstalling {
+		t.Fatalf("status while the installer runs = %+v, want installing", running)
+	}
+	installerRunning = func(int, string) bool { return false }
+	after := LoadStatus(root, "1.10.0", true)
 	if _, err := os.Stat(setting); err != nil {
 		t.Fatalf("lost existing update preferences: %v", err)
 	}
 	if err := os.Remove(setting); err != nil {
 		t.Fatal(err)
 	}
-	if after.State != StateIdle || after.Version != "" {
+	if after.State != StateIdle || after.Version != "" || after.LastInstall == nil || *after.LastInstall != (LastInstall{Version: "1.10.0", OK: true}) {
 		t.Fatalf("post-upgrade status = %+v, want idle", after)
 	}
 	assertNoDownloadedFiles(t, root)
