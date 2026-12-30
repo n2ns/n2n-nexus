@@ -156,7 +156,7 @@ func queueServiceUpdate(exe, root string, logs io.Writer) error {
 	if err != nil || current.PID == 0 {
 		return err
 	}
-	enabled, err := prepareHostUpdate(context.Background(), "startup", root, "")
+	enabled, err := prepareHostUpdate(context.Background(), "startup", root)
 	if err != nil || !enabled {
 		return err
 	}

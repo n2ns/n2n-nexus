@@ -13,14 +13,12 @@ import (
 	"fmt"
 	"go/version"
 	"io"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
-	"time"
 
 	"nexus/contract"
 	"nexus/host/internal/store"
@@ -56,28 +54,6 @@ func LocalBuild(v string) (Build, error) {
 func (b Build) compatible(target Build) error {
 	if b.Contract <= 0 || b.Contract != target.Contract || len(b.Schema) != 64 || b.Schema != target.Schema {
 		return fmt.Errorf("version %s requires a coordinated upgrade (contract or database migrations differ); upgrade manually", target.Version)
-	}
-	return nil
-}
-func fetch(ctx context.Context, url string, out io.Writer, limit int64) error {
-	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
-	if err != nil {
-		return err
-	}
-	resp, err := (&http.Client{Timeout: 4 * time.Minute}).Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("GET %s: %s", url, resp.Status)
-	}
-	n, err := io.Copy(out, io.LimitReader(resp.Body, limit+1))
-	if err != nil {
-		return err
-	}
-	if n > limit {
-		return fmt.Errorf("response too large: %s", url)
 	}
 	return nil
 }
@@ -140,6 +116,9 @@ func verifyChecksum(list, name, digest string) error {
 	}
 	return fmt.Errorf("SHA256SUMS does not match %s", name)
 }
+
+// downloadArchive downloads and verifies the archive of version v in dir. An
+// interrupted download stays there, and the next update continues it.
 func downloadArchive(ctx context.Context, v, dir string) (string, error) {
 	name := archiveName(v)
 	var sums strings.Builder
@@ -147,16 +126,21 @@ func downloadArchive(ctx context.Context, v, dir string) (string, error) {
 		return "", err
 	}
 	path := filepath.Join(dir, name)
-	f, err := os.Create(path)
+	olds, _ := filepath.Glob(filepath.Join(dir, "n2n-nexus-host_*"))
+	for _, old := range olds {
+		if old != path {
+			_ = os.Remove(old) // left of another version
+		}
+	}
+	if err := resume(ctx, releases+v+"/"+name, path, 128<<20); err != nil {
+		return "", err
+	}
+	digest, err := sha256File(path)
 	if err != nil {
 		return "", err
 	}
-	hash := sha256.New()
-	err = fetch(ctx, releases+v+"/"+name, io.MultiWriter(f, hash), 128<<20)
-	if err = errors.Join(err, f.Close()); err != nil {
-		return "", err
-	}
-	if err = verifyChecksum(sums.String(), name, hex.EncodeToString(hash.Sum(nil))); err != nil {
+	if err = verifyChecksum(sums.String(), name, digest); err != nil {
+		_ = os.Remove(path)
 		return "", err
 	}
 	cmd := exec.CommandContext(ctx, "gh", "attestation", "verify", path, "--repo", repository, "--signer-workflow", repository+"/.github/workflows/host-release.yml", "--source-ref", "refs/tags/host-v"+v)
@@ -164,6 +148,19 @@ func downloadArchive(ctx context.Context, v, dir string) (string, error) {
 		return "", fmt.Errorf("verify GitHub build provenance for %s (requires gh attestation verify): %w", name, err)
 	}
 	return path, nil
+}
+
+func sha256File(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 func binaries() []string {
 	if runtime.GOOS == "windows" {

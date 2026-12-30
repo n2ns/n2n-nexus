@@ -127,6 +127,10 @@ func TestArchiveUpdate(t *testing.T) {
 			t.Cleanup(func() { http.DefaultTransport = real })
 			var out bytes.Buffer
 			if tc.wantError == "" {
+				// Left of an earlier release that this one replaces.
+				if err := noteManual(root, "1.2.11"); err != nil {
+					t.Fatal(err)
+				}
 				if err := CheckStandalone(t.Context(), old.Version, &out); err != nil || !strings.Contains(out.String(), newer.Version+" available") {
 					t.Fatalf("check: %v %s", err, out.String())
 				}
@@ -135,7 +139,7 @@ func TestArchiveUpdate(t *testing.T) {
 				}
 				out.Reset()
 			}
-			err = run(t.Context(), exe, old.Version, root, "", false, &out)
+			err = run(t.Context(), exe, old.Version, root, false, &out)
 			if tc.wantError != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
 					t.Fatalf("got %v, want %q", err, tc.wantError)
@@ -144,6 +148,13 @@ func TestArchiveUpdate(t *testing.T) {
 				if string(unchanged) != script {
 					t.Fatal("changed original on failure")
 				}
+				byHand := ""
+				if tc.wantError == "coordinated upgrade" {
+					byHand = newer.Version
+				}
+				if got := ManualVersion(root, old.Version); got != byHand || ManualVersion(root, newer.Version) != "" {
+					t.Fatalf("release to upgrade to by hand: %q, want %q", got, byHand)
+				}
 				return
 			}
 			if err != nil || !strings.Contains(out.String(), "is stopped") {
@@ -151,6 +162,12 @@ func TestArchiveUpdate(t *testing.T) {
 			}
 			if disk, err := inspect(t.Context(), exe); err != nil || disk != newer {
 				t.Fatalf("on disk: %+v %v", disk, err)
+			}
+			if got := ManualVersion(root, old.Version); got != "" {
+				t.Fatalf("release to upgrade to by hand: %q", got)
+			}
+			if left, _ := filepath.Glob(filepath.Join(root, "updates", "*")); len(left) != 0 {
+				t.Fatalf("left %q", left)
 			}
 		})
 	}
@@ -247,7 +264,7 @@ func TestStartupWaitsAndActivatesInstalledBuild(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, exe, old.Version, root, "", true, io.Discard) }()
+	go func() { done <- run(ctx, exe, old.Version, root, true, io.Discard) }()
 	select {
 	case err := <-done:
 		t.Fatalf("startup worker left while installation was locked: %v", err)

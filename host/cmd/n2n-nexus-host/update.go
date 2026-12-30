@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -24,9 +23,8 @@ func autoUpdate(args []string) int {
 		return 0
 	}
 	if len(args) > 0 && (args[0] == "status" || args[0] == "check") {
-		pos, _, err := extractRootFlag(args)
-		if err != nil || len(pos) != 1 {
-			fmt.Fprint(os.Stderr, usage)
+		if len(args) != 1 {
+			fmt.Fprintf(os.Stderr, "auto-update %s: unexpected argument %q\n", args[0], args[1])
 			return 2
 		}
 		if err := standaloneQuery(args[0], os.Stdout); err != nil {
@@ -40,9 +38,10 @@ func autoUpdate(args []string) int {
 	}
 	if len(args) > 0 && (args[0] == "on" || args[0] == "off") {
 		if err := setHostStartupUpdates(args[0], args[1:]); err != nil {
-			fmt.Fprintln(os.Stderr, "auto-update:", err)
+			fmt.Fprintf(os.Stderr, "auto-update %s: %v\n", args[0], err)
 			return 1
 		}
+		fmt.Printf("Automatic updates at the start of the host are %s.\n", args[0])
 		return 0
 	}
 	if len(args) == 1 && args[0] == "info" {
@@ -57,13 +56,19 @@ func autoUpdate(args []string) int {
 		return 0
 	}
 	if len(args) == 0 || (args[0] != "run" && args[0] != "startup") {
+		if len(args) > 0 {
+			fmt.Fprintf(os.Stderr, "auto-update: unknown action %q\n", args[0])
+		}
 		fmt.Fprint(os.Stderr, usage)
 		return 2
 	}
-	fs := flag.NewFlagSet("auto-update run", flag.ContinueOnError)
-	root := fs.String("root", "", "host data directory (default: NEXUS_ROOT, installed service root, or platform default)")
-	method := fs.String("method", "", "installation method (default: detect)")
-	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
+	// Without --root: NEXUS_ROOT, the installed service's root or the platform default.
+	pos, root, err := extractRootFlag(args[1:])
+	if err == nil && len(pos) != 0 {
+		err = fmt.Errorf("unexpected argument %q", pos[0])
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "auto-update %s: %v\n", args[0], err)
 		return 2
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Minute)
@@ -73,10 +78,10 @@ func autoUpdate(args []string) int {
 		log := host.UpdateLogWriter(config.LogDir())
 		defer log.Close()
 		out, errOut = log, log
-		if *root == "" {
+		if root == "" {
 			return 2
 		}
-		enabled, err := prepareHostUpdate(ctx, "startup", *root, *method)
+		enabled, err := prepareHostUpdate(ctx, "startup", root)
 		if err != nil {
 			fmt.Fprintln(errOut, "startup update:", err)
 			return 1
@@ -85,15 +90,15 @@ func autoUpdate(args []string) int {
 			return 0
 		}
 	}
-	if *root == "" && os.Getenv("NEXUS_ROOT") == "" {
+	if root == "" && os.Getenv("NEXUS_ROOT") == "" {
 		saved, err := savedUpdateRoot()
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "auto-update:", err)
 			return 1
 		}
-		*root = saved
+		root = saved
 	}
-	if err := update.Run(ctx, version, *root, *method, args[0] == "startup", out); err != nil {
+	if err := update.Run(ctx, version, root, args[0] == "startup", out); err != nil {
 		fmt.Fprintln(errOut, "auto-update:", err)
 		return 1
 	}
