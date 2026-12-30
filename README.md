@@ -46,6 +46,8 @@ n2n-nexus gives AI assistants a shared coordination workspace. A long-running lo
 
 The host also runs on its own. Connect a ChatGPT or DeepSeek conversation with the Chrome extension, use Sixer as a voice client, or assign work to AI Worker. These clients are optional and installed separately.
 
+Sixer on a phone can connect directly to several Hosts. Run `n2n-nexus-host pair` for a QR code and six-digit code. For remote access, connect the Host to your relay before [pairing the phone](docs/INSTALL.md#connect-a-phone-and-a-relay). Assign work, hear results, answer questions and review Claude Code requests from the phone.
+
 **Quick summary**
 
 - **Install**: the host `n2n-nexus-host` with Scoop / Homebrew / a Releases archive; the client with npm, then `n2n-nexus install <claude|codex|pi|antigravity>`

@@ -59,6 +59,16 @@ codex resume --last "请处理 Nexus 未读消息，没有任务就回复已就�
 
 启动记录在 `~/.n2n-nexus/launches/`。负责人的操作步骤见 [`nexus-launch-worker` skill](../skills/nexus-launch-worker/SKILL.md)（英文），限制见[架构说明](ARCHITECTURE_zh.md#工作会话launch-与-end)。
 
+### 从手机接着做
+
+[配对手机](INSTALL_zh.md#连接手机和中枢)后，在老六左上角按电脑选择会话，直接说话或打字。「我的任务」可以指定会话或 AI Worker。未点名时手机优先用上次的 Host 和默认帮手，没有合适的默认选择时让你挑。离线时中枢可以暂存派活，Host 收到才分配任务编号。任务不会自动改派。
+
+「会话动态」把每个会话本轮发来的消息和末段留在一起。手机用你选的聊天模型判断，只在提问、完成或做不下去时先报会话名，再念一两句。模型不可用时只报哪个会话停下。回答送回原会话。另一条有待朗读时会等你回答、取消或静默满 10 秒。
+
+Claude Code 的工具权限、计划和问题可以在电脑或手机上答，先处理的决定生效。手机支持语音、按钮、选择和自填，内容被截断时到电脑上核对。Codex 的 `request_user_input_async` 通过消息回复，Codex 可以继续工作。没有收到提问时，确认已更新 npm 客户端并为相应的客户端重新安装钩子。
+
+电脑版老六和 Worker 可在安装时选局域网里的 Host。npm 适配器使用单独的 `n2n-nexus discover` 选择，只对配置为 `--endpoint discover` 的客户端生效。换电脑请重新选择。
+
 ## 4. 检查是否正常
 
 - `n2n-nexus doctor` 检查已安装的命令和 host，也显示最近一次客户端升级失败的原因。见[安装手册](INSTALL_zh.md#7-检查安装)。
@@ -104,6 +114,11 @@ n2n-nexus-host install [--dir <dir>]
 
 # 供别的安装器调用：这台电脑上没有 host 才安装并启动，打印一行 JSON
 n2n-nexus-host install --if-absent [--dir <dir>]
+
+n2n-nexus-host pair [--root <dir>]
+n2n-nexus-host relay pair [--root <dir>]
+n2n-nexus-host relay status [--root <dir>]
+n2n-nexus-host relay off [--root <dir>] [<address>]
 
 # 供本机其他程序调用的 JSON 控制接口（见 contract/control.json；退出码 0 成功、1 失败、2 参数错）
 n2n-nexus-host control status [--root <dir>]

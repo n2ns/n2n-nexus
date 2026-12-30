@@ -8,6 +8,16 @@
 
 使用 Node.js 24（与 CI 和 lint 工具链一致），host 使用 `go.mod` 中指定的 Go 版本（`npm test` 也会构建 Go 测试 host）。发布的客户端要求 Node.js 22.14+（22.x 系列）或 Node.js 23.6+。
 
+Host 和中枢共用根目录的 Go 模块。修改手机接入前先看[架构](ARCHITECTURE_zh.md#手机直连和中枢)。手机与 Host 的接口见 `contract/errors.json`，Host 和中枢共用的帧及样例在 `link/`。从仓库根目录编译，用新的临时目录存两个程序。
+
+```bash
+T=$(mktemp -d)
+go build -o "$T/n2n-nexus-host" ./host/cmd/n2n-nexus-host
+go build -o "$T/nexus-relay" ./relay/cmd/nexus-relay
+```
+
+在老六仓库设置 `NEXUS_HOST_SOURCE` 为这里的绝对路径，`NEXUS_TEST_WORKER_BIN` 为独立 Worker 的可执行文件，运行 `scripts/test-integration.sh`。使用已编译程序时，改为同时提供 `NEXUS_TEST_HOST` 和 `NEXUS_TEST_RELAY`。测试用隔离目录和空闲端口。结束时删除本次新建的临时目录。
+
 ```bash
 npm install
 npm ci --prefix adapters/chrome

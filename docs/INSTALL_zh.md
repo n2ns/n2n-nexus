@@ -217,6 +217,15 @@ macOS 上第一次连接时，系统可能会为运行客户端的应用（Claud
 
 IPv6 发现会保持 HTTP 的地址族：本机监听 `::` 时使用 `[::1]`，具体 IPv6 监听地址则按应答中的地址连接。另一台机器的 IPv4 UDP 应答无法确定它的 IPv6 通配监听地址（`::`）；这种情况请配置具体可达的 IPv6 监听地址，或显式指定 `http://[IPv6]:端口`。
 
+### 连接手机和中枢
+
+1. 在运行 Host 的电脑上执行 `n2n-nexus-host pair`。有多个数据目录时用 `--root <目录>` 指定正在运行的那一份。也可以用电脑版老六的「设置 → 连接 → 连接手机」显示二维码。保持 Host 运行即可，手机无需经过桌面应用。
+2. 在可信的局域网内打开 Host 的局域网访问。在手机老六里扫码、粘贴配对链接、输入 6 位短码或点选搜索到的电脑。短码 10 分钟内有效，成功一次或输错五次就要换新码。手机核对 Host 编号后保存。用「设置 → 电脑 → 添加电脑」继续配对。
+3. 需要外出连接时，按[部署说明](../relay/deploy/README.md)安装自己控制的中枢。在每台中枢的管理页登记每台 Host，在对应电脑运行 `n2n-nexus-host relay pair`，从标准输入交给它这台电脑的中枢配对码。用 `n2n-nexus-host relay status` 确认连接。只经中枢使用的 Host 可以不开局域网访问。
+4. 重新运行 `n2n-nexus-host pair`。用带中枢的手机配对码，不能只点选局域网电脑。手机在外面也能用短码，首次按提示填域名，兑换时 Host 要在线。手机通过中枢收到名单后会添加其他 Host，用户主动移除的除外。升级前用旧版电脑版老六配过手机的，请重新配对。
+
+配对链接和二维码可能带有设备令牌，请保密。中枢能读取转发内容。要移除中枢，运行 `n2n-nexus-host relay off <地址>`，省略地址会移除所有中枢。
+
 ## 7. 检查安装
 
 `n2n-nexus doctor [claude|codex|pi|antigravity]` 检查已安装的 hook 命令里的 Node 路径与入口脚本、MCP 命令里的 Node 路径与 npx 是否仍然存在、能否运行，Claude Code 的后台等待和唤醒 hook 是否与当前客户端写入的一致（旧版 install 写入的不同），hook 变慢或失败时 Claude Code 会不会因此拒绝工具调用，Codex 是否信任 Codex 的 hooks（直接问 Codex），Claude Code、Codex 和 pi 由 `install` 写入的指令文件里是否有 n2n-nexus 的那一段（缺了它，会话可能不照别的会话派来的任务做；报告为 `FAIL n2n-nexus instructions in <文件>: missing`，重新运行 `n2n-nexus install <client>` 即可补上），Antigravity 是否有写着等待器命令的 n2n-nexus 规则、两个设置文件里是否都有等待器和 Nexus MCP 工具的授权、`PATH` 上能否找到 `n2n-nexus`，以及它们连接的 host 是否应答、协议版本是否与客户端一致，有检查失败时以退出码 1 退出。检查会同时读取 hooks 的地址和 MCP 注册中的 `env.NEXUS_ENDPOINT`，一方连接正常不会掩盖另一方的连接故障。使用 `discover` 时，缓存地址连不上会重新查找一次。

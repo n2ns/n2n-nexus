@@ -17,6 +17,8 @@
 │  │       /call      │  │  每个写操作一个事务    │  │
 │  │  POST /api/hook  │  │                      │  │
 │  │ GET /api/sessions│  │                      │  │
+│  │ POST /api/pair   │  │                      │  │
+│  │ POST /api/pairing│  │                      │  │
 │  │ GET /api/link    │  │                      │  │
 │  └──────┬───────────┘  └──────────────────────┘  │
 │   工具、对话、局域网发现、定时清理                 │
@@ -218,6 +220,13 @@ host 在打开数据库之前对 `<数据目录>/host.lock` 加独占锁，并�
 
 ---
 
+### 手机直连和中枢
+
+- 一个数据目录对应一个稳定的 `hostId`（`host/internal/host/hostid.go`）。`/health` 和局域网发现都带编号和电脑名。老六手机端为每台 Host 分别连接 `/api/link`，按编号核对目标。桌面端老六、手机、Worker 和 npm 适配器可以独立运行。适配器用 `discover` 时按用户选定的编号找回地址，手机可以同时连接几台。
+- `host/internal/api/api.go` 限制 `POST /api/pairing` 只能从回环地址调用。`host/internal/relay/` 生成 `nexus://pair` 链接，包含编号、名字和可用的局域网地址。中枢确认登记后才附上中枢地址和设备令牌。手机保存后通过 `paired` 发送令牌摘要，Host 才能为下一台手机发新令牌。`POST /api/pair` 兑换 6 位短码，短码在 Host 内存里保留，10 分钟、一次成功或五次失败后失效。
+- Host 主动连接每台中枢的 `/api/host`。中枢的 `POST /api/pair` 把短码交给在线 Host 兑换。手机用设备令牌连 `/api/link?host=<hostId>`，收到 `hosts` 名单，能为其他电脑另开连接。`relay/internal/relay/` 按 Host 和通道转发。`link/link.go` 定义两端共用的帧，样例在 `link/messages/`，设备登记和作废通过 Host 同步。只有可信的中枢才适合转发这些内容。
+- `relay/internal/store/` 暂存目标离线时收到的派活。中枢收下请求后仍需等 Host 执行 `assign_task`，由 Host 分配任务编号。重连沿用 `requestId`。手机按原 Host 订阅任务、最新一轮和待批准事项，向对应会话送回答复。来信与末段的合并、是否朗读和语音识别由手机处理，Host 不选模型。
+
 ## 🧩 Host 内部结构
 
 ```
@@ -234,6 +243,7 @@ host/
     ├── taskdispatch/     任务派工与截止时间的共用 SQL 表达式与辅助函数
     ├── modules/          按模块和键前缀存取 JSON、订阅变化
     ├── api/              HTTP 服务器：各接口和长连接、Host / Origin 检查、请求体上限、限流
+    ├── relay/            手机配对、设备同步和中枢连接
     ├── discovery/        UDP 局域网发现应答
     ├── host/             组装一个 host：锁、数据库、工具、服务器、发现、每小时清理、日志
     ├── tray/             托盘菜单及中英文文本
@@ -243,7 +253,7 @@ host/
     └── testhooks/        只在测试构建（`-tags testclock`）中存在：POST /test/clock、POST /test/shutdown、--test-listen-wait-ms
 ```
 
-`n2n-nexus-host`：默认是托盘，`serve` 在前台运行，另有 `service install|uninstall|status`、`autostart on|off`、`auto-update check|run|on|off|status`、`install`（Windows、macOS：从发布文件夹安装或升级；`--if-absent` 供别的安装器调用）、`control` 和 `version`（`host/cmd/n2n-nexus-host/main.go`）。
+`n2n-nexus-host`：默认是托盘，`serve` 在前台运行，另有 `service install|uninstall|status`、`autostart on|off`、`auto-update check|run|on|off|status`、`install`（Windows、macOS：从发布文件夹安装或升级；`--if-absent` 供别的安装器调用）、`pair`、`relay pair|status|off`、`control` 和 `version`（`host/cmd/n2n-nexus-host/main.go`）。
 
 各个包：
 
@@ -255,7 +265,7 @@ host/
 - `internal/agents` — 对话：hook 处理函数、直接消息工具及其表（`0002_agents.sql`）。`agents.Agents` 是进程内的协调者，把全部等待状态放在一把互斥锁后面。
 - `internal/taskdispatch` — 当前任务派工、截止时间和派工消息失效的共用 SQL 表达式与辅助函数。
 - `internal/modules` — 模块的数据（`0021_module_data.sql`）；模块是由 AI Worker 等客户端加载的小程序。按模块和键保存 JSON，并把每次变化通知正在关注的连接。host 不认识任何一个模块。
-- `internal/api` — HTTP 服务器：`GET /health`、`GET /api/sessions`、`GET /api/tools`、`POST /api/tools/call`、`POST /api/hook`，以及用一个 WebSocket 承载同样请求的 `GET /api/link`（`link.go`）；Host / Origin 检查，16 MB 请求体上限，按对话（识别不出对话时按实例）、按地址和按 hook 会话限流。
+- `internal/api` — HTTP 服务器：`GET /health`、`POST /api/pairing`、`POST /api/pair`、`GET /api/sessions`、`GET /api/tools`、`POST /api/tools/call`、`POST /api/hook`，以及用一个 WebSocket 承载同样请求的 `GET /api/link`（`link.go`）；Host / Origin 检查，16 MB 请求体上限，按对话（识别不出对话时按实例）、按地址和按 hook 会话限流。
 - `internal/discovery` — UDP 局域网发现应答。`internal/host` — 组装一个 host（单实例 `host.lock`、数据库、工具、服务器、发现、每小时清理、`host.log` / `tray.log` 轮转）。`internal/tray` — 托盘菜单及文本。`internal/service` — 各系统的开机服务和自启文件、`serve --supervise`、Windows 防火墙脚本。`internal/update` — 启动时和手动触发的 host 版本校验与升级（压缩包、Homebrew、Scoop）。`internal/clock`、`internal/testhooks` — 可设置的时钟以及 `POST /test/clock` / `POST /test/shutdown` / `--test-listen-wait-ms`，只在 `-tags testclock` 下编译。
 
 Go 模块是仓库根目录的 `nexus`，所以 host 直接嵌入 `contract/`。工具只有出现在 `contract/tools.json` 里才存在；host 为每个工具注册一个处理函数，启动时记录缺少处理函数的工具。
@@ -268,7 +278,7 @@ Go 模块是仓库根目录的 `nexus`，所以 host 直接嵌入 `contract/`。
 
 **停下时说的话**。在连接上发一次 `{ id, watchTurns: {} }`，先收到每个 Claude Code、Codex、pi 和 Antigravity 会话最近一轮结束时说的话（`contract/errors.json` 的 `Turn`）。之后每有一轮结束收到 `{ turnDelta: { turn } }`，用户在那个会话说了新的话则收到 `{ turnDelta: { gone } }`。`host/internal/agents/turns.go` 把它存在 `session_turns` 里，每个会话只留一份，host 重启后仍在。因消息被拦下的 Stop 不算结束，用户自己停止的一轮也不算。由消息开始的一轮，在结束前保留上一轮的内容。Claude Code 和 Codex 随 `Stop` 带来这段话。pi 扩展从 `agent_end` 取得，等整轮停下才发送。Antigravity 给 hook 的记录文件会截断长回答，所以 hook 读它旁边的 `transcript_full.jsonl` 的末尾（`src/cli/turn-text.ts`）。
 
-**等用户答复的请求**。在连接上发一次 `{ id, watchApprovals: {} }`，先收到 Claude Code 和 Codex 的会话正在等用户答复的请求（`contract/errors.json` 的 `Approval`），之后每次变化收到 `{ approvalDelta: { upsert, removed } }`，用 `{ id, approve }` 答复。只认先到的答复，之后的得到 410。`host/internal/agents/approvals.go` 把未答复的请求存在内存里。
+**等用户答复的请求**。在连接上发 `{ id, watchApprovals: {} }` 订阅 Claude Code 和 Codex 的未答请求（`contract/errors.json` 的 `Approval`）。首次收到完整列表，随后收到 `{ approvalDelta: { upsert, removed } }`。`via: "approve"` 用 `{ id, approve }` 回答，先到的决定生效，之后再答得到 410。`via: "say"` 以消息回复。`host/internal/agents/approvals.go` 在内存里维护列表，并将 Codex 的未答问题保存到 `open_questions`，供 Host 重启后恢复。
 
 - Claude Code：`PermissionRequest` hook 用 `approval` 发送工具名、参数（最多 `maxApprovalInputBytes`），`AskUserQuestion` 还带上问题（`src/cli/approval.ts`）。host 把请求留住 `listenWaitMs`，之后 hook 用同一个 `approval_id` 再问，最多一天（`waitHookTimeoutSec`）。host 重启后由新的 host 接着等。电脑上的框照样能用。用户在电脑上同意时，Claude Code 不通知 hook，所以 host 在 `PostToolUse` 或 `PostToolUseFailure` 报告这次调用时撤回请求，或者在 `PostToolBatch`、`Stop` 时撤回。用户在电脑上拒绝时，Claude Code 会结束 hook，连接随之断开。`claude -p` 没有人可问，hook 不等。
 - Codex：匹配 `request_user_input_async` 的 `PreToolUse` 带来问题。Codex 不等回答就接着干，所以用 `send` 回答（`via: "say"`）。AI 客户端以外的程序给这个会话发消息，就撤回这些问题。用户在电脑上回答时，会来一条带 `<send_user_message_question_reply>` 的 prompt，hook 从中取出调用和已回答的题号发给 host。终端只在这一轮结束前显示问题（Codex 0.180.0），所以这一轮结束后，用户说的下一句普通的话也会撤回这些问题。host 重启后没有 hook 会再带来它们，所以未答的存在 `open_questions` 里；重启后过了 `staleSessionMs` 仍没有动静的会话，它的问题会撤回。
@@ -320,10 +330,12 @@ ctx.mcpReq.envelope?.[CLIENT_INFO_META_KEY] ?? server.getClientVersion()
 
 ## 📡 HTTP 接口
 
-host 有六个接口（见 `contract/errors.json`）：
+Host 有八个接口（见 `contract/errors.json`）：
 
 ```
-GET  /health                 { ok, service: "n2n-nexus", version, contractVersion, sessions: { online } }
+GET  /health                 { ok, service: "n2n-nexus", version, contractVersion, hostId, name, sessions: { online } }
+POST /api/pairing            本机申请手机配对信息和短码
+POST /api/pair               用 { code } 换 { link }，远端请求须开启局域网访问
 GET  /api/sessions           { sessions: [{ id, name, client }] }  仅在线会话
 GET  /api/tools              contract/tools.json 中的工具定义（JSON Schema）
 POST /api/tools/call         { tool, args, instanceId, caller? } → { ok: true, result }
