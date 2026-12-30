@@ -102,35 +102,48 @@ func updateItem(q querier, toID, id, set, cond string, args ...any) error {
 	return err
 }
 
-// requestedBroadcast is the broadcastId that the session sent with this
-// requestID, "" when there is none.
-func (a *conversationStore) requestedBroadcast(fromID, requestID string) (string, error) {
-	var id string
-	err := a.db().QueryRowContext(bg, "SELECT id FROM broadcasts WHERE from_id = ? AND request_id = ?", fromID, requestID).Scan(&id)
+// requestedBroadcast returns the original receipt or nil if the request is new.
+func (a *conversationStore) requestedBroadcast(fromID, requestID string) (*broadcastReceipt, error) {
+	var receipt broadcastReceipt
+	var raw string
+	err := a.db().QueryRowContext(bg, "SELECT id, recipients FROM broadcasts WHERE from_id = ? AND request_id = ?", fromID, requestID).Scan(&receipt.ID, &raw)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
+		return nil, nil
 	}
-	return id, err
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal([]byte(raw), &receipt.Recipients); err != nil {
+		return nil, err
+	}
+	return &receipt, nil
 }
 
 // addBroadcast writes a broadcast and its delivery to each recipient in one
-// transaction and returns its id. A delivery may wake its recipient only when
+// transaction and returns its receipt. A delivery may wake its recipient only when
 // that one is listening now.
-func (a *conversationStore) addBroadcast(fromID string, to []*session, text string, project *string, requestID string, expectsReply bool, now time.Time) (string, error) {
-	id := uuid.NewString()
-	err := a.tx(func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(bg, "INSERT INTO broadcasts (id, from_id, text, project, expects_reply, created_at, expires_at, request_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-			id, fromID, text, project, expectsReply, store.ISO(now), store.ISO(now.Add(ms(a.hook.Timing.MessageTtlMs))), requestID); err != nil {
+func (a *conversationStore) addBroadcast(fromID string, to []*session, text string, project *string, requestID string, expectsReply bool, now time.Time) (*broadcastReceipt, error) {
+	receipt := &broadcastReceipt{ID: uuid.NewString(), Recipients: make([]broadcastRecipient, len(to))}
+	for i, s := range to {
+		receipt.Recipients[i] = broadcastRecipient{ID: s.ID, Name: s.Name}
+	}
+	raw, err := json.Marshal(receipt.Recipients)
+	if err != nil {
+		return nil, err
+	}
+	err = a.tx(func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(bg, "INSERT INTO broadcasts (id, from_id, text, project, expects_reply, created_at, expires_at, request_id, recipients) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			receipt.ID, fromID, text, project, expectsReply, store.ISO(now), store.ISO(now.Add(ms(a.hook.Timing.MessageTtlMs))), requestID, string(raw)); err != nil {
 			return err
 		}
 		for _, s := range to {
-			if _, err := tx.ExecContext(bg, "INSERT INTO broadcast_deliveries (broadcast_id, to_id, status, wake) VALUES (?, ?, 'unread', ?)", id, s.ID, s.Status == "listening"); err != nil {
+			if _, err := tx.ExecContext(bg, "INSERT INTO broadcast_deliveries (broadcast_id, to_id, status, wake) VALUES (?, ?, 'unread', ?)", receipt.ID, s.ID, s.Status == "listening"); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
-	return id, err
+	return receipt, err
 }
 
 const messageSelect = `

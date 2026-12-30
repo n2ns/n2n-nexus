@@ -251,7 +251,7 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		// Not for a working session: its activity is its own events, and a wait is all that
 		// touches a session whose Stop was lost, which must go stale like any other.
 		if s.Status != "working" {
-			if err := a.storage.touch(id, client, "", nil, now); err != nil {
+			if err := a.storage.touch(id, client, "", nil, nil, now); err != nil {
 				return nil, nil, err
 			}
 		}
@@ -373,7 +373,12 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 	}
 	cwd, _ := input["cwd"].(string)
 	cwd = oneLine(cwd)
-	if err := a.storage.touch(id, client, cwd, m, now); err != nil {
+	var tasksOnly *bool
+	if event == "SessionStart" {
+		flag, _ := input["tasks_only"].(bool)
+		tasksOnly = &flag
+	}
+	if err := a.storage.touch(id, client, cwd, m, tasksOnly, now); err != nil {
 		return nil, nil, err
 	}
 	// The conversation can go on in another directory. A tool event only names the one a command ran in.

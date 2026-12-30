@@ -12,6 +12,8 @@ Upgrade the standalone Host manually; it does not upgrade to this release by its
 
 ### Added
 
+- `broadcast` returns each recipient’s ID and name. It skips sessions marked `tasksOnly` in `peers`, which can still receive tasks through `assign_task`.
+
 - Use `n2n-nexus-host pair` to display a QR code and a link for a phone on the same LAN. `control pair` returns the same link for other programs. Both commands also show a six-digit code that expires after ten minutes, one use or five wrong attempts.
 - LAN discovery and `/health` now include the computer name and a stable Host ID. The ID stays the same when the Host restarts with the same data directory.
 - With a paired relay, the pairing code of a phone also works away from home: the Host registers the phone at the relay and puts its address and token into the code. The short code works through the relay, too.
