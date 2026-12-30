@@ -229,14 +229,15 @@ describe("resolveEndpoint", () => {
             await responder(port);
             fs.mkdirSync(path.dirname(CACHE), { recursive: true });
             fs.writeFileSync(CACHE, "http://127.0.0.1:1\n");
-            await expect(waitForWake("codex", "s", DISCOVER_ENDPOINT, 5000)).resolves.toEqual({
+            // A lookup gives up after a second and the pause doubles: 5 s had room for one late answer only.
+            await expect(waitForWake("codex", "s", DISCOVER_ENDPOINT, 30_000)).resolves.toEqual({
                 text: "after restart", dispatchId: "new-host", endpoint: `http://127.0.0.1:${port}`
             });
             expect(fs.readFileSync(CACHE, "utf8").trim()).toBe(`http://127.0.0.1:${port}`);
         } finally {
             await server.close();
         }
-    });
+    }, 40_000);
 
     it("passes any other endpoint through without a lookup", async () => {
         expect(await resolveEndpoint("http://10.0.0.5:5688")).toBe("http://10.0.0.5:5688");
