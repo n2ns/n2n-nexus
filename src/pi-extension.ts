@@ -76,6 +76,8 @@ export default function (pi: ExtensionAPI) {
     let continued = false;
     let epoch = 0;
     let promptId = "";
+    /** What the assistant said last in the run under way; pi can end the agent more than once before the run settles. */
+    let answer = "";
 
     const event = (name: string, extra: Record<string, unknown> = {}) => ({ hook_event_name: name, session_id: sessionId, cwd, ...extra });
 
@@ -123,7 +125,7 @@ export default function (pi: ExtensionAPI) {
         const myEpoch = ++epoch;
         const targetSession = sessionId;
         const current: { child?: ChildProcess; done: Promise<unknown> } = { done: Promise.resolve() };
-        const done = run(hookArgs(), event("Stop", { stop_hook_active: continued }), HOOK_TIMEOUT_MS, (child) => (current.child = child));
+        const done = run(hookArgs(), event("Stop", { stop_hook_active: continued, last_assistant_message: answer }), HOOK_TIMEOUT_MS, (child) => (current.child = child));
         continued = false;
         current.done = done;
         stopping = current;
@@ -165,6 +167,7 @@ export default function (pi: ExtensionAPI) {
 
     pi.on("before_agent_start", async (startEvent) => {
         if (!sessionId || startEvent.messageType !== "user") return;
+        answer = "";
         // The host ends a pending wait on this hook. A wake already in its pipe must
         // finish delivery, even if this run ends before the pipe closes.
         restartWait = false;
@@ -185,6 +188,14 @@ export default function (pi: ExtensionAPI) {
         const result = await run(hookArgs(), event("PostToolUse", { tool_name: toolEvent.toolName, tool_use_id: toolEvent.toolCallId }), HOOK_TIMEOUT_MS);
         const text = contextOf(result);
         if (text) return { content: [...toolEvent.content, { type: "text", text }] };
+    });
+
+    pi.on("agent_end", ({ messages }) => {
+        for (const message of messages) {
+            if (message.role !== "assistant") continue;
+            const text = message.content.flatMap((part) => part.type === "text" ? [part.text] : []).join("\n").trim();
+            if (text) answer = text;
+        }
     });
 
     pi.on("agent_settled", (settled) => {

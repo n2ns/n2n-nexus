@@ -87,6 +87,8 @@ type Agents struct {
 	// which an Antigravity event leaves open, deliver nothing meanwhile.
 	inEvent string
 	peers   peerWatches
+	// turns: the links that watch what sessions say at the end of a turn.
+	turns map[*api.Watch]bool
 	// frames: for each session with a link, the frame of its last SessionStart there, or the link alone (late).
 	frames map[string]api.Frame
 }
@@ -171,6 +173,7 @@ func New(o Options) (*Agents, error) {
 		toolAnnounced: map[string][]string{},
 		toolMeetings:  map[string]map[string]int64{},
 		goingOffline:  map[string]bool{},
+		turns:         map[*api.Watch]bool{},
 		heldStop:      map[string]bool{},
 	}
 	if err := a.undoKept(); err != nil {
@@ -192,6 +195,7 @@ func (a *Agents) Register(srv *api.Server) {
 	srv.Register("report_task", a.locked(api.Tool(reportTaskArgs{}, a.toolReportTask)))
 	srv.SetHook(a.Hook)
 	srv.SetPeerWatch(a.watchPeers)
+	srv.SetTurnWatch(a.watchTurns)
 }
 
 func (a *Agents) locked(fn api.ToolFunc) api.ToolFunc {
@@ -569,6 +573,7 @@ func (a *Agents) stopWasLost(s *session) error {
 	a.setHeldStop(s.ID, false)
 	delete(a.approvals, s.ID)
 	if a.goingOffline[s.ID] {
+		a.endTurn(s.Client, s.ID, nil, turnStopped)
 		return a.endSession(s.Client, s.ID, a.o.Clock.Now())
 	}
 	_, err := a.stop(s.Client, s.ID, map[string]any{"stop_hook_active": true}, nil)

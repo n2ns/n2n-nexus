@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { useHost, until } from "./conformance/harness.js";
 import { agentKit, ids } from "./conformance/agents.js";
+import { closeLinks, openLink } from "./conformance/link.js";
 import { ctxOf, piKit } from "./helpers/pi.js";
 
 const host = useHost({ listenWaitMs: 300, rateLimit: 0, maxAutoTurns: 3 });
@@ -31,6 +32,27 @@ describe("pi extension, automatic turns", () => {
         await until(() => pi.userMessages.length === 2, 5000);
         expect(pi.userMessages[1].text).toContain("two");
         expect(pi.userMessages[1].text).toContain("Automatic turn 2 of 3");
+    });
+
+    it("reports what the assistant said last once the run has settled", async () => {
+        const s = ids()("last-text");
+        const pi = await started(s);
+        const link = await openLink(host);
+        await link.ask({ watchTurns: {} });
+        try {
+            await pi.emit("before_agent_start", { messageType: "user", prompt: "hi" }, ctxOf(s));
+            const assistant = (...content: object[]) => ({ role: "assistant", content });
+            await pi.emit("agent_end", { messages: [assistant({ type: "text", text: "first" })] }, ctxOf(s));
+            await pi.emit("agent_end", { messages: [
+                assistant({ type: "thinking", thinking: "hm" }, { type: "text", text: "Done.\nGo on?" }), assistant({ type: "toolCall" })
+            ] }, ctxOf(s));
+            await pi.emit("agent_settled", { aborted: false }, ctxOf(s));
+            const deltas = () => link.frames.filter((f) => f.turnDelta);
+            await until(() => deltas().length > 0);
+            expect(deltas()).toMatchObject([{ turnDelta: { turn: { session: `pi:${s}`, outcome: "stopped", text: "Done.\nGo on?" } } }]);
+        } finally {
+            closeLinks();
+        }
     });
 
     it("treats the prompt after an aborted continued run as the user's own", async () => {

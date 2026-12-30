@@ -15,6 +15,7 @@ Upgrade the standalone Host manually; it does not upgrade to this release by its
 - Use `n2n-nexus-host pair` to display a QR code and a link for a phone on the same LAN. `control pair` returns the same link for other programs. Both commands also show a six-digit code that expires after ten minutes, one use or five wrong attempts.
 - LAN discovery and `/health` now include the computer name and a stable Host ID. The ID stays the same when the Host restarts with the same data directory.
 - The Host connects to paired relays. Use `n2n-nexus-host relay pair|status|off` to manage them. The `relays` request on `/api/link` lists their addresses in pairing order.
+- Clients can subscribe on a link with `watchTurns` to what Claude Code, Codex, pi and Antigravity conversations say when they stop. The Host keeps the last text of each until its user prompts it again.
 - Clients can subscribe to the task list on a link with `watchTasks`. The Host sends the tasks once and then every change, so clients no longer have to call `list_tasks` repeatedly. Changes do not wake a model.
 - `n2n-nexus-host install` works on macOS: it installs or upgrades from an extracted release in `~/Applications/N2N Nexus`.
 - `n2n-nexus-host install --if-absent` lets another installer set up the Host. It installs and starts it only when the computer has none, asks nothing and answers with one line of JSON.

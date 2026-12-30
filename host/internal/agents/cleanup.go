@@ -101,6 +101,7 @@ func (a *Agents) Cleanup(ctx context.Context, dryRun bool) (api.Cleanup, error) 
 				"DELETE FROM read_cursors WHERE instance_id = ?1",
 				"DELETE FROM unconfirmed_deliveries WHERE session_id = ?1",
 				"DELETE FROM interruptions WHERE session_id = ?1",
+				"DELETE FROM session_turns WHERE session_id = ?1",
 				"DELETE FROM agent_sessions WHERE id = ?1",
 			} {
 				if _, err := tx.ExecContext(ctx, q, s.ID); err != nil {
@@ -119,6 +120,7 @@ func (a *Agents) Cleanup(ctx context.Context, dryRun bool) (api.Cleanup, error) 
 	if !dryRun {
 		for _, s := range out.Sessions {
 			a.forgetMonitor(s.ID)
+			a.publishTurn(map[string]any{"gone": s.ID})
 			delete(a.monitorOwners, s.ID)
 			delete(a.autoTurns, s.ID)
 			delete(a.interrupted, s.ID)

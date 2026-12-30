@@ -358,6 +358,32 @@ describe("n2n-nexus hook antigravity, forwarding", () => {
         expect(input).toEqual({ hook_event_name: "SessionStart", session_id: "conv-1", cwd: "/work/a", title: "x".repeat(MAX_TITLE_CHARS), monitor_id: expect.any(String), machine: machineInfo() });
     });
 
+    it("sends the last answer of the turn from the transcript with a Stop, and goes on without a transcript", async () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nexus-turn-text-"));
+        const transcriptPath = path.join(dir, "transcript.jsonl");
+        const stop = async () => (await hook(["Stop"], { ...base, transcriptPath, executionNum: 0 })).input!.last_assistant_message;
+        const lines = (...records: object[]) => records.map((r) => JSON.stringify(r) + "\n").join("");
+        const answer = (content?: string) => ({ source: "MODEL", type: "PLANNER_RESPONSE", content });
+        try {
+            expect(await stop()).toBeUndefined();
+            const before = [{ type: "USER_INPUT", content: "hi" }, answer("Let me look."), { type: "GENERIC", content: "x".repeat(600_000) }];
+            fs.writeFileSync(transcriptPath, lines(...before, answer("Shor"), answer()));
+            expect(await stop()).toBe("Shor");
+            // The full transcript beside it has long answers whole.
+            const full = path.join(dir, "transcript_full.jsonl");
+            fs.writeFileSync(full, lines(...before, answer("Shorter?\nGo on?"), answer()));
+            expect(await stop()).toBe("Shorter?\nGo on?");
+            // What was said before a long tool result, and nothing said since the last prompt.
+            fs.writeFileSync(full, lines(...before));
+            expect(await stop()).toBe("Let me look.");
+            fs.writeFileSync(full, lines(...before, { type: "USER_INPUT", content: "next" }, answer()));
+            fs.rmSync(transcriptPath);
+            expect(await stop()).toBeUndefined();
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
     it("maps PreInvocation by invocationNum and Stop by executionNum, with the registered event argument", async () => {
         // Historical payloads carry no hookEventName: the registered argument names the event.
         expect((await hook(["PreInvocation"], { ...base, invocationNum: 0 })).input).toMatchObject({ hook_event_name: "UserPromptSubmit", session_id: "conv-1" });
@@ -624,6 +650,12 @@ describe("n2n-nexus hook, conversation title", () => {
         expect(fake.requests).toHaveLength(1);
         return (fake.requests[0].body as { input: Record<string, unknown> }).input;
     }
+
+    it("forwards what Claude Code and Codex say at the end of a turn", async () => {
+        for (const client of ["claude", "codex"]) {
+            expect((await forwarded(client, { hook_event_name: "Stop", session_id: "s", last_assistant_message: "Go on?" })).last_assistant_message).toBe("Go on?");
+        }
+    });
 
     it("forwards the last custom title of a Claude transcript before its automatic title", async () => {
         const file = transcript("claude-titles", [], [
