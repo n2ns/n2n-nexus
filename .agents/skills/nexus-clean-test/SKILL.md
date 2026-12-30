@@ -28,7 +28,7 @@ Wait for the ready line in `$R/host.log`. The Host binds a loopback port assigne
 "$F" start "$R" ca
 ```
 
-Use `tmux -S "$R/ca/tmux.sock" attach` for first-run setup. Confirm the theme and security notice, then trust only the newly created ca/work folder. Leave model and permission defaults untouched. Detach and run `"$F" prompt "$R" ca '请只回答“已就绪”，然后等待。'`. Check both clients are ready before testing.
+Use `tmux -S "$R/ca/tmux.sock" attach` for first-run setup. Confirm the theme and security notice, then trust only the newly created ca/work folder. Even with a fresh HOME, Claude Code loads account connectors and plugins through the linked login. Disable them for the test session before testing, keeping the installer’s Nexus tools and skills enabled. Leave model and permission defaults untouched. Detach and run `"$F" prompt "$R" ca '请只回答“已就绪”，然后等待。'`. Check both clients are ready before testing.
 
 Each name has a new HOME, local npm prefix, work directory and tmux socket. The Host binary and npm tarball come from the same git archive. The installer normally requests the latest MCP package. A private npx entry next to the isolated Node link runs the installed tarball's entry point for that command. Check both mcp.starts files, revision, CLI versions, permission modes and Host registrations. Check that each instruction file has only the installer block and that the login files are still links. Record account-provided connectors and bundled skills separately. Use `"$F" run "$R" ca <command> ...` for commands in that isolated environment.
 

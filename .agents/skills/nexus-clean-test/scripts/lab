@@ -54,6 +54,14 @@ if [[ $action == add ]]; then
     pi) program=pi; login= ;;
     *) die "Unknown client" ;;
   esac
+  # Ignore exported shell functions and resolve relative PATH entries before cd.
+  executable() {
+    local file
+    file=$(type -P "$1") || die "Executable not found on PATH: $1"
+    realpath -e "$file"
+  }
+  cli=$(executable "$program")
+  node=$(executable node)
   mkdir "$dir"
   mkdir -p "$dir"/{home,work,tmp,run} "$bin"
   cd "$dir/work"
@@ -63,8 +71,8 @@ if [[ $action == add ]]; then
     mkdir -p "$(dirname "$dir/home/$login")"
     ln -s "$HOME/$login" "$dir/home/$login"
   fi
-  ln -s "$(command -v "$program")" "$bin/$program"
-  ln -s "$(command -v node)" "$bin/node"
+  ln -s "$cli" "$bin/$program"
+  ln -s "$node" "$bin/node"
   # The installer looks for npx next to node. Pin only its MCP invocation.
   cat > "$bin/pin.js" <<'JS'
 const fs = require('node:fs');
