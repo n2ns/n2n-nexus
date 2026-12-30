@@ -28,7 +28,7 @@ func TestMigrateDefaultOnly(t *testing.T) {
 		t.Fatal("wrong migration scope")
 	}
 	for _, name := range installedPrograms {
-		if !legacyProgram(WindowsRunValue(filepath.Join(old, name)), legacy, name) || legacyProgram(filepath.Join(old, name), "", name) || legacyProgram(filepath.Join(dir, name), legacy, name) || legacyProgram(filepath.Join(old, "other.exe"), legacy, name) {
+		if !legacyProgram(filepath.Join(old, name), legacy, name) || legacyProgram(filepath.Join(old, name), "", name) || legacyProgram(filepath.Join(dir, name), legacy, name) || legacyProgram(filepath.Join(old, "other.exe"), legacy, name) {
 			t.Fatal("wrong legacy registration match")
 		}
 	}

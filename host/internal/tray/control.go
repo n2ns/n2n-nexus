@@ -15,7 +15,6 @@ import (
 type Options struct {
 	ServiceUpdateRequested func(*log.Logger)
 	Version                string
-	BundleVersion          string
 	DataDir                string
 	LogDir                 string
 	Exe                    string

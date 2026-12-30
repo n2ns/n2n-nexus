@@ -15,7 +15,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -409,6 +408,13 @@ func (a *Agents) backgroundWait(ctx context.Context, sessionID string, turnWait 
 			a.logErr("background wait", err)
 			return
 		}
+		out := map[string]any{}
+		if a.isDirect(s.Client) {
+			if err := a.addWakeItems(out, b); err != nil {
+				a.logErr("background wait", err)
+				return
+			}
+		}
 		d := &dispatch{id: newDispatchID(), prevWokenAt: a.wokenAt[sessionID], counted: b.counts()}
 		text, members, err := a.wakeWith(s.Client, sessionID, b)
 		if err != nil {
@@ -429,17 +435,8 @@ func (a *Agents) backgroundWait(ctx context.Context, sessionID string, turnWait 
 			wake.messageIDs, wake.noticeIDs = d.messageIDs, d.noticeIDs
 		}
 		a.wokenAt[sessionID] = wake
-		out := map[string]any{"wake": text, "dispatchId": d.id}
-		if s.Client == web || s.Client == sixer {
-			// These store a wake before they confirm it: by the ids they know one they already have.
-			// Meeting news counts too, else its text is dropped when it comes with a message they have.
-			ids := slices.Clone(d.messageIDs)
-			for _, n := range b.news {
-				for _, m := range n.messages {
-					ids = append(ids, fmt.Sprintf("%s/%d", n.meetingID, m.seq))
-				}
-			}
-			out["messageIds"], out["noticeIds"] = ids, d.noticeIDs
+		out["wake"], out["dispatchId"] = text, d.id
+		if a.isDirect(s.Client) {
 			a.logErr("background wait", a.keepWake(sessionID, d))
 		}
 		finish(out)

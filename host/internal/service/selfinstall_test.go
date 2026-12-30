@@ -170,15 +170,37 @@ func TestAutostartState(t *testing.T) {
 	dir := `C:\Users\u\AppData\Local\Programs\n2n-nexus-host`
 	for current, want := range map[string]int{
 		"": autostartUnset,
-		`"C:\Users\u\AppData\Local\Programs\n2n-nexus-host\n2n-nexus-host-tray.exe"`: autostartHere,
-		`"c:\users\u\appdata\local\programs\N2N-NEXUS-HOST\n2n-nexus-host-tray.exe"`: autostartHere,
-		`"C:\Users\u\scoop\apps\n2n-nexus-host\current\n2n-nexus-host-tray.exe"`:     autostartElsewhere,
+		`"C:\Users\u\AppData\Local\Programs\n2n-nexus-host\n2n-nexus-host-tray.exe"`:                        autostartHere,
+		`"c:\users\u\appdata\local\programs\N2N-NEXUS-HOST\n2n-nexus-host-tray.exe"`:                        autostartHere,
+		`"C:\Users\u\scoop\apps\n2n-nexus-host\current\n2n-nexus-host-tray.exe"`:                            autostartElsewhere,
+		`"C:\Users\u\AppData\Local\Programs\n2n-nexus-host\n2n-nexus-host-tray.exe" --root "D:\nexus data"`: autostartHere,
 	} {
-		if got := autostartState(current, dir); got != want {
+		if got := autostartState(first(splitRunValue(current)), dir); got != want {
 			t.Errorf("autostartState(%q) = %d, want %d", current, got, want)
 		}
 	}
-	if autostartState(`"C:\x\tray.exe"`, `C:\x\`) != autostartHere {
+	if autostartState(`C:\x\tray.exe`, `C:\x\`) != autostartHere {
 		t.Error("a trailing separator on dir")
+	}
+}
+
+// The release was tried from Downloads first, where the tray turned start at login on.
+func TestAutostartStateTakesOverTheRelease(t *testing.T) {
+	dir, src := `C:\Users\u\AppData\Local\Programs\N2N Nexus`, `C:\Users\u\Downloads\release`
+	if autostartState(src+`\n2n-nexus-host-tray.exe`, dir, src, "") != autostartHere {
+		t.Error("the release's own tray")
+	}
+	if autostartState("tray.exe", dir, src, "") != autostartElsewhere {
+		t.Error("a program without a folder is not in an unset one")
+	}
+}
+
+func first(program, _ string) string { return program }
+
+func TestSplitRunValue(t *testing.T) {
+	for _, root := range []string{"", `D:\nexus data`, `D:\`} {
+		if program, got := splitRunValue(WindowsRunValue(`C:\my apps\tray.exe`, root)); program != `C:\my apps\tray.exe` || got != root {
+			t.Errorf("root %q: %q %q", root, program, got)
+		}
 	}
 }

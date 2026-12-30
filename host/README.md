@@ -4,7 +4,7 @@
 
 The host of n2n-nexus: one Go executable that owns all coordination data and serves the HTTP protocol in [`contract/`](../contract/README.md) to the `n2n-nexus` npm client (MCP adapter and hooks). See the [User guide](../docs/USER_GUIDE.md) for using it and [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md) for the design.
 
-The host also serves `GET /api/sessions` and the `/api/link` WebSocket for direct clients. Sixer, AI Worker and the Chrome extension are optional. The host stores module data and can connect to a separate [relay](../relay/deploy/README.md).
+The host also serves `GET /api/sessions` and the `/api/link` WebSocket for direct clients. Sixer, AI Worker and the Chrome extension are optional. The host stores module data.
 
 ## Install
 
@@ -16,15 +16,13 @@ The Go module is `nexus` at the repository root (`go.mod` there), so the host ca
 
 ```
 host/
-├── cmd/n2n-nexus-host/   command line: tray (default), serve, service, autostart, install (Windows), auto-update, relay, control, version
+├── cmd/n2n-nexus-host/   command line: tray (default), serve, service, autostart, install (Windows, macOS), auto-update, control, version
 ├── internal/             config, protocol, store (+ migrations/), core, cursors, agents,
-│                         taskdispatch, api, modules, relay, discovery, host, tray, service, update, clock, testhooks
+│                         taskdispatch, api, modules, discovery, host, tray, service, update, clock, testhooks
 └── release/render.mjs    renders the Homebrew formula, Scoop manifest and winget manifests of a release
 ```
 
 ## Build and run
-
-Desktop packaging sets `NEXUS_DESKTOP_UPDATER=1` for `host/release/component.sh` to also build `sixer-update` for installations without Host. Standalone Host builds omit the helper. The helper prints the `update` object of [`contract/control.json`](../contract/control.json). Both keep the downloads, the state and the installation log in `updates` in their data directory.
 
 Requires the Go version in `go.mod`.
 

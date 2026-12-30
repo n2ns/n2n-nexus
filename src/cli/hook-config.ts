@@ -3,7 +3,7 @@ import path from "node:path";
 
 import type { HookClient } from "../contract.js";
 import { antigravityHooksFile } from "./antigravity.js";
-import { claudeConfigDir, codexHome, sixerConfigDir } from "./client-dirs.js";
+import { claudeConfigDir, codexHome } from "./client-dirs.js";
 import { piExtensionFile } from "./pi.js";
 import { InstallError, jsonErrorPlace } from "./install-error.js";
 
@@ -12,7 +12,6 @@ export type HooksFile = { hooks?: Record<string, unknown> } & Record<string, unk
 export function configFile(client: HookClient): string {
     if (client === "pi") return piExtensionFile();
     if (client === "antigravity") return antigravityHooksFile();
-    if (client === "sixer") return path.join(sixerConfigDir(), "hooks.json");
     return client === "claude" ? path.join(claudeConfigDir(), "settings.json") : path.join(codexHome(), "hooks.json");
 }
 
@@ -29,7 +28,7 @@ function readObject(file: string, allowEmpty: boolean): Record<string, unknown> 
         if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
         throw error;
     }
-    // A byte order mark, which editors on Windows write and Sixer reads past, is not part of the JSON.
+    // A byte order mark, which editors on Windows write, is not part of the JSON.
     text = text.replace(/^\uFEFF/, "");
     if (allowEmpty && !text.trim()) return {};
     let parsed: unknown;

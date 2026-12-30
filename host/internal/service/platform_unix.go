@@ -21,6 +21,9 @@ import (
 // HideWindow does nothing outside Windows.
 func HideWindow(*exec.Cmd) {}
 
+// Detach lets cmd outlive the terminal and the process that start it.
+func Detach(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }
+
 // currentTarget is the invoking user: under sudo the user in SUDO_USER, whose
 // default data and log directories are used, else the current user.
 func currentTarget(exe string) (target, error) {

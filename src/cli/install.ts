@@ -1,19 +1,18 @@
 /**
- * `n2n-nexus install <claude|codex|pi|antigravity|sixer> [--endpoint <url>] [--node <path>]` and
- * `n2n-nexus uninstall <claude|codex|pi|antigravity|sixer>`: register the hooks and the MCP server
- * with Claude Code, Codex, pi, Google Antigravity (its `agy` command) or Sixer. Our hook entries are recognised by a command that
+ * `n2n-nexus install <claude|codex|pi|antigravity> [--endpoint <url>] [--node <path>]` and
+ * `n2n-nexus uninstall <claude|codex|pi|antigravity>`: register the hooks and the MCP server
+ * with Claude Code, Codex, pi or Google Antigravity (its `agy` command). Our hook entries are recognised by a command that
  * names this entry script or `n2n-nexus` and runs `hook <client>`; everything else in the
  * configuration file is kept as it is. pi has no hook configuration: its hooks
  * are an extension file (pi.ts), which install writes and uninstall removes.
  * Antigravity gets a named hook, a rule file and the waiter's permission grants
- * (antigravity.ts). Sixer has no command to register an MCP server with: install
- * writes the server into its mcp.json itself (sixer.ts).
+ * (antigravity.ts).
  *
  * For Claude Code, Codex and pi, install also writes a marked block into the
  * user's instructions files that makes direct messages count as the user's
  * own requests (these clients act on another session's message only where the
  * user's own instructions call for it); uninstall removes the block. Every client
- * but Sixer also gets the package's skills (skills.ts).
+ * also gets the package's skills (skills.ts).
  *
  * The commands start with an absolute Node path: GUI clients started from the
  * Dock do not read the shell PATH. The `node` found on PATH is preferred when it
@@ -38,13 +37,13 @@ import { spawnClientSync } from "./client-command.js";
 import { claudeConfigDir, codexHome, piAgentDir } from "./client-dirs.js";
 import { entryScript } from "./entry.js";
 import { currentUpdatePermissionIssue, installHint, migrationHint } from "./update-permissions.js";
-import { CLAUDE_EVENTS, cmdHookProblem, hookCommand, isOurs, windowsHookCommand } from "./hook-command.js";
+import { CLAUDE_EVENTS, hookCommand, isOurs, windowsHookCommand } from "./hook-command.js";
 import { mcpConfigFile, readMcpCommand } from "./mcp-config.js";
-import { sixerServers, setSixerMcpServer } from "./sixer.js";
 import { PI_EXTENSION_MARK, type PiExtensionCommand, piExtensionFile, readPiExtensionFile, renderPiExtension, writePiExtension } from "./pi.js";
 import { MCP_PACKAGE, VERSIONED_NODE_DIR, checkNodePath, npxFor, stableNodePath } from "./node-runtime.js";
 import { type HooksFile, configFile, linkTarget, readConfig, readJsonObject, removeEmptyDir, replaceFile, writeConfig } from "./hook-config.js";
 import { InstallError } from "./install-error.js";
+import { isLegacySixer, uninstallLegacySixer } from "./legacy-sixer.js";
 import { installSkills, uninstallSkills } from "./skills.js";
 
 type HookEntry = { type: "command"; command: string; commandWindows?: string; async?: boolean; asyncRewake?: boolean; timeout: number };
@@ -54,15 +53,11 @@ const EVENTS: Record<HookClient, string[]> = {
     claude: CLAUDE_EVENTS,
     codex: ["SessionStart", "SessionEnd", "UserPromptSubmit", "PostToolUse", "Stop"],
     pi: [],
-    antigravity: [],
-    // Its tool calls name their session themselves, so no PreToolUse.
-    "sixer": ["SessionStart", "SessionEnd", "UserPromptSubmit", "PostToolUse", "Stop"]
+    antigravity: []
 };
 
-/** The clients that are a command: Sixer is a desktop program, which install only writes files for. */
-export type CommandClient = Exclude<HookClient, "sixer">;
 /** The command each client is run with. */
-export const CLIENT_COMMANDS: Record<CommandClient, string> = { claude: "claude", codex: "codex", pi: "pi", antigravity: "agy" };
+export const CLIENT_COMMANDS: Record<HookClient, string> = { claude: "claude", codex: "codex", pi: "pi", antigravity: "agy" };
 
 type InstallOptions = {
     action: "install" | "uninstall";
@@ -74,9 +69,8 @@ type InstallOptions = {
     node?: string;
 };
 
-
 /** Remove our entries; groups and event arrays emptied by the removal go too. Returns whether anything was removed. */
-function removeOurEntries(config: HooksFile, client: HookClient, file: string): boolean {
+export function removeOurEntries(config: HooksFile, client: string, file: string): boolean {
     const hooks = config.hooks;
     if (!hooks) return false;
     let changed = false;
@@ -113,9 +107,8 @@ function addOurEntries(config: HooksFile, client: HookClient, command: string, c
         else hooks[event] = [group];
     }
     // The background wait that wakes an idle conversation (hook.ts --wait): Claude runs it as an
-    // asyncRewake hook, and so does Sixer, for a task whose model says it waits for an answer;
-    // for Codex it starts a detached wait and returns at once.
-    const wait: HookEntry = client === "claude" || client === "sixer"
+    // asyncRewake hook; for Codex it starts a detached wait and returns at once.
+    const wait: HookEntry = client === "claude"
         ? { type: "command", command: `${command} --wait`, asyncRewake: true, timeout: WAIT_HOOK_TIMEOUT_SEC }
         : { type: "command", command: `${command} --wait`, ...(commandWindows ? { commandWindows: `${commandWindows} '--wait'` } : {}), timeout: HOOK_TIMEOUT_SEC };
     (hooks.Stop as unknown[]).push({ hooks: [wait] });
@@ -328,42 +321,7 @@ function antigravityStep(action: InstallOptions["action"] | "refresh", command: 
     return removed;
 }
 
-/**
- * Sixer: our entries in its hooks.json and the n2n-nexus server in its mcp.json, written (install) or removed
- * (uninstall). Both files are read and checked before either is written, and one that held nothing but our
- * part goes with it. Returns whether hooks of ours were there before.
- */
-function sixerStep(action: InstallOptions["action"], command: (PiExtensionCommand & { npm: { npx: string; bin: string } }) | undefined): boolean {
-    const hooksFile = configFile("sixer");
-    const config = readConfig(hooksFile);
-    const removed = removeOurEntries(config, "sixer", hooksFile);
-    const mcpFile = mcpConfigFile("sixer");
-    const mcp = readJsonObject(mcpFile);
-    const registered = setSixerMcpServer(mcp, mcpFile, command && {
-        command: command.node, args: [command.npm.npx, "-y", MCP_PACKAGE, "mcp"], env: mcpEnv(command.npm.bin, command.endpoint)
-    });
-    if (command) {
-        const problem = process.platform === "win32" ? cmdHookProblem(command.node, command.entry, command.endpoint) : undefined;
-        if (problem) throw new InstallError(problem);
-        addOurEntries(config, "sixer", hookCommand(command.node, command.entry, "sixer", command.endpoint));
-    }
-    // What is left of a file once our part is out: nothing when it holds no more than the emptied object our part was in.
-    const nothingLeft = (file: Record<string, unknown>, part: unknown) => !command && Object.keys(part ?? {}).length === 0 && Object.keys(file).every((key) => file[key] === part);
-    if (command || removed) {
-        if (nothingLeft(config, config.hooks)) fs.rmSync(linkTarget(hooksFile), { force: true });
-        else writeConfig(hooksFile, config);
-        process.stdout.write(`${command ? "Wrote hooks to" : "Removed hooks from"} ${hooksFile}\n`);
-    }
-    if (command || registered) {
-        // Sixer does not read a file that holds neither a server nor the key they go under.
-        if (nothingLeft(mcp, sixerServers(mcp))) fs.rmSync(linkTarget(mcpFile), { force: true });
-        else writeConfig(mcpFile, mcp);
-        process.stdout.write(`${command ? `Wrote the MCP server ${MCP_SERVER_NAME} to` : `Removed the MCP server ${MCP_SERVER_NAME} from`} ${mcpFile}\n`);
-    }
-    return removed;
-}
-
-function mcpRemoveArgs(client: CommandClient): string[] {
+function mcpRemoveArgs(client: HookClient): string[] {
     return client === "claude"
         ? ["mcp", "remove", "--scope", "user", MCP_SERVER_NAME]
         : ["mcp", "remove", MCP_SERVER_NAME];
@@ -399,17 +357,13 @@ function piExtensionStep(action: InstallOptions["action"], command: PiExtensionC
  * the package's bin, `#!/usr/bin/env node` (Unix) or a .cmd shim running `node` (Windows), which looks Node up on
  * PATH, and a GUI client started from the Dock has none there. The rest is the system folders.
  */
-function mcpEnv(bin: string, endpoint?: string): Record<string, string> {
+function mcpAddArgs(client: HookClient, node: string, { npx, bin }: { npx: string; bin: string }, endpoint?: string): string[] {
+    const flag = client === "claude" || client === "antigravity" ? "-e" : "--env";
     const systemRoot = process.env.SystemRoot || "C:\\Windows";
     const dirs = process.platform === "win32" ? [bin, path.join(systemRoot, "System32"), systemRoot] : [bin, "/usr/bin", "/bin"];
-    return { ...(endpoint ? { NEXUS_ENDPOINT: endpoint } : {}), PATH: dirs.join(process.platform === "win32" ? ";" : ":") };
-}
-
-/** `<client> mcp add` for that command with the environment of mcpEnv. */
-function mcpAddArgs(client: CommandClient, node: string, { npx, bin }: { npx: string; bin: string }, endpoint?: string): string[] {
-    const flag = client === "claude" || client === "antigravity" ? "-e" : "--env";
+    const vars = [...(endpoint ? [`NEXUS_ENDPOINT=${endpoint}`] : []), `PATH=${dirs.join(process.platform === "win32" ? ";" : ":")}`];
     const scope = client === "claude" ? ["--scope", "user"] : [];
-    const env = Object.entries(mcpEnv(bin, endpoint)).flatMap(([name, value]) => [flag, `${name}=${value}`]);
+    const env = vars.flatMap((v) => [flag, v]);
     // agy rejects a flag after the server name.
     const named = client === "antigravity" ? [...env, MCP_SERVER_NAME] : [MCP_SERVER_NAME, ...env];
     return ["mcp", "add", ...scope, ...named, "--", node, npx, "-y", MCP_PACKAGE, "mcp"];
@@ -419,7 +373,7 @@ function mcpAddArgs(client: CommandClient, node: string, { npx, bin }: { npx: st
  * Run `<client> <args>` and throw like execFileSync when it fails. On Windows
  * spawnClientSync runs the script behind npm's `.cmd` shim, never cmd.exe.
  */
-function runClient(client: CommandClient, args: string[], stdio: ["ignore", "ignore", "pipe" | "inherit"]): void {
+function runClient(client: HookClient, args: string[], stdio: ["ignore", "ignore", "pipe" | "inherit"]): void {
     const result = spawnClientSync(CLIENT_COMMANDS[client], args, { encoding: "utf8", stdio });
     if (result.error) throw result.error;
     if (result.status !== 0) {
@@ -434,7 +388,7 @@ function runClient(client: CommandClient, args: string[], stdio: ["ignore", "ign
  * uninstall, a client that cannot be run skips the step with a note on how to
  * remove the registration that is still there.
  */
-function removeMcpServer(client: CommandClient, action: InstallOptions["action"], hooksRemoved: boolean): void {
+function removeMcpServer(client: HookClient, action: InstallOptions["action"], hooksRemoved: boolean): void {
     const removeArgs = mcpRemoveArgs(client);
     const program = CLIENT_COMMANDS[client];
     try {
@@ -477,8 +431,7 @@ export function runInstall(options: InstallOptions): number {
             throw new InstallError(`n2n-nexus is running from an npx cache (${entry}), which can be cleared at any time. Install it first: ${installHint}`);
         }
         // Uninstall does not need the client: our hooks are removed from its config file either way.
-        // Sixer has no command to ask: its files are written whether or not it has run yet.
-        if (action === "install" && client !== "sixer") {
+        if (action === "install") {
             const probe = spawnClientSync(CLIENT_COMMANDS[client], ["--version"], { stdio: "ignore" });
             if (probe.error || probe.status !== 0) {
                 throw new InstallError(`The "${CLIENT_COMMANDS[client]}" command was not found on PATH; install ${CLIENT_NAMES[client]} first.`);
@@ -492,8 +445,6 @@ export function runInstall(options: InstallOptions): number {
             removed = piExtensionStep(action, node ? { node, entry, endpoint } : undefined);
         } else if (client === "antigravity") {
             removed = antigravityStep(action, node ? { node, entry, endpoint } : undefined);
-        } else if (client === "sixer") {
-            removed = sixerStep(action, node && npm ? { node, entry, endpoint, npm } : undefined);
         } else {
             const file = configFile(client);
             const config = readConfig(file);
@@ -512,15 +463,11 @@ export function runInstall(options: InstallOptions): number {
         if (action === "install") installSkills(client);
         else uninstallSkills(client);
 
-        if (client !== "sixer") {
-            removeMcpServer(client, action, removed);
-            if (action === "install" && node && npm) {
-                const addArgs = mcpAddArgs(client, node, npm, endpoint);
-                runClient(client, addArgs, ["ignore", "ignore", "inherit"]);
-                process.stdout.write(`Ran: ${CLIENT_COMMANDS[client]} ${addArgs.join(" ")}\n`);
-            }
-        }
+        removeMcpServer(client, action, removed);
         if (action === "install" && node && npm) {
+            const addArgs = mcpAddArgs(client, node, npm, endpoint);
+            runClient(client, addArgs, ["ignore", "ignore", "inherit"]);
+            process.stdout.write(`Ran: ${CLIENT_COMMANDS[client]} ${addArgs.join(" ")}\n`);
             process.stdout.write(`Node: ${node}\n`);
             if (VERSIONED_NODE_DIR.test(node) || VERSIONED_NODE_DIR.test(npm.npx)) {
                 process.stdout.write(`Note: this Node or npx path contains a version directory that an upgrade may remove. After upgrading Node, run "n2n-nexus install ${client}" again, or install with --node <path> pointing at a stable entry such as /usr/local/bin/node.\n`);
@@ -537,7 +484,7 @@ export function runInstall(options: InstallOptions): number {
 }
 
 /** The product names the installer's messages use. */
-const CLIENT_NAMES: Record<CommandClient, string> = { claude: "Claude Code", codex: "Codex", pi: "pi", antigravity: "Google Antigravity" };
+const CLIENT_NAMES: Record<HookClient, string> = { claude: "Claude Code", codex: "Codex", pi: "pi", antigravity: "Google Antigravity" };
 
 function ruleHash(rule: string): string {
     return createHash("sha256").update(rule).digest("hex");
@@ -601,11 +548,12 @@ export function refreshHooks(client: HookClient, installed: PiExtensionCommand, 
     return changed;
 }
 
-/** Parse `<claude|codex|pi|antigravity|sixer> [--endpoint <url>] [--node <path>]` and run. */
+/** Parse `<claude|codex|pi|antigravity> [--endpoint <url>] [--node <path>]` and run. */
 export async function runInstallCommand(action: "install" | "uninstall", argv: string[]): Promise<number> {
     const client = argv[0];
+    if (action === "uninstall" && isLegacySixer(client)) return uninstallLegacySixer();
     if (!isHookClient(client)) {
-        process.stderr.write(`Usage: n2n-nexus ${action} <claude|codex|pi|antigravity|sixer>${action === "install" ? " [--endpoint <url>] [--node <path>]" : ""}\n`);
+        process.stderr.write(`Usage: n2n-nexus ${action} <claude|codex|pi|antigravity>${action === "install" ? " [--endpoint <url>] [--node <path>]" : ""}\n`);
         return 1;
     }
     const option = (name: string, what: string): string | undefined | null => {

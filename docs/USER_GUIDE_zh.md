@@ -28,7 +28,7 @@ Claude 桌面版里有两种对话：
 
 ### 直连客户端和网页对话
 
-用 `peers` 查找接入的客户端。也可以通过 host 的 `GET /api/sessions` 查看在线会话的 ID、名字和客户端。老六可以直接参与。要试用独立的 AI Worker，先配置模型并启动 Worker，调用 `assign_task({ to: "sixer:worker", brief: "报告当前工作目录" })`，再检查任务回报。
+用 `peers` 查找接入的客户端。也可以通过 host 的 `GET /api/sessions` 查看在线会话的 ID、名字和客户端。老六可以直接参与。要试用独立的 AI Worker，先配置模型并启动 Worker，调用 `assign_task({ to: "ai-worker:worker", brief: "报告当前工作目录" })`，再检查任务回报。
 
 通过 Chrome 接入的对话显示为 `web:<站点>/<对话编号>`。页面就绪后，扩展通过聊天输入框送入消息。助手回答结束后，扩展依次执行 `nexus` 代码块里的工具请求。见[直连客户端安装说明](INSTALL_zh.md#直连客户端)。
 
@@ -82,22 +82,19 @@ n2n-nexus-host service status [--host <addr>] [--port <port>] [--root <dir>]
 # 托盘登录后自启 / 取消
 n2n-nexus-host autostart on|off [--root <dir>]
 
-# Windows：在解压后的发布包目录里安装或升级（默认装到 %LOCALAPPDATA%\Programs\N2N Nexus）
+# Windows、macOS：在解压后的发布包目录里安装或升级
+# （默认装到 %LOCALAPPDATA%\Programs\N2N Nexus、~/Applications/N2N Nexus）
 n2n-nexus-host install [--dir <dir>]
 
-# 经自己服务器上的中枢从外面连到这个 host。pair 从标准输入读一台中枢的配对码（nexus://pair?...），
-# 有几台就各跑一次，最先配对的是主用。运行中的 host 几秒内生效。
-n2n-nexus-host relay pair|status [--root <dir>]
-n2n-nexus-host relay off [--root <dir>] [<中枢的地址>]   # 不写地址就是全部
+# 供别的安装器调用：这台电脑上没有 host 才安装并启动，打印一行 JSON
+n2n-nexus-host install --if-absent [--dir <dir>]
 
 # 供本机其他程序调用的 JSON 控制接口（见 contract/control.json；退出码 0 成功、1 失败、2 参数错）
 n2n-nexus-host control status [--root <dir>]
 n2n-nexus-host control lan on|off [--root <dir>]
 n2n-nexus-host control autostart on|off [--root <dir>]
-n2n-nexus-host control relay-pair [--root <dir>]      # 从标准输入读配对码
-n2n-nexus-host control relay-off <地址> [--root <dir>]
-n2n-nexus-host control update-check [--root <dir>]
-n2n-nexus-host control update-install [--root <dir>]
+n2n-nexus-host control update-check [--root <dir>]     # 有没有新版本
+n2n-nexus-host control update-install [--root <dir>]   # 和 auto-update run 一样升级，用 JSON 回答
 
 n2n-nexus-host auto-update check|status|off [--root <dir>]
 n2n-nexus-host auto-update on|run [--root <dir>] [--method archive|brew|scoop]
@@ -107,8 +104,6 @@ n2n-nexus-host version
 
 用 `sudo` 执行时，服务使用执行 `sudo` 的用户的默认数据目录和日志目录，除非 `--root` 指定了别的数据目录。每个数据目录只能运行一个 host：第二个会报“another n2n-nexus-host is running”并退出。
 
-从压缩包、Homebrew 或 Scoop 安装的独立 host 用 `auto-update` 升级。`control update-check` 和 `control update-install` 适用于构建时配置了签名更新源的整套安装包。
-
 ### n2n-nexus 命令
 
 ```bash
@@ -116,14 +111,14 @@ n2n-nexus-host version
 NEXUS_ENDPOINT=http://127.0.0.1:5688 n2n-nexus mcp [--id <实例 ID>]
 
 # 为 Claude Code、Codex、pi 或 Antigravity 安装 / 删除 hooks 和 MCP 服务（Claude Code、Codex 和 pi 还有用户级指令文件里的标记段落；pi 的 hooks 是一个扩展文件；Antigravity 还有规则文件和等待器的权限授权）
-n2n-nexus install <claude|codex|pi|antigravity|sixer> [--endpoint <url>] [--node <path>]
-n2n-nexus uninstall <claude|codex|pi|antigravity|sixer>
+n2n-nexus install <claude|codex|pi|antigravity> [--endpoint <url>] [--node <path>]
+n2n-nexus uninstall <claude|codex|pi|antigravity>
 n2n-nexus update
 n2n-nexus auto-update check|run|on|off|status
 
 # 检查已安装的 hook 和 MCP 命令是否还能运行，以及 host 是否以相同协议版本应答
 # （有问题时退出码 1）
-n2n-nexus doctor [claude|codex|pi|antigravity|sixer]
+n2n-nexus doctor [claude|codex|pi|antigravity]
 
 # 为一个任务在独立的工作树和 tmux 服务器里启动工作会话；结束它
 n2n-nexus launch --repo <路径> --base <分支> --client <claude|codex|pi|antigravity> --task <任务ID> --prompt <文本>
@@ -183,8 +178,6 @@ host 把全部协作数据保存在数据目录里的一个 SQLite 数据库中�
 <数据目录>/
 ├── nexus.db          # 模块数据、项目、资产、文档、会议、全局聊天、事件、任务、未读游标、对话和直接消息
 ├── settings.json     # host 设置（见上）
-├── host-id           # 这个 host 的随机编号，配对过的设备靠它认出它
-├── relay.json        # 和各台中枢的配对信息和令牌，只有你能读（relay-state.json：连接状态）
 └── host.lock         # 每个数据目录只运行一个 host
 ```
 

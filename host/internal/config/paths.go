@@ -9,18 +9,8 @@ import (
 	"runtime"
 )
 
-// BundleVersion is set by the desktop and component builds. A standalone
-// release keeps its existing registration names, data root and update source.
-var BundleVersion string
-
-func Bundled() bool { return BundleVersion != "" }
-
-var AppDir = func() string {
-	if Bundled() {
-		return "nexus-next"
-	}
-	return "n2n-nexus"
-}()
+// AppDir names the data, log and preference directories and what the host registers.
+const AppDir = "n2n-nexus"
 
 // DataDir is NEXUS_ROOT when set, else the platform's per-user data directory.
 func DataDir() string {
@@ -30,9 +20,6 @@ func DataDir() string {
 	home, _ := os.UserHomeDir()
 	switch runtime.GOOS {
 	case "windows":
-		if Bundled() && os.Getenv("APPDATA") != "" {
-			return filepath.Join(os.Getenv("APPDATA"), "nexus", "host")
-		}
 		if dir := os.Getenv("LOCALAPPDATA"); dir != "" {
 			return filepath.Join(dir, AppDir)
 		}
@@ -51,14 +38,8 @@ func DataDir() string {
 func DataDirIn(home string) string {
 	switch runtime.GOOS {
 	case "windows":
-		if Bundled() {
-			return filepath.Join(home, "AppData", "Roaming", "nexus", "host")
-		}
 		return filepath.Join(home, "AppData", "Local", AppDir)
 	case "darwin":
-		if Bundled() {
-			return filepath.Join(home, "Library", "Application Support", "nexus", "host")
-		}
 		return filepath.Join(home, "Library", "Application Support", AppDir)
 	default:
 		return filepath.Join(home, ".local", "share", AppDir)

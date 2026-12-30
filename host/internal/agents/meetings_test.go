@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"nexus/host/internal/api"
 )
 
 func TestContinuedMeetingToolNewsReachesBackgroundWait(t *testing.T) {
@@ -275,7 +277,7 @@ func TestMeetingNoticeWakesActiveMembersOnly(t *testing.T) {
 	waitC := h.openHook("codex", texts0BackgroundWait(), "c")
 	h.untilStatus("codex:c", "listening")
 
-	h.ag.MeetingNotice("m1", []string{"codex:a", "codex:c", "codex:ghost"}, "Take a stance on draft #1.")
+	h.ag.MeetingNotice("m1", []string{"codex:a", "codex:c", "codex:ghost"}, "Take a stance on draft #1.", api.NoticeData{Type: api.NoticeStanceNeeded, Draft: 1})
 	contains(t, h.wokenText("a", waitA.wait(t)), "Take a stance on draft #1.")
 	// The async member is not woken; it sees the notice at its next hook. A session that does not exist is skipped.
 	eq(t, h.status("codex:c"), "listening")

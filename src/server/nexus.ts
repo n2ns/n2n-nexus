@@ -10,7 +10,7 @@ import { serveStdio, StdioServerTransport, type StdioServerHandle } from "@model
 import { NexusClient, NexusToolError, NexusTransportError, REQUEST_TIMEOUT_CODE } from "../client/nexus-client.js";
 import { DISCOVER_ENDPOINT, LOCAL_ENDPOINT, cachedEndpoint, configuredEndpoint, resolveEndpoint } from "../client/discovery.js";
 import { pkg } from "../config/index.js";
-import { ANTIGRAVITY_CONVERSATION_META_KEY, ANTIGRAVITY_ROOT_CONVERSATION_META_KEY, CLAUDE_TOOL_USE_META_KEY, CLIENT_INFO_NAMES, CODEX_SESSION_META_KEY, CODEX_THREAD_META_KEY, SIXER_SESSION_META_KEY, noDaemonHint, type Caller } from "../contract.js";
+import { ANTIGRAVITY_CONVERSATION_META_KEY, ANTIGRAVITY_ROOT_CONVERSATION_META_KEY, CLAUDE_TOOL_USE_META_KEY, CLIENT_INFO_NAMES, CODEX_SESSION_META_KEY, CODEX_THREAD_META_KEY, noDaemonHint, type Caller } from "../contract.js";
 import { ancestorPids } from "../cli/client-process.js";
 import { machineInfo } from "../cli/machine.js";
 import { SessionResource } from "./session-resource.js";
@@ -229,8 +229,7 @@ export class NexusServer {
     }
 
     /**
-     * The conversation behind a tool call, from the `_meta` its client attaches (verified for Claude Code, Codex and Antigravity;
-     * Sixer names the session of the task that makes the call);
+     * The conversation behind a tool call, from the `_meta` its client attaches (verified for Claude Code, Codex and Antigravity);
      * pi attaches none, so the adapter names the processes above it (one is the pi process) and its machine.
      */
     private callerOf(meta: unknown): Caller | undefined {
@@ -255,10 +254,6 @@ export class NexusServer {
             return typeof rootSessionId === "string" && rootSessionId && rootSessionId !== sessionId
                 ? { client: "antigravity", sessionId, rootSessionId }
                 : { client: "antigravity", sessionId };
-        }
-        if (this.clientName === CLIENT_INFO_NAMES["sixer"]) {
-            const sessionId = fields?.[SIXER_SESSION_META_KEY];
-            return typeof sessionId === "string" && sessionId ? { client: "sixer", sessionId } : undefined;
         }
         return undefined;
     }

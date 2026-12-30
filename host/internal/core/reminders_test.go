@@ -55,10 +55,10 @@ func TestRemindStances(t *testing.T) {
 	texts := h.core.d.Contract.Hook.Texts
 	h.exec(`INSERT INTO agent_sessions (id, client, name, note, cwd, created_at, retained_at, hostname, platform, utc_offset)
 		VALUES ('codex:a', 'codex', 'alice', '', '', 'x', 'x', 'box', 'linux', 0)`)
-	d1 := h.draftMeeting("m1", "active", 1, "codex:author", "codex:a", "codex:b", "codex:c", "codex:d")
+	d1 := h.draftMeeting("m1", "active", 1, "acme:author", "codex:a", "codex:b", "codex:c", "codex:d")
 	h.stance("m1", d1, "codex:b", "endorse")
 	h.stance("m1", d1, "codex:c", "object")
-	h.draftMeeting("m2", "closed", 2, "codex:author", "codex:a")
+	h.draftMeeting("m2", "closed", 2, "acme:author", "codex:a")
 	h.draftMeeting("m3", "active", 3, "mcp-1", "codex:x")
 
 	// Not quiet long enough: nothing.
@@ -75,7 +75,7 @@ func TestRemindStances(t *testing.T) {
 	}
 	want := []string{
 		fmt.Sprintf("notice m1 [codex:a codex:d] %s", fmt.Sprintf(texts.StanceReminder, "Topic m1", "m1", 1, 1)),
-		fmt.Sprintf("notice m1 [codex:author] %s", fmt.Sprintf(texts.StanceWaiting, "Topic m1", "m1", 1, "alice (codex:a), codex:c (objected), codex:d")),
+		fmt.Sprintf("notice m1 [acme:author] %s", fmt.Sprintf(texts.StanceWaiting, "Topic m1", "m1", 1, "alice (codex:a), codex:c (objected), codex:d")),
 		fmt.Sprintf("notice m3 [codex:x] %s", fmt.Sprintf(texts.StanceReminder, "Topic m3", "m3", 1, 1)),
 	}
 	if !slices.Equal(n.calls, want) {
@@ -99,7 +99,7 @@ func TestRemindStances(t *testing.T) {
 	}
 
 	// A new draft: who endorsed it is not reminded; reminders wait for the meeting to be quiet again.
-	d2 := h.postDraft("m1", "codex:author")
+	d2 := h.postDraft("m1", "acme:author")
 	h.stance("m1", d2, "codex:a", "endorse")
 	h.clock.Set(start.Add(35 * time.Minute))
 	if line := h.remind(); line != "" {
@@ -109,7 +109,7 @@ func TestRemindStances(t *testing.T) {
 	h.remind()
 	want = []string{
 		fmt.Sprintf("notice m1 [codex:b codex:c codex:d] %s", fmt.Sprintf(texts.StanceReminder, "Topic m1", "m1", 2, 2)),
-		fmt.Sprintf("notice m1 [codex:author] %s", fmt.Sprintf(texts.StanceWaiting, "Topic m1", "m1", 2, "codex:b, codex:c, codex:d")),
+		fmt.Sprintf("notice m1 [acme:author] %s", fmt.Sprintf(texts.StanceWaiting, "Topic m1", "m1", 2, "codex:b, codex:c, codex:d")),
 	}
 	if !slices.Equal(n.calls, want) {
 		t.Fatalf("calls\n%v\nwant\n%v", n.calls, want)
@@ -117,7 +117,7 @@ func TestRemindStances(t *testing.T) {
 
 	// Everyone endorsed: nothing to remind.
 	n.calls = nil
-	d3 := h.postDraft("m1", "codex:author")
+	d3 := h.postDraft("m1", "acme:author")
 	for _, a := range []string{"codex:a", "codex:b", "codex:c", "codex:d"} {
 		h.stance("m1", d3, a, "endorse")
 	}
@@ -129,7 +129,7 @@ func TestRemindStances(t *testing.T) {
 
 func TestRemindStancesWithoutNotifier(t *testing.T) {
 	h := newHarness(t)
-	h.draftMeeting("m1", "active", 1, "codex:author", "codex:a")
+	h.draftMeeting("m1", "active", 1, "acme:author", "codex:a")
 	h.clock.Set(start.Add(time.Hour))
 	if line := h.remind(); line == "" {
 		t.Fatal("no reminder")

@@ -8,12 +8,7 @@ import (
 	"syscall"
 
 	"golang.org/x/sys/windows"
-	"nexus/host/internal/config"
 )
-
-func detachUpdateWorker(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW | windows.CREATE_NEW_PROCESS_GROUP}
-}
 
 var procAttachConsole = windows.NewLazySystemDLL("kernel32.dll").NewProc("AttachConsole")
 
@@ -66,18 +61,7 @@ func trayExecutable(self string) string {
 // console build and the tray build is there; it reports whether it did.
 func launchTray(self string, args []string) bool {
 	if strings.EqualFold(filepath.Base(self), TrayExe) {
-		if !config.Bundled() {
-			return false
-		}
-		// The GUI entry point is a stable launcher. Serve and tray both run
-		// the same independently updatable console executable without a console.
-		cmd := exec.Command(filepath.Join(filepath.Dir(self), "n2n-nexus-host.exe"), append([]string{"tray"}, args...)...)
-		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
-		if err := cmd.Start(); err != nil {
-			return false
-		}
-		_ = cmd.Process.Release()
-		return true
+		return false
 	}
 	trayPath := filepath.Join(filepath.Dir(self), TrayExe)
 	if _, err := os.Stat(trayPath); err != nil {

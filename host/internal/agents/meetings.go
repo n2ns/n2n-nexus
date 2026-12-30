@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 
+	"nexus/host/internal/api"
 	"nexus/host/internal/cursors"
 	"nexus/host/internal/store"
 )
@@ -29,8 +30,8 @@ type meetingNews struct {
 
 // newsMessage is a meeting message of news; row is its table id, seq its number in the meeting.
 type newsMessage struct {
-	row, seq                          int64
-	name, machine, category, text, at string
+	row, seq                                int64
+	from, name, machine, category, text, at string
 }
 
 // upTo is the table id of the newest message of the news.
@@ -55,11 +56,11 @@ func (a *Agents) news(sessionID string) ([]meetingNews, error) {
 	var out []meetingNews
 	for _, m := range list {
 		n := meetingNews{meetingID: m.id, topic: m.topic, active: m.mode == "active"}
-		rows, err := a.storage.db().QueryContext(bg, `SELECT id, seq, COALESCE(sender_name, sender), COALESCE(sender_machine, ''), COALESCE(category, ''), text, timestamp
+		rows, err := a.storage.db().QueryContext(bg, `SELECT id, seq, sender, COALESCE(sender_name, sender), COALESCE(sender_machine, ''), COALESCE(category, ''), text, timestamp
 			FROM meeting_messages WHERE meeting_id = ? AND id > ? AND sender != ? ORDER BY id`, m.id, m.notified, sessionID)
 		if n.messages, err = store.Append(n.messages, rows, err, func(rows *sql.Rows) (newsMessage, error) {
 			var msg newsMessage
-			return msg, rows.Scan(&msg.row, &msg.seq, &msg.name, &msg.machine, &msg.category, &msg.text, &msg.at)
+			return msg, rows.Scan(&msg.row, &msg.seq, &msg.from, &msg.name, &msg.machine, &msg.category, &msg.text, &msg.at)
 		}); err != nil {
 			return nil, err
 		}
@@ -257,13 +258,14 @@ func (a *Agents) MeetingClosed(meetingID, byID string) {
 		detail = ": " + summary.String
 	}
 	text := fmt.Sprintf(a.o.Contract.Hook.Texts.MeetingEnded, topic, meetingID, detail)
+	data := api.NoticeData{Type: api.NoticeMeetingEnded, MeetingID: meetingID}
 	now := a.o.Clock.Now()
 	err = a.storage.tx(func(tx *sql.Tx) error {
 		for _, id := range ids {
 			if id == byID {
 				continue
 			}
-			if err := a.storage.addNotice(tx, id, text, meetingID, now); err != nil {
+			if err := a.storage.addNotice(tx, id, text, data, now); err != nil {
 				return err
 			}
 		}
@@ -281,7 +283,8 @@ func (a *Agents) MeetingClosed(meetingID, byID string) {
 // MeetingNotice (api.MeetingNotifier): each of the sessions in to that exists
 // gets the notice from the meeting; those that are active members of it (and
 // have not left) are woken with it, others see it at their next hook.
-func (a *Agents) MeetingNotice(meetingID string, to []string, text string) {
+func (a *Agents) MeetingNotice(meetingID string, to []string, text string, data api.NoticeData) {
+	data.MeetingID = meetingID
 	a.mu.Lock()
 	defer a.unlockAndNotifyPeers()
 	now := a.o.Clock.Now()
@@ -298,7 +301,7 @@ func (a *Agents) MeetingNotice(meetingID string, to []string, text string) {
 			if s == nil {
 				continue
 			}
-			if err := a.storage.addNotice(tx, id, text, meetingID, now); err != nil {
+			if err := a.storage.addNotice(tx, id, text, data, now); err != nil {
 				return err
 			}
 			told[id] = true

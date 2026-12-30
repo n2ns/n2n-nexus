@@ -14,12 +14,12 @@ import (
 	"time"
 
 	"github.com/gofrs/flock"
+	"golang.org/x/sys/windows"
 	"nexus/host/internal/config"
 	"nexus/host/internal/host"
 	"nexus/host/internal/program"
 	"nexus/host/internal/service"
 	"nexus/host/internal/update"
-	"golang.org/x/sys/windows"
 )
 
 // The scheduler boundary can be replaced by an in-memory registration in tests.
