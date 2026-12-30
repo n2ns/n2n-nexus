@@ -29,9 +29,15 @@ phone() { NEXUS_LAB_HOST=127.0.0.1:$port node "$here/link.mjs" "$@"; }
 # What happens on this Host comes up on every phone that is connected with it: approvals, sentences read out, a lost
 # connection. So not while another session uses a phone; the one that uses it may.
 phones_free() {
-    local me used
+    local me used mac
     me=$("$HOME/.claude/skills/android-device/hold.sh" me)
-    used=$({ "$HOME/.claude/skills/android-device/hold.sh" who; "$HOME/.claude/skills/iphone-device/iphone.sh" who; } 2>&1 |
+    # The iPhones are noted on the Mac that their cable is in.
+    used=$({
+        "$HOME/.claude/skills/android-device/hold.sh" who
+        for mac in $(jq -r '.. | .alias? // empty' "$HOME/.apple-dev/macs.json"); do
+            IOS_MAC=$mac timeout 8 "$HOME/.claude/skills/iphone-device/iphone.sh" who || true
+        done
+    } 2>/dev/null |
         grep ' in use by ' | grep -vF " in use by $me since " || true)
     [ -z "$used" ] || die "$used
 Nothing was done: this would disturb that phone. Wait until it is given back, or ask that session."
