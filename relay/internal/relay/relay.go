@@ -269,12 +269,12 @@ func (r *Relay) run(e *end, receive func(raw []byte) error, next func(after int6
 		}
 	}()
 	r.log.Info("connected", "device", e.device.ID, "kind", e.device.Kind)
-	e.conn.Run(false, func(raw []byte) error {
+	why := e.conn.Run(false, func(raw []byte) error {
 		e.messages++
 		e.bytes += len(raw)
 		return receive(raw)
 	})
 	stop()
 	<-sent
-	r.log.Info("disconnected", "device", e.device.ID, "messages", e.messages, "bytes", e.bytes)
+	r.log.Info("disconnected", "device", e.device.ID, "messages", e.messages, "bytes", e.bytes, "why", why)
 }
