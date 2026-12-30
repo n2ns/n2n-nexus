@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
     CLIENT_INFO_META_KEY,
     ProtocolError,
@@ -11,6 +12,7 @@ import { NexusClient, NexusToolError, NexusTransportError, REQUEST_TIMEOUT_CODE 
 import { DISCOVER_ENDPOINT, LOCAL_ENDPOINT, cachedEndpoint, configuredEndpoint, resolveEndpoint } from "../client/discovery.js";
 import { pkg } from "../config/index.js";
 import { ANTIGRAVITY_CONVERSATION_META_KEY, ANTIGRAVITY_ROOT_CONVERSATION_META_KEY, CLAUDE_TOOL_USE_META_KEY, CLIENT_INFO_NAMES, CODEX_SESSION_META_KEY, CODEX_THREAD_META_KEY, noDaemonHint, type Caller } from "../contract.js";
+import { loadClaudeToolUse, removeClaudeToolUse } from "../cli/claude-tool-use.js";
 import { ancestorPids } from "../cli/client-process.js";
 import { machineInfo } from "../cli/machine.js";
 import { SessionResource } from "./session-resource.js";
@@ -19,6 +21,13 @@ import { resolveInstanceId } from "./instance-id.js";
 const RETRY_INTERVAL_MS = 3000;
 /** How long the first tools/list waits for the startup daemon fetch before answering with what it has. */
 const INITIAL_LIST_WAIT_MS = 1000;
+/** Tools that carry a requestId so the adapter can retry across a host outage or slow answer. */
+const RESEND_TOOLS = new Set(["send", "reply", "broadcast", "create_task", "assign_task", "report_task"]);
+/** Total retry budget for RESEND_TOOLS: stays under Codex's 60 s tool timeout. */
+const RESEND_TIMEOUT_MS = 50_000;
+const RESEND_DELAY_MS = 500;
+const RESEND_MAX_DELAY_MS = 2000;
+const isPlainObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const SERVICE_NAME = "n2n-nexus";
 /** Sent to the client on connect so the model knows it can talk to other AI sessions. */
 const INSTRUCTIONS =
@@ -54,6 +63,10 @@ type NexusServerOptions = {
     retryIntervalMs?: number;
     /** Per-request timeout towards the daemon. */
     requestTimeoutMs?: number;
+    /** Total retry budget for messaging/task write tools when the daemon is down or slow. */
+    resendTimeoutMs?: number;
+    /** Initial backoff between retries of messaging/task write tools. */
+    resendDelayMs?: number;
 };
 
 /**
@@ -72,6 +85,9 @@ export class NexusServer {
     private readonly client: NexusClient;
     private readonly sessions: SessionResource;
     private readonly requestTimeoutMs: number;
+    private readonly resendTimeoutMs: number;
+    private readonly resendDelayMs: number;
+    private readonly sleepers = new Set<() => void>();
     private cachedTools: Tool[] = [];
     private retryTimer: NodeJS.Timeout | null = null;
     /** True while a reconnect loop is active (waiting or attempting). */
@@ -104,6 +120,8 @@ export class NexusServer {
         this.endpoint = this.discover ? LOCAL_ENDPOINT : configured;
         this.retryIntervalMs = options.retryIntervalMs ?? RETRY_INTERVAL_MS;
         this.requestTimeoutMs = options.requestTimeoutMs ?? 5000;
+        this.resendTimeoutMs = options.resendTimeoutMs ?? RESEND_TIMEOUT_MS;
+        this.resendDelayMs = options.resendDelayMs ?? RESEND_DELAY_MS;
         this.sessions = new SessionResource(this.requestTimeoutMs, this.retryIntervalMs);
         this.client = new NexusClient({ endpoint: this.endpoint, timeoutMs: this.requestTimeoutMs });
     }
@@ -136,7 +154,9 @@ export class NexusServer {
 
         server.setRequestHandler("tools/call", async (request, ctx) => {
             this.identifyClient(ctx.mcpReq.envelope, server);
-            if (!this.connected) {
+            const name = request.params.name;
+            const resendable = RESEND_TOOLS.has(name);
+            if (!this.connected && !resendable) {
                 return {
                     content: [{ type: "text", text: `n2n-nexus-host is not available at ${this.endpoint}. ${noDaemonHint(this.endpoint)} Then retry.` }],
                     isError: true
@@ -144,10 +164,10 @@ export class NexusServer {
             }
 
             // Unknown tool is a protocol error (JSON-RPC -32602), not a tool execution error.
-            const unknownTool = () => new ProtocolError(ProtocolErrorCode.InvalidParams, `Unknown tool: ${request.params.name}`);
-            const definition = () => this.cachedTools.find((t) => t.name === request.params.name);
-            const original = (listedTools ?? this.cachedTools).find((t) => t.name === request.params.name);
-            if (!original) throw unknownTool();
+            const unknownTool = () => new ProtocolError(ProtocolErrorCode.InvalidParams, `Unknown tool: ${name}`);
+            const definition = () => this.cachedTools.find((t) => t.name === name);
+            const original = (listedTools ?? this.cachedTools).find((t) => t.name === name);
+            if (!original && this.connected) throw unknownTool();
 
             let callingTool = false;
             try {
@@ -158,26 +178,41 @@ export class NexusServer {
                 const cached = this.discover ? cachedEndpoint() : null;
                 if (cached && cached.endpoint !== this.endpoint) this.useEndpoint(cached.endpoint);
                 const caller = this.callerOf(request.params._meta);
-                const call = () => {
+                const ensureSchema = (): Tool => {
                     const current = definition();
                     if (!current) throw unknownTool();
-                    if (original !== current && JSON.stringify(original) !== JSON.stringify(current)) {
+                    if (original && original !== current && JSON.stringify(original) !== JSON.stringify(current)) {
                         throw new Error("Tool definition changed. Refresh the tool list and try again. The tool was not run.");
                     }
-                    return this.client.callTool(request.params.name, request.params.arguments, this.instanceId, caller);
+                    return current;
                 };
                 let result: unknown;
-                try {
-                    result = await call();
-                } catch (e) {
-                    // Both failures precede execution. Never replay a call under a changed definition.
-                    if (e instanceof NexusToolError && e.status === 412) {
-                        if (!await this.refreshTools()) throw e;
-                    } else if (e instanceof NexusTransportError && e.code === "ECONNREFUSED") {
-                        if (!await this.connect(true)) throw e;
-                    } else throw e;
-                    result = await call();
+                if (resendable) {
+                    const outcome = await this.callResendable(name, request.params.arguments, caller, ensureSchema);
+                    if (!outcome.ok) return outcome.errorResponse;
+                    result = outcome.result;
+                } else {
+                    const call = () => {
+                        ensureSchema();
+                        return this.client.callTool(name, request.params.arguments, this.instanceId, caller);
+                    };
+                    let replayedBinding = false;
+                    try {
+                        result = await call();
+                    } catch (e) {
+                        // Both failures precede execution. Never replay a call under a changed definition.
+                        if (e instanceof NexusToolError && e.status === 412) {
+                            if (!await this.refreshTools()) throw e;
+                        } else if (e instanceof NexusTransportError && e.code === "ECONNREFUSED") {
+                            if (!await this.connect(true)) throw e;
+                        } else if (!replayedBinding && e instanceof NexusToolError && this.canReplayClaudeBinding(caller, e)) {
+                            replayedBinding = true;
+                            if (!await this.replayClaudeToolUse(caller, this.requestTimeoutMs)) throw e;
+                        } else throw e;
+                        result = await call();
+                    }
                 }
+                if (caller?.client === "claude" && caller.toolUseId) removeClaudeToolUse(caller.toolUseId);
                 // Every daemon result is a JSON object, so it goes out as structuredContent
                 // (data tools also publish an outputSchema for it; write tools do not). The
                 // JSON text keeps clients that only read content working (the spec's
@@ -202,7 +237,7 @@ export class NexusServer {
                     // The daemon is up but slow: it may still finish the call, so it is neither
                     // treated as gone nor retried (a write tool would run twice).
                     return {
-                        content: [{ type: "text", text: `n2n-nexus-host at ${this.endpoint} did not answer in time (${this.requestTimeoutMs} ms); the call may still complete there. Check its effect before calling ${request.params.name} again.` }],
+                        content: [{ type: "text", text: `n2n-nexus-host at ${this.endpoint} did not answer in time (${this.requestTimeoutMs} ms); the call may still complete there. Check its effect before calling ${name} again.` }],
                         isError: true
                     };
                 }
@@ -273,10 +308,190 @@ export class NexusServer {
         await this.server?.sendToolListChanged().catch(() => { });
     }
 
+    /** Whether the host's tool schema advertises `requestId` (false on 0.23.0 for reply/broadcast/report_task/create_task). */
+    private toolSupportsRequestId(tool: Tool | undefined): boolean {
+        const schema = tool?.inputSchema;
+        return isPlainObject(schema) && isPlainObject(schema.properties) && Object.hasOwn(schema.properties, "requestId");
+    }
+
+    /** Attach a generated requestId when the host supports it and the model omitted one. */
+    private prepareResendArgs(
+        name: string,
+        rawArgs: unknown,
+        tool: Tool,
+        caller: Caller | undefined,
+        generatedId: string,
+        omitGeneratedForCreateTask: boolean
+    ): { args: unknown; generatedRequestId: boolean; requestId: string | undefined; safeToRetryAfterConnect: boolean } {
+        if (!isPlainObject(rawArgs)) {
+            return { args: rawArgs, generatedRequestId: false, requestId: undefined, safeToRetryAfterConnect: false };
+        }
+        const hostSupports = this.toolSupportsRequestId(tool);
+        const modelId = typeof rawArgs.requestId === "string" && rawArgs.requestId.length > 0 ? rawArgs.requestId : undefined;
+        if (modelId) {
+            return { args: rawArgs, generatedRequestId: false, requestId: modelId, safeToRetryAfterConnect: hostSupports };
+        }
+        const hasTaskId = name === "assign_task" && typeof rawArgs.taskId === "string" && rawArgs.taskId.length > 0;
+        if (hostSupports) {
+            const skipCreateTask = name === "create_task" && (!caller || omitGeneratedForCreateTask);
+            if (!hasTaskId && !skipCreateTask) {
+                return {
+                    args: { ...rawArgs, requestId: generatedId },
+                    generatedRequestId: true,
+                    requestId: generatedId,
+                    safeToRetryAfterConnect: true
+                };
+            }
+            return { args: rawArgs, generatedRequestId: false, requestId: undefined, safeToRetryAfterConnect: hasTaskId };
+        }
+        // Older 0.23.0 host does not know requestId on this tool: omit it and never retry after connect.
+        return { args: rawArgs, generatedRequestId: false, requestId: undefined, safeToRetryAfterConnect: false };
+    }
+
+    private canReplayClaudeBinding(caller: Caller | undefined, error: NexusToolError): boolean {
+        return caller?.client === "claude" && Boolean(caller.toolUseId) && error.message.includes("carries no agent session");
+    }
+
+    private async replayClaudeToolUse(caller: Caller | undefined, timeoutMs: number): Promise<boolean> {
+        if (caller?.client !== "claude" || !caller.toolUseId) return false;
+        const input = loadClaudeToolUse(caller.toolUseId);
+        if (!input) return false;
+        await this.client.hook({ client: "claude", input }, timeoutMs);
+        return true;
+    }
+
+    private sleep(ms: number): Promise<void> {
+        if (ms <= 0 || this.stopped) return Promise.resolve();
+        return new Promise((resolve) => {
+            const finish = () => {
+                clearTimeout(timer);
+                this.sleepers.delete(finish);
+                resolve();
+            };
+            const timer = setTimeout(finish, ms);
+            this.sleepers.add(finish);
+        });
+    }
+
+    /**
+     * Execute one of RESEND_TOOLS with an adapter-generated requestId (when the host supports it),
+     * retrying across host outages or slow answers up to `resendTimeoutMs` (default 50 s).
+     * Explicit host refusals are never retried; against an older 0.23.0 host without requestId on
+     * reply/broadcast/report_task, retries happen only when the connection never succeeded.
+     */
+    private async callResendable(
+        name: string,
+        rawArgs: unknown,
+        caller: Caller | undefined,
+        ensureSchema: () => Tool
+    ): Promise<{ ok: true; result: unknown } | { ok: false; errorResponse: { content: Array<{ type: "text"; text: string }>; isError: true } }> {
+        const deadline = Date.now() + this.resendTimeoutMs;
+        const generatedId = randomUUID();
+        let delay = this.resendDelayMs;
+        let needReconnect = !this.connected;
+        let everConnected = false;
+        let refreshedFor412 = false;
+        let replayedBinding = false;
+        let omitGeneratedForCreateTask = false;
+        let lastError: NexusTransportError | undefined;
+        let lastUsedRequestId: string | undefined;
+
+        while (!this.stopped) {
+            const remaining = deadline - Date.now();
+            if (remaining <= 0) break;
+            const attemptTimeout = Math.max(1, Math.min(this.requestTimeoutMs, remaining));
+
+            if (needReconnect || !this.connected) {
+                const ok = await this.connect(false, attemptTimeout);
+                if (this.stopped) throw new NexusTransportError("MCP connection is closed");
+                if (!ok) {
+                    lastError = new NexusTransportError(`No connection to ${this.endpoint}`, "ECONNREFUSED", true);
+                    const wait = Math.min(delay, Math.max(0, deadline - Date.now()));
+                    if (wait <= 0) break;
+                    await this.sleep(wait);
+                    delay = Math.min(delay * 2, RESEND_MAX_DELAY_MS);
+                    continue;
+                }
+                needReconnect = false;
+            }
+
+            const current = ensureSchema();
+            const prepared = this.prepareResendArgs(name, rawArgs, current, caller, generatedId, omitGeneratedForCreateTask);
+            if (prepared.requestId) lastUsedRequestId = prepared.requestId;
+
+            try {
+                const result = await this.client.callTool(name, prepared.args, this.instanceId, caller, attemptTimeout);
+                return { ok: true, result };
+            } catch (e) {
+                if (e instanceof ProtocolError) throw e;
+                let transportErr: NexusTransportError | undefined;
+                if (e instanceof NexusToolError) {
+                    if (e.status === 412 && !refreshedFor412) {
+                        refreshedFor412 = true;
+                        if (!await this.refreshTools(attemptTimeout)) throw e;
+                        continue;
+                    }
+                    if (prepared.generatedRequestId && name === "create_task" && !omitGeneratedForCreateTask && e.message.includes("requestId needs a conversation")) {
+                        omitGeneratedForCreateTask = true;
+                        continue;
+                    }
+                    if (!replayedBinding && this.canReplayClaudeBinding(caller, e)) {
+                        try {
+                            const replayed = await this.replayClaudeToolUse(caller, attemptTimeout);
+                            replayedBinding = true;
+                            if (replayed) continue;
+                        } catch (replayErr) {
+                            if (replayErr instanceof NexusTransportError) transportErr = replayErr;
+                            else throw e;
+                        }
+                    }
+                    if (!transportErr) throw e;
+                } else if (e instanceof NexusTransportError) {
+                    transportErr = e;
+                } else {
+                    throw e;
+                }
+
+                lastError = transportErr;
+                if (!transportErr.beforeConnect) everConnected = true;
+                if (!transportErr.beforeConnect && !prepared.safeToRetryAfterConnect) {
+                    // Older host without requestId on this tool, after TCP connect: do not retry or duplicate.
+                    throw transportErr;
+                }
+                if (transportErr.beforeConnect || transportErr.code !== REQUEST_TIMEOUT_CODE) {
+                    needReconnect = true;
+                    replayedBinding = false;
+                }
+                const wait = Math.min(delay, Math.max(0, deadline - Date.now()));
+                if (wait <= 0) break;
+                await this.sleep(wait);
+                delay = Math.min(delay * 2, RESEND_MAX_DELAY_MS);
+            }
+        }
+
+        if (this.stopped) throw new NexusTransportError("MCP connection is closed");
+        if (!everConnected || lastError?.code !== REQUEST_TIMEOUT_CODE) {
+            await this.daemonUnavailable();
+        }
+        const waitedSec = Math.max(1, Math.round(this.resendTimeoutMs / 1000));
+        const reqNote = lastUsedRequestId ? ` (requestId: ${lastUsedRequestId})` : "";
+        const hint = lastError?.code === "ECONNREFUSED" ? ` ${noDaemonHint(this.endpoint)}` : "";
+        return {
+            ok: false,
+            errorResponse: {
+                content: [{
+                    type: "text",
+                    text: `This ${name} was not delivered${reqNote}: n2n-nexus-host at ${this.endpoint} did not respond within ${waitedSec} s. Your content is still here — please send it again once n2n-nexus-host is back.${hint}`
+                }],
+                isError: true
+            }
+        };
+    }
+
     /** Re-fetch the daemon's tool list; notify the client if it changed. */
-    private async refreshTools(): Promise<boolean> {
+    private async refreshTools(timeoutMs?: number): Promise<boolean> {
         try {
-            const tools = await this.client.fetchTools() as unknown as Tool[];
+            const tools = await this.client.fetchTools(timeoutMs) as unknown as Tool[];
             const before = JSON.stringify(this.cachedTools);
             this.cachedTools = tools;
             if (JSON.stringify(tools) !== before) await this.notifyToolsChanged();
@@ -292,7 +507,7 @@ export class NexusServer {
      * `refused` skips the attempt when the caller has just seen ECONNREFUSED
      * from the same endpoint.
      */
-    private async connect(refused = false): Promise<boolean> {
+    private async connect(refused = false, timeoutMs?: number): Promise<boolean> {
         if (this.discover) {
             // First the cached daemon; on every later attempt (it failed) a new lookup.
             const endpoint = await resolveEndpoint(DISCOVER_ENDPOINT, { fresh: this.looked });
@@ -303,7 +518,7 @@ export class NexusServer {
                 refused = false;                  // the refusal was from the previous endpoint
             }
         }
-        return !refused && await this.tryConnect();
+        return !refused && await this.tryConnect(timeoutMs);
     }
 
     private useEndpoint(endpoint: string): void {
@@ -313,9 +528,9 @@ export class NexusServer {
         if (this.connected) this.sessions.setEndpoint(this.client.linkURL);
     }
 
-    private async tryConnect(): Promise<boolean> {
+    private async tryConnect(timeoutMs?: number): Promise<boolean> {
         try {
-            const tools = await this.client.fetchTools();
+            const tools = await this.client.fetchTools(timeoutMs);
             if (this.stopped) return false;
             // JSON Schema produced by the daemon; the SDK models it as JSON values.
             this.cachedTools = tools as unknown as Tool[];
@@ -341,6 +556,7 @@ export class NexusServer {
     shutdown(): Promise<void> {
         if (this.shutdownPromise) return this.shutdownPromise;
         this.stopped = true;
+        for (const wake of [...this.sleepers]) wake();
         this.sessions.setEndpoint(undefined);
         this.stopRetry();
         this.shutdownPromise = (async () => {

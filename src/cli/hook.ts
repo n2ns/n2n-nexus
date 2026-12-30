@@ -22,6 +22,7 @@ import {
 import { NexusClient, NexusTransportError, REQUEST_TIMEOUT_CODE } from "../client/nexus-client.js";
 import { DISCOVER_ENDPOINT, configuredEndpoint, markUnreachable, resolveEndpoint, unreachableFor } from "../client/discovery.js";
 import { deliverWake, removeWakeFile, takeWake, watchPaths } from "./claude-wake.js";
+import { saveClaudeToolUse } from "./claude-tool-use.js";
 import { SHELL_NAMES, hookClientPid, parsePid, processAlive } from "./client-process.js";
 import { machineInfo } from "./machine.js";
 import { cleanTitle, readTitle } from "./title.js";
@@ -174,6 +175,11 @@ async function forwardEvent(argv: string[], client: HookClient, configured: stri
     }
     // Every event says where the conversation runs; the host refuses one without it.
     input.machine = machineInfo();
+    // Keep a short-lived local copy of Claude Code's PreToolUse binding for our own MCP
+    // tools so the MCP adapter can re-bind after a host outage or restart.
+    if (client === "claude" && event === "PreToolUse" && typeof input.tool_name === "string" && input.tool_name.startsWith(`mcp__${MCP_SERVER_NAME}__`)) {
+        saveClaudeToolUse(input);
+    }
     // A pi process names itself (--client-pid, its extension passes it): tool calls from it find the session.
     if (client === "pi") {
         const pid = parsePid(argValue(argv, "--client-pid"));

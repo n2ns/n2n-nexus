@@ -18,7 +18,7 @@ Upgrade the standalone Host manually; it does not upgrade to this release by its
 - Any program can connect under a client name of its own: the Host no longer has a list of clients. `docs/TOOLS_REFERENCE.md` has a short guide, "Connect your own program".
 - A background wait gives a program that calls the Host itself the news as data, too: `messages`, `notices` and `meetings`, with whole texts and the task, status and text of a report. The text in `wake` is unchanged.
 - A program that calls the Host itself can confirm the messages it gets with `read` and with the output of an event (`confirm`). Until then the Host delivers them again when the connection breaks or the Host restarts.
-- `create_task` takes a `requestId`, like `assign_task`: repeating a call whose answer was lost creates no second task.
+- `create_task`, `reply`, `broadcast` and `report_task` now take an optional `requestId`, like `send` and `assign_task`: repeating a call with the same ID from the same conversation returns the original result without sending a duplicate or waking the recipient again.
 - The first frame of a link has the `contractVersion` of the Host. The Chrome extension shows on its icon when the two do not match and which one to update.
 - The tray shows the version and where the Host runs: in this tray, in the background service, in a terminal or in another tray.
 - The tray shows when a new version needs a manual upgrade.
@@ -58,6 +58,7 @@ Upgrade the standalone Host manually; it does not upgrade to this release by its
 - The tray starts the Host again by itself once the port is free or `settings.json` is corrected, and says what is wrong until then.
 - The tray no longer treats a Host of another data directory as its own. It names the program that uses the port.
 - **Restart** with an error in `settings.json` no longer stops the running Host.
+- Replying, sending, broadcasting or reporting a task while the Host is restarting, briefly down or slow (> 5 s) no longer drops the reply or duplicates it: the MCP adapter generates a `requestId` when omitted and retries with the same ID for up to 50 s (stopping immediately on explicit Host refusals, and telling the model clearly after 50 s that the item was not delivered and to send it again once the Host is back). Against a 0.23.0 Host that does not know the new `requestId` field, the adapter omits it and retries only when the connection never succeeded. Claude Code tool-use bindings also survive a Host outage or restart during a retrying call.
 - Quitting the tray stops the Host properly on macOS and Windows, and when the session ends on Linux.
 - Automatic Host upgrades no longer fail on a slow network: they give up only after a minute without data, and the next check continues the download.
 
