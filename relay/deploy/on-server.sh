@@ -1,10 +1,12 @@
 #!/bin/bash
 # The part of a deployment that runs on the server, as root. deploy.sh uploads and starts it.
-# usage: on-server.sh install <release> | publish <domain> | rollback | remove <domain>
+# usage: on-server.sh install <release> | publish <domain> | rollback [<release>] | remove <domain>
 #   install   switch to the uploaded release, on 127.0.0.1 only. Goes back if it does not work
 #   publish   get the certificate and open the relay to the public through Nginx. Puts the files of Nginx
 #             back if it does not work
-#   rollback  switch to the release before. Goes back if that does not work
+#   rollback  switch to the release before, or to a named one that is still there. Goes back if that does not work
+# A release that cannot read the database of now gets the last one saved in its own format. Every switch saves the
+# database first.
 #   remove    stop the service and take it out of Nginx. The database and the releases stay
 # Only touches what belongs to the relay: the user nexus-relay, /opt/nexus-relay, /var/lib/nexus-relay, the service
 # nexus-relay, and the files of its own domain for Nginx and Certbot.
@@ -13,8 +15,10 @@ set -euo pipefail
 base=/opt/nexus-relay
 data=/var/lib/nexus-relay
 unit=/etc/systemd/system/nexus-relay.service
-# How many saved databases stay.
+# How many saved databases stay, besides the last one in each format.
 keep=5
+# Where this run has saved the database.
+saved=''
 here=$(cd "$(dirname "$0")" && pwd)
 
 healthy() {
@@ -46,12 +50,14 @@ use_unit() {
     systemctl daemon-reload
 }
 
-# go_back <current> <previous>: when a switch has failed, put both links and the service file back, and
-# run what ran before. Each step counts, even if another one fails.
+# go_back <current> <previous>: when a switch has failed, put both links, the service file and the database
+# back, and run what ran before. Each step counts, even if another one fails.
 go_back() {
     trap - EXIT
     set +e
     echo "going back to ${1:-no release}" >&2
+    systemctl stop nexus-relay
+    [ -z "$saved" ] || put_back "$saved" || echo "the database of before is still in $saved" >&2
     point current "$1"
     point previous "$2"
     if [ -n "$1" ]; then
@@ -74,17 +80,27 @@ start_relay() {
 }
 
 rollback() {
-    local current previous
+    local current previous target
     current=$(readlink "$base/current")
-    previous=$(readlink "$base/previous") || { echo "there is no release before" >&2; return 1; }
+    previous=$(readlink "$base/previous") || previous=''
+    target=${1:+releases/$1}
+    target=${target:-$previous}
+    if [ -z "$target" ] || [ ! -x "$base/$target/nexus-relay" ] || [ "$target" = "$current" ]; then
+        echo "there is no such release to go back to. It runs ${current#releases/}, and here are:" >&2
+        ls "$base/releases" >&2
+        return 1
+    fi
     # shellcheck disable=SC2064 # The names of now.
     trap "go_back '$current' '$previous'" EXIT
-    use_unit "$previous"
-    point current "$previous"
+    systemctl stop nexus-relay
+    change_database "$current" "$target"
+    use_unit "$target"
+    point current "$target"
     point previous "$current"
     start_relay
     trap - EXIT
-    echo "back to $previous"
+    drop_old_backups
+    echo "back to ${target#releases/}, before it was ${current#releases/}"
 }
 
 nginx_files() {
@@ -119,7 +135,8 @@ fill() {
     sed "s/@DOMAIN@/$1/g" "${@:2}"
 }
 
-# Save the database while the service is stopped, so that the files belong together.
+# save_database <release>: save the database that this release has used. The service is stopped, so the files belong
+# together.
 save_database() {
     local backup
     backup="$data/backups/$(date -u +%Y%m%dT%H%M%SZ)"
@@ -128,14 +145,59 @@ save_database() {
         rm -rf "$backup"
         return 1
     fi
+    # After a hard stop the last changes are still in relay.db-wal. Opening the copy brings them into relay.db.
+    [ -z "$1" ] || "$base/$1/nexus-relay" device list --db "$backup/relay.db" >/dev/null || true
+    saved=$backup
     echo "database saved in $backup"
 }
 
-# The names are dates, so the oldest come first.
+# The format of a database: what SQLite calls user_version, at byte 60 of the file.
+format() {
+    od -An -j60 -N4 -tu1 "$1/relay.db" | tr -d ' '
+}
+
+# put_back <backup>: make a saved database the current one again.
+put_back() {
+    rm -rf "$data/restore"
+    mkdir -m 0700 "$data/restore"
+    cp -p "$1"/relay.db* "$data/restore/" || return 1
+    rm -f "$data"/relay.db*
+    mv "$data"/restore/relay.db* "$data/" || return 1
+    rmdir "$data/restore"
+}
+
+# change_database <from> <to>: save the database, and note its format in the release that has used it. If the
+# other release has used another format, it gets the last database saved in that one.
+change_database() {
+    local now wanted all i
+    [ -f "$data/relay.db" ] || return 0
+    save_database "$1"
+    now=$(format "$saved")
+    [ -z "$1" ] || echo "$now" >"$base/$1/format"
+    [ -f "$base/$2/format" ] || return 0
+    wanted=$(cat "$base/$2/format")
+    [ "$wanted" != "$now" ] || return 0
+    all=("$data"/backups/*T*Z)
+    for ((i = ${#all[@]} - 1; i >= 0; i--)); do
+        if [ "$(format "${all[i]}")" = "$wanted" ]; then
+            put_back "${all[i]}"
+            echo "${2#releases/} gets its own database back, from ${all[i]}"
+            return 0
+        fi
+    done
+    echo "there is no saved database that ${2#releases/} can read" >&2
+    return 1
+}
+
+# The names are dates, so the newest come last.
 drop_old_backups() {
-    local all=("$data"/backups/*T*Z) i
-    for ((i = 0; i < ${#all[@]} - keep; i++)); do
-        rm -rf "${all[i]}"
+    local all=("$data"/backups/*T*Z) i seen=' ' format
+    for ((i = ${#all[@]} - 1; i >= 0; i--)); do
+        format=$(format "${all[i]}")
+        if [ $((${#all[@]} - i)) -gt "$keep" ] && [[ $seen == *" $format "* ]]; then
+            rm -rf "${all[i]}"
+        fi
+        seen+="$format "
     done
 }
 
@@ -155,11 +217,9 @@ install_release() {
 
     # shellcheck disable=SC2064 # The names of now.
     trap "go_back '$old' '$older'" EXIT
+    [ -z "$old" ] || systemctl stop nexus-relay
+    change_database "$old" "releases/$release"
     use_unit "releases/$release"
-    if [ -f "$data/relay.db" ]; then
-        systemctl stop nexus-relay
-        save_database
-    fi
     if [ -n "$old" ] && [ "$old" != "releases/$release" ]; then
         point previous "$old"
     fi
@@ -168,7 +228,7 @@ install_release() {
     start_relay
     trap - EXIT
     drop_old_backups
-    echo "installed $release"
+    echo "installed $release, before it was ${old#releases/}"
 }
 
 publish() {
@@ -208,7 +268,7 @@ publish() {
 case ${1-} in
 install) install_release "${2:?release}" ;;
 publish) publish "${2:?domain}" ;;
-rollback) rollback ;;
+rollback) rollback "${2-}" ;;
 remove)
     systemctl disable --now nexus-relay
     remove_nginx "${2:?domain}"
