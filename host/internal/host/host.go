@@ -108,11 +108,7 @@ func start(o Options, lock *Lock) (*Host, error) {
 	if o.Test.ListenWaitMs > 0 {
 		listenWait = time.Duration(o.Test.ListenWaitMs) * time.Millisecond
 	}
-	ag, err := agents.New(agents.Options{Store: st, Clock: clk, Contract: contract, Logger: o.Logger, ListenWait: listenWait, MaxAutoTurns: o.Settings.MaxAutoTurns, RetentionDays: o.Settings.RetentionDays})
-	if err != nil {
-		st.Close()
-		return nil, err
-	}
+	ag := agents.New(agents.Options{Store: st, Clock: clk, Contract: contract, Logger: o.Logger, ListenWait: listenWait, MaxAutoTurns: o.Settings.MaxAutoTurns, RetentionDays: o.Settings.RetentionDays})
 	// A host bound to a name is addressed by that name, by its own health probes among others.
 	allowed := o.Settings.AllowedHosts
 	if o.Settings.Host != "" && net.ParseIP(o.Settings.Host) == nil {

@@ -55,7 +55,7 @@ type Agents struct {
 	waiters map[string][]*waiter
 	// Before a Claude interrupt or failure: old inbox items alone must not restart the turn.
 	interrupted map[string]*interruption
-	// The current prompt of each Claude session, when provided.
+	// The current prompt or turn of each session whose client names it.
 	prompts map[string]string
 	// Pending Claude approvals and their tool calls in the current batch.
 	approvals map[string]approvalBatch
@@ -123,7 +123,7 @@ type waiter struct {
 }
 
 // New starts with offline profiles. Only fresh client activity establishes presence.
-func New(o Options) (*Agents, error) {
+func New(o Options) *Agents {
 	if o.Clock == nil {
 		o.Clock = clock.System{}
 	}
@@ -148,7 +148,7 @@ func New(o Options) (*Agents, error) {
 		toolAnnounced: map[string][]string{},
 		toolMeetings:  map[string]map[string]int64{},
 		goingOffline:  map[string]bool{},
-	}, nil
+	}
 }
 
 // Register adds the direct-message tools and the hook handler to srv.
@@ -456,7 +456,7 @@ func newDispatchID() string {
 // session leaves working (listening while another wait holds it, else idle),
 // and the automatic turn and wake time it counted are taken back; any wait
 // still held is woken to deliver it again; the failure is logged (host.log).
-// A success, an unknown id or a wake that a real hook event of the session
+// A success (but one after an interrupt of Codex, see below), an unknown id or a wake that a real hook event of the session
 // already followed changes nothing (mu held).
 func (a *Agents) wakeResult(sessionID, dispatchID string, ok bool) error {
 	d := a.dispatches[sessionID]
@@ -465,6 +465,11 @@ func (a *Agents) wakeResult(sessionID, dispatchID string, ok bool) error {
 	}
 	delete(a.dispatches, sessionID)
 	if ok {
+		if prior := a.interrupted[sessionID]; prior != nil && prior.armed && strings.HasPrefix(sessionID, "codex:") {
+			// After an interrupt Codex can hold the queued turn back until the user goes on: its
+			// UserPromptSubmit says when it begins.
+			return a.storage.setStatusIf(sessionID, "working", "idle")
+		}
 		return nil
 	}
 	a.o.Logger.Printf("agents: wake %s of %s was not delivered (the client reported the wake failed): its %d message(s) and %d notice(s) count as not announced and are delivered again", dispatchID, sessionID, len(d.messageIDs), len(d.noticeIDs))

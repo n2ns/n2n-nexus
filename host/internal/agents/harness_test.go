@@ -66,7 +66,7 @@ func start(t *testing.T, opts ...hostOption) *harness {
 	h := &harness{t: t, dir: t.TempDir(), clk: &clock.Settable{}, t0: time.UnixMilli(time.Now().UnixMilli()), machines: map[string]any{}}
 	h.clk.Set(h.t0)
 	h.opts = Options{Clock: h.clk, Contract: testContract, Logger: log.New(io.Discard, "", 0),
-		ListenWait: listenMS * time.Millisecond, MaxAutoTurns: testContract.Hook.Limits.DefaultMaxAutoTurns, RetentionDays: 7}
+		ListenWait: listenMS * time.Millisecond, RetentionDays: 7}
 	for _, o := range opts {
 		o(&h.opts)
 	}
@@ -84,10 +84,7 @@ func (h *harness) open() {
 	h.st = st
 	o := h.opts
 	o.Store = st
-	ag, err := New(o)
-	if err != nil {
-		h.t.Fatal(err)
-	}
+	ag := New(o)
 	h.ag = ag
 	srv := api.New(api.Options{Version: "test", Contract: testContract, Clock: h.clk, RateLimit: 10000, RateBurst: 10000, Logger: o.Logger})
 	ag.Register(srv)

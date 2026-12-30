@@ -160,6 +160,12 @@ func (a *conversationStore) touch(id, client, cwd string, m *machine, now time.T
 	})
 }
 
+// setCwd records the directory the conversation goes on in. Its name stays: others address it by that.
+func (a *conversationStore) setCwd(id, cwd string) error {
+	_, err := a.db().ExecContext(bg, "UPDATE agent_sessions SET cwd = ? WHERE id = ? AND cwd != ?", cwd, id, cwd)
+	return err
+}
+
 // Only cleanup needs a durable retention boundary. Round up so a restart
 // cannot expire a profile early. Live ordering and expiry use the exact clock.
 func retentionHour(now time.Time) string {
@@ -462,11 +468,6 @@ func (a *conversationStore) holdsTaskFrom(assigneeID, ownerID string, now time.T
 			AND t.status IN ('pending', 'running') AND COALESCE(`+taskdispatch.Deadline+` > ?, 1))`,
 		assigneeID, ownerID, now.UnixMilli()).Scan(&held)
 	return held, err
-}
-
-// onlineSessions: the sessions other than selfID that are not offline, most recent first.
-func (a *conversationStore) onlineSessions(selfID string) ([]*session, error) {
-	return querySessions(a.db(), "SELECT "+sessionColumns+" FROM session_states WHERE id != ? AND status != 'offline' ORDER BY last_active_at DESC", selfID)
 }
 
 // bindToolUse records which session, and which sub-agent of it (agentID, "" for the

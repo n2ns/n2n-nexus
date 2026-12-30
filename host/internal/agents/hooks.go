@@ -280,7 +280,7 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 	}
 	promptID, _ := input["prompt_id"].(string)
 	piInterrupt := client == "pi" && event == "Interrupt"
-	interrupted := piInterrupt || (client == "claude" && (event == "Interrupt" || event == "StopFailure"))
+	interrupted := piInterrupt || (client == "claude" && (event == "Interrupt" || event == "StopFailure")) || (client == "codex" && event == "Interrupt")
 	if interrupted {
 		if agentID != "" {
 			return nil, nil, nil
@@ -327,6 +327,12 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 	cwd = oneLine(cwd)
 	if err := a.storage.touch(id, client, cwd, m, now); err != nil {
 		return nil, nil, err
+	}
+	// The conversation can go on in another directory. A tool event only names the one a command ran in.
+	if cwd != "" && agentID == "" && (event == "SessionStart" || event == "UserPromptSubmit") {
+		if err := a.storage.setCwd(id, cwd); err != nil {
+			return nil, nil, err
+		}
 	}
 	delete(a.disconnected, id)
 	if event == "SessionStart" {
@@ -403,7 +409,6 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		delete(a.approvals, id)
 		if piInterrupt {
 			delete(a.prompts, id)
-			return nil, nil, a.idle(id, now)
 		}
 		before, err := a.gather(id, true, false)
 		if err != nil {
@@ -524,6 +529,11 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		}
 		a.monitorTurn(id, false)
 		out, err := a.stop(client, id, input)
+		// Codex can report the same turn as interrupted after its Stop has ended it here and the
+		// wait has begun another: that Interrupt must match no turn. One after a held Stop still does.
+		if client == "codex" && out == nil && promptID != "" && a.prompts[id] == promptID {
+			a.prompts[id] = promptID + " ended"
+		}
 		return out, nil, err
 	case "SessionEnd":
 		if err := a.endSession(client, id, now); err != nil || !leaves {
@@ -567,7 +577,10 @@ func (a *Agents) stop(client, id string, input map[string]any) (map[string]any, 
 	toolMeetings := a.toolMeetings[id]
 	delete(a.toolAnnounced, id)
 	delete(a.toolMeetings, id)
-	if active, _ := input["stop_hook_active"].(bool); !active {
+	// An interrupted Codex turn does not go on, so its Stop holds nothing: the wait delivers what came since.
+	prior := a.interrupted[id]
+	stopped := client == "codex" && prior != nil && prior.armed
+	if active, _ := input["stop_hook_active"].(bool); !active && !stopped {
 		// Past the automatic-turn limit, direct messages wait for the user; meeting news still holds the Stop.
 		b, err := a.gather(id, true, !a.autoTurnAllowed(id))
 		if err != nil {
