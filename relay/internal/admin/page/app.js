@@ -196,7 +196,7 @@ $("add-form").addEventListener("submit", (event) => {
   press(form.querySelector(".main"), form.querySelector(".error"), async () => {
     const added = await ask("devices", {
       name: form.elements.name.value,
-      kind: form.elements.kind.value,
+      kind: "host",
     });
     $("add-dialog").close();
     chosen = added;

@@ -1,5 +1,5 @@
 // Package admin is the page where the user sees the devices and the state of the
-// relay, registers devices and revokes them. A registered device can have things done
+// relay, registers hosts and revokes devices. A registered device can have things done
 // on the user's computer, so everything but the login itself needs a session, and there
 // is no page at all until `nexus-relay admin password` has made a password.
 package admin
@@ -75,7 +75,7 @@ func New(s *store.Store, relay Connections, log *slog.Logger, version string) ht
 	mux.HandleFunc("GET /admin/style.css", file("style.css"))
 	mux.HandleFunc("POST /admin/api/login", a.logIn)
 	mux.HandleFunc("GET /admin/api/state", a.withSession(a.state))
-	mux.HandleFunc("POST /admin/api/devices", a.withSession(a.addDevice))
+	mux.HandleFunc("POST /admin/api/devices", a.withSession(a.addHost))
 	mux.HandleFunc("POST /admin/api/devices/{id}/revoke", a.withSession(a.revokeDevice))
 	mux.HandleFunc("POST /admin/api/logout", a.withSession(a.logOut))
 	return safeHeaders(a.ifOpen(a.fromThePage(mux)))
@@ -250,8 +250,8 @@ func (a *admin) state(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
-// addDevice answers with the pairing code, which nobody can get a second time.
-func (a *admin) addDevice(w http.ResponseWriter, r *http.Request) {
+// addHost answers with the pairing code, which nobody can get a second time.
+func (a *admin) addHost(w http.ResponseWriter, r *http.Request) {
 	var wanted struct {
 		Name string `json:"name"`
 		Kind string `json:"kind"`
@@ -259,11 +259,11 @@ func (a *admin) addDevice(w http.ResponseWriter, r *http.Request) {
 	if !read(w, r, &wanted) {
 		return
 	}
-	if wanted.Kind != store.Host && wanted.Kind != store.Phone {
-		fail(w, http.StatusBadRequest, "要选是手机还是电脑")
+	if wanted.Kind != store.Host {
+		fail(w, http.StatusBadRequest, "这里只能添加电脑，请在电脑上配对手机")
 		return
 	}
-	device, token, err := a.store.AddDevice(wanted.Name, wanted.Kind)
+	device, token, err := a.store.AddDevice(wanted.Name, store.Host)
 	switch {
 	case errors.Is(err, store.ErrName):
 		fail(w, http.StatusBadRequest, fmt.Sprintf("名字要有 1 到 %d 个字", store.LongestName))

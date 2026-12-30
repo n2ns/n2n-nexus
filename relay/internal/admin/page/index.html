@@ -35,7 +35,7 @@
   <section>
     <div class="title">
       <h2>设备</h2>
-      <button id="add" class="main">添加设备</button>
+      <button id="add" class="main">添加电脑</button>
     </div>
     <ul id="devices"></ul>
     <details id="revoked" hidden>
@@ -47,14 +47,10 @@
 
 <dialog id="add-dialog" aria-labelledby="add-title">
   <form id="add-form" method="post" action="/admin/api/devices">
-    <h2 id="add-title">添加设备</h2>
-    <label for="name">名字</label>
-    <input id="name" name="name" maxlength="40" autocomplete="off" placeholder="比如：我的手机" required>
-    <fieldset>
-      <legend>它是什么</legend>
-      <label><input type="radio" name="kind" value="phone" checked> <span>手机<small>出门时经中枢连到电脑</small></span></label>
-      <label><input type="radio" name="kind" value="host"> <span>电脑<small>运行 Nexus Host 的那台，同时只连一台</small></span></label>
-    </fieldset>
+    <h2 id="add-title">添加电脑</h2>
+    <label for="name">电脑名称</label>
+    <input id="name" name="name" maxlength="40" autocomplete="off" placeholder="比如家里的电脑" required>
+    <p>要配对手机，请在电脑上打开老六的“设置 → 连接”。</p>
     <p class="error" role="alert"></p>
     <div class="buttons">
       <button type="button" class="close">取消</button>
@@ -65,7 +61,7 @@
 
 <dialog id="pair-dialog" aria-labelledby="pair-title">
   <h2 id="pair-title"></h2>
-  <p>手机扫码，或者复制配对码，粘贴到要连的手机或电脑上。<strong>只显示这一次</strong>，拿到它就能连上中枢，不要发给别人。</p>
+  <p>在要连接的电脑上，把配对码粘贴到老六的“设置 → 连接”，也可运行 <code>n2n-nexus-host relay pair</code> 后粘贴。<strong>只显示这一次</strong>，拿到它就能连上中枢，不要发给别人。</p>
   <div id="qr"></div>
   <textarea id="pair" readonly rows="4" aria-label="配对码"></textarea>
   <p id="pair-state" role="status"></p>
@@ -77,7 +73,7 @@
 
 <dialog id="revoke-dialog" aria-labelledby="revoke-title">
   <h2 id="revoke-title"></h2>
-  <p>它会马上断开，配对码从此没用。要再用这台设备，只能重新添加。</p>
+  <p>它会马上断开，配对码从此没用。要再用这台设备，请重新配对。</p>
   <p class="error" role="alert"></p>
   <div class="buttons">
     <button type="button" class="close">取消</button>
