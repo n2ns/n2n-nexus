@@ -56,9 +56,8 @@ export const HOOK = readContract<{
     discoveryQueryBytes: number;
     backgroundWaitEvent: string;
     wakeResultEvent: string;
-    agentStatuses: string[];
     timing: Record<"listenWaitMs" | "toolUseBindingTtlMs" | "messageTtlMs" | "idleSubscriptionTtlMs" | "staleSessionMs" | "wakePromptWindowMs", number>;
-    limits: { defaultMaxAutoTurns: number; maxMessageChars: number; maxNoteChars: number; previewChars: number; notifyListLimit: number; notifyTextChars: number; maxHostnameChars: number };
+    limits: { maxMessageChars: number; maxNoteChars: number; previewChars: number; notifyListLimit: number; notifyTextChars: number; maxHostnameChars: number };
     texts: Record<"noticePrefix" | "notifyClosing" | "stopClosing" | "statusNote" | "sessionStartClosing" | "collaborationRules" | "messageTrustNote" | "messageEnd" | "messageCut" | "replyInstruction" | "readRest" | "replyTool" | "noAgentSessionError"
         | "briefMessages" | "briefNotices" | "briefWake" | "briefHold"
         | "meetingReadRest" | "seatSender" | "seatTaken" | "seatMoved" | "seatVeto" | "aiConsensus" | "aiConsensusLost" | "proposedEnd" | "noReplyMark" | "taskAssignmentNote", string>;

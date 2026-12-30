@@ -1,5 +1,5 @@
 {
-  "contractVersion": 7,
+  "contractVersion": 6,
   "errorBody": {
     "type": "object",
     "properties": {
@@ -21,7 +21,7 @@
         "ok": true,
         "service": "n2n-nexus",
         "version": "<host version>",
-        "contractVersion": 7,
+        "contractVersion": 6,
         "hostId": "<random ID of this host, made at its first start; it tells hosts apart and is no secret>",
         "sessions": {
           "online": "<number of agent sessions not offline>"

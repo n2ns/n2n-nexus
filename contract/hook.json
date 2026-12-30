@@ -1,5 +1,5 @@
 {
-  "contractVersion": 7,
+  "contractVersion": 6,
   "clients": [
     "claude",
     "codex",
@@ -44,12 +44,6 @@
   ],
   "backgroundWaitEvent": "BackgroundWait",
   "wakeResultEvent": "WakeResult",
-  "agentStatuses": [
-    "working",
-    "idle",
-    "listening",
-    "offline"
-  ],
   "timing": {
     "listenWaitMs": 590000,
     "waitRequestTimeoutMs": 595000,
@@ -70,11 +64,9 @@
     "assignmentAcceptMs": 120000
   },
   "limits": {
-    "defaultMaxAutoTurns": 0,
     "maxMessageChars": 32000,
     "maxNoteChars": 200,
     "maxTitleChars": 80,
-    "sessionNamePattern": "^[A-Za-z0-9._@#-]{1,48}$",
     "previewChars": 100,
     "notifyListLimit": 5,
     "notifyTextChars": 5000,
