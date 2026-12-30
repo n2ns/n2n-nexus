@@ -20,7 +20,12 @@ func TestPairingFileIsForThisUserAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "D:P(A;;FA;;;" + user.User.Sid.String() + ")"; sd.String() != want {
+	// Windows can render the same SID as an SDDL alias (e.g. LA on CI).
+	want, err := windows.SecurityDescriptorFromString("D:P(A;;FA;;;" + user.User.Sid.String() + ")")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sd.String() != want.String() {
 		t.Fatalf("access list %s, want %s", sd, want)
 	}
 }
