@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
@@ -311,10 +311,10 @@ describe("MCP adapter requestId generation and retry", () => {
 
     it("replays a saved Claude PreToolUse binding when the host was down during PreToolUse or restarted before reply", async () => {
         const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "nexus-claude-bind-"));
-        const prevHome = process.env.HOME;
-        process.env.HOME = tmpHome;
+        vi.stubEnv("HOME", tmpHome);
+        vi.stubEnv("USERPROFILE", tmpHome); // the home directory on Windows
         cleanups.push(() => {
-            process.env.HOME = prevHome;
+            vi.unstubAllEnvs();
             fs.rmSync(tmpHome, { recursive: true, force: true });
         });
 
