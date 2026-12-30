@@ -404,19 +404,33 @@ describe("doctor", () => {
         fs.mkdirSync(path.dirname(cli), { recursive: true });
         fs.writeFileSync(hooksFile, JSON.stringify({ other: {}, "n2n-nexus": antigravityHook(NODE, ENTRY, endpoint) }));
         fs.writeFileSync(ruleFile, renderRule(endpoint, DIRECT_MESSAGE_RULE));
-        fs.writeFileSync(path.join(config, "config.json"), JSON.stringify({ userSettings: { globalPermissionGrants: { allow: [waiterGrant(endpoint)] } } }));
-        fs.writeFileSync(cli, JSON.stringify({ permissions: { allow: ["command(ls)", waiterGrant(endpoint)] } }));
+        const mcpGrant = "mcp(n2n-nexus/*)";
+        fs.writeFileSync(path.join(config, "config.json"), JSON.stringify({ userSettings: { globalPermissionGrants: { allow: [waiterGrant(endpoint), mcpGrant] } } }));
+        fs.writeFileSync(cli, JSON.stringify({ permissions: { allow: ["command(ls)", waiterGrant(endpoint), mcpGrant] } }));
         fs.writeFileSync(path.join(config, "mcp_config.json"), JSON.stringify({ mcpServers: { "n2n-nexus": { command: NODE, args: MCP_ARGS, env: { NEXUS_ENDPOINT: endpoint } } } }));
 
         const passed = await run(["antigravity"], "http://127.0.0.2:1", bin);
         expect(passed.stdout).toContain(`ok   hook Node ${NODE}`);
         expect(passed.stdout).toContain(`ok   hook entry ${ENTRY}`);
         expect(passed.stdout).toContain(`ok   rule ${ruleFile}: ok`);
+        expect(passed.stdout).toContain(`ok   IDE grant in ${path.join(config, "config.json")}: ${waiterGrant(endpoint)}`);
+        expect(passed.stdout).toContain(`ok   IDE grant in ${path.join(config, "config.json")}: ${mcpGrant}`);
         expect(passed.stdout).toContain(`ok   CLI grant in ${cli}: ${waiterGrant(endpoint)}`);
+        expect(passed.stdout).toContain(`ok   CLI grant in ${cli}: ${mcpGrant}`);
         expect(passed.stdout).toContain("ok   waiter command n2n-nexus on PATH");
         expect(passed.stdout).toContain(`ok   MCP npx ${NPX}`);
         expect(passed.stdout).toContain(hostOk(endpoint));          // the endpoint the hooks name, not NEXUS_ENDPOINT
         expect(passed.code, passed.stdout).toBe(0);
+
+        // Missing only one grant reports specifically which grant is missing while keeping the other ok.
+        fs.writeFileSync(path.join(config, "config.json"), JSON.stringify({ userSettings: { globalPermissionGrants: { allow: [waiterGrant(endpoint)] } } }));
+        fs.writeFileSync(cli, JSON.stringify({ permissions: { allow: [mcpGrant] } }));
+        const partial = await run(["antigravity"], endpoint, bin);
+        expect(partial.code).toBe(1);
+        expect(partial.stdout).toContain(`ok   IDE grant in ${path.join(config, "config.json")}: ${waiterGrant(endpoint)}`);
+        expect(partial.stdout).toContain(`FAIL IDE grant in ${path.join(config, "config.json")}: ${mcpGrant} missing`);
+        expect(partial.stdout).toContain(`FAIL CLI grant in ${cli}: ${waiterGrant(endpoint)} missing`);
+        expect(partial.stdout).toContain(`ok   CLI grant in ${cli}: ${mcpGrant}`);
 
         // Each part missing or out of step is reported.
         fs.writeFileSync(cli, JSON.stringify({ permissions: { allow: [waiterGrant()] } }));
@@ -429,6 +443,7 @@ describe("doctor", () => {
         expect(failed.stdout).toContain(`FAIL hook "n2n-nexus" Stop in ${hooksFile}: missing`);
         expect(failed.stdout).toContain(`FAIL rule ${ruleFile}: does not name the waiter command n2n-nexus hook antigravity --wait --endpoint ${endpoint}`);
         expect(failed.stdout).toContain(`FAIL CLI grant in ${cli}: ${waiterGrant(endpoint)} missing`);
+        expect(failed.stdout).toContain(`FAIL CLI grant in ${cli}: ${mcpGrant} missing`);
         expect(failed.stdout).toContain("FAIL waiter command n2n-nexus on PATH: not found");
         expect(failed.stdout).toContain(process.platform === "win32" ? "npm i -g n2n-nexus@latest" : 'npm install -g --prefix "$HOME/.local"');
         expect(failed.stdout).toContain('fix: run "n2n-nexus install antigravity" again');

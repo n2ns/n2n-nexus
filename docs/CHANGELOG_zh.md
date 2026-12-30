@@ -62,6 +62,7 @@
 - 端口空出来或 `settings.json` 改正后，托盘会自动启动 Host；在此之前会写明问题所在。
 - 托盘不再把别的数据目录的 Host 当成自己的，会写明是哪个程序占用了端口。
 - `settings.json` 有误时点**重启**，不再停掉正在运行的 Host。
+- Antigravity 在开启终端沙箱的默认 `Auto` 模式下现在可以免弹窗启动消息等待器并回复直接消息：`install antigravity` 在 `~/.gemini/config/rules/n2n-nexus.md` 中指示模型在可用时传 `BypassSandbox: true`，并在两个权限文件（IDE `config.json` 和 CLI `settings.json`）中把 `mcp(n2n-nexus/*)` 与 `command(n2n-nexus hook antigravity --wait ...)` 一并写入，不改动用户原有权限、沙箱设置或全局权限模式；`uninstall antigravity` 一起移除这两条授权，`doctor antigravity` 同时检查两条，老版本升级会自动刷新规则并补齐缺少的授权。已在个人账号的 `agy` CLI 下实测通过；商业/企业账号与桌面版 Antigravity IDE 尚未实测。
 - 在 macOS 和 Windows 上退出托盘，以及在 Linux 上结束会话时，会正常停止 Host。
 - 网络慢时 Host 自动升级不再失败：连续一分钟收不到数据才放弃，下次检查时接着下载。
 

@@ -62,6 +62,7 @@ Upgrade the standalone Host manually; it does not upgrade to this release by its
 - The tray starts the Host again by itself once the port is free or `settings.json` is corrected, and says what is wrong until then.
 - The tray no longer treats a Host of another data directory as its own. It names the program that uses the port.
 - **Restart** with an error in `settings.json` no longer stops the running Host.
+- Antigravity conversations in default `Auto` mode (with the terminal sandbox on) now start the message waiter and answer direct messages without confirmation prompts: `install antigravity` instructs the model in `~/.gemini/config/rules/n2n-nexus.md` to pass `BypassSandbox: true` when available and adds `mcp(n2n-nexus/*)` alongside `command(n2n-nexus hook antigravity --wait ...)` in both Antigravity permission files (`config.json` and `settings.json`), leaving all other grants, the sandbox and the global permission mode untouched. `uninstall antigravity` removes both grants, `doctor antigravity` checks both, and upgrading from an older release refreshes the rule and adds the missing grant automatically. Verified on personal accounts with the `agy` CLI; business/enterprise accounts and the desktop Antigravity IDE were not tested.
 - Quitting the tray stops the Host properly on macOS and Windows, and when the session ends on Linux.
 - Automatic Host upgrades no longer fail on a slow network: they give up only after a minute without data, and the next check continues the download.
 
