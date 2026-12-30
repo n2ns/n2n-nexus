@@ -67,10 +67,11 @@ type Watch struct {
 	End      func()
 }
 
-// PeerWatch watches the online sessions and the known profiles of IDs.
+// PeerWatch watches the online sessions and the known profiles of IDs and of all sessions of Clients.
 type PeerWatch struct {
 	Watch
-	IDs []string
+	IDs     []string
+	Clients []string
 }
 
 // TaskWatch watches what list_tasks returns with Limit; 0 is its default.
@@ -377,7 +378,8 @@ func (l *Link) watchPeers(id int64, raw json.RawMessage) {
 	watch := s.watchPeers
 	s.mu.RUnlock()
 	var params struct {
-		IDs []string `json:"ids"`
+		IDs     []string `json:"ids"`
+		Clients []string `json:"clients"`
 	}
 	switch {
 	case watch == nil:
@@ -385,9 +387,9 @@ func (l *Link) watchPeers(id int64, raw json.RawMessage) {
 	case l.stopPeers != nil:
 		l.push(linkAnswer{id, http.StatusBadRequest, errorBody("Already watching peers on this link")})
 	case s.opts.Contract.Tool("peers").ValidateArgs(raw) != nil || json.Unmarshal(raw, &params) != nil:
-		l.push(linkAnswer{id, http.StatusBadRequest, errorBody("watchPeers expects an object with optional peers ids")})
+		l.push(linkAnswer{id, http.StatusBadRequest, errorBody("watchPeers expects an object with optional peers ids and clients")})
 	default:
-		stop, err := watch(&PeerWatch{Watch: l.watch(id, "peerDelta"), IDs: params.IDs})
+		stop, err := watch(&PeerWatch{Watch: l.watch(id, "peerDelta"), IDs: params.IDs, Clients: params.Clients})
 		l.stopPeers = l.watching(id, stop, err)
 	}
 }

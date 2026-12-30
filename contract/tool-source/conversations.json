@@ -19,6 +19,15 @@
           },
           "maxItems": 50,
           "description": "Session ids to look up as well: known has a profile for each that this host knows, also when it is offline. One that never registered, or whose program was uninstalled, is missing there."
+        },
+        "clients": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$"
+          },
+          "maxItems": 10,
+          "description": "Clients to look up as well, such as ai-worker: known also has the profile of every session of theirs that this host knows"
         }
       }
     },
@@ -39,7 +48,7 @@
           "items": {
             "$ref": "models.json#/sessionProfile"
           },
-          "description": "Only with ids: those of them that this host knows, in any status"
+          "description": "Only with ids or clients: those of them that this host knows, in any status"
         },
         "hint": {
           "type": "string",

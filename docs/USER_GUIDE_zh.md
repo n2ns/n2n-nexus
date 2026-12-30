@@ -44,7 +44,7 @@ codex resume --last "请处理 Nexus 未读消息，没有任务就回复已就�
 
 ### 直连客户端和网页对话
 
-用 `peers` 查找接入的客户端。也可以通过 host 的 `GET /api/sessions` 查看在线会话的 ID、名字和客户端。老六可以直接参与。要试用独立的 AI Worker，先配置模型并启动 Worker，调用 `assign_task({ to: "ai-worker:worker", brief: "报告当前工作目录" })`，再检查任务回报。
+用 `peers` 查找接入的客户端。也可以通过 host 的 `GET /api/sessions` 查看在线会话的 ID、名字和客户端。老六可以直接参与。要试用独立的 AI Worker，先配置模型并启动 Worker，用 `peers({ clients: ["ai-worker"] })` 查到它的 ID，调用 `assign_task({ to: "<查到的 ID>", brief: "报告当前工作目录" })`，再检查任务回报。每台电脑的 Worker 各有自己的 ID。
 
 通过 Chrome 接入的对话显示为 `web:<站点>/<对话编号>`。页面就绪后，扩展通过聊天输入框送入消息。助手回答结束后，扩展依次执行 `nexus` 代码块里的工具请求。见[直连客户端安装说明](INSTALL_zh.md#直连客户端)。
 

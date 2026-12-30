@@ -2,6 +2,7 @@ package agents
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -322,6 +323,12 @@ func (a *conversationStore) knownSession(id string) (*session, error) {
 		return nil, err
 	}
 	return s, nil
+}
+
+// sessionsOf returns every session of these clients that can come back, in any status.
+func (a *conversationStore) sessionsOf(clients []string) ([]*session, error) {
+	names, _ := json.Marshal(clients)
+	return querySessions(a.db(), "SELECT "+sessionColumns+" FROM session_states WHERE gone = 0 AND client IN (SELECT value FROM json_each(?)) ORDER BY id", string(names))
 }
 
 // noRecipient is the refusal of a recipient that findRecipient did not find: 410

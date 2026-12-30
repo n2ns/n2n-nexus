@@ -521,7 +521,7 @@ func TestMigrationOpensTheClients(t *testing.T) {
 func TestMigrationRenamesMrSix(t *testing.T) {
 	dir := historicalDatabase(t, 25,
 		`INSERT INTO agent_sessions (id, client, name, cwd, created_at, retained_at, title, hostname, platform, utc_offset, gone)
-			VALUES ('mr-six:worker', 'mr-six', 'mr-six@work#1', '/p', 't', 't', 'about mr-six', 'box', 'win32', 0, 1),
+			VALUES ('mr-six:worker', 'mr-six', 'mr-six@work#1', '/p', 't', 't', 'about mr-six', 'box', 'win32', 0, 0),
 			       ('mr-six:phone-a', 'mr-six', 'mr-six@phone#2', '/p', 't', 't', '', 'phone', 'linux', 0, 0),
 			       ('claude:1', 'claude', 'claude@mr-six#1', '/p', 't', 't', '', 'box', 'wsl', 0, 0)`,
 		`INSERT INTO agent_messages (id, from_id, to_id, text, status, created_at, expires_at, expects_reply)

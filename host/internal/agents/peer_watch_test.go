@@ -122,6 +122,32 @@ func TestWatchPeers(t *testing.T) {
 	eq(t, fresh.Body.Known[0].Status, "idle")
 }
 
+// Several computers can each have a session of the same program. A link follows them without knowing their IDs.
+func TestWatchPeersOfAClient(t *testing.T) {
+	h := start(t)
+	at := map[string]any{"cwd": ""}
+	h.hook(direct, "SessionStart", "a", at)
+	h.hook(direct, "SessionEnd", "a", nil)
+	h.hook("codex", "SessionStart", "other")
+	l, next := watchLink(t, h, `{"id":1,"watchPeers":{"clients":["acme"]}}`)
+	defer l.Close()
+	known := func(all []profile) (text string) {
+		for _, p := range all {
+			text += p.ID + " " + p.Status + ";"
+		}
+		return
+	}
+	eq(t, known(next().Body.Known), "acme:a offline;")
+	h.hook(direct, "SessionStart", "b", at)
+	eq(t, known(next().PeerDelta.Known), "acme:a offline;acme:b idle;")
+	h.hook(direct, "SessionEnd", "a", map[string]any{"leaves": true})
+	eq(t, known(next().PeerDelta.Known), "acme:b idle;")
+	h.hook(direct, "SessionEnd", "b", nil)
+	d := next().PeerDelta
+	eq(t, known(d.Known), "acme:b offline;")
+	eq(t, len(d.Removed), 1)
+}
+
 func TestWatchPeersSilentExpiry(t *testing.T) {
 	h := start(t, func(o *Options) {
 		c := *o.Contract

@@ -44,7 +44,7 @@ After the turn ends, check `peers` from another session. Once the status is `lis
 
 ### Direct clients and web conversations
 
-Use `peers` to find connected clients. You can also inspect `GET /api/sessions` on the host for the IDs, names and clients of online sessions. Sixer can participate directly. To give the separate AI Worker a task, use `assign_task({ to: "ai-worker:worker", brief: "Report the working directory" })` and check its report. This requires a running worker with a model configured.
+Use `peers` to find connected clients. You can also inspect `GET /api/sessions` on the host for the IDs, names and clients of online sessions. Sixer can participate directly. To give the separate AI Worker a task, find its ID with `peers({ clients: ["ai-worker"] })`, use `assign_task({ to: "<that ID>", brief: "Report the working directory" })` and check its report. Each computer’s worker has an ID of its own. This requires a running worker with a model configured.
 
 A connected Chrome chat appears as `web:<site>/<conversation id>`. The extension delivers messages through the chat box when the page is ready. It processes tool requests in fenced `nexus` code blocks after the assistant finishes replying. See [direct client setup](INSTALL.md#direct-clients).
 

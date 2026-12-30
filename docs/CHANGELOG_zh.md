@@ -12,6 +12,7 @@
 
 ### 新增
 
+- `peers` 和 `watchPeers` 可以带 `clients`：`known` 里列出这些程序的全部会话，离线的也有。几台电脑的 AI Worker 可以连同一台 Host，各是一个会话，ID 是 `ai-worker:worker-<电脑名>`。
 - `broadcast` 返回每位收件人的 ID 和名称。群发跳过 `peers` 中标有 `tasksOnly` 的会话，仍可用 `assign_task` 给它们派活。
 
 - 在同一局域网内，用 `n2n-nexus-host pair` 显示手机配对二维码和可复制的链接。其他程序可通过 `control pair` 获取同一链接。两条命令也给出 6 位短码，10 分钟后、兑换一次或输错 5 次即失效。
@@ -39,7 +40,7 @@
 - `--endpoint discover` 只用你选定的那一台 Host，不再用第一个应答的。安装时列出局域网里的 Host 让你选，以后用 `n2n-nexus discover` 改选。那台 Host 换了地址，客户端能重新找到它；它关机时直接报错，不连别的，也不连本机的。以前用 `discover` 安装过的电脑，更新后要各运行一次 `n2n-nexus discover`，选定之前那里的会话连不上。Host 也要升到这一版。
 - 文档说明了新开或恢复的 Codex 命令行会话何时能自动接任务，以及离开电脑前如何用 `peers` 确认。
 - `n2n-nexus-host control` 的 `update-check` 和 `update-install` 管理 Host 自身的更新，返回 `{ ok, version, available }`。`status` 包含 `hostId` 和 `relays`，不再包含 `update`。
-- 客户端 `mr-six` 改名为 `sixer`；AI Worker 用自己的名字 `ai-worker`（会话 `ai-worker:worker`，原来是 `mr-six:worker`）。Host 首次启动时会把已保存的会话、消息、任务和会议里的旧名一起改过来。
+- 客户端 `mr-six` 改名为 `sixer`；AI Worker 用自己的名字 `ai-worker`（原来的会话是 `mr-six:worker`）。Host 首次启动时会把已保存的会话、消息、任务和会议里的旧名一起改过来。
 - 长连接（`/api/link`）拒绝钩子客户端的名字 `claude`、`codex`、`pi` 和 `antigravity`。
 - 托盘的**重启**会启动磁盘上的程序，用 Homebrew 升级后点它就能换成新版。
 - 在 Windows 上关闭局域网访问时，经管理员确认后会删除防火墙规则。

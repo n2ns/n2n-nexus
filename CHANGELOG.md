@@ -12,6 +12,7 @@ Upgrade the standalone Host manually; it does not upgrade to this release by its
 
 ### Added
 
+- `peers` and `watchPeers` take `clients`: `known` then has all sessions of these programs, offline ones included. AI Workers on several computers can share one Host: each is a session of its own, `ai-worker:worker-<computer>`.
 - `broadcast` returns each recipient’s ID and name. It skips sessions marked `tasksOnly` in `peers`, which can still receive tasks through `assign_task`.
 
 - Use `n2n-nexus-host pair` to display a QR code and a link for a phone on the same LAN. `control pair` returns the same link for other programs. Both commands also show a six-digit code that expires after ten minutes, one use or five wrong attempts.
@@ -39,7 +40,7 @@ Upgrade the standalone Host manually; it does not upgrade to this release by its
 - `--endpoint discover` uses the one Host that you choose, no longer the first that answers. Install lists the Hosts on the LAN and asks; `n2n-nexus discover` chooses another one. Clients find that Host again when its address changes. While it is off they report it and use no other, not even one on the same computer. If you installed with `discover` before, run `n2n-nexus discover` once on each of those computers after the update: until then their sessions are not connected. The Host needs this release, too.
 - The guides explain when new and resumed Codex CLI sessions can receive work automatically and how to check with `peers` before leaving the computer.
 - `n2n-nexus-host control update-check` and `update-install` manage the Host’s own updates and return `{ ok, version, available }`. `status` includes `hostId` and `relays` and drops `update`.
-- The client `mr-six` is called `sixer`, and AI Worker has a name of its own, `ai-worker` (session `ai-worker:worker`, before `mr-six:worker`). The Host renames the saved sessions, messages, tasks and meetings when it first starts.
+- The client `mr-six` is called `sixer`, and AI Worker has a name of its own, `ai-worker` (before, its session was `mr-six:worker`). The Host renames the saved sessions, messages, tasks and meetings when it first starts.
 - A link (`/api/link`) refuses the names of the hook clients `claude`, `codex`, `pi` and `antigravity`.
 - **Restart** in the tray starts the program on disk, so it also finishes a Homebrew upgrade.
 - Turning off LAN access on Windows removes the firewall rules after a confirmation by the administrator.

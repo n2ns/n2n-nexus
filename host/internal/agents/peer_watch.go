@@ -2,6 +2,7 @@ package agents
 
 import (
 	"encoding/json"
+	"slices"
 	"time"
 
 	"nexus/host/internal/api"
@@ -43,6 +44,25 @@ func (a *Agents) watchPeers(w *api.PeerWatch) (func(), error) {
 			p.previous = nil
 		}
 	}, nil
+}
+
+// askedFor returns the IDs whose known profiles this watch follows: those it names, then the ones that its
+// clients have or had, in the order of their IDs.
+func askedFor(w *api.PeerWatch, previous, current map[string]profile) []string {
+	ids := slices.Clone(w.IDs)
+	if len(w.Clients) == 0 {
+		return ids
+	}
+	var theirs []string
+	for _, all := range []map[string]profile{previous, current} {
+		for id, item := range all {
+			if slices.Contains(w.Clients, item.Client) && !slices.Contains(ids, id) {
+				theirs = append(theirs, id)
+			}
+		}
+	}
+	slices.Sort(theirs)
+	return append(ids, slices.Compact(theirs)...)
 }
 
 // Publish the final state of each event, never its intermediate writes.
@@ -110,21 +130,27 @@ func (a *Agents) publishPeers(joining *api.PeerWatch) error {
 
 	// A retained profile can be offline without a runtime row, or past
 	// its deadline before the next hook has marked it offline.
-	var offline []string
+	offline, clients := []string{}, []string{}
 	for w := range p.links {
 		for _, id := range w.IDs {
 			if _, ok := current[id]; !ok {
 				offline = append(offline, id)
 			}
 		}
+		clients = append(clients, w.Clients...)
 	}
-	if len(offline) > 0 {
+	if len(offline)+len(clients) > 0 {
 		ids, _ := json.Marshal(offline)
-		list, err := querySessions(a.storage.db(), "SELECT "+sessionColumns+" FROM session_states WHERE gone = 0 AND id IN (SELECT value FROM json_each(?))", string(ids))
+		names, _ := json.Marshal(clients)
+		list, err := querySessions(a.storage.db(), "SELECT "+sessionColumns+` FROM session_states WHERE gone = 0
+			AND (id IN (SELECT value FROM json_each(?)) OR client IN (SELECT value FROM json_each(?)))`, string(ids), string(names))
 		if err != nil {
 			return err
 		}
 		for _, s := range list {
+			if _, ok := current[s.ID]; ok {
+				continue
+			}
 			s.Status = "offline"
 			current[s.ID] = profileOf(s)
 		}
@@ -133,7 +159,7 @@ func (a *Agents) publishPeers(joining *api.PeerWatch) error {
 	for w := range p.links {
 		known := []profile{}
 		changed := false
-		for _, id := range w.IDs {
+		for _, id := range askedFor(w, p.previous, current) {
 			item, ok := current[id]
 			if ok {
 				known = append(known, item)

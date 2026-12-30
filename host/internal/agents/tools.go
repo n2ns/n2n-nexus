@@ -130,7 +130,8 @@ func (a *Agents) deliver(from, to *session, text, requestID string, replyTo *mes
 }
 
 type peersArgs struct {
-	IDs []string `json:"ids"`
+	IDs     []string `json:"ids"`
+	Clients []string `json:"clients"`
 }
 
 func (a *Agents) toolPeers(c api.Call, args peersArgs) (any, error) {
@@ -166,7 +167,7 @@ func (a *Agents) toolPeers(c api.Call, args peersArgs) (any, error) {
 		peers = append(peers, withTasks(p))
 	}
 	result := map[string]any{"self": withTasks(self), "peers": peers, "hint": a.o.Contract.Hook.Texts.PeersHint}
-	if args.IDs != nil {
+	if args.IDs != nil || args.Clients != nil {
 		known := []profile{}
 		for _, id := range args.IDs {
 			s, err := a.storage.knownSession(id)
@@ -174,6 +175,15 @@ func (a *Agents) toolPeers(c api.Call, args peersArgs) (any, error) {
 				return nil, err
 			}
 			if s != nil {
+				known = append(known, withTasks(s))
+			}
+		}
+		theirs, err := a.storage.sessionsOf(args.Clients)
+		if err != nil {
+			return nil, err
+		}
+		for _, s := range theirs {
+			if !slices.Contains(args.IDs, s.ID) {
 				known = append(known, withTasks(s))
 			}
 		}

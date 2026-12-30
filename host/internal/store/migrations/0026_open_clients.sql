@@ -1,7 +1,8 @@
 -- Any program can connect under a client name of its own, so agent_sessions.client loses its list of
 -- names: the protocol checks their form (owned by internal/agents). The sessions of 'mr-six' belong to
 -- two programs, which have their own names now: 'mr-six:worker' becomes 'ai-worker:worker', and every
--- other session one of 'sixer'.
+-- other session one of 'sixer'. The worker of each computer registers under an ID of its own now, so the
+-- old one does not come back.
 
 -- SQLite cannot change a CHECK constraint, so the table is rebuilt as in 0019. The ids and the names of
 -- the renamed sessions change with it, here and wherever another table holds them. Texts and events stay.
@@ -28,7 +29,8 @@ INSERT INTO agent_sessions_new (id, client, name, note, cwd, created_at, retaine
     CASE WHEN id = 'mr-six:worker' THEN 'ai-worker' WHEN client = 'mr-six' THEN 'sixer' ELSE client END,
     CASE WHEN name NOT LIKE 'mr-six@%' THEN name WHEN id = 'mr-six:worker' THEN 'ai-worker' || substr(name, 7) ELSE 'sixer' || substr(name, 7) END,
     note, cwd, created_at, retained_at,
-    title, title_source, hostname, platform, utc_offset, label, environment, gone FROM agent_sessions;
+    title, title_source, hostname, platform, utc_offset, label, environment,
+    CASE WHEN id = 'mr-six:worker' THEN 1 ELSE gone END FROM agent_sessions;
 DROP TABLE agent_sessions;
 ALTER TABLE agent_sessions_new RENAME TO agent_sessions;
 CREATE INDEX idx_agent_sessions_name ON agent_sessions(name);

@@ -58,7 +58,7 @@ rename_project(oldId, newId)                  → 重命名并级联更新项目
 
 在装好 n2n-nexus hooks 的 Claude Code、Codex、pi 和 Google Antigravity 里，每个对话都是一个可以派工或直接发消息的会话。`assign_task` 把独立的工作作为任务交给一个对话（第 6 节）；`send`、`read`、`reply` 是对话之间的定向消息；全局聊天和会议用 `send_message`、`read_messages`（第 4 节）。会话用名字或会话 ID（`claude:<id>`、`codex:<id>`、`pi:<id>`、`antigravity:<id>`、`sixer:<id>`、`web:<site>/<id>`）标识。在 Antigravity 里，`[n2n-nexus]` 通知说你这个对话的消息等待器没有运行时，把 `n2n-nexus hook antigravity --wait`（按 n2n-nexus 规则里写的）作为后台命令启动一次，不要等它，也不要停止它：有消息到达时它会叫醒你的对话。
 
-AI Worker 的会话 ID 为 `ai-worker:worker`。用 `peers({ ids: [id] })` 核对保存的 ID。`known` 中的会话即使离线，也能在之后收到消息。Codex 命令行新开窗口或恢复离线会话时，要到第一轮开始才向 host 登记。需要自动唤醒时，先确认状态为 `listening`。对不存在或已卸载的 ID 调用 `send` 或 `assign_task` 会返回 HTTP 410，先找到当前的收件会话再重试。
+每台电脑的 AI Worker 各是一个会话，ID 为 `ai-worker:worker-<电脑名>`，`peers({ clients: ["ai-worker"] })` 会在 `known` 里列出全部。用 `peers({ ids: [id] })` 核对保存的 ID。`known` 中的会话即使离线，也能在之后收到消息。Codex 命令行新开窗口或恢复离线会话时，要到第一轮开始才向 host 登记。需要自动唤醒时，先确认状态为 `listening`。对不存在或已卸载的 ID 调用 `send` 或 `assign_task` 会返回 HTTP 410，先找到当前的收件会话再重试。
 
 发送 `send`、`reply`、`broadcast`、建任务 `create_task`、新建派工 `assign_task` 或回报 `report_task` 时，若可能因没收到答复而重试，首次调用就带上唯一的 `requestId`（MCP 适配器会在未传时自动生成，并在 host 连不上或答复慢时用同一编号重试最多 50 秒）。在同一会话重试时沿用它，每个新请求换新编号。派已有的 `taskId` 时不能带 `requestId`。
 

@@ -49,6 +49,10 @@ func TestASessionThatLeavesIsUnknownUntilItComesBack(t *testing.T) {
 	// Only stopped: its tasks wait for it.
 	h.hook(direct, "SessionEnd", "worker", nil)
 	eq(t, known(), "offline")
+	// Also for one who knows the program and not the session.
+	theirs := h.codex("one", "peers", map[string]any{"clients": []string{"acme"}}).result["known"].([]any)
+	eq(t, len(theirs), 1)
+	eq(t, theirs[0].(map[string]any)["status"], any("offline"))
 	eq(t, assign("acme:worker", "waits").status, 200)
 
 	// It leaves while the Host may still count it as there, also over a restart of the Host.

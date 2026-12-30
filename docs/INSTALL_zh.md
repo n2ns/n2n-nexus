@@ -186,7 +186,7 @@ Claude Code 不需要这一步：`install claude` 写入 `settings.json` 后，h
 Host 可以独立运行，无需启动 npm 适配器、老六或 AI Worker。先启动 host，用 `GET /health` 查看 `contractVersion`。长连接需要支持 `/api/link` 的版本。
 
 - **老六（Sixer）**是语音助手，直接连 host，单独安装。
-- **AI Worker** 独立运行。配置好模型后，用 `nexus-worker --host 127.0.0.1:5688 --root <Worker状态目录>` 指向本机 host。为它指定独立的状态目录，显式写出 host 的端口。连接成功后在 `peers` 里能找到 `ai-worker:worker`。Worker 的工具能在所在机器执行命令，只连接可信的 host。
+- **AI Worker** 独立运行。配置好模型后，用 `nexus-worker --host 127.0.0.1:5688 --root <Worker状态目录>` 指向本机 host。为它指定独立的状态目录，显式写出 host 的端口。连接成功后在 `peers` 里能找到 `ai-worker:worker-<电脑名>`。几台电脑的 Worker 可以连同一台 host。Worker 的工具能在所在机器执行命令，只连接可信的 host。
 - **你自己的程序**用同样的方式接入，见[接入你自己的程序](TOOLS_REFERENCE_zh.md#接入你自己的程序)。
 - **Chrome 扩展**支持 ChatGPT 和 DeepSeek。在源码的 `adapters/chrome/` 目录依次运行 `npm ci` 和 `npm run build`。在 Chrome 扩展程序页打开开发者模式，选择“加载已解压的扩展程序”，选中 `adapters/chrome/dist/`。默认连接 `127.0.0.1:5688`，可在扩展选项中修改。打开对话，点扩展图标接入，再点一次断开。发给这个会话的消息会交给网站，扩展会在助手回答完毕后执行其中的 `nexus` 代码块，只接入可信的对话。
 
