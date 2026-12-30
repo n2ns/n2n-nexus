@@ -193,26 +193,27 @@ func TestWrongPasswordsBlockOnlyTheirAddress(t *testing.T) {
 	p.want(try(password, "192.0.2.2"), 200)
 }
 
-func TestADeviceIsAddedAndRevoked(t *testing.T) {
+func TestOnlyHostsCanBeAdded(t *testing.T) {
 	p := newPage(t)
 	cookie := p.logIn(p.password())
-	added := p.want(p.post("/admin/api/devices", cookie, `{"name":" 我的手机 ","kind":"phone"}`), 200).body
+	p.want(p.post("/admin/api/devices", cookie, `{"name":"手机","kind":"phone"}`), 400)
+	added := p.want(p.post("/admin/api/devices", cookie, `{"name":" 我的电脑 ","kind":"host"}`), 200).body
 	code, err := url.Parse(added["pair"].(string))
 	if err != nil {
 		t.Fatal("no pairing code")
 	}
-	if q := code.Query(); q.Get("url") != "ws"+strings.TrimPrefix(p.server.URL, "http") || q.Get("name") != "我的手机" {
+	if q := code.Query(); code.Scheme != "nexus" || code.Host != "relay" || q.Get("url") != "ws"+strings.TrimPrefix(p.server.URL, "http") || q.Get("name") != "我的电脑" {
 		t.Error("the pairing code has another address or name")
 	}
 	device, err := p.store.DeviceOf(code.Query().Get("token"))
-	if err != nil || device.Kind != store.Phone || float64(device.ID) != added["id"] {
+	if err != nil || device.Kind != store.Host || float64(device.ID) != added["id"] {
 		t.Errorf("device %v, %v", device, err)
 	}
 	if qr := added["qr"].(map[string]any); qr["size"].(float64) < 21 || !strings.HasPrefix(qr["path"].(string), "M0 0h1v1h-1z") {
 		t.Error("no QR code")
 	}
 
-	p.want(p.post("/admin/api/devices", cookie, `{"name":"我的手机","kind":"host"}`), 409)
+	p.want(p.post("/admin/api/devices", cookie, `{"name":"我的电脑","kind":"host"}`), 409)
 	p.want(p.post("/admin/api/devices", cookie, `{"name":" ","kind":"host"}`), 400)
 	p.want(p.post("/admin/api/devices", cookie, `{"name":"`+strings.Repeat("长", 41)+`","kind":"host"}`), 400)
 	p.want(p.post("/admin/api/devices", cookie, `{"name":"x","kind":"both"}`), 400)
@@ -223,5 +224,5 @@ func TestADeviceIsAddedAndRevoked(t *testing.T) {
 		t.Error("the relay was not told")
 	}
 	p.want(p.post("/admin/api/devices/1/revoke", cookie, `{}`), 404)
-	p.want(p.post("/admin/api/devices", cookie, `{"name":"我的手机","kind":"phone"}`), 200)
+	p.want(p.post("/admin/api/devices", cookie, `{"name":"我的电脑","kind":"host"}`), 200)
 }

@@ -14,9 +14,10 @@ import (
 const maxBody = 16 << 20
 
 // phoneEnd is a connection of a phone, and its channel to the host that was there when
-// it connected. When another host comes, the phone has to connect again.
+// it connected. When this host comes back, the phone has to connect again.
 type phoneEnd struct {
 	end
+	id      string // selected host, including while it is offline
 	channel int64
 	host    *hostEnd // nil if there was none
 }
@@ -32,28 +33,29 @@ type fromPhone struct {
 
 // toPhone is a message of the relay itself, with one of its groups.
 type toPhone struct {
-	Beat bool       `json:"beat,omitempty"`
-	Host *hostState `json:"host,omitempty"`
+	Beat  bool        `json:"beat,omitempty"`
+	Hosts []hostState `json:"hosts,omitzero"`
 
 	ID     int64 `json:"id,omitempty"`
 	Status int   `json:"status,omitempty"`
 	Body   any   `json:"body,omitempty"`
 }
 
-func (r *Relay) servePhone(e end) {
-	p := &phoneEnd{end: e}
+func (r *Relay) servePhone(e end, id string) {
+	p := &phoneEnd{end: e, id: id}
 	r.mu.Lock()
 	r.last++
-	p.channel, p.host = r.last, r.host
+	p.channel, p.host = r.last, r.online[id]
+	r.refreshHosts()
+	_ = p.conn.Send(toPhone{Hosts: r.list})
 	r.phones[p.channel] = p
 	if p.host != nil {
 		_ = p.host.conn.Send(link.Message{Open: p.channel, Device: p.device.Name})
 	}
-	_ = p.conn.Send(toPhone{Host: &hostState{Online: p.host != nil, ID: r.hostID}})
 	r.mu.Unlock()
 
 	r.run(&p.end, func(raw []byte) error { return r.fromPhone(p, raw) }, func(after int64) (*link.Later, int64, error) {
-		return r.store.NextAnswer(p.device.ID, after)
+		return r.store.NextAnswer(p.id, p.device.ID, after)
 	})
 
 	r.mu.Lock()
@@ -76,13 +78,13 @@ func (r *Relay) fromPhone(p *phoneEnd, raw []byte) error {
 	case m.Later != nil:
 		return r.keep(p, m.Later, answer)
 	case m.Seen != "":
-		if err := r.store.Confirm(p.device.ID, m.Seen); err != nil {
+		if err := r.store.Confirm(p.id, p.device.ID, m.Seen); err != nil {
 			return err
 		}
-		r.lookAt(p.device.ID)
+		r.lookAt(p.id, p.device.ID)
 		return nil
 	case m.Drop != "":
-		err := r.store.Drop(p.device.ID, m.Drop)
+		err := r.store.Drop(p.id, p.device.ID, m.Drop)
 		switch {
 		case err == nil:
 			return answer(http.StatusOK, map[string]any{"ok": true})
@@ -110,7 +112,10 @@ func (r *Relay) keep(p *phoneEnd, call *link.Later, answer func(status int, body
 	if len(call.Call) > maxBody {
 		return answer(http.StatusRequestEntityTooLarge, problem("Too large for one message"))
 	}
-	err := r.store.Keep(p.device.ID, call.RequestID, call.Call)
+	err := r.store.Keep(p.id, p.device.ID, call.RequestID, call.Call)
+	if errors.Is(err, store.ErrNoHost) {
+		return answer(http.StatusNotFound, problem("Unknown host"))
+	}
 	if errors.Is(err, store.ErrNoDevice) {
 		return errRevoked
 	}
@@ -119,7 +124,7 @@ func (r *Relay) keep(p *phoneEnd, call *link.Later, answer func(status int, body
 	}
 	r.log.Info("keeps a call", "device", p.device.ID, "bytes", len(call.Call))
 	sent := answer(http.StatusAccepted, map[string]any{"ok": true})
-	r.lookAtHost()
+	r.lookAtHost(p.id)
 	return sent
 }
 

@@ -1,5 +1,5 @@
-// Command nexus-relay connects the user's phone with the host on his computer when he
-// is away from home (Sixer's docs/design.md, section 10).
+// Command nexus-relay connects a phone to the user's computers away from home
+// (Sixer's docs/design.md, section 10).
 package main
 
 import (
@@ -30,7 +30,7 @@ var version = "dev"
 
 const usage = `Usage:
   nexus-relay serve [--listen <address>]
-  nexus-relay device add <name> --kind phone|host --url wss://<address of the relay>
+  nexus-relay device add <name> --kind host --url wss://<address of the relay>
   nexus-relay device list
   nexus-relay device revoke <id>
   nexus-relay admin password
@@ -38,7 +38,7 @@ const usage = `Usage:
   nexus-relay version
 
 Every command takes --db <file>, by default .nexus-relay/relay.db in the home directory.
-"device add" prints the pairing code and "admin password" a new password for the page
+"device add" prints the host pairing code and "admin password" a new password for the page
 /admin. Each is shown only this once: the database has only its digest.
 `
 
@@ -110,11 +110,11 @@ func run(args []string, out io.Writer) error {
 		if err != nil {
 			return fmt.Errorf("--url: %w", err)
 		}
-		if *kind != store.Phone && *kind != store.Host {
-			return errors.New("--kind must be phone or host")
+		if *kind != store.Host {
+			return errors.New("--kind must be host. Pair phones on the computer")
 		}
 		do = func(s *store.Store) error {
-			device, token, err := s.AddDevice(word(2), *kind)
+			device, token, err := s.AddDevice(word(2), store.Host)
 			if err == nil {
 				fmt.Fprintln(out, pair.Code(url, token, device.Name))
 			}

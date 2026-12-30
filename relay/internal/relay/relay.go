@@ -1,4 +1,4 @@
-// Package relay connects the phones with the host (Sixer's docs/design.md, section 10). It
+// Package relay connects phones with their hosts (Sixer's docs/design.md, section 10). It
 // passes on what they send without looking at it, and keeps the calls that a phone
 // asks it to keep until the host has answered them.
 package relay
@@ -35,21 +35,24 @@ var (
 
 // Relay holds the connections. Close ends them.
 type Relay struct {
-	store    *store.Store
-	log      *slog.Logger
-	failures failures.Failures
-	ctx      context.Context
-	stop     context.CancelCauseFunc
-	running  sync.WaitGroup
-	telling  sync.Mutex // one tellPhones at a time
+	store      *store.Store
+	log        *slog.Logger
+	failures   failures.Failures
+	wrongCodes failures.Failures
+	ctx        context.Context
+	stop       context.CancelCauseFunc
+	running    sync.WaitGroup
+	telling    sync.Mutex // one tellPhones at a time
 
-	mu     sync.Mutex
-	closed bool
-	last   int64 // the last number of a channel
-	host   *hostEnd
-	hostID string            // of the last host, also while it is away
-	hosts  map[*hostEnd]bool // the replaced ones too, until they are gone
-	phones map[int64]*phoneEnd
+	mu        sync.Mutex
+	closed    bool
+	last      int64             // the last number of a channel
+	hosts     map[*hostEnd]bool // includes connections before identification and during replacement
+	online    map[string]*hostEnd
+	list      []hostState
+	queries   map[string]*query
+	lastQuery uint64
+	phones    map[int64]*phoneEnd
 }
 
 // end is one connection of a device.
@@ -72,7 +75,10 @@ func (e *end) look() {
 // New makes a relay that keeps what it has to keep in s.
 func New(s *store.Store, log *slog.Logger) *Relay {
 	ctx, stop := context.WithCancelCause(context.Background())
-	r := &Relay{store: s, log: log, ctx: ctx, stop: stop, hosts: map[*hostEnd]bool{}, phones: map[int64]*phoneEnd{}}
+	r := &Relay{store: s, log: log, ctx: ctx, stop: stop,
+		hosts: map[*hostEnd]bool{}, online: map[string]*hostEnd{},
+		queries: map[string]*query{}, phones: map[int64]*phoneEnd{},
+	}
 	r.running.Go(func() {
 		tick := time.NewTicker(lookEvery)
 		defer tick.Stop()
@@ -91,7 +97,15 @@ func New(s *store.Store, log *slog.Logger) *Relay {
 
 // Register adds the addresses for the devices to mux.
 func (r *Relay) Register(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/link", func(w http.ResponseWriter, req *http.Request) { r.accept(w, req, store.Phone, r.servePhone) })
+	mux.HandleFunc("POST /api/pair", r.pair)
+	mux.HandleFunc("GET /api/link", func(w http.ResponseWriter, req *http.Request) {
+		id := req.URL.Query().Get("host")
+		if strings.TrimSpace(id) == "" || len(id) > longestID {
+			refuse(w, http.StatusBadRequest, "Expected a host ID")
+			return
+		}
+		r.accept(w, req, store.Phone, func(e end) { r.servePhone(e, id) })
+	})
 	mux.HandleFunc("GET /api/host", func(w http.ResponseWriter, req *http.Request) { r.accept(w, req, store.Host, r.serveHost) })
 }
 
@@ -109,8 +123,8 @@ func (r *Relay) Online() map[int64]bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	online := map[int64]bool{}
-	if r.host != nil {
-		online[r.host.device.ID] = true
+	for _, h := range r.online {
+		online[h.device.ID] = true
 	}
 	for _, p := range r.phones {
 		online[p.device.ID] = true
@@ -122,6 +136,10 @@ func (r *Relay) Online() map[int64]bool {
 func (r *Relay) EndRevoked() {
 	var ends []*end
 	r.mu.Lock()
+	if len(r.phones) > 0 {
+		// A command can revoke an offline computer, too.
+		r.refreshHosts()
+	}
 	for h := range r.hosts {
 		ends = append(ends, &h.end)
 	}
@@ -251,12 +269,12 @@ func (r *Relay) run(e *end, receive func(raw []byte) error, next func(after int6
 		}
 	}()
 	r.log.Info("connected", "device", e.device.ID, "kind", e.device.Kind)
-	why := e.conn.Run(false, func(raw []byte) error {
+	e.conn.Run(false, func(raw []byte) error {
 		e.messages++
 		e.bytes += len(raw)
 		return receive(raw)
 	})
 	stop()
 	<-sent
-	r.log.Info("disconnected", "device", e.device.ID, "messages", e.messages, "bytes", e.bytes, "why", why)
+	r.log.Info("disconnected", "device", e.device.ID, "messages", e.messages, "bytes", e.bytes)
 }
