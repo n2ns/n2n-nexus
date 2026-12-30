@@ -61,6 +61,17 @@ type app struct {
 func Run(o Options, checkUpdate func(string, *log.Logger)) error {
 	a, logs := newApp(o)
 	defer logs.Close()
+	lock, err := host.AcquireTrayLock(o.DataDir)
+	if errors.Is(err, host.ErrTrayRunning) {
+		a.logger.Printf("another tray is open for %s", o.DataDir)
+		notify(a.t.Tooltip, a.t.AlreadyOpen)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer lock.Release()
+	// A tray of an earlier version holds only the lock of its host.
 	if info, err := host.ReadLock(o.DataDir); err == nil && info.Held && info.Role == host.RoleTray {
 		a.logger.Printf("the tray with PID %d already runs the host for %s", info.PID, o.DataDir)
 		notify(a.t.Tooltip, a.t.AlreadyOpen)
@@ -81,6 +92,7 @@ func Run(o Options, checkUpdate func(string, *log.Logger)) error {
 	a.exit()
 	select {
 	case <-relaunch:
+		lock.Release() // the tray that starts now needs it
 		return service.Relaunch(o.Exe)
 	default:
 		return nil
@@ -254,6 +266,10 @@ func (a *app) poll() {
 		}
 		a.lastErr = errors.New(a.gone())
 	default:
+		if a.onUpdate != nil && a.relaunchRequested() {
+			go a.onUpdate() // not under a.mu: quitting takes it
+			return
+		}
 		a.start()
 	}
 }

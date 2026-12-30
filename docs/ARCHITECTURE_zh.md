@@ -202,7 +202,7 @@ Antigravity 没有能在后台等待的 hook，所以它的等待器是一条由
 
 ### 单实例
 
-host 在打开数据库之前对 `<数据目录>/host.lock` 加独占锁，并在其中记录自己的 PID、监督进程的 PID 和角色（`tray`、`serve` 或 `supervised`）。监听就绪后，锁文件还会记录实际地址、程序路径、运行版本和兼容性信息，供更新器核实。同一数据目录的第二个 host 会报“another n2n-nexus-host is running for <dir> (PID n)”并退出。
+host 在打开数据库之前对 `<数据目录>/host.lock` 加独占锁，并在其中记录自己的 PID、监督进程的 PID 和角色（`tray`、`serve` 或 `supervised`）。监听就绪后，锁文件还会记录实际地址、程序路径、运行版本和兼容性信息，供更新器核实。同一数据目录的第二个 host 会报“another n2n-nexus-host is running for <dir> (PID n)”并退出。托盘打开期间另外持有 `<数据目录>/tray.lock`，因为控制后台服务的托盘不持有 `host.lock`；第二个托盘会弹出提示并退出。进程不论怎样结束，系统都会释放这两个锁。升级后的新版本启动不了时，升级程序先把版本和原因写进 `<数据目录>/host-manual-update`，再启动旧版本，这样旧版本启动时的检查不会再次安装它。
 
 ---
 

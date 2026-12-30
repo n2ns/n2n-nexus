@@ -204,7 +204,7 @@ Every service runs `n2n-nexus-host serve --supervise --root <data dir> --log-dir
 
 ### Single instance
 
-A host takes an exclusive lock on `<data dir>/host.lock` before it opens the database and records its PID, its supervisor's and its role (`tray`, `serve` or `supervised`) there. Once the listener is ready, the lock record also includes the actual address, executable, build and compatibility information used to verify updates. A second host for the same data directory exits with "another n2n-nexus-host is running for <dir> (PID n)".
+A host takes an exclusive lock on `<data dir>/host.lock` before it opens the database and records its PID, its supervisor's and its role (`tray`, `serve` or `supervised`) there. Once the listener is ready, the lock record also includes the actual address, executable, build and compatibility information used to verify updates. A second host for the same data directory exits with "another n2n-nexus-host is running for <dir> (PID n)". A tray also holds `<data dir>/tray.lock` as long as it is open, because a tray that controls the service does not hold `host.lock`; a second tray shows a notice and ends. The system frees both locks when their process ends, however it ends. After an upgrade that did not start, the updater writes the version and the reason to `<data dir>/host-manual-update` before it starts the previous version again, so that the check at that start does not install it once more.
 
 ---
 
