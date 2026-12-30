@@ -21,6 +21,8 @@ type Deps struct {
 	Logger   *log.Logger
 	// Identities resolves who a chat or meeting call acts as.
 	Identities api.IdentityResolver
+	// Confirms keeps what a program has not confirmed.
+	Confirms api.Confirmer
 	// Meetings is told about meeting changes after they are committed.
 	Meetings api.MeetingNotifier
 	// Sessions gives a conversation a notice, such as that its task was cancelled.

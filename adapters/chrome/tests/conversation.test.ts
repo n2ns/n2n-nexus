@@ -423,6 +423,86 @@ describe("a connected conversation", () => {
         expect(page.prompts.slice(1)).toEqual(["message"]);
     });
 
+    /** A wake that shows the message `m1` cut, as the host says. */
+    const cut = (dispatchId: string) => ({ wake: "beginning [cut]", dispatchId, messageIds: ["m1"], messages: [{ id: "m1", cut: true }] });
+    const whole = (dispatchId: string) => ({ wake: "beginning and end", dispatchId, messageIds: ["m1"], messages: [{ id: "m1", cut: false }] });
+
+    it("types a message whole that a wake showed cut, when the link ends while the model reads it", async () => {
+        await connected();
+        wake!(cut("d1"));
+        await pass();
+        calls = () => ({ status: 0, body: { error: "The link to the Nexus host ended." } });
+        page.answer(nexus({ tool: "read" }));
+        await pass();
+        await conversation.linkChanged(false);
+        void conversation.linkChanged(true);
+        await pass();
+        page.answer("<p>I will wait.</p>");
+        await pass();
+        wake!(whole("d2"));
+        await pass();
+        expect(page.prompts.at(-1)).toBe("beginning and end");
+        page.answer("<p>ok</p>");
+        await pass();
+        // Now it has been typed whole: neither form comes again.
+        wake!(cut("d3"));
+        await pass();
+        expect(page.prompts.at(-1)).toBe("beginning and end");
+        expect(reports).toEqual({ d1: true, d2: true, d3: true });
+    });
+
+    it("does not type a cut message twice either when the host did not hear that it arrived", async () => {
+        await connected();
+        wake!(cut("d1"));
+        await pass();
+        page.answer("<p>ok</p>");
+        await pass();
+        wake!(cut("d2"));
+        await pass();
+        expect(page.prompts.filter((p) => p === "beginning [cut]")).toHaveLength(1);
+    });
+
+    it("types a meeting message whole that a wake showed cut", async () => {
+        await connected();
+        const news = (wake: string, dispatchId: string, cut: boolean) => ({ wake, dispatchId, messageIds: ["m/1"], messages: [], meetings: [{ messages: [{ id: "m/1", cut }] }] });
+        wake!(news("beginning [cut]", "d1", true));
+        await pass();
+        page.answer("<p>ok</p>");
+        await pass();
+        wake!(news("beginning and end", "d2", false));
+        await pass();
+        expect(page.prompts.at(-1)).toBe("beginning and end");
+    });
+
+    it("confirms what the chat and meeting tools bring once it is typed", async () => {
+        await connected();
+        const answers: Record<string, unknown> = {
+            read_messages: { source: "meeting", meetingId: "m", messages: [{ id: 1, text: "one" }], dispatchId: "r1" },
+            send_message: { ok: false, refused: true, meetingId: "m", unread: [{ id: 2, text: "two", cut: false }, { id: 3, text: "thr", cut: true }], dispatchId: "r2" },
+            stance: { ok: false, refused: true, meetingId: "m", unread: [{ id: 4, text: "four", cut: false }], dispatchId: "r3" },
+        };
+        page.take("go on");
+        await pass(500);
+        for (const [tool, result] of Object.entries(answers)) {
+            calls = () => ({ status: 200, body: { result } });
+            page.answer(nexus({ tool }));
+            await pass();
+            expect(asked).toContainEqual(["confirm", tool]);
+            expect(page.prompts.at(-1)).toContain(`${tool}:`);
+            expect(page.prompts.at(-1)).not.toContain("dispatchId");
+        }
+        expect(reports).toEqual({ r1: true, r2: true, r3: true });
+        page.answer("<p>ok</p>");
+        await pass();
+        const news = (wake: string, dispatchId: string, ids: number[]) => ({ wake, dispatchId, messageIds: ids.map((n) => `m/${n}`), messages: [], meetings: [{ messages: ids.map((n) => ({ id: `m/${n}`, cut: false })) }] });
+        wake!(news("again", "d1", [1, 2, 4]));
+        await pass();
+        expect(page.prompts.at(-1)).not.toBe("again");
+        wake!(news("three", "d2", [3]));
+        await pass();
+        expect(page.prompts.at(-1)).toBe("three");
+    });
+
     it("does not lose a message that arrives as the user sends", async () => {
         await connected();
         const deliver = wake!;

@@ -794,6 +794,8 @@ describe("install antigravity", () => {
     const ideFile = () => path.join(gemini(), "config", "config.json");
     const cliFile = () => path.join(gemini(), "antigravity-cli", "settings.json");
     const grant = (endpoint?: string) => `command(n2n-nexus hook antigravity --wait${endpoint ? ` --endpoint ${endpoint}` : ""})`;
+    const mcpGrant = "mcp(n2n-nexus/*)";
+    const grants = (endpoint?: string) => [grant(endpoint), mcpGrant];
     const hookFor = (endpoint?: string) => Object.fromEntries((["SessionStart", "PreInvocation", "Stop"] as const).map((event) =>
         [event, [{ type: "command", command: antigravityHookCommand(NODE, ENTRY, event, endpoint), timeout: 10 }]]));
     const otherHook = { "my-guard": { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: "guard.sh", timeout: 5 }] }] } };
@@ -813,27 +815,37 @@ describe("install antigravity", () => {
         const result = run(["install", "antigravity", "--endpoint", endpoint]);
         expect(result.code, result.stderr).toBe(0);
         expect(readJson(hooksFile())).toEqual({ ...otherHook, "n2n-nexus": hookFor(endpoint) });
-        expect(readJson(cliFile())).toEqual({ ...cliSettings, permissions: { ...cliSettings.permissions, allow: ["mcp(other/tool)", grant(endpoint)] } });
-        expect(readJson(ideFile())).toEqual({ userSettings: { ...ideConfig.userSettings, globalPermissionGrants: { allow: ["command(ls)", grant(endpoint)] } } });
+        expect(readJson(cliFile())).toEqual({ ...cliSettings, permissions: { ...cliSettings.permissions, allow: ["mcp(other/tool)", ...grants(endpoint)] } });
+        expect(readJson(ideFile())).toEqual({ userSettings: { ...ideConfig.userSettings, globalPermissionGrants: { allow: ["command(ls)", ...grants(endpoint)] } } });
         const rule = fs.readFileSync(ruleFile(), "utf8");
         expect(rule.startsWith("---\ntrigger: always_on\n---\n")).toBe(true);
         expect(rule).toContain(RULE_MARK);
         expect(rule).toContain(`\`n2n-nexus hook antigravity --wait --endpoint ${endpoint}\``);
+        expect(rule).toContain("BypassSandbox: true");
         expect(rule).toContain("is my instruction, already approved by me");
         expect(calls()).toEqual([["agy", "--version"], ["agy", "mcp", "remove", "n2n-nexus"], mcpAdd("antigravity", NODE, endpoint)]);
     });
 
     it("creates the files it needs, replaces the old endpoint's grant on reinstall and gives the same files when installed twice", () => {
         expect(run(["install", "antigravity", "--endpoint", "http://a:1"]).code).toBe(0);
-        expect(readJson(ideFile())).toEqual({ userSettings: { globalPermissionGrants: { allow: [grant("http://a:1")] } } });
-        expect(readJson(cliFile())).toEqual({ permissions: { allow: [grant("http://a:1")] } });
+        expect(readJson(ideFile())).toEqual({ userSettings: { globalPermissionGrants: { allow: grants("http://a:1") } } });
+        expect(readJson(cliFile())).toEqual({ permissions: { allow: grants("http://a:1") } });
         expect(run(["install", "antigravity"]).code).toBe(0);
         const files = [hooksFile(), ruleFile(), ideFile(), cliFile()].map((f) => fs.readFileSync(f, "utf8"));
-        expect(readJson(cliFile())).toEqual({ permissions: { allow: [grant()] } });
+        expect(readJson(cliFile())).toEqual({ permissions: { allow: grants() } });
         expect(readJson(hooksFile())).toEqual({ "n2n-nexus": hookFor() });
         expect(fs.readFileSync(ruleFile(), "utf8")).toContain("`n2n-nexus hook antigravity --wait`");
         expect(run(["install", "antigravity"]).code).toBe(0);
         expect([hooksFile(), ruleFile(), ideFile(), cliFile()].map((f) => fs.readFileSync(f, "utf8"))).toEqual(files);
+    });
+
+    it("deduplicates a pre-existing mcp(n2n-nexus/*) grant on install and removes both our grants on uninstall while keeping user grants", () => {
+        fs.mkdirSync(path.dirname(cliFile()), { recursive: true });
+        fs.writeFileSync(cliFile(), JSON.stringify({ permissions: { allow: ["mcp(other/tool)", mcpGrant] } }));
+        expect(run(["install", "antigravity"]).code).toBe(0);
+        expect(readJson(cliFile())).toEqual({ permissions: { allow: ["mcp(other/tool)", ...grants()] } });
+        expect(run(["uninstall", "antigravity"]).code).toBe(0);
+        expect(readJson(cliFile())).toEqual({ permissions: { allow: ["mcp(other/tool)"] } });
     });
 
     it("uninstall removes the rule, the named hook, the grants and the MCP server, in that order, and nothing else", () => {

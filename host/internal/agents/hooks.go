@@ -186,6 +186,11 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 	// Claude Code and Codex name the sub-agent a tool event fires in; "" is the conversation itself.
 	agentID, _ := input["agent_id"].(string)
 	now := a.o.Clock.Now()
+	frame := api.FrameOf(ctx)
+	if a.late(id, frame) {
+		return nil, nil, nil
+	}
+	a.follows(id, event, frame)
 	if event == a.o.Contract.Hook.BackgroundWaitEvent {
 		delete(a.disconnected, id)
 		atStart, _ := input["session_start"].(bool)
@@ -345,7 +350,7 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 			d.turn = false
 		}
 		if confirm, _ := input["confirm"].(bool); confirm {
-			answer = newAnswer()
+			answer = newAnswer(ctx)
 		}
 	}
 	m, err := a.machineOf(input)

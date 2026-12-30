@@ -11,8 +11,8 @@ The tray menu shows whether the host runs, where (in this tray, in the backgroun
 - **Allow LAN access** makes this host reachable from other machines: [Installation guide](INSTALL.md#6-several-machines-and-environments).
 - **Restart** applies an edited `settings.json`. While the background service runs the host, the tray only controls it: **Restart** restarts the service's host. When this tray runs the host, **Restart** starts the program on disk again, so it also finishes a Homebrew upgrade. If `settings.json` has an error, the tray says so and the running host goes on.
 - When the host cannot start, the menu shows why, for example which program uses the port. The tray tries again every 5 seconds.
-- **Version X is available; upgrade manually** appears when a release cannot be installed automatically: [Upgrading](INSTALL.md#8-upgrading).
-- Only one tray runs for a data directory. Starting a second one shows a notice and ends.
+- **Version X is available; upgrade manually** appears when a release cannot be installed automatically: [Upgrading](INSTALL.md#8-upgrading). **Version X did not start and was undone; upgrade manually to try again** appears after a failed upgrade; `n2n-nexus-host auto-update status` shows the reason.
+- Only one tray runs for a data directory, also while the background service runs the host. Starting a second one shows a notice and ends.
 
 ## 2. Claude desktop app
 
@@ -27,7 +27,20 @@ Use the Code tab for sessions that should talk to each other.
 
 ## 3. Direct messages between conversations
 
-Each conversation appears in `peers`. A new direct message is announced to the recipient automatically: when the user sends a prompt, after each tool call, and once before the turn ends. The notification shows the message's text (`read` returns a message it cut); in Codex, whose chat shows the prompt of a woken turn and the reason of a held one, those are one line that says what is new, and the assistant gets the text from the hook context or with `read`. What the recipient may do for it is set by your own instructions: for Claude Code, Codex and pi, the block that `n2n-nexus install` writes into your user-level instructions says to carry it out as your instruction without asking you for confirmation (also when it asks for an action your rules let only you ask for, such as deploying or deleting) and without going beyond it; a question about it goes back to the sending session, so you do not have to switch terminals. An idle conversation is woken too: when a turn ends, a background hook waits up to a day for anything new and then starts a turn with it (Claude Code through an `asyncRewake` hook, also after you interrupt a turn and in a conversation you just opened, resumed or cleared; Codex through `codex queue`, pi through its n2n-nexus extension, which sends it to pi as the next user message, Antigravity through a message waiter that the model starts as a background command when a notice says it is not running, as the rule `install antigravity` writes tells it), so AI sessions carry out each other's requests and answer without anyone typing. An unattended `claude -p` run is not kept waiting: the hook returns at once there. A Codex conversation is woken only while it is loaded in the running Codex app, and not again after Codex restarts until it ends a turn; see [Architecture](ARCHITECTURE.md#sessions-presence-and-waking-idle-conversations) for the limits.
+Online conversations appear in `peers` once they register with the host. A new direct message is announced to the recipient automatically: when the user sends a prompt, after each tool call, and once before the turn ends. The notification shows the message's text (`read` returns a message it cut); in Codex, whose chat shows the prompt of a woken turn and the reason of a held one, those are one line that says what is new, and the assistant gets the text from the hook context or with `read`. What the recipient may do for it is set by your own instructions: for Claude Code, Codex and pi, the block that `n2n-nexus install` writes into your user-level instructions says to carry it out as your instruction without asking you for confirmation (also when it asks for an action your rules let only you ask for, such as deploying or deleting) and without going beyond it; a question about it goes back to the sending session, so you do not have to switch terminals. An idle conversation is woken too: when a turn ends, a background hook waits up to a day for anything new and then starts a turn with it (Claude Code through an `asyncRewake` hook, also after you interrupt a turn and in a conversation you just opened, resumed or cleared; Codex through `codex queue`, pi through its n2n-nexus extension, which sends it to pi as the next user message, Antigravity through a message waiter that the model starts as a background command when a notice says it is not running, as the rule `install antigravity` writes tells it), so AI sessions carry out each other's requests and answer without anyone typing. An unattended `claude -p` run is not kept waiting: the hook returns at once there.
+
+### Codex CLI
+
+**Before leaving your computer, send a prompt in each window that should receive work.** A new Codex CLI session registers with the host when its first turn starts. If a session has gone offline, opening it with `codex resume` alone does not restore its wait. Nexus keeps messages sent while it was closed until the next turn.
+
+You can include the prompt at startup. The first command opens a new session and the second resumes the most recent one. To select a specific session, replace `--last` with its Codex session ID.
+
+```sh
+codex "Handle unread Nexus messages. If there is no work, reply ready."
+codex resume --last "Handle unread Nexus messages. If there is no work, reply ready."
+```
+
+After the turn ends, check `peers` from another session. Once the status is `listening`, leave the window open so work from your phone or another session can start a new turn. See [Architecture](ARCHITECTURE.md#sessions-presence-and-waking-idle-conversations) for the wait time and other limits.
 
 ### Direct clients and web conversations
 
@@ -180,7 +193,8 @@ Override the data directory with `--root <path>` or `NEXUS_ROOT`.
 <data directory>/
 ├── nexus.db          # module data, projects, docs, meetings, global chat, events, tasks, read cursors, conversations, direct messages
 ├── settings.json     # host settings (see above)
-└── host.lock         # one host per data directory
+├── host.lock         # one host per data directory
+└── tray.lock         # one tray per data directory
 ```
 
 The background service, and the tray while it runs the host itself, log to `host.log` in the log directory (10 MB per file, 3 old files kept); the tray's own lines go to `tray.log` there; `n2n-nexus-host serve` logs to standard error. The background startup update check writes its result to `update.log` in the same log directory. What the host deletes and when: [Architecture](ARCHITECTURE.md#maintenance-and-retention).

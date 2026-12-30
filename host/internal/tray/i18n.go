@@ -34,6 +34,7 @@ type texts struct {
 	PortUsedByHost   string // %d: port, %s: version, %s: details, or ""
 	SettingsWrong    string // %v: error
 	UpdateByHand     string // %s: version
+	UpdateFailed     string // %s: version; it did not start and the previous version was restored
 	FirewallKept     string // %d TCP port, %d UDP discovery port, %s error
 	NewProgramFails  string // %s: path, %v: error
 }
@@ -66,6 +67,7 @@ var english = texts{
 	PortUsedByHost:   "port %d is used by another host, version %s%s",
 	SettingsWrong:    "the settings file is wrong; correct it: %v",
 	UpdateByHand:     "Version %s is available; upgrade manually",
+	UpdateFailed:     "Version %s did not start and was undone; upgrade manually to try again",
 	FirewallKept:     "LAN access is off, but the firewall rules for TCP port %d and UDP port %d were not removed: %s",
 	NewProgramFails:  "The program %s cannot be started, so the running host was not restarted: %v",
 }
@@ -98,6 +100,7 @@ var chinese = texts{
 	PortUsedByHost:   "端口 %d 被另一个 Host 占用，版本 %s%s",
 	SettingsWrong:    "设置文件有误，请改正：%v",
 	UpdateByHand:     "有新版本 %s，需手动升级",
+	UpdateFailed:     "新版本 %s 启动失败，已恢复旧版；要重试请手动升级",
 	FirewallKept:     "已关闭局域网访问，但没有删除 TCP 端口 %d 和 UDP 端口 %d 的防火墙规则：%s",
 	NewProgramFails:  "无法启动程序 %s，正在运行的 host 没有重启：%v",
 }

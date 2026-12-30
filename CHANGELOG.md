@@ -18,7 +18,7 @@ Upgrade the standalone Host manually; it does not upgrade to this release by its
 - Any program can connect under a client name of its own: the Host no longer has a list of clients. `docs/TOOLS_REFERENCE.md` has a short guide, "Connect your own program".
 - A background wait gives a program that calls the Host itself the news as data, too: `messages`, `notices` and `meetings`, with whole texts and the task, status and text of a report. The text in `wake` is unchanged.
 - A program that calls the Host itself can confirm the messages it gets with `read` and with the output of an event (`confirm`). Until then the Host delivers them again when the connection breaks or the Host restarts.
-- `create_task` takes a `requestId`, like `assign_task`: repeating a call whose answer was lost creates no second task.
+- `create_task`, `reply`, `broadcast` and `report_task` now take an optional `requestId`, like `send` and `assign_task`: repeating a call with the same ID from the same conversation returns the original result without sending a duplicate or waking the recipient again.
 - The first frame of a link has the `contractVersion` of the Host. The Chrome extension shows on its icon when the two do not match and which one to update.
 - The tray shows the version and where the Host runs: in this tray, in the background service, in a terminal or in another tray.
 - The tray shows when a new version needs a manual upgrade.
@@ -26,6 +26,7 @@ Upgrade the standalone Host manually; it does not upgrade to this release by its
 
 ### Changed
 
+- The guides explain when new and resumed Codex CLI sessions can receive work automatically and how to check with `peers` before leaving the computer.
 - `n2n-nexus-host control` manages the Host for any program: `status`, `lan`, `autostart`, `update-check` and `update-install`. The two update commands now upgrade the Host itself, as `auto-update run` does, and answer `{ ok, version, available }`. `status` no longer has `update`, `hostId` and `relays`.
 - The client `mr-six` is called `sixer`, and AI Worker has a name of its own, `ai-worker` (session `ai-worker:worker`, before `mr-six:worker`). The Host renames the saved sessions, messages, tasks and meetings when it first starts.
 - A link (`/api/link`) refuses the names of the hook clients `claude`, `codex`, `pi` and `antigravity`.
@@ -39,9 +40,11 @@ Upgrade the standalone Host manually; it does not upgrade to this release by its
 - A session that takes part in an active meeting is no longer deleted after 7 days without activity, so it keeps what it has read of the meeting.
 - `get_global_topology` shows `lastActive` in local time, like every other time.
 - A task without an assignee expires at its deadline exactly, like an assigned one.
-- When a new version from a release archive does not start, the updater puts the previous version back and starts it again.
+- When a new version from a release archive does not start, the updater puts the previous version back and starts it again. Automatic updates then skip that version; the tray and `auto-update status` say so, and `auto-update run` tries it again.
+- Quitting the Host while an update downloads no longer starts it again. The new version is installed and runs at the next start.
 - Windows: `install` takes over from a tray that was started in the extracted folder before, instead of leaving it running and starting at login.
 - Windows: `install` starts the new tray with the data directory given with `autostart on --root`, not with the default one.
+- macOS: the release archives run on macOS 13.3 and later. They needed macOS 26.
 - macOS: `service install` waits until launchd has ended the previous service before it registers the new one.
 - A Codex conversation whose turn you stop with Esc no longer shows as working for half an hour. Codex itself may hold back turns that others start after Esc until you go on; new messages then come with your next prompt. The hooks update themselves; `n2n-nexus doctor` tells when the new one is missing, and `n2n-nexus install codex` adds it.
 - Messages wake a Claude Code conversation that you just opened, resumed or cleared, before you type anything.
@@ -52,15 +55,19 @@ Upgrade the standalone Host manually; it does not upgrade to this release by its
 - The Chrome extension keeps a message that waits to be typed when the Host restarts, the page is reloaded or the page does not take it, and types it once.
 - The Chrome extension no longer loses a message when the connection breaks while the model reads it with `read`.
 - A message that Sixer, AI Worker or a web conversation had received but not yet confirmed is delivered again after the Host was killed, instead of being lost. On Windows, installing another version ends the running Host that way.
+- A message to Sixer, AI Worker or a web conversation is no longer held back until the next disconnect when their connection broke and came back while the Host was busy.
+- Meeting and global chat messages that a web conversation reads, or gets with a message or stance that was refused, are unread again when the connection breaks before they arrive. A program that uses `/api/link` gets the same with `confirm`.
 - When the Host's computer is off, a tool call is no longer held up by about 15 seconds each time. Once an address did not answer, tool calls leave it alone for a minute; your next prompt or a call of an n2n-nexus tool tries it again.
 - Updating or reinstalling the hooks no longer moves your own Codex hooks, so Codex does not ask you to trust them again.
 - Idle conversations are back online at most 30 seconds after the Host, no longer up to 5 minutes.
 - A conversation that moved to another directory shows the new one, and `broadcast` with `project` reaches the right sessions.
 - The author of a meeting draft is told about the stances on it also when it is a session of a direct client, such as a web chat.
-- Starting a second tray shows a notice and ends, instead of leaving an icon that stays without a Host.
+- Starting a second tray shows a notice and ends, also while the background service runs the Host, instead of leaving an icon that stays without a Host.
 - The tray starts the Host again by itself once the port is free or `settings.json` is corrected, and says what is wrong until then.
 - The tray no longer treats a Host of another data directory as its own. It names the program that uses the port.
 - **Restart** with an error in `settings.json` no longer stops the running Host.
+- Antigravity conversations in default `Auto` mode (with the terminal sandbox on) now start the message waiter and answer direct messages without confirmation prompts: `install antigravity` instructs the model in `~/.gemini/config/rules/n2n-nexus.md` to pass `BypassSandbox: true` when available and adds `mcp(n2n-nexus/*)` alongside `command(n2n-nexus hook antigravity --wait ...)` in both Antigravity permission files (`config.json` and `settings.json`), leaving all other grants, the sandbox and the global permission mode untouched. `uninstall antigravity` removes both grants, `doctor antigravity` checks both, and upgrading from an older release refreshes the rule and adds the missing grant automatically. Verified on personal accounts with the `agy` CLI; business/enterprise accounts and the desktop Antigravity IDE were not tested.
+- Replying, sending, broadcasting or reporting a task while the Host is restarting, briefly down or slow (> 5 s) no longer drops the reply or duplicates it: the MCP adapter generates a `requestId` when omitted and retries with the same ID for up to 50 s (stopping immediately on explicit Host refusals, and after 50 s telling the model whether the Host was unreachable or did not answer in time along with the same `requestId` so a manual retry does not duplicate it). Against a 0.23.0 Host that does not know the new `requestId` field, the adapter omits it and retries only when the connection never succeeded. When Claude Code's `PreToolUse` hook cannot reach the Host, its tool-use binding is cached locally so the retrying call still identifies the conversation once the Host returns.
 - Quitting the tray stops the Host properly on macOS and Windows, and when the session ends on Linux.
 - Automatic Host upgrades no longer fail on a slow network: they give up only after a minute without data, and the next check continues the download.
 

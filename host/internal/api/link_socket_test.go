@@ -31,8 +31,9 @@ type linkServer struct {
 	waits   sync.WaitGroup
 	watches chan *TaskWatch
 	mu      sync.Mutex
-	// gone are the sessions that LinkClosed named.
-	gone []string
+	// events are the sessions that sent events, by link; gone are those of the links that LinkClosed named.
+	events map[int64][]string
+	gone   []string
 }
 
 func newLinkServer(t *testing.T) *linkServer {
@@ -41,14 +42,18 @@ func newLinkServer(t *testing.T) *linkServer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &linkServer{t: t, watches: make(chan *TaskWatch, 100)}
+	s := &linkServer{t: t, watches: make(chan *TaskWatch, 100), events: map[int64][]string{}}
 	s.Server = New(Options{Version: "test", Contract: contract, Clock: clock.System{}, Modules: modules.New(nil, clock.System{}), Logger: log.New(io.Discard, "", 0),
-		LinkClosed: func(ids []string) {
+		LinkClosed: func(link int64) {
 			s.mu.Lock()
 			defer s.mu.Unlock()
-			s.gone = append(s.gone, ids...)
+			s.gone = append(s.gone, s.events[link]...)
 		}})
-	s.SetHook(func(ctx context.Context, _ string, input map[string]any) (map[string]any, error) {
+	s.SetHook(func(ctx context.Context, client string, input map[string]any) (map[string]any, error) {
+		s.mu.Lock()
+		link := FrameOf(ctx).Link
+		s.events[link] = append(s.events[link], fmt.Sprint(client, ":", input["session_id"]))
+		s.mu.Unlock()
 		if input["hook_event_name"] == "BackgroundWait" {
 			s.waits.Add(1)
 			defer s.waits.Done()
@@ -207,46 +212,6 @@ func TestCloseLinksLeavesNothingRunning(t *testing.T) {
 			time.Sleep(5 * time.Millisecond)
 		}
 	})
-}
-
-// Sessions move between links while the old ones end: each belongs to the last
-// link it used, so an old one that ends later never takes it offline.
-func TestSessionsMoveBetweenLinks(t *testing.T) {
-	s := newLinkServer(t)
-	open := func() *Link {
-		return s.OpenLink("device:x", func(context.Context, any) error { return nil })
-	}
-	event := func(l *Link, session string) {
-		raw := fmt.Sprintf(`{"id":1,"hook":{"client":"web","input":{"hook_event_name":"SessionStart","session_id":%q}}}`, session)
-		if err := l.Receive([]byte(raw)); err != nil {
-			t.Error(err)
-		}
-	}
-	var programs, olds sync.WaitGroup
-	last := make([]*Link, 20)
-	for i := range last {
-		programs.Go(func() {
-			for range 50 {
-				old := last[i]
-				last[i] = open()
-				event(last[i], fmt.Sprint(i))
-				if old != nil {
-					olds.Go(old.Close)
-				}
-			}
-		})
-	}
-	programs.Wait()
-	olds.Wait()
-	if len(s.gone) != 0 {
-		t.Fatalf("without a link: %v", s.gone)
-	}
-	for _, l := range last {
-		l.Close()
-	}
-	if len(s.gone) != len(last) || len(s.linkOf) != 0 {
-		t.Fatalf("without a link: %v, still known: %v", s.gone, s.linkOf)
-	}
 }
 
 // The first frame tells the version of the contract, before any answer.

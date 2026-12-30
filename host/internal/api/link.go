@@ -90,10 +90,25 @@ func (s *Server) SetTaskWatch(fn TaskWatchFunc) {
 	s.watchTasks = fn
 }
 
+// Frame says which frame of which link a request came in: links count up as
+// they open, frames as they arrive. Zero: a request over HTTP.
+type Frame struct{ Link, N int64 }
+
+type frameKey struct{}
+
+// WithFrame is the context of a request that came in f.
+func WithFrame(ctx context.Context, f Frame) context.Context {
+	return context.WithValue(ctx, frameKey{}, f)
+}
+
+// FrameOf is the frame that the request with this context came in.
+func FrameOf(ctx context.Context) Frame { f, _ := ctx.Value(frameKey{}).(Frame); return f }
+
 // Link is what the host does for one link, apart from the WebSocket that
 // carries its frames (serveLink).
 type Link struct {
 	s       *Server
+	id      int64
 	ctx     context.Context
 	cancel  context.CancelFunc
 	address string
@@ -107,6 +122,7 @@ type Link struct {
 	// mu: no request begins once Close waits for them.
 	mu     sync.Mutex
 	closed bool
+	frames int64
 }
 
 // OpenLink begins a link. address is whose requests the rate limits count
@@ -115,7 +131,7 @@ type Link struct {
 func (s *Server) OpenLink(address string, write func(ctx context.Context, frame any) error) *Link {
 	s.links.Add(1)
 	ctx, cancel := context.WithCancel(s.linksCtx)
-	l := &Link{s: s, ctx: ctx, cancel: cancel, address: address, write: write, queue: make(chan any, linkBacklog)}
+	l := &Link{s: s, id: s.lastLink.Add(1), ctx: ctx, cancel: cancel, address: address, write: write, queue: make(chan any, linkBacklog)}
 	l.watcher = &modules.Watcher{Notify: func(c modules.Change) { l.push(map[string]any{"changed": c}) }}
 	go func() {
 		for {
@@ -175,6 +191,8 @@ func (l *Link) Receive(raw []byte) error {
 		return context.Canceled
 	}
 	s := l.s
+	l.frames++
+	ctx := WithFrame(l.ctx, Frame{l.id, l.frames})
 	var req linkRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return err
@@ -187,24 +205,16 @@ func (l *Link) Receive(raw []byte) error {
 	case req.Hook != nil:
 		var hook struct {
 			Client string `json:"client"`
-			Input  struct {
-				Session string `json:"session_id"`
-			} `json:"input"`
 		}
-		parsed := json.Unmarshal(req.Hook, &hook) == nil
+		_ = json.Unmarshal(req.Hook, &hook)
 		if l.refuse(req.ID, hook.Client) {
 			return nil
-		}
-		if parsed && hook.Input.Session != "" {
-			s.linkMu.Lock()
-			s.linkOf[hook.Client+":"+hook.Input.Session] = l
-			s.linkMu.Unlock()
 		}
 		l.run(req.ID, func() (map[string]any, *httpError) {
 			if wait := s.hookAddresses.Take(l.address); wait > 0 {
 				return nil, rateLimited(wait, "this client address's hooks")
 			}
-			return s.hookCall(l.ctx, req.Hook)
+			return s.hookCall(ctx, req.Hook)
 		})
 	case req.Call != nil:
 		var call struct {
@@ -220,7 +230,7 @@ func (l *Link) Receive(raw []byte) error {
 			if wait := s.addresses.Take(l.address); wait > 0 {
 				return nil, rateLimited(wait, "this client address")
 			}
-			return s.toolCall(l.ctx, req.Call)
+			return s.toolCall(ctx, req.Call)
 		})
 	case req.WatchPeers != nil:
 		l.watchPeers(req.ID, req.WatchPeers)
@@ -308,8 +318,7 @@ func (l *Link) watching(id int64, stop func(), err error) func() {
 	return stop
 }
 
-// Close ends the link with its requests and waits, and tells which sessions
-// are without one now.
+// Close ends the link with its requests and waits, and tells that it has ended.
 func (l *Link) Close() {
 	defer l.s.links.Done()
 	l.cancel()
@@ -324,19 +333,7 @@ func (l *Link) Close() {
 	}
 	l.requests.Wait()
 	l.s.opts.Modules.Leave(l.watcher)
-	// linkMu until they are told: an event of a session on its next link then comes after it.
-	l.s.linkMu.Lock()
-	defer l.s.linkMu.Unlock()
-	var ids []string
-	for id, link := range l.s.linkOf {
-		if link == l {
-			ids = append(ids, id)
-			delete(l.s.linkOf, id)
-		}
-	}
-	if len(ids) > 0 {
-		l.s.opts.LinkClosed(ids)
-	}
+	l.s.opts.LinkClosed(l.id)
 }
 
 // CloseLinks ends every link and waits until their requests are done.

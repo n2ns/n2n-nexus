@@ -18,7 +18,7 @@
 - 任何程序都可以用自己的 client 名接入，Host 不再有固定的客户端名单。接法见 `docs/TOOLS_REFERENCE_zh.md` 的“接入你自己的程序”。
 - 直接调用 Host 的程序在后台等待的应答里还会得到结构化内容：`messages`、`notices` 和 `meetings`，正文完整，任务汇报带任务、状态和正文。`wake` 里的文字不变。
 - 直接调用 Host 的程序可以确认 `read` 和事件输出带来的消息（`confirm`）。确认之前，连接断开或 Host 重启时，Host 会重新送达这些消息。
-- `create_task` 和 `assign_task` 一样可以带 `requestId`：没收到应答而重复调用时，不会建出第二个任务。
+- `create_task`、`reply`、`broadcast` 和 `report_task` 现在都和 `send`、`assign_task` 一样支持可选的 `requestId`：同一会话因没收到答复而用同一个编号重试时，直接返回第一次的结果，不再重复发送、重复建任务或再次叫醒对方。
 - 长连接的第一帧带有 Host 的协议版本 `contractVersion`。Chrome 扩展发现两边版本不同时，会在图标上提示该更新哪一边。
 - 托盘显示版本号，并写明 Host 在哪里运行：本托盘、后台服务、前台或另一个托盘。
 - 有新版本需要手动升级时，托盘会显示一行提示。
@@ -26,6 +26,7 @@
 
 ### 变更
 
+- 文档说明了新开或恢复的 Codex 命令行会话何时能自动接任务，以及离开电脑前如何用 `peers` 确认。
 - `n2n-nexus-host control` 供任何程序管理 Host，命令有 `status`、`lan`、`autostart`、`update-check` 和 `update-install`。后两条现在升级 Host 自己，做法和 `auto-update run` 相同，回答 `{ ok, version, available }`。`status` 不再包含 `update`、`hostId` 和 `relays`。
 - 客户端 `mr-six` 改名为 `sixer`；AI Worker 用自己的名字 `ai-worker`（会话 `ai-worker:worker`，原来是 `mr-six:worker`）。Host 首次启动时会把已保存的会话、消息、任务和会议里的旧名一起改过来。
 - 长连接（`/api/link`）拒绝钩子客户端的名字 `claude`、`codex`、`pi` 和 `antigravity`。
@@ -39,9 +40,11 @@
 - 仍在参加进行中会议的会话，7 天没有活动也不再被清理，会议的已读位置得以保留。
 - `get_global_topology` 的 `lastActive` 改为本地时间，与其他时间一致。
 - 没有派出的任务也在到期的那一刻过期，与已派出的任务一致。
-- 从发布包升级后新版本启动不了时，升级程序会换回原来的版本并重新启动。
+- 从发布包升级后新版本启动不了时，升级程序会换回原来的版本并重新启动。此后自动升级会跳过这个版本，托盘和 `auto-update status` 会提示，运行 `auto-update run` 可以再试。
+- 下载更新期间退出 Host，不再把它重新启动。新版本会装好，下次启动时使用。
 - Windows：先在解压目录里启动过托盘再运行 `install` 时，会结束那个托盘并改掉登录后自启，不再继续用旧的那份。
 - Windows：用 `autostart on --root` 指定了数据目录时，`install` 启动的新托盘仍用这个目录，不再打开默认目录。
+- macOS：发布的压缩包可以在 macOS 13.3 及以上运行，以前要 macOS 26。
 - macOS：`service install` 等 launchd 结束原来的服务后再注册新的。
 - 在 Codex 里按 Esc 停止一轮后，对话不再半小时一直显示为工作中。按 Esc 之后，Codex 自己可能会扣住由别人发起的轮次，直到你继续对话，这时新消息随你的下一条输入送达。hooks 会自动更新；缺少新的 hook 时 `n2n-nexus doctor` 会提示，运行 `n2n-nexus install codex` 即可补上。
 - 刚新开、重开或 `/clear` 的 Claude Code 对话，你还没输入时也能被消息叫醒。
@@ -52,15 +55,19 @@
 - Host 重启、页面刷新或页面没有接受输入时，Chrome 扩展会保留正在等待送入的消息，之后只送入一次。
 - 网页对话用 `read` 读取消息时连接断开，Chrome 扩展不再丢失这些消息。
 - 老六、AI Worker 或网页对话已经收到但还没确认的消息，在 Host 被强制结束后会重新送达，不再丢失。Windows 上安装新版本时就是这样结束正在运行的 Host 的。
+- Host 忙碌时老六、AI Worker 或网页对话的连接断开又马上连上，发给它们的消息不再一直扣到下次断线才送达。
+- 网页对话读取的会议和全局聊天消息，或发言、表态被拒时附带的未读消息，如果在送达前连接断开，会重新算作未读。使用 `/api/link` 的程序加上 `confirm` 也一样。
 - Host 所在的电脑关机时，每次工具调用不再都卡约 15 秒。地址没有回应后，工具调用一分钟内不再尝试它，你下次发消息或调用 n2n-nexus 的工具时会重试。
 - 更新或重装 hooks 时，不再移动你自己的 Codex hooks，Codex 不会要求你重新信任它们。
 - Host 恢复后，空闲对话最多 30 秒就重新上线，不再要等最多 5 分钟。
 - 对话换了工作目录后会显示新目录，按 `project` 的 `broadcast` 能发给正确的会话。
 - 会议草案的作者是网页对话等直连客户端的会话时，现在也会收到别人的表决通知。
-- 再启动一个托盘时会弹出提示并退出，不再留下一个一直没有 Host 的图标。
+- 再启动一个托盘时会弹出提示并退出，后台服务运行 Host 时也一样，不再留下一个一直没有 Host 的图标。
 - 端口空出来或 `settings.json` 改正后，托盘会自动启动 Host；在此之前会写明问题所在。
 - 托盘不再把别的数据目录的 Host 当成自己的，会写明是哪个程序占用了端口。
 - `settings.json` 有误时点**重启**，不再停掉正在运行的 Host。
+- Antigravity 在开启终端沙箱的默认 `Auto` 模式下现在可以免弹窗启动消息等待器并回复直接消息：`install antigravity` 在 `~/.gemini/config/rules/n2n-nexus.md` 中指示模型在可用时传 `BypassSandbox: true`，并在两个权限文件（IDE `config.json` 和 CLI `settings.json`）中把 `mcp(n2n-nexus/*)` 与 `command(n2n-nexus hook antigravity --wait ...)` 一并写入，不改动用户原有权限、沙箱设置或全局权限模式；`uninstall antigravity` 一起移除这两条授权，`doctor antigravity` 同时检查两条，老版本升级会自动刷新规则并补齐缺少的授权。已在个人账号的 `agy` CLI 下实测通过；商业/企业账号与桌面版 Antigravity IDE 尚未实测。
+- 回话、发消息、群发或汇报任务时若正好碰上 Host 重启、短暂停机或磁盘忙导致应答超过 5 秒，不再丢回话也不再重复发送：MCP 适配器会在模型未传 `requestId` 时自动生成一个，并用同一编号重试最多 50 秒（Host 明确拒绝的不重试；50 秒后仍未成功则如实说明未送到或可能已送到、内容还在，并附上同一个 `requestId` 供 Host 恢复后再发而不重复）。连接不认识新字段的 0.23.0 旧 Host 时，不附带 `requestId` 且只在根本没连上时重试。Claude Code 的 `PreToolUse` 钩子仅在连不上或超时未能交给 Host 时才本地短时缓存绑定，让恢复后的重试调用仍能找回所属会话。
 - 在 macOS 和 Windows 上退出托盘，以及在 Linux 上结束会话时，会正常停止 Host。
 - 网络慢时 Host 自动升级不再失败：连续一分钟收不到数据才放弃，下次检查时接着下载。
 

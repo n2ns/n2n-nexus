@@ -21,7 +21,7 @@ import { NexusClient, NexusToolError } from "../client/nexus-client.js";
 import { DISCOVER_ENDPOINT, LOCAL_ENDPOINT, cachedEndpoint, configuredEndpoint, resolveEndpoint } from "../client/discovery.js";
 import { pkg } from "../config/index.js";
 import {
-    ANTIGRAVITY_EVENTS, ANTIGRAVITY_HOOK_NAME, RULE_MARK, antigravityGrantFiles, antigravityHookCommands, antigravityHooksFile, antigravityRuleFile, grantsIn, waiterCommand, waiterGrant
+    ANTIGRAVITY_EVENTS, ANTIGRAVITY_HOOK_NAME, RULE_MARK, antigravityGrantFiles, antigravityGrants, antigravityHookCommands, antigravityHooksFile, antigravityRuleFile, grantsIn, waiterCommand
 } from "./antigravity.js";
 import { onPath } from "./client-command.js";
 import { CLAUDE_CALL_EVENTS, CLAUDE_EVENTS, CODEX_EVENTS, hookEndpoint, isOurs, ourCommands, parseAntigravityHookCommand, parseHookCommand } from "./hook-command.js";
@@ -237,7 +237,10 @@ function doctorAntigravity(endpoints: Set<string>, defaultEndpoint: string): boo
     else if (!rule.includes(RULE_MARK)) report(`rule ${ruleFile}`, bad("not written by n2n-nexus"));
     else report(`rule ${ruleFile}`, rule.includes(`\`${command}\``) ? ok("ok") : bad(`does not name the waiter command ${command}`));
     for (const { label, file, keys } of antigravityGrantFiles()) {
-        report(`${label} grant in ${file}`, grantsIn(readJsonObject(file), keys).includes(waiterGrant(endpoint)) ? ok(waiterGrant(endpoint)) : bad(`${waiterGrant(endpoint)} missing`));
+        const existing = grantsIn(readJsonObject(file), keys);
+        for (const grant of antigravityGrants(endpoint)) {
+            report(`${label} grant in ${file}`, existing.includes(grant) ? ok(grant) : bad(`${grant} missing`));
+        }
     }
     report("waiter command n2n-nexus on PATH", onPath("n2n-nexus") ? ok("ok") : bad(`not found: install the client with ${installHint}`));
     doctorMcp("antigravity", endpoints, defaultEndpoint, report, mcp);

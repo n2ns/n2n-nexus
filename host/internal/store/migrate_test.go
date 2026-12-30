@@ -44,7 +44,7 @@ func historicalDatabase(t *testing.T, version int, rows ...string) string {
 
 func assertLatestVersion(t *testing.T, s *Store) {
 	t.Helper()
-	const latest = 29
+	const latest = 30
 	var got int
 	if err := s.DB.QueryRow("PRAGMA user_version").Scan(&got); err != nil || got != latest {
 		t.Fatalf("user_version %d, want %d: %v", got, latest, err)
@@ -658,5 +658,51 @@ func TestMigrationDropsUnused(t *testing.T) {
 		if err := s.DB.QueryRow(q).Scan(&got); err != nil || got != want {
 			t.Fatalf("%s = %d, want %d: %v", q, got, want, err)
 		}
+	}
+}
+
+// 0030 adds request_id on broadcasts and task_report_requests for report_task retries.
+func TestMigrationAddsRequestIDs(t *testing.T) {
+	dir := historicalDatabase(t, 29,
+		`INSERT INTO agent_sessions (id, client, name, cwd, created_at, retained_at, hostname, platform, utc_offset)
+			VALUES ('codex:1', 'codex', 'a', '/p', 't', 't', 'box', 'wsl', 0), ('codex:2', 'codex', 'b', '/p', 't', 't', 'box', 'wsl', 0)`,
+		`INSERT INTO broadcasts (id, from_id, text, expects_reply, created_at, expires_at) VALUES
+			('b1', 'codex:1', 'one', 0, 't', 't'), ('b2', 'codex:1', 'two', 0, 't', 't')`)
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	assertLatestVersion(t, s)
+	var n int
+	if err := s.DB.QueryRow("SELECT COUNT(*) FROM broadcasts WHERE request_id = '' AND from_id = 'codex:1'").Scan(&n); err != nil || n != 2 {
+		t.Fatalf("%d broadcasts kept, want 2: %v", n, err)
+	}
+	insert := func(id, from string) error {
+		_, err := s.DB.Exec(`INSERT INTO broadcasts (id, from_id, text, expects_reply, created_at, expires_at, request_id) VALUES (?, ?, 'x', 0, 't', 't', 'r')`, id, from)
+		return err
+	}
+	if err := errors.Join(insert("b3", "codex:1"), insert("b4", "codex:2")); err != nil {
+		t.Fatal(err)
+	}
+	if insert("b5", "codex:1") == nil {
+		t.Fatal("two broadcasts of one conversation share a requestId")
+	}
+	if _, err := s.DB.Exec(`INSERT INTO tasks (id, status, created_at, updated_at, creator_id) VALUES ('t1', 'pending', 't', 't', 'codex:1')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(`INSERT INTO task_report_requests (session_id, request_id, task_id, dispatch_id, status, revision, applied, created_at)
+		VALUES ('codex:2', 'req1', 't1', 'd1', 'completed', 1, 1, 't')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(`INSERT INTO task_report_requests (session_id, request_id, task_id, dispatch_id, status, revision, applied, created_at)
+		VALUES ('codex:2', 'req1', 't1', 'd1', 'completed', 1, 1, 't')`); err == nil {
+		t.Fatal("duplicate task_report_requests key accepted")
+	}
+	if _, err := s.DB.Exec(`DELETE FROM tasks WHERE id = 't1'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DB.QueryRow("SELECT COUNT(*) FROM task_report_requests").Scan(&n); err != nil || n != 0 {
+		t.Fatalf("task_report_requests did not cascade on task delete: %d (%v)", n, err)
 	}
 }

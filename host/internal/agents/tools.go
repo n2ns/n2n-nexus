@@ -213,6 +213,7 @@ func (a *Agents) toolSend(c api.Call, args sendArgs) (any, error) {
 type broadcastArgs struct {
 	Text         string  `json:"text"`
 	Project      *string `json:"project"`
+	RequestID    string  `json:"requestId"`
 	ExpectsReply bool    `json:"expectsReply"`
 }
 
@@ -232,6 +233,15 @@ func (a *Agents) toolBroadcast(c api.Call, args broadcastArgs) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if args.RequestID != "" {
+		// Every tool call here holds a.mu, so of two that arrive together the second finds the broadcast.
+		if first, err := a.storage.requestedBroadcast(self.ID, args.RequestID); first != "" || err != nil {
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"broadcastId": first}, nil
+		}
+	}
 	online, err := a.storage.listPeers(self.ID)
 	if err != nil {
 		return nil, err
@@ -242,7 +252,7 @@ func (a *Agents) toolBroadcast(c api.Call, args broadcastArgs) (any, error) {
 			to = append(to, s)
 		}
 	}
-	broadcastID, err := a.storage.addBroadcast(self.ID, to, args.Text, args.Project, args.ExpectsReply, a.o.Clock.Now())
+	broadcastID, err := a.storage.addBroadcast(self.ID, to, args.Text, args.Project, args.RequestID, args.ExpectsReply, a.o.Clock.Now())
 	if err != nil {
 		return nil, err
 	}
@@ -259,6 +269,7 @@ func (a *Agents) toolBroadcast(c api.Call, args broadcastArgs) (any, error) {
 type replyArgs struct {
 	MessageID    string `json:"messageId"`
 	Text         string `json:"text"`
+	RequestID    string `json:"requestId"`
 	ExpectsReply bool   `json:"expectsReply"`
 }
 
@@ -277,6 +288,12 @@ func (a *Agents) toolReply(c api.Call, args replyArgs) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if args.RequestID != "" {
+		// Every tool call here holds a.mu, so of two that arrive together the second finds the reply.
+		if first, err := a.storage.requestedMessage(self.ID, args.RequestID); first != nil || err != nil {
+			return first, err
+		}
+	}
 	original, err := a.storage.getMessage(args.MessageID, self.ID)
 	if err != nil {
 		return nil, err
@@ -291,7 +308,7 @@ func (a *Agents) toolReply(c api.Call, args replyArgs) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	out, err := a.deliver(self, sender, args.Text, "", original, false, args.ExpectsReply)
+	out, err := a.deliver(self, sender, args.Text, args.RequestID, original, false, args.ExpectsReply)
 	if err != nil {
 		return nil, err
 	}
@@ -312,10 +329,13 @@ func (a *Agents) toolRead(c api.Call, args readArgs) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if a.late(self.ID, api.FrameOf(c.Ctx)) {
+		return nil, lateError(self.ID)
+	}
 	var answer *dispatch
 	var keep func(*sql.Tx, []*message) error
 	if c.Confirm && a.isDirect(self.Client) {
-		answer = newAnswer()
+		answer = newAnswer(c.Ctx)
 		keep = func(tx *sql.Tx, read []*message) error {
 			if len(read) == 0 {
 				answer = nil

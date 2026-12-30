@@ -102,14 +102,25 @@ func updateItem(q querier, toID, id, set, cond string, args ...any) error {
 	return err
 }
 
+// requestedBroadcast is the broadcastId that the session sent with this
+// requestID, "" when there is none.
+func (a *conversationStore) requestedBroadcast(fromID, requestID string) (string, error) {
+	var id string
+	err := a.db().QueryRowContext(bg, "SELECT id FROM broadcasts WHERE from_id = ? AND request_id = ?", fromID, requestID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
+}
+
 // addBroadcast writes a broadcast and its delivery to each recipient in one
 // transaction and returns its id. A delivery may wake its recipient only when
 // that one is listening now.
-func (a *conversationStore) addBroadcast(fromID string, to []*session, text string, project *string, expectsReply bool, now time.Time) (string, error) {
+func (a *conversationStore) addBroadcast(fromID string, to []*session, text string, project *string, requestID string, expectsReply bool, now time.Time) (string, error) {
 	id := uuid.NewString()
 	err := a.tx(func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(bg, "INSERT INTO broadcasts (id, from_id, text, project, expects_reply, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-			id, fromID, text, project, expectsReply, store.ISO(now), store.ISO(now.Add(ms(a.hook.Timing.MessageTtlMs)))); err != nil {
+		if _, err := tx.ExecContext(bg, "INSERT INTO broadcasts (id, from_id, text, project, expects_reply, created_at, expires_at, request_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+			id, fromID, text, project, expectsReply, store.ISO(now), store.ISO(now.Add(ms(a.hook.Timing.MessageTtlMs))), requestID); err != nil {
 			return err
 		}
 		for _, s := range to {

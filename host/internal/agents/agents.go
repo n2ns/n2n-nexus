@@ -22,6 +22,7 @@ import (
 
 	"nexus/host/internal/api"
 	"nexus/host/internal/clock"
+	"nexus/host/internal/cursors"
 	"nexus/host/internal/protocol"
 	"nexus/host/internal/store"
 )
@@ -86,6 +87,8 @@ type Agents struct {
 	// which an Antigravity event leaves open, deliver nothing meanwhile.
 	inEvent string
 	peers   peerWatches
+	// frames: for each session with a link, the frame of its last SessionStart there, or the link alone (late).
+	frames map[string]api.Frame
 }
 
 // dispatch is one wake handed to a client (backgroundWait), or one answer that a
@@ -106,6 +109,10 @@ type dispatch struct {
 	turn bool
 	// kept: of a direct client. The database has it too, for the next host (keep).
 	kept bool
+	// chat: what an answer of a chat or meeting tool made read (Confirming).
+	chat []cursors.Step
+	// link is where it went, 0 for an answer over HTTP.
+	link int64
 	// items: what it brings, as data for a direct client (addWakeItems), until it is handed over.
 	items map[string]any
 }
@@ -152,6 +159,7 @@ func New(o Options) (*Agents, error) {
 		closing:       make(chan struct{}),
 		waiters:       map[string][]*waiter{},
 		interrupted:   map[string]*interruption{},
+		frames:        map[string]api.Frame{},
 		prompts:       map[string]string{},
 		approvals:     map[string]approvalBatch{},
 		disconnected:  map[string]time.Time{},
@@ -434,7 +442,7 @@ func (a *Agents) backgroundWait(ctx context.Context, sessionID string, turnWait 
 			a.logErr("background wait", err)
 			return
 		}
-		d := &dispatch{id: newDispatchID(), prevWokenAt: a.wokenAt[sessionID], counted: b.counts(), turn: true, kept: a.isDirect(s.Client)}
+		d := &dispatch{id: newDispatchID(), prevWokenAt: a.wokenAt[sessionID], counted: b.counts(), turn: true, kept: a.isDirect(s.Client), link: api.FrameOf(ctx).Link}
 		text, err := a.wakeWith(s.Client, sessionID, b, d)
 		if err != nil {
 			a.logErr("background wait", err)
@@ -492,6 +500,9 @@ func (a *Agents) wakeResult(sessionID, dispatchID string, ok bool) error {
 		return err
 	}
 	if err := a.restoreMembers(sessionID, d.members); err != nil {
+		return err
+	}
+	if err := a.undoChat(sessionID, d.chat); err != nil {
 		return err
 	}
 	if err := a.forget(d); err != nil {

@@ -22,6 +22,7 @@ func (h *harness) readConfirmed(sessionID string) map[string]any {
 // directSession registers codex:s and the direct session app, which works.
 func directSession(t *testing.T, h *harness) {
 	t.Helper()
+	h.link.Store(1)
 	h.hook("codex", "SessionStart", "s")
 	h.hook(direct, "SessionStart", "app")
 	h.hook(direct, "UserPromptSubmit", "app")
@@ -37,7 +38,7 @@ func (h *harness) news() hookOutput {
 // Each way of losing the answers of a direct client: its link ends, it starts
 // anew before the host knows that, it leaves, or the host is killed.
 var losses = map[string]func(h *harness){
-	"link":    func(h *harness) { h.ag.LinkClosed([]string{direct + ":app"}) },
+	"link":    func(h *harness) { h.ag.LinkClosed(h.link.Load()) },
 	"restart": func(h *harness) { h.hook(direct, "SessionStart", "app") },
 	"leaves":  func(h *harness) { h.hook(direct, "SessionEnd", "app"); h.hook(direct, "SessionStart", "app") },
 	"killed":  func(h *harness) { h.restart(); h.hook(direct, "SessionStart", "app") },
@@ -107,7 +108,7 @@ func TestAnswersWithoutConfirmation(t *testing.T) {
 	if out := h.hook(direct, "UserPromptSubmit", "app"); out["dispatchId"] != nil || out["messageIds"] != nil {
 		t.Fatalf("an old client got %v", out)
 	}
-	h.ag.LinkClosed([]string{direct + ":app"})
+	h.ag.LinkClosed(h.link.Load())
 	if wake := h.news(); wake["wake"] != nil {
 		t.Fatalf("came again: %v", wake)
 	}
@@ -142,8 +143,9 @@ func TestUndoneWakeKeepsLaterReading(t *testing.T) {
 	h.postInMeeting("m", "codex:s", "first")
 	h.news()
 	h.postInMeeting("m", "codex:s", "second")
-	later := h.count("SELECT MAX(id) FROM meeting_messages")
-	h.exec("UPDATE read_cursors SET last_read_id = ? WHERE instance_id = ? AND context_id = 'm'", later, direct+":app")
-	h.ag.LinkClosed([]string{direct + ":app"})
-	eq(t, h.count("SELECT last_read_id FROM read_cursors WHERE instance_id = '"+direct+":app' AND context_id = 'm'"), later)
+	h.confirms(h.chat("read_messages", map[string]any{"meetingId": "m"}, true))
+	h.ag.LinkClosed(h.link.Load())
+	if wake := h.news(); !slices.Equal(wake["messageIds"].([]any), []any{"m/1"}) {
+		t.Fatalf("came again: %v", wake["messageIds"])
+	}
 }

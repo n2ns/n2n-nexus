@@ -22,6 +22,7 @@ import {
 import { NexusClient, NexusTransportError, REQUEST_TIMEOUT_CODE } from "../client/nexus-client.js";
 import { DISCOVER_ENDPOINT, configuredEndpoint, markUnreachable, resolveEndpoint, unreachableFor } from "../client/discovery.js";
 import { deliverWake, removeWakeFile, takeWake, watchPaths } from "./claude-wake.js";
+import { saveClaudeToolUse } from "./claude-tool-use.js";
 import { SHELL_NAMES, hookClientPid, parsePid, processAlive } from "./client-process.js";
 import { machineInfo } from "./machine.js";
 import { cleanTitle, readTitle } from "./title.js";
@@ -207,16 +208,25 @@ async function forwardEvent(argv: string[], client: HookClient, configured: stri
     let target = await resolveEndpoint(configured);
     let response: HookResponse;
     try {
-        response = await send(target);
+        try {
+            response = await send(target);
+        } catch (error) {
+            // The cached daemon is gone: look again, and fall back to the local endpoint if none answers.
+            const code = error instanceof NexusTransportError ? error.code ?? "" : "";
+            const unreachable = UNREACHABLE_CODES.has(code) || code === REQUEST_TIMEOUT_CODE;
+            if (configured !== DISCOVER_ENDPOINT || !unreachable || single) throw error;
+            const found = await resolveEndpoint(configured, { fresh: true });
+            if (found === target) throw error;
+            target = found;
+            response = await send(target);
+        }
     } catch (error) {
-        // The cached daemon is gone: look again, and fall back to the local endpoint if none answers.
-        const code = error instanceof NexusTransportError ? error.code ?? "" : "";
-        const unreachable = UNREACHABLE_CODES.has(code) || code === REQUEST_TIMEOUT_CODE;
-        if (configured !== DISCOVER_ENDPOINT || !unreachable || single) throw error;
-        const found = await resolveEndpoint(configured, { fresh: true });
-        if (found === target) throw error;
-        target = found;
-        response = await send(target);
+        // Save Claude Code's PreToolUse binding only when it could not reach the host,
+        // avoiding any local disk I/O on normal tool calls.
+        if (client === "claude" && event === "PreToolUse" && typeof input.tool_name === "string" && input.tool_name.startsWith(`mcp__${MCP_SERVER_NAME}__`)) {
+            saveClaudeToolUse(input);
+        }
+        throw error;
     }
 
     if (!isPlainObject(response) || !("output" in response)) throw new Error("invalid response from n2n-nexus-host");

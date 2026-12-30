@@ -8,6 +8,7 @@ package api
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"nexus/contract"
@@ -137,6 +139,17 @@ const (
 // instance would share the instance's cursors with its other conversations.
 type IdentityResolver interface {
 	Identity(c Call) (Identity, error)
+}
+
+// MarkRead runs mark, which moves the read cursor of the caller in a context
+// ("meeting" or "global") past what the answer to its call brings.
+type MarkRead func(tx *sql.Tx, contextType, contextID string, mark func() error) error
+
+// Confirmer lets a program confirm the answer to a chat or meeting tool (Call.Confirm).
+type Confirmer interface {
+	// Confirming runs tx, which makes one store transaction and marks at most once, and returns
+	// the dispatchId that the answer then has, "" for none. Until it is confirmed the marks can be undone.
+	Confirming(c Call, id Identity, tx func(MarkRead) error) (string, error)
 }
 
 // MeetingNotifier tells the conversations about meeting changes. Call it after
@@ -264,9 +277,8 @@ type Options struct {
 	// SessionOf names the conversation a caller belongs to, "" when it cannot be
 	// identified; tool calls are then limited per conversation instead of per instance.
 	SessionOf func(c *Caller) string
-	// LinkClosed is told which sessions sent hook events on a link that ended.
-	// Not those that have since moved to another link.
-	LinkClosed func(ids []string)
+	// LinkClosed is told that a link has ended (Frame.Link), with all its requests.
+	LinkClosed func(link int64)
 	// Modules keeps the data of modules, reached on a link.
 	Modules *modules.Data
 }
@@ -289,9 +301,7 @@ type Server struct {
 	links      sync.WaitGroup
 	linksCtx   context.Context
 	closeLinks context.CancelFunc
-	// linkOf is the link each session last sent an event on.
-	linkMu sync.Mutex
-	linkOf map[string]*Link
+	lastLink   atomic.Int64
 }
 
 // DefaultAllowedHosts may address the host besides IP literals.
@@ -308,7 +318,6 @@ func New(opts Options) *Server {
 	return &Server{
 		linksCtx:      linksCtx,
 		closeLinks:    closeLinks,
-		linkOf:        map[string]*Link{},
 		opts:          opts,
 		tools:         map[string]ToolFunc{},
 		instances:     NewRateLimiter(opts.RateLimit, opts.RateBurst, now),

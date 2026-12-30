@@ -1,21 +1,28 @@
 package agents
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"maps"
 	"slices"
+	"strings"
 
+	"nexus/host/internal/api"
+	"nexus/host/internal/cursors"
 	"nexus/host/internal/store"
 )
 
 // A direct client confirms with WakeResult what it was handed: each wake, and
-// the answers to the events and to read that it asked for with "confirm". What
+// the answers to the events, to read and to the chat and meeting tools that it
+// asked for with "confirm". What
 // it has not confirmed when its link ends, when it starts anew or when the host
 // starts is undone and delivered again (undeliver, undoKept).
 
 // newAnswer is the dispatch of an answer that a direct client confirms.
-func newAnswer() *dispatch { return &dispatch{id: newDispatchID(), kept: true} }
+func newAnswer(ctx context.Context) *dispatch {
+	return &dispatch{id: newDispatchID(), kept: true, link: api.FrameOf(ctx).Link}
+}
 
 // takes: d brings the messages and notices of b.
 func (d *dispatch) takes(b batch) {
@@ -43,6 +50,57 @@ func (a *Agents) handOver(id string, d *dispatch, out map[string]any) map[string
 	return out
 }
 
+// Confirming (api.Confirmer) runs the store transaction of a chat or meeting
+// tool. When the calling program confirms its answer, each marks reports what the
+// answer brings, and the dispatchId it confirms is returned; "" when there is nothing.
+func (a *Agents) Confirming(c api.Call, id api.Identity, tx func(api.MarkRead) error) (string, error) {
+	client, _, _ := strings.Cut(id.ID, ":")
+	if !c.Confirm || id.Kind != api.IdentitySession || !a.isDirect(client) {
+		return "", tx(func(_ *sql.Tx, _, _ string, mark func() error) error { return mark() })
+	}
+	a.mu.Lock()
+	defer a.unlockAndNotifyPeers()
+	d := newAnswer(c.Ctx)
+	err := tx(func(tx *sql.Tx, contextType, contextID string, mark func() error) error {
+		if a.late(id.ID, api.FrameOf(c.Ctx)) {
+			return lateError(id.ID)
+		}
+		step, err := cursors.Begin(tx, id.ID, contextType, contextID)
+		if err != nil {
+			return err
+		}
+		if err := mark(); err != nil {
+			return err
+		}
+		if err := step.End(tx, id.ID); err != nil || !step.Moved() {
+			return err
+		}
+		d.chat = append(d.chat, step)
+		return a.keep(tx, id.ID, d)
+	})
+	if err != nil || d.chat == nil {
+		return "", err
+	}
+	a.dispatches[id.ID] = append(a.dispatches[id.ID], d)
+	return d.id, nil
+}
+
+func lateError(id string) error {
+	return api.Errorf("This link is no longer the one of %s: it has started on another since", id)
+}
+
+// undoChat makes unread again what an answer that was not confirmed made read.
+func (a *Agents) undoChat(id string, steps []cursors.Step) error {
+	return a.storage.tx(func(tx *sql.Tx) error {
+		for _, s := range steps {
+			if err := s.Undo(tx, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 // undeliver undoes the deliveries of a session, the last one first (mu held).
 func (a *Agents) undeliver(id string, list []*dispatch) error {
 	for _, d := range slices.Backward(list) {
@@ -59,6 +117,7 @@ type keptDelivery struct {
 	MessageIDs []string
 	NoticeIDs  []int64
 	Members    []memberState
+	Chat       []cursors.Step
 }
 
 // keep records the delivery d with what it marks, in one transaction (mu held).
@@ -66,7 +125,7 @@ func (a *Agents) keep(tx *sql.Tx, id string, d *dispatch) error {
 	if !d.kept {
 		return nil
 	}
-	raw, err := json.Marshal(keptDelivery{d.messageIDs, d.noticeIDs, d.members})
+	raw, err := json.Marshal(keptDelivery{d.messageIDs, d.noticeIDs, d.members, d.chat})
 	if err != nil {
 		return err
 	}
@@ -104,6 +163,9 @@ func (a *Agents) undoKept() error {
 			return err
 		}
 		if err := a.restoreMembers(r.session, k.Members); err != nil {
+			return err
+		}
+		if err := a.undoChat(r.session, k.Chat); err != nil {
 			return err
 		}
 		if err := a.forget(&dispatch{id: r.dispatch, kept: true}); err != nil {

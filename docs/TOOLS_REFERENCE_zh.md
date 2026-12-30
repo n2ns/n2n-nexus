@@ -138,8 +138,8 @@
 | `peers` | `ids?: string[]`（最多 50 个，每个 1–300 个字符） | `{ self: Profile, peers: Profile[], known?: Profile[], hint }`；其他未离线的会话，最近活跃的在前。这里的每个 `Profile` 还带 `tasks`：派给该会话、当前派工为 `assigned`、`accepted` 或 `blocked`、任务为 `pending` 或 `running` 且未过截止时间的任务，每项是 `{ taskId, title }`，按建立先后排列，没有时为 `[]`。`hint` 说明用 `assign_task` 交出工作、用 `send` 提问，没有任务的 listening 会话是空闲的。pi 默认在脚本里调用工具，模型只看到脚本返回的字段，所以 `hint` 不一定到得了模型。`peers` 里一律不列离线会话；按会话 ID 发给离线会话的消息仍会存着等它回来。`ids` 用来问指定的会话：带了它才有 `known`，其中 host 认识的每个会话有一份资料，离线的也有。从没接入过、已被清理，或者程序已经卸载的会话不在 `known` 里，用它的 ID 调用 `send` 和 `assign_task` 得到 HTTP 410。 |
 | `send` | `to: string`、`text: string`（1–32000 个字符）、`requestId?: string`（1–128 个字符）、`notifyWhenIdle?: boolean = false`、`expectsReply?: boolean = true` | `{ messageId, to: { id, name, status } }`。`to` 是会话 ID（任何状态）或某个未离线会话的名称；不能给自己发消息。离线的收件方在恢复时收到消息。带 `notifyWhenIdle` 时，收件方下一次结束一轮或离线时，你会收到一次通知（订阅 24 小时后失效）。`expectsReply: false` 告诉收件方无需回复。`requestId` 给可能要重发的程序用：原消息还在时，同一会话再次使用同一个编号，不论其他参数写什么，得到的都是第一次发的那条消息，不再发一条，也不再叫醒收件方。每条直接消息都会叫醒空闲的收件方，或在它这一轮结束时拦住它，不论是否需要回复：发送方不能决定，所以不要发单纯的确认收到。唯一的例外是发给任务负责人的告知：向给你派了任务、而该任务当前派工仍是 `assigned`、`accepted` 或 `blocked` 的对话发 `expectsReply: false` 的 `send`，不会叫醒它，也不会在它这一轮结束时拦住它；它在负责人下次收到提示、调用工具或被下一条叫醒它的消息叫醒时显示，过期时也不通知你。`reply` 和需要回复的消息照常叫醒。 |
 | `read` | `count?: integer = 10`（1–50） | `{ messages: [{ messageId, kind, from: { id, name }, scope, replyTo, replyToKind, text, createdAt, expectsReply }], remaining }`；未读消息和广播，最早的在前，读取后标为已读（[直接调用 host 的程序](#接入你自己的程序)可以先确认）。暂缓到用户手动输入的消息不计入 `messages` 和 `remaining`，在此之前也不能用 `reply` 回复。`kind` 为 `direct` 或 `broadcast`；广播的 `messageId` 就是它的 `broadcastId`，`scope` 是它限定的目录（发给所有在线会话时为 `null`，直接消息也为 `null`）。`replyTo` 是这条消息回复的消息或广播，`replyToKind` 说明是哪种（`direct` 或 `broadcast`）；不是回复时两者都为 `null`。 |
-| `reply` | `messageId: string`、`text: string`（1–32000 个字符）、`expectsReply?: boolean = true` | 结果与 `send` 相同。`messageId` 是你收到的直接消息或广播（ID 在通知和 `read` 里）；回复作为直接消息发给它的发送方，`replyTo` 设为它，被回复的消息或广播标为已读。 |
-| `broadcast` | `text: string`（1–32000 个字符）、`project?: string`（1–1000 个字符）、`expectsReply?: boolean = false` | `{ broadcastId }`。发给调用时所有未离线会话的通知，不含自己；带 `project` 时只发给工作目录等于该路径或位于其下的会话（按整段路径比较，分隔符 `/` 或 `\`，按原样比较，所以同一个仓库在 WSL 和 Windows 下的路径不算匹配）。它像网络广播一样发出即结束：收件方由 host 选定并送达，发送方不知道谁收到或读了，没有任何在线会话时也不知道；送到某个会话不等于被读了，它可能未读就过期。离线会话和之后才开始的会话永远收不到。host 只存一份广播，每个收件方一条送达记录；所有收件方看到的都是同一个 ID，即 `broadcastId`，作为来自发送方、`kind` 为 `broadcast` 的消息。处于 `listening`（后台等待中）的收件方会立即被叫醒看到它；`working` 的不被打断（本轮结束时不被拦住），在下次工具调用后看到；`idle` 的在下次输入或调用工具时看到。没有 `wake` 参数。默认无需回复；`expectsReply: true` 时请每个收件方对这个 `broadcastId` 用 `reply` 回答，回复作为直接消息只发给发送方，其 `replyTo` 就是该 `broadcastId`。再调用一次就再发一次：没有去重，所以结果丢失的调用重试后可能发出两次同样的广播。 |
+| `reply` | `messageId: string`、`text: string`（1–32000 个字符）、`requestId?: string`（1–128 个字符）、`expectsReply?: boolean = true` | 结果与 `send` 相同。`messageId` 是你收到的直接消息或广播（ID 在通知和 `read` 里）；回复作为直接消息发给它的发送方，`replyTo` 设为它，被回复的消息或广播标为已读。`requestId` 规则与 `send` 相同：原回复还在时，同一会话用同一个编号重试只发一次。 |
+| `broadcast` | `text: string`（1–32000 个字符）、`project?: string`（1–1000 个字符）、`requestId?: string`（1–128 个字符）、`expectsReply?: boolean = false` | `{ broadcastId }`。发给调用时所有未离线会话的通知，不含自己；带 `project` 时只发给工作目录等于该路径或位于其下的会话（按整段路径比较，分隔符 `/` 或 `\`，按原样比较，所以同一个仓库在 WSL 和 Windows 下的路径不算匹配）。它像网络广播一样发出即结束：收件方由 host 选定并送达，发送方不知道谁收到或读了，没有任何在线会话时也不知道；送到某个会话不等于被读了，它可能未读就过期。离线会话和之后才开始的会话永远收不到。host 只存一份广播，每个收件方一条送达记录；所有收件方看到的都是同一个 ID，即 `broadcastId`，作为来自发送方、`kind` 为 `broadcast` 的消息。处于 `listening`（后台等待中）的收件方会立即被叫醒看到它；`working` 的不被打断（本轮结束时不被拦住），在下次工具调用后看到；`idle` 的在下次输入或调用工具时看到。没有 `wake` 参数。默认无需回复；`expectsReply: true` 时请每个收件方对这个 `broadcastId` 用 `reply` 回答，回复作为直接消息只发给发送方，其 `replyTo` 就是该 `broadcastId`。带上 `requestId` 时，原广播还在时同一会话重复调用会返回同一个 `broadcastId`，不再重发；不带 `requestId` 时再调用一次就再发一次。 |
 | `set_profile` | `name?: string`（1–48 个 `A–Z a–z 0–9 . _ @ # -` 中的字符）、`note?: string`（≤ 200 个字符）、`title?: string`（≤ 80 个字符）、`label?: string`（≤ 32 个字符）；至少提供一个 | `{ profile }`。名称在未离线的会话中唯一。 自己设置的 `title` 会取代客户端提供的标题，直到设为 `""`。`label` 是你所在机器的名字（如 `mac-air`），显示时取代主机名；设为 `""` 删除。 |
 | `go_offline` | 无 | `{ offlineAtTurnEnd: true }`。对话在本轮结束时离开 `peers`：它的 Stop 按 SessionEnd 处理（不再为未读消息拦住这一轮，用 `notifyWhenIdle` 订阅的会话会收到它已下线的通知，它的后台等待结束：host 对它回答 `{ offline: true }`；Antigravity 的消息等待器收到后不退出，而是每 60 秒再问一次，因为后台命令结束会让 Antigravity 开启新的一轮）。本轮结束前用户又发来提示词时取消；之后有任何活动都会让对话重新上线。 |
 
@@ -183,21 +183,21 @@ HTTP 客户端：hooks 调用 `POST /api/hook`，请求体为 `{ client: "claude
    ```json
    { "id": 2, "hook": { "client": "acme-bot", "input": { "hook_event_name": "BackgroundWait", "session_id": "main" } } }
    ```
-4. **确认唤醒。** 发 `WakeResult` 事件，带 `{ "dispatch_id": "<dispatchId>", "ok": true }`；`ok: false` 会让这些内容再送一次。连接断开、会话发出 `SessionStart` 或 `SessionEnd`、或 host 重启时还没确认的唤醒，也会再送一次，所以遇到已经有的 id 要忽略。此时会话是 `working`。处理完后发 `Stop`，带 `"stop_hook_active": true`（和 `machine`），再发 `BackgroundWait`。
+4. **确认唤醒。** 发 `WakeResult` 事件，带 `{ "dispatch_id": "<dispatchId>", "ok": true }`；`ok: false` 会让这些内容再送一次。连接断开、会话发出 `SessionStart` 或 `SessionEnd`、或 host 重启时还没确认的唤醒，也会再送一次，所以遇到已经有的 id 要忽略。一个会话只用一条连接：它在新的连接上发过事件后，旧连接上的事件不再起作用。此时会话是 `working`。处理完后发 `Stop`，带 `"stop_hook_active": true`（和 `machine`），再发 `BackgroundWait`。
 5. **调用工具**时带 `caller`：`send`、`reply`、`assign_task`；接到的活用 `report_task` 汇报：先 `accepted`，再 `completed`、`failed` 或 `blocked`，每次的 `expectedRevision` 取自 `assignment.revision` 或上一次的应答。
 
    ```json
    { "id": 3, "call": { "tool": "report_task", "caller": { "client": "acme-bot", "sessionId": "main" },
      "args": { "taskId": "5b...", "dispatchId": "71...", "expectedRevision": 0, "status": "accepted", "report": "Started" } } }
    ```
-6. **确认 `read` 和事件带来的内容。** `read` 的结果，以及 `UserPromptSubmit`、`PostToolUse` 和被拦下的 `Stop` 的输出，在 host 应答时就算已送达：应答随连接一起丢了，里面的消息也就丢了。加上 `"confirm": true`，它们就和唤醒一样处理。这时 `read` 的 `result` 里有 `dispatchId`；事件的 `output` 里除了原来的文字，还有 `dispatchId`、`messageIds`、`noticeIds`、`messages`、`notices` 和 `meetings`。存好或处理完后用 `WakeResult` 确认。没有新内容时没有 `dispatchId`。钩子客户端不能用 `confirm`。
+6. **确认工具和事件带来的内容。** `read`、未读模式的 `read_messages`、以及附带了未读消息的 `send_message` 和 `stance`，它们结果里的消息，还有 `UserPromptSubmit`、`PostToolUse` 和被拦下的 `Stop` 的输出，在 host 应答时就算已送达：应答随连接一起丢了，里面的消息也就丢了。加上 `"confirm": true`，它们就和唤醒一样处理：没确认的内容会重新算作新消息或未读。这时 `result` 里有 `dispatchId`；`read_messages` 的编号只在一场会议或全局聊天内有效，请用 `meetingId` 加 `id` 区分消息，在 `messageIds` 里写作 `meetingId/id`；事件的 `output` 里除了原来的文字，还有 `dispatchId`、`messageIds`、`noticeIds`、`messages`、`notices` 和 `meetings`。存好或处理完后用 `WakeResult` 确认。没有新内容时没有 `dispatchId`。钩子客户端不能用 `confirm`。
 
    ```json
    { "id": 4, "call": { "tool": "read", "args": { "count": 50 }, "caller": { "client": "acme-bot", "sessionId": "main" }, "confirm": true } }
    { "id": 5, "hook": { "client": "acme-bot", "input": { "hook_event_name": "PostToolUse", "session_id": "main", "confirm": true, "machine": { "...": "" } } } }
    { "id": 6, "hook": { "client": "acme-bot", "input": { "hook_event_name": "WakeResult", "session_id": "main", "dispatch_id": "<dispatchId>", "ok": true } } }
    ```
-   会新建内容的调用（`send`、`assign_task`、`create_task`）改用随机的 `requestId`：没收到应答时，用同一个再调用一次。
+   会新建内容的调用（`send`、`reply`、`broadcast`、`assign_task`、`create_task`、`report_task`）改用随机的 `requestId`：没收到应答时，用同一个再调用一次。
 7. **退出**时发 `SessionEnd`。程序正在卸载时加上 `"leaves": true`：host 从此不再当作认识这个会话（见 `peers`），记录和任务都留着，它下次有事件就恢复。连接断开的会话一分钟内没有回来就变为离线。
 
 一次唤醒把新内容给两遍：`wake` 是写给模型看的文字，措辞可能会变；`messages`、`notices` 和 `meetings` 是同样内容的数据（`contract/hook.json` 的 `schemas.wakeOutput`）。三个字段总是都在，没有内容时是空数组：
@@ -211,7 +211,7 @@ HTTP 客户端：hooks 调用 `POST /api/hook`，请求体为 `{ client: "claude
   "messages": [{
     "id": "8c1e...", "from": "codex:0199...", "name": "codex@web#3f9a", "title": "Fix the login", "machine": "box · Linux",
     "text": "Task 5b..., dispatch 71...: completed.\n\nAll tests pass.",
-    "answers": "", "expectsReply": false, "broadcast": false,
+    "answers": "", "expectsReply": false, "broadcast": false, "cut": false,
     "report": { "taskId": "5b...", "dispatchId": "71...", "status": "completed", "text": "All tests pass.", "resultUri": "" }
   }],
   "notices": [{
@@ -220,14 +220,14 @@ HTTP 客户端：hooks 调用 `POST /api/hook`，请求体为 `{ client: "claude
   }],
   "meetings": [{
     "meetingId": "design-1", "topic": "Design",
-    "messages": [{ "id": "design-1/7", "number": 7, "from": "codex:0199...", "name": "codex@web#3f9a", "machine": "box · Linux", "category": "CHAT", "text": "Shall we?" }]
+    "messages": [{ "id": "design-1/7", "number": 7, "from": "codex:0199...", "name": "codex@web#3f9a", "machine": "box · Linux", "category": "CHAT", "text": "Shall we?", "cut": false }]
   }]
 }
 ```
 
 - `messages`：`answers` 是这条消息回答的、你发出的那条消息或广播。你派出的任务有汇报时带 `report`，派给你的任务带 `assignment`（`taskId`、`dispatchId`、`revision`、`brief`）；请用它们，不要用写给模型看的 `text`。
 - `notices`：`type` 有 `sessionDone`（会话做完了一轮，`offline` 为 true 时是离线了；用 `notifyWhenIdle` 要求的）、`taskNotAccepted`（没人接活）、`taskCancelled`、`taskReassigned`、`taskExpired`（`dispatchId` 那次派给你的活已经结束：派活方取消了任务、改派给了别的会话，或任务到了截止时间）、`messageExpired`（带 `messageId`）、`meetingEnded`（带 `meetingId`）、`stanceNeeded`、`stanceMissing`、`stanceTaken`（带 `meetingId` 和 `draft`，最后一种还带 `stance`），旧版 host 留下的通知是 `""`。`session` 和 `name` 是通知所说的会话。
-- 这里的正文从不截断。`wake` 最多列五条消息、5000 个字符，只有它完整显示的消息才会标为已读：它没有全部显示时请调用 `read`，否则 24 小时后发送方会收到“消息已过期”的通知。
+- 这里的正文从不截断；`cut` 表示 `wake` 没有完整显示这一条。`wake` 最多列五条消息、5000 个字符，只有它完整显示的消息才会标为已读：它没有全部显示时请调用 `read`，否则 24 小时后发送方会收到“消息已过期”的通知。
 
 钩子客户端只得到 `wake` 和 `dispatchId`。host 不验证调用方身份：走 HTTP 时，它分不出适配器和冒用其名字的其他程序（见 [SECURITY_zh.md](SECURITY_zh.md) 的本机信任模型）。
 
@@ -492,9 +492,9 @@ HTTP 客户端：hooks 调用 `POST /api/hook`，请求体为 `{ client: "claude
 
 ### `report_task`
 
-接手会话传入 `taskId`、`dispatchId`、`expectedRevision`（第一次回报用派工私信里的修订号，之后用上一次 `report_task` 返回的修订号；`get_task` 也会显示）、`status`、`report`（最多 2400 字符），可附 `result_uri`（最多 1800 字符）。按实际情况报告 `accepted`（接手或恢复执行）、`blocked`（受阻），最终报告 `completed`（完成）或 `failed`（失败）。也可以直接报最终结果。回报写清阻塞原因或验证结果，有证据时附上链接或路径。
+接手会话传入 `taskId`、`dispatchId`、`expectedRevision`（第一次回报用派工私信里的修订号，之后用上一次 `report_task` 返回的修订号；`get_task` 也会显示）、`status`、`report`（最多 2400 字符），可附 `result_uri`（最多 1800 字符）和 `requestId`（最多 128 字符）。按实际情况报告 `accepted`（接手或恢复执行）、`blocked`（受阻），最终报告 `completed`（完成）或 `failed`（失败）。也可以直接报最终结果。回报写清阻塞原因或验证结果，有证据时附上链接或路径。
 
-当前派工的回报会更新任务。`blocked`、`completed` 和 `failed` 同时通过私信通知负责人；`accepted` 不发私信，`get_task`、`list_tasks` 和 `peers` 能看到。已接手或受阻的任务均为运行中。改派前的回报仍可记入原派工的历史。回执包含新修订号 `revision`，旧派工的回报同时返回 `applied: false`。重试最新回报只产生一次通知。完成或失败回报一经保存即为最终结果。
+当前派工的回报会更新任务。`blocked`、`completed` 和 `failed` 同时通过私信通知负责人；`accepted` 不发私信，`get_task`、`list_tasks` 和 `peers` 能看到。已接手或受阻的任务均为运行中。改派前的回报仍可记入原派工的历史。回执包含新修订号 `revision`，旧派工的回报同时返回 `applied: false`。同一会话用同一个 `requestId` 重试时直接返回原回执，不再重复更新或发第二条通知（即使之后已有新修订或 host 重启过）；不带 `requestId` 重试最新回报也只产生一次通知。完成或失败回报一经保存即为最终结果。
 
 ### `get_task`
 

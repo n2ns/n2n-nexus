@@ -298,6 +298,10 @@
                   "revision",
                   "brief"
                 ]
+              },
+              "cut": {
+                "description": "wake does not show it whole",
+                "type": "boolean"
               }
             },
             "required": [
@@ -309,7 +313,8 @@
               "text",
               "answers",
               "expectsReply",
-              "broadcast"
+              "broadcast",
+              "cut"
             ]
           }
         },
@@ -431,6 +436,10 @@
                     "text": {
                       "description": "The whole message",
                       "type": "string"
+                    },
+                    "cut": {
+                      "description": "wake does not show it whole",
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -440,7 +449,8 @@
                     "name",
                     "machine",
                     "category",
-                    "text"
+                    "text",
+                    "cut"
                   ]
                 }
               }
@@ -616,7 +626,7 @@
           "$ref": "#/schemas/caller"
         },
         "confirm": {
-          "description": "With read, a direct client confirms the messages it got with WakeResult and the dispatchId of the result, as it confirms a wake. Until then they come again when the link ends or the host starts anew",
+          "description": "With read, read_messages (unread mode), send_message or stance, a direct client confirms the messages that the result brings with WakeResult and the dispatchId of the result, as it confirms a wake. Until then they come again, or are unread again, when the link ends or the host starts anew",
           "type": "boolean"
         }
       },

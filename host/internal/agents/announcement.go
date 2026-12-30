@@ -10,9 +10,12 @@ import (
 )
 
 type announcement struct {
-	text         string
-	readMessages []string
-	readMeetings map[string]int64
+	text string
+	// whole: the messages that text shows whole; wholeMeetings: per meeting up to which one it does.
+	whole         []string
+	wholeMeetings map[string]int64
+	readMessages  []string
+	readMeetings  map[string]int64
 }
 
 func (b batch) wantsReply() bool {
@@ -23,7 +26,8 @@ func (b batch) wantsReply() bool {
 func renderAnnouncement(h *protocol.Hook, b batch, client, label, closing string, mark readMark, wantsReply bool) announcement {
 	limit := h.Limits.NotifyListLimit
 	var lines []string
-	var shown []string // messages shown whole, marked read
+	var whole []string // messages shown whole
+	var shown []string // those marked read
 	rest := false      // a message is cut or not listed
 	if n := len(b.messages); n > 0 {
 		plural := "s"
@@ -57,7 +61,10 @@ func renderAnnouncement(h *protocol.Hook, b batch, client, label, closing string
 			if cut {
 				rest = true
 				lines = append(lines, fmt.Sprintf(h.Texts.MessageCut, protocol.UnitLen(text), protocol.UnitLen(m.Text)))
-			} else if mark == markShown || (mark == markNoReply && !m.ExpectsReply) || (mark == markToolNoReply && !m.ExpectsReply && m.Kind == "direct") {
+			} else {
+				whole = append(whole, m.ID)
+			}
+			if !cut && (mark == markShown || (mark == markNoReply && !m.ExpectsReply) || (mark == markToolNoReply && !m.ExpectsReply && m.Kind == "direct")) {
 				shown = append(shown, m.ID)
 			}
 			lines = append(lines, fmt.Sprintf(h.Texts.MessageEnd, m.ID))
@@ -106,9 +113,10 @@ func renderAnnouncement(h *protocol.Hook, b batch, client, label, closing string
 	for _, n := range b.earlierNews {
 		lines = append(lines, h.Texts.NoticePrefix+" "+fmt.Sprintf(h.Texts.MeetingEarlierUnread, n.topic, n.meetingID, n.count))
 	}
-	var read map[string]int64
+	var read, wholeMeetings map[string]int64
 	if len(b.news) > 0 {
 		news, cut, whole := newsLines(h, b.news)
+		wholeMeetings = whole
 		lines = append(lines, news...)
 		if cut {
 			lines = append(lines, h.Texts.MeetingReadRest)
@@ -118,7 +126,7 @@ func renderAnnouncement(h *protocol.Hook, b batch, client, label, closing string
 			read = whole
 		}
 	}
-	return announcement{strings.Join(lines, "\n"), shown, read}
+	return announcement{strings.Join(lines, "\n"), whole, wholeMeetings, shown, read}
 }
 
 // newsLines shows the news of the meetings, every text whole until the texts

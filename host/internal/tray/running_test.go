@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -236,4 +237,75 @@ func TestRestartNeedsAProgramThatStarts(t *testing.T) {
 	if msg := <-told; !strings.Contains(msg, "gone") {
 		t.Fatalf("the user was told %q", msg)
 	}
+}
+
+// While the background service runs the host, the first tray opens and
+// controls it, a second one ends with a notice, and a new one opens after the first.
+func TestOnlyOneTrayControlsTheService(t *testing.T) {
+	savedLoop, silent := runLoop, notify
+	t.Cleanup(func() { runLoop, notify = savedLoop, silent })
+	told := make(chan string, 1)
+	notify = func(_, msg string) { told <- msg }
+	dir := t.TempDir()
+	fakeService(t, dir, serviceSettings(t, dir))
+	opened, quit := make(chan string, 2), make(chan struct{})
+	runLoop = func(a *app) {
+		a.mu.Lock()
+		a.start()
+		title := a.statusTitle()
+		a.mu.Unlock()
+		opened <- title
+		<-quit
+	}
+	o := Options{Version: "test", DataDir: dir, LogDir: t.TempDir()}
+	ended := make(chan error, 3)
+	run := func() { ended <- Run(o, nil) }
+	go run()
+	if title := <-opened; !strings.Contains(title, "svc") {
+		t.Fatalf("the first tray does not control the service: %q", title)
+	}
+	go run()
+	select {
+	case <-opened:
+		close(quit)
+		t.Fatal("a second tray opened")
+	case msg := <-told:
+		if msg != english.AlreadyOpen && msg != chinese.AlreadyOpen {
+			t.Fatalf("the user was told %q", msg)
+		}
+	}
+	close(quit)
+	for range 2 {
+		if err := <-ended; err != nil {
+			t.Fatal(err)
+		}
+	}
+	run()
+	if len(opened) != 1 {
+		t.Fatal("no tray opens after the first one ended")
+	}
+}
+
+// A tray whose host does not start relaunches when an updater that restored the previous version asks for it.
+func TestTrayWithoutAHostRelaunchesOnRequest(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte("{bad"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := newTestApp(t, dir)
+	relaunched := make(chan struct{}, 1)
+	a.onUpdate = func() { relaunched <- struct{}{} }
+	a.start()
+	request := filepath.Join(dir, host.UpdateRestartFile)
+	if err := os.WriteFile(request, []byte("1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if a.poll(); len(relaunched) != 0 {
+		t.Fatal("relaunched for the request to another process")
+	}
+	if err := os.WriteFile(request, []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a.poll()
+	<-relaunched
 }

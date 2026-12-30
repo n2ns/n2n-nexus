@@ -5,6 +5,9 @@ export type Call = { tool: string; args: Record<string, unknown>; answer: boolea
 /** Tools that return nothing the model needs when they succeed: no new turn for them. */
 export const QUIET = new Set(["send", "reply", "broadcast", "assign_task", "report_task", "set_profile", "go_offline"]);
 
+/** Tools whose messages count as read only once they are typed. */
+export const CONFIRMED = new Set(["read", "read_messages", "send_message", "stance"]);
+
 /** The argument that "answer": true fills with the whole answer. */
 const ANSWER_ARGUMENT: Record<string, string> = { send: "text", reply: "text", broadcast: "text", assign_task: "brief" };
 
