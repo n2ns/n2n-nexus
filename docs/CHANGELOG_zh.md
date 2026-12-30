@@ -6,7 +6,7 @@
 
 ## [未发布]
 
-Host、npm 客户端、Chrome 扩展、老六和 AI Worker 要一起升级，先升 Host：本版不兼容旧版的任何一端。npm 客户端照常自动更新。
+Host、npm 客户端、Chrome 扩展、老六和 AI Worker 要一起升级，先升 Host：本版不兼容旧版的任何一端。协议版本改为 7，npm 客户端因此不会自动升到这一版，请运行 `npm i -g n2n-nexus@latest`。
 
 独立 Host 需要手动升级，不会自动升到这一版。本次数据库结构有变，升级前请先停止 Host 并备份数据目录。旧版 Host 打不开升级后的数据库，回退时请先恢复对应的备份，再启动旧版 Host。
 

@@ -6,7 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-Upgrade the Host, the npm client, the Chrome extension, Sixer and AI Worker together, the Host first: this release does not work with components of an earlier one. The npm client updates itself as usual.
+Upgrade the Host, the npm client, the Chrome extension, Sixer and AI Worker together, the Host first: this release does not work with components of an earlier one. The contract version is now 7, so the npm client does not update itself to this release: run `npm i -g n2n-nexus@latest`.
 
 Upgrade the standalone Host manually; it does not upgrade to this release by itself. The database schema has changed. Stop the Host and back up its data directory before upgrading. To roll back, restore the matching backup before starting the older Host, which cannot open the upgraded database.
 

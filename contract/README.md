@@ -9,7 +9,7 @@ The standalone Go host embeds `tools.json`, `hook.json` and `errors.json`. The n
 
 `GET /api/sessions` lists online sessions. `GET /api/link` upgrades to a WebSocket for direct clients, such as AI Worker (`ai-worker:worker-<id>`), the Chrome extension or [your own program](../docs/TOOLS_REFERENCE.md#connect-your-own-program). See [link and module data](../docs/ARCHITECTURE.md#link-and-module-data) for requests and subscriptions. A link frame’s numeric `id` correlates its response. To deduplicate retries of `send`, `reply`, `broadcast`, `create_task`, newly created `assign_task` and `report_task` calls, reuse a string `args.requestId` from the same session while the record exists.
 
-`GET /api/tools` returns `X-Nexus-Tools`, the SHA-256 digest of the embedded `tools.json`. The adapter echoes it on `POST /api/tools/call` and uses `legacy` for a list from an older host. A different value gives HTTP 412 before execution. Clients that omit the header can still call tools.
+`GET /api/tools` returns `X-Nexus-Tools`, the SHA-256 digest of the embedded `tools.json`. The adapter echoes it on `POST /api/tools/call`. A different value gives HTTP 412 before execution. Clients that omit the header can still call tools.
 
 A client may name the host it means with its `hostId` in `X-Nexus-Host` on any request. Another host answers HTTP 421 and does nothing.
 
