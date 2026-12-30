@@ -129,13 +129,15 @@ type Hook struct {
 		AssignmentAcceptMs    int64 `json:"assignmentAcceptMs"`
 	} `json:"timing"`
 	Limits struct {
-		MaxMessageChars  int `json:"maxMessageChars"`
-		MaxNoteChars     int `json:"maxNoteChars"`
-		MaxTitleChars    int `json:"maxTitleChars"`
-		PreviewChars     int `json:"previewChars"`
-		NotifyListLimit  int `json:"notifyListLimit"`
-		NotifyTextChars  int `json:"notifyTextChars"`
-		MaxHostnameChars int `json:"maxHostnameChars"`
+		MaxMessageChars       int `json:"maxMessageChars"`
+		MaxTurnTextChars      int `json:"maxTurnTextChars"`
+		MaxApprovalInputBytes int `json:"maxApprovalInputBytes"`
+		MaxNoteChars          int `json:"maxNoteChars"`
+		MaxTitleChars         int `json:"maxTitleChars"`
+		PreviewChars          int `json:"previewChars"`
+		NotifyListLimit       int `json:"notifyListLimit"`
+		NotifyTextChars       int `json:"notifyTextChars"`
+		MaxHostnameChars      int `json:"maxHostnameChars"`
 	} `json:"limits"`
 	Texts struct {
 		NoticePrefix            string `json:"noticePrefix"`

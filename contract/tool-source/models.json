@@ -90,6 +90,10 @@
           ],
           "additionalProperties": false
         }
+      },
+      "tasksOnly": {
+        "type": "boolean",
+        "description": "Receives assignments but does not receive broadcasts."
       }
     },
     "required": [

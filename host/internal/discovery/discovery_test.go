@@ -53,7 +53,7 @@ func query(t *testing.T, port int, payload string) []byte {
 
 func TestAnswersQuery(t *testing.T) {
 	port := freeUDPPort(t)
-	stop, err := Start(context.Background(), Options{Query: Query, Host: "0.0.0.0", HTTPPort: 5799, DiscoveryPort: port, Version: "1.2.3"})
+	stop, err := Start(context.Background(), Options{Query: Query, Host: "0.0.0.0", HTTPPort: 5799, DiscoveryPort: port, Version: "1.2.3", HostID: "abc", Name: "工作站"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,8 +63,8 @@ func TestAnswersQuery(t *testing.T) {
 	if raw == nil {
 		t.Fatal("no reply")
 	}
-	// Exactly the fields and order of the TS responder.
-	if string(raw) != `{"service":"n2n-nexus","version":"1.2.3","host":"0.0.0.0","port":5799}` {
+	// Keep the original endpoint fields alongside the computer identity.
+	if string(raw) != `{"service":"n2n-nexus","version":"1.2.3","host":"0.0.0.0","port":5799,"hostId":"abc","name":"工作站"}` {
 		t.Fatalf("reply %s", raw)
 	}
 	var r Reply
@@ -85,7 +85,7 @@ func TestStopReleasesPort(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(query(t, port, Query)) != `{"service":"n2n-nexus","version":"v","host":"192.168.1.5","port":1}` {
+	if string(query(t, port, Query)) != `{"service":"n2n-nexus","version":"v","host":"192.168.1.5","port":1,"hostId":"","name":""}` {
 		t.Fatal("no reply with the bind address")
 	}
 	cancel()
@@ -130,5 +130,20 @@ func TestNoReplyLongerThanTheQuery(t *testing.T) {
 	defer stop()
 	if got := query(t, port, short); got != nil {
 		t.Fatalf("answered %d bytes with %d: %s", len(short), len(got), got)
+	}
+}
+
+func TestDiscoveryShortensOnlyName(t *testing.T) {
+	port := freeUDPPort(t)
+	name := strings.Repeat("站&", 100)
+	stop, err := Start(context.Background(), Options{Query: Query, Host: "0.0.0.0", DiscoveryPort: port, HTTPPort: 5799, HostID: "abc", Name: name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	raw := query(t, port, Query)
+	var got Reply
+	if err := json.Unmarshal(raw, &got); err != nil || len(raw) > 512 || got.HostID != "abc" || got.Name == "" || !strings.HasPrefix(name, got.Name) || got.Name == name {
+		t.Fatalf("discovery response %q: %v", raw, err)
 	}
 }

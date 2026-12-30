@@ -19,6 +19,18 @@
     "update-install": {
       "answer": "update",
       "does": "Upgrades this installation as `auto-update run` does and answers when the new version runs; that can take minutes. Without a newer release it changes nothing. A release that does not start is replaced by the version before, and the answer is an error. Progress goes to standard error."
+    },
+    "pair": {
+      "answer": "pair",
+      "does": "Get a device pairing code and its six-digit short code from the running host."
+    },
+    "relay-pair": {
+      "answer": "status",
+      "does": "Read the relay pairing code from standard input."
+    },
+    "relay-off <address>": {
+      "answer": "status",
+      "does": "Remove the pairing with this relay."
     }
   },
   "answers": {
@@ -100,6 +112,32 @@
               }
             }
           }
+        },
+        "hostId": {
+          "type": "string"
+        },
+        "relays": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "address": {
+                "type": "string"
+              },
+              "connected": {
+                "type": "boolean"
+              },
+              "problem": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "address",
+              "connected",
+              "problem"
+            ],
+            "additionalProperties": false
+          }
         }
       }
     },
@@ -141,6 +179,51 @@
           "description": "for the user"
         }
       }
+    },
+    "pair": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "const": true
+        },
+        "code": {
+          "type": "string"
+        },
+        "short": {
+          "type": "string"
+        },
+        "shortExpiresAt": {
+          "type": "string",
+          "description": "Local timestamp with UTC offset"
+        },
+        "name": {
+          "type": "string"
+        },
+        "addresses": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "away": {
+          "type": "boolean",
+          "description": "Whether this code works away from the LAN"
+        },
+        "problem": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "code",
+        "short",
+        "shortExpiresAt",
+        "name",
+        "addresses",
+        "away",
+        "problem"
+      ],
+      "additionalProperties": false
     }
   }
 }

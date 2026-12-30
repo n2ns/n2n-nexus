@@ -32,6 +32,9 @@ const usage = `usage:
   n2n-nexus-host autostart on|off [--root <dir>]
   n2n-nexus-host install [--dir <dir>]             Windows, macOS: install or upgrade from this release folder
   n2n-nexus-host install --if-absent [--dir <dir>] install unless this computer has a host; prints one line of JSON
+  n2n-nexus-host relay pair|status [--root <dir>]   pair reads the pairing code of one relay from standard input
+  n2n-nexus-host relay off [--root <dir>] [<address of the relay>]   without the address: all relays
+  n2n-nexus-host pair [--root <dir>]
   n2n-nexus-host control status|lan|autostart|update-check|update-install [--root <dir>]
   n2n-nexus-host auto-update check|off|status
   n2n-nexus-host auto-update run|on [--root <dir>]
@@ -67,6 +70,10 @@ func main() {
 		os.Exit(autostart(args))
 	case "install":
 		os.Exit(install(args))
+	case "relay":
+		os.Exit(relayCmd(args, os.Stdin, os.Stdout, os.Stderr))
+	case "pair":
+		os.Exit(pairCmd(args, os.Stdout, os.Stderr))
 	case "control":
 		os.Exit(controlCmd(args, os.Stdout, os.Stderr))
 	case "version":

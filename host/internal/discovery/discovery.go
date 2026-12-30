@@ -1,7 +1,7 @@
 // Package discovery answers LAN discovery queries ("n2n-nexus/discover" on the
 // discovery UDP port) when the host listens on a non-loopback address, on an
 // IPv4 socket on all interfaces with SO_REUSEADDR. It answers each query with
-// {"service":"n2n-nexus","version","host","port"}, where host is the HTTP bind
+// {"service":"n2n-nexus","version","host","port","hostId","name"}, where host is the HTTP bind
 // address and port the HTTP port.
 package discovery
 
@@ -14,6 +14,7 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 // Options configure the responder.
@@ -23,6 +24,8 @@ type Options struct {
 	HTTPPort      int
 	DiscoveryPort int
 	Version       string
+	HostID        string
+	Name          string
 	Logger        *log.Logger
 }
 
@@ -32,6 +35,8 @@ type Reply struct {
 	Version string `json:"version"`
 	Host    string `json:"host"`
 	Port    int    `json:"port"`
+	HostID  string `json:"hostId"`
+	Name    string `json:"name"`
 }
 
 // AnswersDiscovery reports whether a host bound to host is reachable from the
@@ -51,7 +56,15 @@ func Start(ctx context.Context, o Options) (stop func(), err error) {
 	if !AnswersDiscovery(o.Host) {
 		return func() {}, nil
 	}
-	reply, err := json.Marshal(Reply{Service: "n2n-nexus", Version: o.Version, Host: o.Host, Port: o.HTTPPort})
+	// Measure the encoded reply: escaped characters can take more space than
+	// the name itself. Shorten only the display name, never the identity.
+	answer := Reply{Service: "n2n-nexus", Version: o.Version, Host: o.Host, Port: o.HTTPPort, HostID: o.HostID, Name: o.Name}
+	reply, err := json.Marshal(answer)
+	for err == nil && len(reply) > len(o.Query) && answer.Name != "" {
+		_, size := utf8.DecodeLastRuneInString(answer.Name)
+		answer.Name = answer.Name[:len(answer.Name)-size]
+		reply, err = json.Marshal(answer)
+	}
 	if err != nil {
 		return nil, err
 	}

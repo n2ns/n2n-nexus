@@ -274,7 +274,7 @@ describe("n2n-nexus hook, forwarding", () => {
         await runHook(["codex", "--endpoint", fake.endpoint], JSON.stringify({ hook_event_name: "Stop", session_id: "c1", stop_hook_active: true, last_assistant_message: "hi" }));
         await runHook(["codex", "--endpoint", fake.endpoint], JSON.stringify({ hook_event_name: "SessionEnd", session_id: "c1", reason: "exit", source: "x" }));
         expect(fake.requests.map((r) => r.body)).toEqual([
-            { client: "codex", input: { hook_event_name: "Stop", session_id: "c1", stop_hook_active: true, machine: machineInfo() } },
+            { client: "codex", input: { hook_event_name: "Stop", session_id: "c1", stop_hook_active: true, last_assistant_message: "hi", machine: machineInfo() } },
             { client: "codex", input: { hook_event_name: "SessionEnd", session_id: "c1", source: "x", reason: "exit", machine: machineInfo() } }
         ]);
     });
