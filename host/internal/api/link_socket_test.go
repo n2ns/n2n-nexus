@@ -17,6 +17,7 @@ import (
 	"github.com/coder/websocket"
 
 	"nexus/host/internal/clock"
+	"nexus/host/internal/modules"
 	"nexus/host/internal/protocol"
 )
 
@@ -41,7 +42,7 @@ func newLinkServer(t *testing.T) *linkServer {
 		t.Fatal(err)
 	}
 	s := &linkServer{t: t, watches: make(chan *TaskWatch, 100)}
-	s.Server = New(Options{Version: "test", Contract: contract, Clock: clock.System{}, Logger: log.New(io.Discard, "", 0),
+	s.Server = New(Options{Version: "test", Contract: contract, Clock: clock.System{}, Modules: modules.New(nil, clock.System{}), Logger: log.New(io.Discard, "", 0),
 		LinkClosed: func(ids []string) {
 			s.mu.Lock()
 			defer s.mu.Unlock()
@@ -183,8 +184,8 @@ func TestSilentLinkEnds(t *testing.T) {
 
 // The end of the host ends every link and its requests at once, and leaves nothing running.
 func TestCloseLinksLeavesNothingRunning(t *testing.T) {
-	before := runtime.NumGoroutine()
 	s := newLinkServer(t)
+	before := runtime.NumGoroutine()
 	for i := range 30 {
 		conn := s.dial()
 		write(t, conn, fmt.Sprintf(`{"id":1,"hook":{"client":"web","input":{"hook_event_name":"BackgroundWait","session_id":"%d"}}}`, i))
@@ -246,4 +247,17 @@ func TestSessionsMoveBetweenLinks(t *testing.T) {
 	if len(s.gone) != len(last) || len(s.linkOf) != 0 {
 		t.Fatalf("without a link: %v, still known: %v", s.gone, s.linkOf)
 	}
+}
+
+// The first frame tells the version of the contract, before any answer.
+func TestLinkTellsItsContractVersion(t *testing.T) {
+	s := newLinkServer(t)
+	conn := s.dial()
+	write(t, conn, `{"beat":true}`)
+	until(t, conn, func(f map[string]any) bool {
+		if f["contractVersion"] != float64(s.opts.Contract.Version) {
+			t.Fatalf("the first frame is %v", f)
+		}
+		return true
+	})
 }

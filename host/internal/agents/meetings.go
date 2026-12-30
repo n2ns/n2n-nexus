@@ -112,7 +112,7 @@ func (a *Agents) earlierNews(sessionID string) ([]earlierMeeting, error) {
 	return out, nil
 }
 
-// memberState is a member's notification and read state, kept to undo a wake whose delivery failed.
+// memberState is a member's notification and read state, kept to undo a delivery that failed.
 type memberState struct {
 	MeetingID string
 	Notified  int64
@@ -120,16 +120,16 @@ type memberState struct {
 	WokenAt   sql.NullString
 	// Cursor is the member's read cursor, NULL when it had none.
 	Cursor sql.NullInt64
+	// UpTo is the last message announced: a cursor beyond it was moved by reading since, and stays.
+	UpTo int64
 }
 
-// countMeetingWakes counts active meeting wakes and saves every announced
-// meeting's state, including async news carried with another wake (mu held).
-func (a *Agents) countMeetingWakes(sessionID string, news []meetingNews) ([]memberState, error) {
-	var before []memberState
-	now := store.ISO(a.o.Clock.Now())
+// memberStates returns the states of the session in the meetings of news, before they are announced.
+func memberStates(q querier, sessionID string, news []meetingNews) ([]memberState, error) {
+	var states []memberState
 	for _, n := range news {
-		s := memberState{MeetingID: n.meetingID}
-		if err := a.storage.db().QueryRowContext(bg, `SELECT mm.notified_id, mm.wakes, mm.last_woken_at,
+		s := memberState{MeetingID: n.meetingID, UpTo: n.upTo()}
+		if err := q.QueryRowContext(bg, `SELECT mm.notified_id, mm.wakes, mm.last_woken_at,
 				(SELECT rc.last_read_id FROM current_read_cursors rc
 					WHERE rc.instance_id = mm.member_id AND rc.context_type = 'meeting' AND rc.context_id = mm.meeting_id)
 			FROM meeting_members mm
@@ -137,13 +137,26 @@ func (a *Agents) countMeetingWakes(sessionID string, news []meetingNews) ([]memb
 			n.meetingID, sessionID).Scan(&s.Notified, &s.Wakes, &s.WokenAt, &s.Cursor); err != nil {
 			return nil, err
 		}
+		states = append(states, s)
+	}
+	return states, nil
+}
+
+// countMeetingWakes counts active meeting wakes and returns every announced
+// meeting's state before, including async news carried with another wake (mu held).
+func (a *Agents) countMeetingWakes(sessionID string, news []meetingNews) ([]memberState, error) {
+	before, err := memberStates(a.storage.db(), sessionID, news)
+	if err != nil {
+		return nil, err
+	}
+	now := store.ISO(a.o.Clock.Now())
+	for _, n := range news {
 		if n.active {
 			if _, err := a.storage.db().ExecContext(bg, "UPDATE meeting_members SET wakes = wakes + 1, last_woken_at = ? WHERE meeting_id = ? AND member_id = ?",
 				now, n.meetingID, sessionID); err != nil {
 				return nil, err
 			}
 		}
-		before = append(before, s)
 	}
 	return before, nil
 }
@@ -200,14 +213,14 @@ func (a *Agents) restoreMembers(sessionID string, states []memberState) error {
 				s.Notified, s.Wakes, s.WokenAt, s.MeetingID, sessionID); err != nil {
 				return err
 			}
-			if n, err := store.Affected(tx.ExecContext(bg, "UPDATE interrupted_reads SET last_read_id = ? WHERE instance_id = ? AND context_id = ?",
-				s.Cursor.Int64, sessionID, s.MeetingID)); err != nil {
+			if n, err := store.Affected(tx.ExecContext(bg, "UPDATE interrupted_reads SET last_read_id = ? WHERE instance_id = ? AND context_id = ? AND last_read_id <= ?",
+				s.Cursor.Int64, sessionID, s.MeetingID, s.UpTo)); err != nil {
 				return err
 			} else if n != 0 {
 				continue
 			}
-			if _, err := tx.ExecContext(bg, "UPDATE read_cursors SET last_read_id = ? WHERE instance_id = ? AND context_type = 'meeting' AND context_id = ?",
-				s.Cursor.Int64, sessionID, s.MeetingID); err != nil {
+			if _, err := tx.ExecContext(bg, "UPDATE read_cursors SET last_read_id = ? WHERE instance_id = ? AND context_type = 'meeting' AND context_id = ? AND last_read_id <= ?",
+				s.Cursor.Int64, sessionID, s.MeetingID, s.UpTo); err != nil {
 				return err
 			}
 		}

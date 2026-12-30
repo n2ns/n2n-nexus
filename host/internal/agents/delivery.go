@@ -205,12 +205,18 @@ const (
 )
 
 // announce builds the notification text of a batch and marks it notified.
+// d is what the client confirms, nil when it confirms nothing.
 // Each listed message is shown with its text, all texts together cut to the
 // contract's notifyTextChars; mark says which of those shown whole are also
 // marked read. The others, and a message cut or not listed, stay unread until
 // read returns them or reply answers them, so Stop holds the turn for them.
 // closing ends the direct-message part when a message expects a reply.
-func (a *Agents) announce(sessionID string, b batch, label, closing string, mark readMark) (string, error) {
+func (a *Agents) announce(sessionID string, b batch, label, closing string, mark readMark, d *dispatch) (string, error) {
+	if d != nil && d.kept {
+		if err := a.addWakeItems(d, b); err != nil {
+			return "", err
+		}
+	}
 	var client string
 	wantsReply := b.wantsReply()
 	if wantsReply {
@@ -223,7 +229,7 @@ func (a *Agents) announce(sessionID string, b batch, label, closing string, mark
 		}
 	}
 	rendered := renderAnnouncement(&a.o.Contract.Hook, b, client, label, closing, mark, wantsReply)
-	if err := a.markAnnounced(sessionID, b, rendered.readMessages, rendered.readMeetings, mark); err != nil {
+	if err := a.markAnnounced(sessionID, b, rendered.readMessages, rendered.readMeetings, mark, d); err != nil {
 		return "", err
 	}
 	return rendered.text, nil
@@ -231,9 +237,21 @@ func (a *Agents) announce(sessionID string, b batch, label, closing string, mark
 
 // markAnnounced marks a batch notified, the messages in shown and, up to the
 // message named per meeting in read, its meeting news read.
-func (a *Agents) markAnnounced(sessionID string, b batch, shown []string, read map[string]int64, mark readMark) error {
+func (a *Agents) markAnnounced(sessionID string, b batch, shown []string, read map[string]int64, mark readMark, d *dispatch) error {
 	now := store.ISO(a.o.Clock.Now())
 	err := a.storage.tx(func(tx *sql.Tx) error {
+		if d != nil {
+			d.takes(b)
+			if d.members == nil {
+				var err error
+				if d.members, err = memberStates(tx, sessionID, b.news); err != nil {
+					return err
+				}
+			}
+			if err := a.keep(tx, sessionID, d); err != nil {
+				return err
+			}
+		}
 		for _, m := range b.messages {
 			if err := updateItem(tx, sessionID, m.ID, "notified_at = ?", "notified_at IS NULL", now); err != nil {
 				return err
@@ -285,21 +303,21 @@ func briefClient(client string) bool { return client == "codex" }
 // announceBriefly is announce for a Stop of a brief client: one line says what
 // is new, read and read_messages return the texts. Only notices, which no tool
 // returns, are shown.
-func (a *Agents) announceBriefly(sessionID string, b batch) (string, error) {
-	return renderBriefAnnouncement(&a.o.Contract.Hook, b), a.markAnnounced(sessionID, b, nil, nil, markNone)
+func (a *Agents) announceBriefly(sessionID string, b batch, d *dispatch) (string, error) {
+	return renderBriefAnnouncement(&a.o.Contract.Hook, b), a.markAnnounced(sessionID, b, nil, nil, markNone, d)
 }
 
 // notifyAll: for a prompt, every unread message (the earlier ones counted), pending notices and meeting news; "" when there are none.
-func (a *Agents) notifyAll(sessionID, closing string) (string, error) {
+func (a *Agents) notifyAll(sessionID, closing string, mark readMark, d *dispatch) (string, error) {
 	b, err := a.gather(sessionID, true, false)
 	if err != nil || b.empty() {
 		return "", err
 	}
-	return a.announce(sessionID, b, "unread", closing, markNoReply)
+	return a.announce(sessionID, b, "unread", closing, mark, d)
 }
 
 // notifyFresh: for a tool call, or the prompt of a woken turn, what was not announced yet, or "" when nothing is new.
-func (a *Agents) notifyFresh(sessionID string, wake wakeMark, closing string, mark readMark) (string, error) {
+func (a *Agents) notifyFresh(sessionID string, wake wakeMark, closing string, mark readMark, d *dispatch) (string, error) {
 	b, err := a.gather(sessionID, false, false)
 	if !a.autoTurnAllowed(sessionID) {
 		b.messages = slices.DeleteFunc(b.messages, func(m *message) bool { return !slices.Contains(wake.messageIDs, m.ID) })
@@ -308,56 +326,56 @@ func (a *Agents) notifyFresh(sessionID string, wake wakeMark, closing string, ma
 	if err != nil || b.empty() {
 		return "", err
 	}
-	return a.announce(sessionID, b, "new", closing, mark)
+	return a.announce(sessionID, b, "new", closing, mark, d)
 }
 
 // continueWith announces a batch that wakes the session or holds its Stop: it
 // counts the meeting wakes and, for direct messages, the automatic turn. It
-// returns the text and the meeting states before (mu held).
-func (a *Agents) continueWith(sessionID string, b batch, label, closing string) (string, []memberState, error) {
-	return a.continueTurn(sessionID, b, func() (string, error) { return a.announce(sessionID, b, label, closing, markShown) })
+// returns the text (mu held).
+func (a *Agents) continueWith(sessionID string, b batch, label, closing string, d *dispatch) (string, error) {
+	return a.continueTurn(sessionID, b, d, func() (string, error) { return a.announce(sessionID, b, label, closing, markShown, d) })
 }
 
 // holdWith is continueWith for a Stop, brief for a brief client.
-func (a *Agents) holdWith(client, sessionID string, b batch, label string) (string, error) {
-	var text string
-	var err error
+func (a *Agents) holdWith(client, sessionID string, b batch, label string, d *dispatch) (string, error) {
 	if briefClient(client) {
-		text, _, err = a.continueTurn(sessionID, b, func() (string, error) { return a.announceBriefly(sessionID, b) })
-	} else {
-		text, _, err = a.continueWith(sessionID, b, label, a.o.Contract.Hook.Texts.StopClosing)
+		return a.continueTurn(sessionID, b, d, func() (string, error) { return a.announceBriefly(sessionID, b, d) })
 	}
-	return text, err
+	return a.continueWith(sessionID, b, label, a.o.Contract.Hook.Texts.StopClosing, d)
 }
 
 // wakeWith is continueWith for a background wait. The wake of a brief client
 // says what is new and marks nothing: the prompt it becomes brings the texts
 // (UserPromptSubmit).
-func (a *Agents) wakeWith(client, sessionID string, b batch) (string, []memberState, error) {
+func (a *Agents) wakeWith(client, sessionID string, b batch, d *dispatch) (string, error) {
 	h := a.o.Contract.Hook
 	if !briefClient(client) {
-		return a.continueWith(sessionID, b, "new", h.Texts.NotifyClosing)
+		return a.continueWith(sessionID, b, "new", h.Texts.NotifyClosing, d)
 	}
-	return a.continueTurn(sessionID, b, func() (string, error) {
+	d.takes(b)
+	return a.continueTurn(sessionID, b, d, func() (string, error) {
 		return h.Texts.NoticePrefix + " " + fmt.Sprintf(h.Texts.BriefWake, briefNews(&a.o.Contract.Hook, b, true)), nil
 	})
 }
 
 // continueTurn counts what continueWith says around the announcement build makes (mu held).
-func (a *Agents) continueTurn(sessionID string, b batch, build func() (string, error)) (string, []memberState, error) {
+func (a *Agents) continueTurn(sessionID string, b batch, d *dispatch, build func() (string, error)) (string, error) {
 	before, err := a.countMeetingWakes(sessionID, b.news)
 	if err != nil {
-		return "", nil, err
+		return "", err
+	}
+	if d != nil {
+		d.members = before
 	}
 	if err := a.countEarlierWakes(sessionID, b); err != nil {
-		return "", nil, err
+		return "", err
 	}
 	text, err := build()
 	if err != nil {
-		return "", nil, err
+		return "", err
 	}
 	if b.counts() {
 		text = a.autoTurn(sessionID, text)
 	}
-	return text, before, nil
+	return text, nil
 }

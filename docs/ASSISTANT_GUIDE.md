@@ -60,7 +60,7 @@ In Claude Code, Codex, pi and Google Antigravity with the n2n-nexus hooks instal
 
 AI Worker uses `ai-worker:worker`. Check a saved ID with `peers({ ids: [id] })`. A session in `known` can be offline and still receive messages when it resumes. An unknown or uninstalled ID gives HTTP 410 on `send` or `assign_task`. Find the current recipient before retrying.
 
-If you need to retry `send` or a new `assign_task` after losing a response, use the same `requestId` as in the first call from the same session. Choose a fresh ID for each new request. Omit `requestId` when assigning an existing `taskId`.
+If you need to retry `send`, `create_task` or a new `assign_task` after losing a response, use the same `requestId` as in the first call from the same session. Choose a fresh ID for each new request. Omit `requestId` when assigning an existing `taskId`.
 
 1. `peers()` lists the other conversations (name, title, client, working directory, machine: hostname, platform, environment such as the WSL distribution, UTC offset and label, note, status, the open tasks assigned to it) and your own profile; sessions on different machines or WSL distributions can share a working directory, so tell them apart by the machine; your client's own agent list (such as Claude Code's `ListAgents`) does not show them. The title comes from your client; use `set_profile({ name, note, title, label })` so others can tell what you work on and which machine you are (`label`, such as `mac-air`, replaces the hostname in what others see). After a host restart, a conversation reappears when its client reports activity or its background wait reconnects; so does one that expired while idle. Absence before reconnection does not prove the client has exited.
 2. `send({ to: name or id, text })` sends a message; the recipient sees its whole text in the notification (a Codex recipient may get it with `read`). To hand independent work over, use `assign_task({ to, brief })` instead (section 6); `send` is for questions, notices and follow-ups on work already assigned. After assigning or sending, go on with the work that does not depend on the answer and do not poll with `read`: the report or answer reaches you through the hooks after your next tool call or at the end of a turn. End your turn only when nothing is left that you can do without it. Add `notifyWhenIdle: true` to get one notice when that conversation finishes its turn, instead of polling `peers`.
@@ -121,7 +121,7 @@ How to take part, reach a decision, write drafts and hold the user's seat is in 
 ### 6. Task tracking
 
 ```
-create_task(project?, source_meeting_id?, metadata?) → create a task and get its ID
+create_task(project?, source_meeting_id?, metadata?, requestId?) → create a task and get its ID
 assign_task(to, brief, title?, project?, notifyWhenIdle?, requestId?) → create a task and assign it in one call
 assign_task(taskId, to, brief, expectedDispatchId?)  → assign or reassign an existing task by direct message
 report_task(taskId, dispatchId, expectedRevision, status, report, result_uri?) → report as the assignee

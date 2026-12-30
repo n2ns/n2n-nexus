@@ -68,8 +68,8 @@ type wakeMeetingMessage struct {
 	Text     string `json:"text"`
 }
 
-// addWakeItems puts the items of b into out, the answer to a background wait of a direct client.
-func (a *Agents) addWakeItems(out map[string]any, b batch) error {
+// addWakeItems gives d, which goes to a direct client, the items of b.
+func (a *Agents) addWakeItems(d *dispatch, b batch) error {
 	// ids: the client stores a wake before it confirms it, and knows by them the items it already has.
 	ids := []string{}
 	messages := []wakeMessage{}
@@ -110,7 +110,6 @@ func (a *Agents) addWakeItems(out map[string]any, b batch) error {
 		}
 		meetings = append(meetings, meeting)
 	}
-	out["messageIds"], out["noticeIds"] = ids, noticeIDs
-	out["messages"], out["notices"], out["meetings"] = messages, notices, meetings
+	d.items = map[string]any{"messageIds": ids, "noticeIds": noticeIDs, "messages": messages, "notices": notices, "meetings": meetings}
 	return nil
 }

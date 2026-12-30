@@ -360,12 +360,14 @@ func (s *Server) serveLink(w http.ResponseWriter, r *http.Request) {
 		return conn.Write(ctx, websocket.MessageText, raw)
 	})
 	defer link.Close()
+	first := map[string]any{"contractVersion": s.opts.Contract.Version}
 	// A browser does not know the name of its computer: this host's, when the browser is on it.
 	if ip := net.ParseIP(remoteIP(r)); ip != nil && ip.IsLoopback() {
 		if name, err := os.Hostname(); err == nil {
-			link.send(map[string]any{"hostname": name})
+			first["hostname"] = name
 		}
 	}
+	link.send(first)
 	for {
 		ctx, done := context.WithTimeout(link.ctx, linkSilence)
 		_, raw, err := conn.Read(ctx)

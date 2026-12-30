@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"database/sql"
 	"slices"
 	"strings"
 
@@ -311,9 +312,22 @@ func (a *Agents) toolRead(c api.Call, args readArgs) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	var answer *dispatch
+	var keep func(*sql.Tx, []*message) error
+	if c.Confirm && a.isDirect(self.Client) {
+		answer = newAnswer()
+		keep = func(tx *sql.Tx, read []*message) error {
+			if len(read) == 0 {
+				answer = nil
+				return nil
+			}
+			answer.takes(batch{messages: read})
+			return a.keep(tx, self.ID, answer)
+		}
+	}
 	messages, remaining, err := a.storage.readUnread(self.ID, args.Count, a.o.Clock.Now(), func(m *message) bool {
 		return a.deferred(self.ID, m)
-	})
+	}, keep)
 	if err != nil {
 		return nil, err
 	}
@@ -337,7 +351,7 @@ func (a *Agents) toolRead(c api.Call, args readArgs) (any, error) {
 		items = append(items, item{MessageID: m.ID, Kind: m.Kind, From: from{m.FromID, m.FromName}, Scope: m.Scope, ReplyTo: m.ReplyTo, ReplyToKind: m.ReplyKind,
 			Text: m.Text, CreatedAt: store.Local(m.CreatedAt), ExpectsReply: m.ExpectsReply})
 	}
-	return map[string]any{"messages": items, "remaining": remaining}, nil
+	return a.handOver(self.ID, answer, map[string]any{"messages": items, "remaining": remaining}), nil
 }
 
 type goOfflineArgs struct{}

@@ -137,7 +137,7 @@
 | --- | --- | --- |
 | `peers` | `ids?: string[]`（最多 50 个，每个 1–300 个字符） | `{ self: Profile, peers: Profile[], known?: Profile[], hint }`；其他未离线的会话，最近活跃的在前。这里的每个 `Profile` 还带 `tasks`：派给该会话、当前派工为 `assigned`、`accepted` 或 `blocked`、任务为 `pending` 或 `running` 且未过截止时间的任务，每项是 `{ taskId, title }`，按建立先后排列，没有时为 `[]`。`hint` 说明用 `assign_task` 交出工作、用 `send` 提问，没有任务的 listening 会话是空闲的。pi 默认在脚本里调用工具，模型只看到脚本返回的字段，所以 `hint` 不一定到得了模型。`peers` 里一律不列离线会话；按会话 ID 发给离线会话的消息仍会存着等它回来。`ids` 用来问指定的会话：带了它才有 `known`，其中 host 认识的每个会话有一份资料，离线的也有。从没接入过、已被清理，或者程序已经卸载的会话不在 `known` 里，用它的 ID 调用 `send` 和 `assign_task` 得到 HTTP 410。 |
 | `send` | `to: string`、`text: string`（1–32000 个字符）、`requestId?: string`（1–128 个字符）、`notifyWhenIdle?: boolean = false`、`expectsReply?: boolean = true` | `{ messageId, to: { id, name, status } }`。`to` 是会话 ID（任何状态）或某个未离线会话的名称；不能给自己发消息。离线的收件方在恢复时收到消息。带 `notifyWhenIdle` 时，收件方下一次结束一轮或离线时，你会收到一次通知（订阅 24 小时后失效）。`expectsReply: false` 告诉收件方无需回复。`requestId` 给可能要重发的程序用：原消息还在时，同一会话再次使用同一个编号，不论其他参数写什么，得到的都是第一次发的那条消息，不再发一条，也不再叫醒收件方。每条直接消息都会叫醒空闲的收件方，或在它这一轮结束时拦住它，不论是否需要回复：发送方不能决定，所以不要发单纯的确认收到。唯一的例外是发给任务负责人的告知：向给你派了任务、而该任务当前派工仍是 `assigned`、`accepted` 或 `blocked` 的对话发 `expectsReply: false` 的 `send`，不会叫醒它，也不会在它这一轮结束时拦住它；它在负责人下次收到提示、调用工具或被下一条叫醒它的消息叫醒时显示，过期时也不通知你。`reply` 和需要回复的消息照常叫醒。 |
-| `read` | `count?: integer = 10`（1–50） | `{ messages: [{ messageId, kind, from: { id, name }, scope, replyTo, replyToKind, text, createdAt, expectsReply }], remaining }`；未读消息和广播，最早的在前，读取后标为已读。暂缓到用户手动输入的消息不计入 `messages` 和 `remaining`，在此之前也不能用 `reply` 回复。`kind` 为 `direct` 或 `broadcast`；广播的 `messageId` 就是它的 `broadcastId`，`scope` 是它限定的目录（发给所有在线会话时为 `null`，直接消息也为 `null`）。`replyTo` 是这条消息回复的消息或广播，`replyToKind` 说明是哪种（`direct` 或 `broadcast`）；不是回复时两者都为 `null`。 |
+| `read` | `count?: integer = 10`（1–50） | `{ messages: [{ messageId, kind, from: { id, name }, scope, replyTo, replyToKind, text, createdAt, expectsReply }], remaining }`；未读消息和广播，最早的在前，读取后标为已读（[直接调用 host 的程序](#接入你自己的程序)可以先确认）。暂缓到用户手动输入的消息不计入 `messages` 和 `remaining`，在此之前也不能用 `reply` 回复。`kind` 为 `direct` 或 `broadcast`；广播的 `messageId` 就是它的 `broadcastId`，`scope` 是它限定的目录（发给所有在线会话时为 `null`，直接消息也为 `null`）。`replyTo` 是这条消息回复的消息或广播，`replyToKind` 说明是哪种（`direct` 或 `broadcast`）；不是回复时两者都为 `null`。 |
 | `reply` | `messageId: string`、`text: string`（1–32000 个字符）、`expectsReply?: boolean = true` | 结果与 `send` 相同。`messageId` 是你收到的直接消息或广播（ID 在通知和 `read` 里）；回复作为直接消息发给它的发送方，`replyTo` 设为它，被回复的消息或广播标为已读。 |
 | `broadcast` | `text: string`（1–32000 个字符）、`project?: string`（1–1000 个字符）、`expectsReply?: boolean = false` | `{ broadcastId }`。发给调用时所有未离线会话的通知，不含自己；带 `project` 时只发给工作目录等于该路径或位于其下的会话（按整段路径比较，分隔符 `/` 或 `\`，按原样比较，所以同一个仓库在 WSL 和 Windows 下的路径不算匹配）。它像网络广播一样发出即结束：收件方由 host 选定并送达，发送方不知道谁收到或读了，没有任何在线会话时也不知道；送到某个会话不等于被读了，它可能未读就过期。离线会话和之后才开始的会话永远收不到。host 只存一份广播，每个收件方一条送达记录；所有收件方看到的都是同一个 ID，即 `broadcastId`，作为来自发送方、`kind` 为 `broadcast` 的消息。处于 `listening`（后台等待中）的收件方会立即被叫醒看到它；`working` 的不被打断（本轮结束时不被拦住），在下次工具调用后看到；`idle` 的在下次输入或调用工具时看到。没有 `wake` 参数。默认无需回复；`expectsReply: true` 时请每个收件方对这个 `broadcastId` 用 `reply` 回答，回复作为直接消息只发给发送方，其 `replyTo` 就是该 `broadcastId`。再调用一次就再发一次：没有去重，所以结果丢失的调用重试后可能发出两次同样的广播。 |
 | `set_profile` | `name?: string`（1–48 个 `A–Z a–z 0–9 . _ @ # -` 中的字符）、`note?: string`（≤ 200 个字符）、`title?: string`（≤ 80 个字符）、`label?: string`（≤ 32 个字符）；至少提供一个 | `{ profile }`。名称在未离线的会话中唯一。 自己设置的 `title` 会取代客户端提供的标题，直到设为 `""`。`label` 是你所在机器的名字（如 `mac-air`），显示时取代主机名；设为 `""` 删除。 |
@@ -171,7 +171,7 @@ HTTP 客户端：hooks 调用 `POST /api/hook`，请求体为 `{ client: "claude
 
 自己运行的程序（机器人、语音助手、干活的 Worker 等）不需要 npm 适配器，也不需要 hooks，用自己的 client 名直接调用 host 即可，host 那边不用做任何设置。名字要匹配 `^[a-z][a-z0-9-]{0,31}$`，并且不能是 `claude`、`codex`、`pi`、`antigravity`：它们是钩子客户端，长连接会拒绝。`web` 归 Chrome 扩展使用。老六（`sixer`）和 AI Worker（`ai-worker`，会话 `ai-worker:worker`）都这样接入。
 
-1. **连接。** 打开 WebSocket `ws://127.0.0.1:5688/api/link`。每个请求是一帧 JSON，带你自己编的数字 `id`；应答是 `{ id, status, body }`，可以乱序到达。每 15 秒发一次 `{ "beat": true }`。同样的请求也可以走 `POST /api/hook` 和 `POST /api/tools/call`。
+1. **连接。** 打开 WebSocket `ws://127.0.0.1:5688/api/link`。每个请求是一帧 JSON，带你自己编的数字 `id`；应答是 `{ id, status, body }`，可以乱序到达。每 15 秒发一次 `{ "beat": true }`。host 的第一帧带有它的协议版本 `contractVersion`：和你的不同时，告诉用户该更新哪一边。同样的请求也可以走 `POST /api/hook` 和 `POST /api/tools/call`。
 2. **登记。** 会话是 `<client>:<session_id>`；保存好 `session_id`，重启后就还是同一个会话。除 `BackgroundWait` 和 `WakeResult` 外，每个事件都要带 `machine`；`platform` 是 `darwin`、`linux`、`wsl` 或 `win32`。
 
    ```json
@@ -183,14 +183,22 @@ HTTP 客户端：hooks 调用 `POST /api/hook`，请求体为 `{ client: "claude
    ```json
    { "id": 2, "hook": { "client": "acme-bot", "input": { "hook_event_name": "BackgroundWait", "session_id": "main" } } }
    ```
-4. **确认唤醒。** 发 `WakeResult` 事件，带 `{ "dispatch_id": "<dispatchId>", "ok": true }`；`ok: false` 会让这些内容再送一次。连接断开时还没确认的唤醒也会再送一次，所以遇到已经有的 id 要忽略。此时会话是 `working`。处理完后发 `Stop`，带 `"stop_hook_active": true`（和 `machine`），再发 `BackgroundWait`。
+4. **确认唤醒。** 发 `WakeResult` 事件，带 `{ "dispatch_id": "<dispatchId>", "ok": true }`；`ok: false` 会让这些内容再送一次。连接断开、会话发出 `SessionStart` 或 `SessionEnd`、或 host 重启时还没确认的唤醒，也会再送一次，所以遇到已经有的 id 要忽略。此时会话是 `working`。处理完后发 `Stop`，带 `"stop_hook_active": true`（和 `machine`），再发 `BackgroundWait`。
 5. **调用工具**时带 `caller`：`send`、`reply`、`assign_task`；接到的活用 `report_task` 汇报：先 `accepted`，再 `completed`、`failed` 或 `blocked`，每次的 `expectedRevision` 取自 `assignment.revision` 或上一次的应答。
 
    ```json
    { "id": 3, "call": { "tool": "report_task", "caller": { "client": "acme-bot", "sessionId": "main" },
      "args": { "taskId": "5b...", "dispatchId": "71...", "expectedRevision": 0, "status": "accepted", "report": "Started" } } }
    ```
-6. **退出**时发 `SessionEnd`。程序正在卸载时加上 `"leaves": true`：host 从此不再当作认识这个会话（见 `peers`），记录和任务都留着，它下次有事件就恢复。连接断开的会话一分钟内没有回来就变为离线。
+6. **确认 `read` 和事件带来的内容。** `read` 的结果，以及 `UserPromptSubmit`、`PostToolUse` 和被拦下的 `Stop` 的输出，在 host 应答时就算已送达：应答随连接一起丢了，里面的消息也就丢了。加上 `"confirm": true`，它们就和唤醒一样处理。这时 `read` 的 `result` 里有 `dispatchId`；事件的 `output` 里除了原来的文字，还有 `dispatchId`、`messageIds`、`noticeIds`、`messages`、`notices` 和 `meetings`。存好或处理完后用 `WakeResult` 确认。没有新内容时没有 `dispatchId`。钩子客户端不能用 `confirm`。
+
+   ```json
+   { "id": 4, "call": { "tool": "read", "args": { "count": 50 }, "caller": { "client": "acme-bot", "sessionId": "main" }, "confirm": true } }
+   { "id": 5, "hook": { "client": "acme-bot", "input": { "hook_event_name": "PostToolUse", "session_id": "main", "confirm": true, "machine": { "...": "" } } } }
+   { "id": 6, "hook": { "client": "acme-bot", "input": { "hook_event_name": "WakeResult", "session_id": "main", "dispatch_id": "<dispatchId>", "ok": true } } }
+   ```
+   会新建内容的调用（`send`、`assign_task`、`create_task`）改用随机的 `requestId`：没收到应答时，用同一个再调用一次。
+7. **退出**时发 `SessionEnd`。程序正在卸载时加上 `"leaves": true`：host 从此不再当作认识这个会话（见 `peers`），记录和任务都留着，它下次有事件就恢复。连接断开的会话一分钟内没有回来就变为离线。
 
 一次唤醒把新内容给两遍：`wake` 是写给模型看的文字，措辞可能会变；`messages`、`notices` 和 `meetings` 是同样内容的数据（`contract/hook.json` 的 `schemas.wakeOutput`）。三个字段总是都在，没有内容时是空数组：
 
@@ -468,11 +476,13 @@ HTTP 客户端：hooks 调用 `POST /api/hook`，请求体为 `{ client: "claude
 | `source_meeting_id` | string | 否 | 把任务关联到某个会议，便于追溯。该会议必须存在。 |
 | `metadata` | object | 否 | 任意元数据对象。 |
 | `project` | string | 否 | 跨机器统一使用的项目名，例如仓库名，最多 128 字符。 |
+| `requestId` | string | 否 | 给可能要重发调用的程序用：你自己定的编号（最多 128 字符），每个请求随机取一个。 |
 | `ttl` | integer | 否 | 存活时间，单位毫秒。超过 TTL 的待处理或运行中任务会在每小时一次的清理中被标为 `failed`（`TTL expired`）；结束的任务在最后一次更新 `retentionDays` 天后清除（host `settings.json`，默认 7）。 |
 
 行为：
 
 - 返回 `{ task_id, status, message, task }`。
+- 任务还在时，同一会话再次使用同一个 `requestId`，得到的就是那个任务现在的样子，不看其他参数，也不会新建；两次调用同时到达时也一样。没有登记会话的调用方不能用 `requestId`。
 
 ### `assign_task`
 

@@ -29,6 +29,9 @@ Upgrade Host, the npm client, Sixer and AI Worker together: the contract version
 - Clients can subscribe to the task list on a link with `watchTasks`. The Host sends the tasks once and then every change, so clients no longer have to call `list_tasks` repeatedly. Phones connected through the relay can subscribe too. Changes do not wake a model.
 - Any program can connect under a client name of its own: the Host no longer has a list of clients. `docs/TOOLS_REFERENCE.md` has a short guide, "Connect your own program".
 - A background wait gives a program that calls the Host itself the news as data, too: `messages`, `notices` and `meetings`, with whole texts and the task, status and text of a report. The text in `wake` is unchanged.
+- A program that calls the Host itself can confirm the messages it gets with `read` and with the output of an event (`confirm`). Until then the Host delivers them again when the connection breaks or the Host restarts.
+- `create_task` takes a `requestId`, like `assign_task`: repeating a call whose answer was lost creates no second task.
+- The first frame of a link has the `contractVersion` of the Host. The Chrome extension shows on its icon when the two do not match and which one to update.
 
 ### Changed
 
@@ -40,6 +43,7 @@ Upgrade Host, the npm client, Sixer and AI Worker together: the contract version
 ### Fixed
 
 - The desktop update no longer fails on a slow network: it gives up only after a minute without data, not after 15 minutes in all. An interrupted download continues where it stopped.
+- Chrome extension: a message is no longer lost when the connection breaks while the model reads it, or when it arrives just as you send a message of your own.
 - A message that Sixer, AI Worker or a web conversation had received but not yet confirmed is delivered again after the Host was killed, instead of being lost. On Windows, installing another version ends the running Host that way.
 - A desktop update that was not installed is reported with its reason and the installation log, instead of leaving no trace. The tray shows a notice.
 - All sessions no longer go offline at once when a client disconnects in the middle of a request, such as `cancel_task`.

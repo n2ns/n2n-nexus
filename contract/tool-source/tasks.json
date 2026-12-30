@@ -36,6 +36,12 @@
           "minLength": 1,
           "description": "Project key shared across machines, such as a repository name.",
           "maxLength": 128
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "For a program that may have to repeat the call: a random ID of this request. The same conversation repeating it gets the task it created the first time and no second one."
         }
       }
     },

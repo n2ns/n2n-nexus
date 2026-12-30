@@ -2,6 +2,7 @@ package agents
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -306,17 +307,23 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 	source, _ := input["source"].(string)
 	compacted := event == "SessionStart" && source == "compact"
 	// Any real event of the session follows a wake it was handed: delivered, or overtaken by real input.
-	// But a program with a link of its own confirms each wake, and its SessionStart is a new link: a wake
-	// that it has not confirmed may have gone into the old one, whose end the host may not know yet.
-	unconfirmed := a.dispatches[id]
-	if event != "SessionStart" || compacted || !a.isDirect(client) {
-		unconfirmed = nil
-	}
-	if unconfirmed == nil {
-		if err := a.forgetWake(id, a.dispatches[id]); err != nil {
-			return nil, nil, err
-		}
+	// But a direct client confirms what it was handed: until then an event only says that the turn goes
+	// on. Its SessionStart is a new link: what it has not confirmed may have gone into the old one, whose
+	// end the host may not know yet. With its SessionEnd nothing is left that could confirm it.
+	var unconfirmed []*dispatch
+	var answer *dispatch
+	switch {
+	case !a.isDirect(client):
 		delete(a.dispatches, id)
+	case event == "SessionStart" || event == "SessionEnd":
+		unconfirmed = slices.Clone(a.dispatches[id])
+	default:
+		for _, d := range a.dispatches[id] {
+			d.turn = false
+		}
+		if confirm, _ := input["confirm"].(bool); confirm {
+			answer = newAnswer()
+		}
 	}
 	m, err := a.machineOf(input)
 	if err != nil {
@@ -390,10 +397,8 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		defer func() { a.inEvent = "" }()
 	}
 	// The waits of the old link have ended above, so none of them takes it again.
-	if unconfirmed != nil {
-		if err := a.wakeResult(id, unconfirmed.id, false); err != nil {
-			return nil, nil, err
-		}
+	if err := a.undeliver(id, unconfirmed); err != nil {
+		return nil, nil, err
 	}
 	if err := a.expireAll(now); err != nil {
 		return nil, nil, err
@@ -482,21 +487,24 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		}
 		// The turn a wake began got the announcement as its prompt: only what arrived since.
 		// A brief client's wake announced nothing: its messages come here and drive the turn.
+		// What a direct client confirms is shown to it as a wake is.
+		mark := markNoReply
+		if answer != nil || woken && briefClient(client) {
+			mark = markShown
+		}
 		var text string
 		var err error
-		if woken && briefClient(client) {
-			text, err = a.notifyFresh(id, wake, a.o.Contract.Hook.Texts.NotifyClosing, markShown)
-		} else if woken {
-			text, err = a.notifyFresh(id, wake, a.o.Contract.Hook.Texts.NotifyClosing, markNoReply)
+		if woken {
+			text, err = a.notifyFresh(id, wake, a.o.Contract.Hook.Texts.NotifyClosing, mark, answer)
 		} else {
-			text, err = a.notifyAll(id, a.o.Contract.Hook.Texts.NotifyClosing)
+			text, err = a.notifyAll(id, a.o.Contract.Hook.Texts.NotifyClosing, mark, answer)
 		}
 		// An Antigravity conversation is woken only by the waiter the model starts: say when
 		// none is open. A turn a wake began needs no reminder: its waiter delivered the wake.
 		if err == nil && client == "antigravity" && !woken && len(a.backgroundWaits(id)) == 0 {
 			text = strings.TrimLeft(text+"\n"+a.o.Contract.Hook.Texts.WaiterReminder, "\n")
 		}
-		return contextOutput(client, "UserPromptSubmit", text), nil, err
+		return a.handOver(id, answer, contextOutput(client, "UserPromptSubmit", text)), nil, err
 	case "PreToolUse":
 		if toolUseID, _ := input["tool_use_id"].(string); client == "claude" && nexusTool && toolUseID != "" {
 			if err := a.storage.bindToolUse(toolUseID, id, agentID, now); err != nil {
@@ -521,17 +529,19 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		mark := markNone
 		if client == "pi" {
 			mark = markToolNoReply
+		} else if answer != nil {
+			mark = markShown
 		}
-		text, err := a.notifyFresh(id, wakeMark{}, a.o.Contract.Hook.Texts.NotifyClosing, mark)
-		return contextOutput(client, "PostToolUse", text), nil, err
+		text, err := a.notifyFresh(id, wakeMark{}, a.o.Contract.Hook.Texts.NotifyClosing, mark, answer)
+		return a.handOver(id, answer, contextOutput(client, "PostToolUse", text)), nil, err
 	case "Stop":
 		// go_offline: the turn ends here and so does the session, as with SessionEnd.
 		if a.goingOffline[id] {
 			return nil, nil, a.endSession(client, id, now)
 		}
 		a.monitorTurn(id, false)
-		out, err := a.stop(client, id, input)
-		return out, nil, err
+		out, err := a.stop(client, id, input, answer)
+		return a.handOver(id, answer, out), nil, err
 	case "SessionEnd":
 		if err := a.endSession(client, id, now); err != nil || !leaves {
 			return nil, nil, err
@@ -568,7 +578,8 @@ func (a *Agents) endSession(client, id string, now time.Time) error {
 	return err
 }
 
-func (a *Agents) stop(client, id string, input map[string]any) (map[string]any, error) {
+// stop handles a Stop; answer is what a direct client confirms, or nil.
+func (a *Agents) stop(client, id string, input map[string]any, answer *dispatch) (map[string]any, error) {
 	now := a.o.Clock.Now()
 	toolAnnounced := a.toolAnnounced[id]
 	toolMeetings := a.toolMeetings[id]
@@ -581,7 +592,7 @@ func (a *Agents) stop(client, id string, input map[string]any) (map[string]any, 
 			return nil, err
 		}
 		if b.wakes() {
-			text, err := a.holdWith(client, id, b, "unread")
+			text, err := a.holdWith(client, id, b, "unread", answer)
 			if err != nil {
 				return nil, err
 			}

@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"reflect"
 	"slices"
 	"testing"
 )
@@ -26,11 +27,17 @@ func TestUnconfirmedWakeSurvivesAKilledHost(t *testing.T) {
 	}
 	first := wait()
 	has(first, "ping", "a notice", "meeting news")
+	eq(t, len(first["messages"].([]any))+len(first["notices"].([]any))+len(first["meetings"].([]any)), 3)
 
 	h.restart() // without LinkClosed, as after a kill
 	h.hook("web", "SessionStart", "w", map[string]any{"source": "resume"})
 	second := wait()
 	has(second, "ping", "a notice", "meeting news")
+	for _, items := range []string{"messages", "notices", "meetings"} {
+		if !reflect.DeepEqual(first[items], second[items]) {
+			t.Fatalf("%s: %v, then %v", items, first[items], second[items])
+		}
+	}
 	ids := func(out hookOutput) []any { list, _ := out["messageIds"].([]any); return list }
 	if len(ids(first)) != 2 || !slices.Equal(ids(first), ids(second)) {
 		t.Fatalf("the client cannot tell that it is the same: %v, then %v", ids(first), ids(second))
@@ -38,16 +45,6 @@ func TestUnconfirmedWakeSurvivesAKilledHost(t *testing.T) {
 
 	// What was confirmed stays delivered.
 	h.hook("web", testContract.Hook.WakeResultEvent, "w", wakeResult(second.str("dispatchId"), true))
-	h.restart()
-	h.hook("web", "SessionStart", "w", map[string]any{"source": "resume"})
-	if out := wait(); out["wake"] != nil {
-		t.Fatalf("it came again: %v", out)
-	}
-
-	// So does what an event of the session followed.
-	h.send("s", "web:w", "pong", false)
-	has(wait(), "pong")
-	h.hook("web", "UserPromptSubmit", "w")
 	h.restart()
 	h.hook("web", "SessionStart", "w", map[string]any{"source": "resume"})
 	if out := wait(); out["wake"] != nil {

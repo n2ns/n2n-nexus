@@ -152,8 +152,8 @@ Antigravity 没有能在后台等待的 hook，所以它的等待器是一条由
 
 全部数据都在 host 数据目录里的一个 SQLite 文件 `nexus.db` 中，同一目录下还有 `settings.json` 和 `host.lock`（各系统的位置见[使用手册](USER_GUIDE_zh.md#数据和日志)）。
 
-- **表结构**：嵌入 host 的编号迁移脚本（`host/internal/store/migrations/0001_core.sql` 到 `0029_unconfirmed_wakes.sql`）在启动时按序执行，每个文件一个事务；版本号存在 `PRAGMA user_version`。版本高于 host 的数据库会被拒绝，提示升级 host，或在版本说明要求时删除 `nexus.db`。前两个文件各包含一个模块的初始表结构（`0001_core.sql`：internal/core；`0002_agents.sql`：internal/agents）；之后每次改表结构都新增一个编号文件，当前表结构是它们合在一起的结果。
-- **未确认的唤醒**：`unconfirmed_wakes` 保存每个直连客户端最近一次还没有用 `WakeResult` 确认的唤醒。host 被强制结束时（Windows 上安装新版本和停止服务都是这样）来不及撤销它，由下一个 host 在启动时撤销，并重新送达其中的消息。
+- **表结构**：嵌入 host 的编号迁移脚本（`host/internal/store/migrations/0001_core.sql` 到 `0029_unconfirmed_deliveries.sql`）在启动时按序执行，每个文件一个事务；版本号存在 `PRAGMA user_version`。版本高于 host 的数据库会被拒绝，提示升级 host，或在版本说明要求时删除 `nexus.db`。前两个文件各包含一个模块的初始表结构（`0001_core.sql`：internal/core；`0002_agents.sql`：internal/agents）；之后每次改表结构都新增一个编号文件，当前表结构是它们合在一起的结果。
+- **未确认的送达**：`unconfirmed_deliveries` 保存直连客户端的每次唤醒，以及它要求确认（`confirm`）的每个应答，直到收到 `WakeResult`。它和“消息、通知、会议新内容已送达”的标记在同一个事务里写入。连接断开或会话重新登记时，host 撤销这些标记并重新送达。host 被强制结束时（Windows 上安装新版本和停止服务都是这样）来不及做，由下一个 host 在启动时完成。
 - **表**：`projects`（manifest 的标量字段各占一列，结构化字段存 JSON，内部文档存文本）、`project_relations`（随项目改名、删除级联）、`global_strategy`、`global_docs`、`meetings`（带 `status`、`is_default` 和用户席位）、`meeting_messages`（用 `seq` 按会议编号）、`meeting_members`（谁参加、以什么方式、已提醒到哪里）、`meeting_approvers`（会议当前稿的必需认可人）、`meeting_stances`（每个成员对提案的表态）、`decisions`、`global_messages`、`events`、`tasks` 和 `task_dispatches`（派工、接手方当时的状态与回报，以及是否已因超时未接告知负责人；`tasks.request_id` 是建任务时的 `requestId`，同一建任务的会话里不重复）、`read_cursors`（每个读者在全局聊天和各会议里读到哪里，以及它上一次在会议里发言是否因未读被拒），以及对话用的 `agent_sessions`、`agent_messages`（`request_id` 是 `send` 的 `requestId`，同一发送方里不重复；接手方发给任务负责人的告知 `wake` 为 0，不叫醒负责人、不拦它的 Stop）、`broadcasts` 和 `broadcast_deliveries`（每次广播一行、每个收件方一行；`agent_inbox` 视图把直接消息和送达记录合成一个收件箱）、`agent_notices`、`agent_idle_subscriptions`，以及 `hooked_instances`（调用时解析出过对话的适配器实例，用于聊天和会议的身份识别）。
 - **内存表**使用 SQLite `temp_store=MEMORY`。`tool_use_bindings`、`pi_client_pids`、`session_runtime` 和 `interrupted_reads` 随连接销毁，所以请求被取消时不会中断正在执行的语句（`host/internal/store/conn.go`），否则驱动会丢掉这个连接。中断前的消息暂缓投递时，`current_read_cursors` 通过临时游标读取后续会议消息。持久表 `meeting_read_ranges` 记录这些已读区间，直到普通游标追上。`session_states` 将运行状态和持久资料关联。精确活动时间只在内存中维护，资料清理使用向上取整到小时的 `retained_at` 作为重启后的依据。
 - **事务**：每个写操作一个事务。会议状态和消息、项目改名、任务派工或回报及其私信等多行修改在同一事务内提交。数据库使用 WAL 模式，开启 `foreign_keys`，忙等超时 5 秒，只用一个连接。
@@ -187,7 +187,7 @@ Antigravity 没有能在后台等待的 hook，所以它的等待器是一条由
 
 **Host**：以托盘程序或开机服务方式运行；适配器和 hooks 从不自己启动它，连不上时只报告。配置只来自 `<数据目录>/settings.json`（`host`、`port`、`discoveryPort`、`allowedHosts`、`rateLimit`、`rateBurst`、`maxAutoTurns`、`stanceReminderMinutes`、`meetingRetentionDays`、`retentionDays`），命令行参数覆盖；host 只读取 `NEXUS_ROOT` 一个环境变量。服务拿不到安装终端的环境变量，所以这个文件是托盘、服务和命令行共用的唯一来源。
 
-**局域网独立 host**：一个开启局域网访问的 host 为所有机器服务，不依赖任何 IDE；每台客户端机器只需要客户端，它通过 UDP 广播找到 host（`--endpoint discover`）。配置步骤见[安装手册](INSTALL_zh.md#6-多台机器和多个环境)。
+**局域网独立 host**：一个开启局域网访问的 host 为所有机器服务，不依赖任何 IDE；每台客户端机器只需要客户端，它通过 UDP 广播找到 host（`--endpoint discover`）。配置步骤见[安装手册](INSTALL_zh.md#6-多台机器和多个环境)。host 不验证对方是谁：开了局域网访问，网内任何人都能冒充任意会话、读消息、改任务和数据，还能给各会话和 AI Worker 派活。它们会执行命令，所以这等于能在这台电脑上执行命令。只在网内用户都完全可信的网络里打开它。
 
 **无启动顺序要求**：可以先启动 IDE 再启动 host——host 上线后工具会自动出现。host 重启对 IDE 透明，MCP 自动重连并通知 IDE。
 
@@ -275,7 +275,7 @@ Go host 嵌入 `contract/` 里的公开工具定义、hook 设置、错误格式
 
 ### 长连接和模块数据
 
-`GET /api/link` 升级到 WebSocket。用 `{ id, hook }` 或 `{ id, call }` 发送对应的 HTTP 请求体。长连接只给直连客户端用，写钩子客户端名字的帧得到 400。用数字 `id` 把响应 `{ id, status, body }` 对应到请求，hook、工具调用和等待可以乱序完成。用 `{ id, tools: true }` 查询工具。本机连接还会收到 `{ hostname }`。空闲时每 15 秒发一次 `{ beat: true }` 保持连接。连续 45 秒没有消息时 host 关闭连接。
+`GET /api/link` 升级到 WebSocket。用 `{ id, hook }` 或 `{ id, call }` 发送对应的 HTTP 请求体。长连接只给直连客户端用，写钩子客户端名字的帧得到 400。用数字 `id` 把响应 `{ id, status, body }` 对应到请求，hook、工具调用和等待可以乱序完成。工具调用的应答，和它引起的 `taskDelta`、`peerDelta`、`changed` 之间，先后也不固定：列表只能用快照加之后的变化来建，不能用应答来建。用 `{ id, tools: true }` 查询工具。host 的第一帧是 `{ contractVersion, hostname }`，`hostname` 只有本机连接才有。客户端自己的协议版本与它不同时，应告诉用户该更新哪一边；没有这个字段的旧 host 只发 `{ hostname }`，或者不发。空闲时每 15 秒发一次 `{ beat: true }` 保持连接。连续 45 秒没有消息时 host 关闭连接；积压到 1024 帧，或者 10 秒内收不下一帧，也会关闭。客户端在连接上收到而没有确认的内容会重新送达（见[接入你自己的程序](TOOLS_REFERENCE_zh.md#接入你自己的程序)）。
 
 用 `{ id, data: { module, op, key, value } }` 操作模块数据。模块名匹配 `[a-z0-9-]{1,48}`，键最长 300 字节。对单个键用 `get`、`put`（附 JSON 值）或 `delete`。`list` 和 `watch` 用键作前缀，空前缀表示全部。`watch` 先返回快照，随后按顺序推送 `changed`，也包含本连接自己的写入。重连后要重新订阅。host 把数据存进 `module_data`，模块代码由客户端运行。
 

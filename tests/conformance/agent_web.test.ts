@@ -38,7 +38,7 @@ describe("the link of the Chrome extension", () => {
         const link = await openLink();
         link.ws.send(JSON.stringify({ beat: true }));
         await until(() => link.frames.length === 2);
-        expect(link.frames).toEqual([{ hostname: expect.any(String) }, { beat: true }]);
+        expect(link.frames).toEqual([{ contractVersion: expect.any(Number), hostname: expect.any(String) }, { beat: true }]);
         expect((await link.ask({ tools: true })).body.tools!.length).toBeGreaterThan(30);
         expect(await link.ask({})).toMatchObject({ status: 400 });
         expect(await link.call("no_such_tool", "x")).toMatchObject({ status: 404, body: { error: expect.stringContaining("no_such_tool") } });

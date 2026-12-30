@@ -80,6 +80,8 @@ type Call struct {
 	// Session is the conversation Options.SessionOf found for Caller, "" when
 	// none was found (or SessionOf is not set).
 	Session string
+	// Confirm: the calling program confirms that it has the answer (contract/hook.json, schemas.toolCall).
+	Confirm bool
 	// Args passed the tool's input schema; handlers decode them into their own struct.
 	Args json.RawMessage
 }
@@ -467,6 +469,7 @@ func (s *Server) toolCall(ctx context.Context, body []byte) (map[string]any, *ht
 		Args       json.RawMessage `json:"args"`
 		InstanceID any             `json:"instanceId"`
 		Caller     json.RawMessage `json:"caller"`
+		Confirm    any             `json:"confirm"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
 		return nil, &httpError{status: 400, message: "Request body must be a JSON object"}
@@ -482,6 +485,7 @@ func (s *Server) toolCall(ctx context.Context, body []byte) (map[string]any, *ht
 		return nil, &httpError{status: 404, message: fmt.Sprintf("Unknown tool: '%s'", req.Tool)}
 	}
 	instance, _ := req.InstanceID.(string)
+	confirm, _ := req.Confirm.(bool)
 	caller := s.parseCaller(req.Caller)
 	session := ""
 	if caller != nil {
@@ -508,7 +512,7 @@ func (s *Server) toolCall(ctx context.Context, body []byte) (map[string]any, *ht
 	if err := tool.ValidateArgs(args); err != nil {
 		return nil, &httpError{status: 400, message: fmt.Sprintf("Invalid arguments for %s: %s", req.Tool, err)}
 	}
-	call := Call{Ctx: ctx, InstanceID: instance, Caller: caller, Session: session, Args: args}
+	call := Call{Ctx: ctx, InstanceID: instance, Caller: caller, Session: session, Confirm: confirm, Args: args}
 	result, err := fn(call)
 	if err != nil {
 		var te *ToolError

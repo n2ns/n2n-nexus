@@ -146,7 +146,13 @@
           "$ref": "#/schemas/clientName"
         },
         "input": {
-          "type": "object"
+          "type": "object",
+          "properties": {
+            "confirm": {
+              "description": "A direct client confirms the output of this event with WakeResult when the output has a dispatchId. Then the output also has the fields of wakeOutput except wake. Until it is confirmed it counts as not delivered: its news comes again when the link ends or the host starts anew. Without it the news of an output that is lost on the way does not come again",
+              "type": "boolean"
+            }
+          }
         }
       },
       "required": [
@@ -169,7 +175,7 @@
       ]
     },
     "wakeOutput": {
-      "description": "output of a BackgroundWait of a direct client that has news. A message, notice or meeting message is in it once, until WakeResult says that the wake was not delivered. The Host marks a message read only when wake shows it whole; read returns the others",
+      "description": "output of a BackgroundWait of a direct client that has news. A message, notice or meeting message is in it once, unless WakeResult says that the wake was not delivered or nothing has confirmed it when the link ends, the session sends SessionStart or SessionEnd or the host starts anew. The Host marks a message read only when wake shows it whole; read returns the others",
       "type": "object",
       "properties": {
         "wake": {
@@ -612,6 +618,10 @@
         },
         "caller": {
           "$ref": "#/schemas/caller"
+        },
+        "confirm": {
+          "description": "With read, a direct client confirms the messages it got with WakeResult and the dispatchId of the result, as it confirms a wake. Until then they come again when the link ends or the host starts anew",
+          "type": "boolean"
         }
       },
       "required": [

@@ -1,6 +1,8 @@
 package core
 
 import (
+	"sync"
+
 	"encoding/json"
 	"reflect"
 	"regexp"
@@ -8,6 +10,8 @@ import (
 	"time"
 
 	"nexus/host/internal/store"
+
+	"nexus/host/internal/api"
 )
 
 func TestTaskLifecycle(t *testing.T) {
@@ -86,4 +90,40 @@ func TestTaskLifecycle(t *testing.T) {
 	h.fails(400, "Task '"+id+"' is already cancelled and cannot be cancelled.", "cancel_task", map[string]any{"taskId": id}, "")
 	h.fails(400, "Task 'missing' not found.", "cancel_task", map[string]any{"taskId": "missing"}, "")
 	h.fails(400, "Task 'missing' not found.", "get_task", map[string]any{"taskId": "missing"}, "")
+}
+
+// A program that repeats create_task because it lost the answer gets the task it created.
+func TestCreateTaskWithARequestIDCreatesOneTask(t *testing.T) {
+	h := newHarness(t)
+	const session = "codex:s"
+	if _, err := h.core.d.Store.DB.Exec(`INSERT INTO agent_sessions (id, client, name, cwd, created_at, retained_at, hostname, platform, utc_offset)
+		VALUES (?, 'codex', 's', '/', 'x', 'x', 'box', 'linux', 0)`, session); err != nil {
+		t.Fatal(err)
+	}
+	create := func(session, request, title string) string {
+		t.Helper()
+		args, _ := json.Marshal(map[string]any{"requestId": request, "metadata": map[string]any{"title": title}})
+		out, err := api.Tool(createTaskArgs{}, h.core.createTask)(api.Call{Ctx: t.Context(), Session: session, Args: args})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.(map[string]any)["task_id"].(string)
+	}
+	ids := make([]string, 8)
+	var calls sync.WaitGroup
+	for i := range ids {
+		calls.Go(func() { ids[i] = create(session, "q1", "one") })
+	}
+	calls.Wait()
+	for _, id := range append(ids, create(session, "q1", "other arguments")) {
+		if id != ids[0] {
+			t.Fatalf("created %v", ids)
+		}
+	}
+	if create(session, "q2", "two") == ids[0] || create("", "", "") == create("", "", "") {
+		t.Fatal("two requests share a task")
+	}
+	if _, err := h.core.createTask(api.Call{Ctx: t.Context()}, createTaskArgs{RequestID: "q1"}); err == nil {
+		t.Fatal("a caller without a session cannot be told from another")
+	}
 }
