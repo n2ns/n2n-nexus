@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# The shared test Host: one command for each thing that is done with it. SKILL.md says when to use which.
+# Runs on Linux or WSL. NEXUS_LAB is its directory, by default what ~/.local/state/nexus-lab leads to.
+set -euo pipefail
+umask 077
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+repo=$(cd "$here/../../../.." && pwd -P)
+port=15940
+die() { echo "$*" >&2; exit 1; }
+
+action=${1-}
+[ $# = 0 ] || shift
+lab=$(realpath -e "${NEXUS_LAB:-$HOME/.local/state/nexus-lab}" 2>/dev/null) || die "There is no test Host here, see SKILL.md"
+db() { sqlite3 -readonly -separator $'\t' "$lab/data/nexus.db" '.timeout 2000' "$@"; }
+quoted() { printf "'%s'" "${1//\'/\'\'}"; }
+
+# The pairing link of a phone. It has a token, so it goes only into files and pipes.
+link() { "$lab/host" pair --root "$lab/data" | grep -m1 '^nexus://'; }
+
+status() {
+    local rev health ids
+    rev=$(cat "$lab/revision")
+    echo "directory  $lab"
+    echo "version    ${rev:0:7}, $(git -C "$repo" rev-list --count "$rev..main" 2>/dev/null || echo '?') commits behind the local main"
+    health=$(curl -fsS --max-time 3 "http://127.0.0.1:$port/health") || die "The Host does not answer at port $port, see $lab/host.log"
+    echo "Host       $(jq -r '"\(.name)  \(.hostId)"' <<<"$health")"
+    echo "listens    $(ss -Hltn "sport = :$port" | awk '{print $4}' | paste -sd' ')"
+    echo "relays, in the order that phones try them:"
+    "$lab/host" relay status --root "$lab/data" | sed 's/^/  /'
+    echo "a pairing code now leads to:"
+    link | tr '?&' '\n' | sed -n -e 's/^address=/  LAN    /p' -e 's/^url=/  relay  /p' | sed -e 's/%3A/:/g' -e 's/%2F/\//g'
+    echo "sessions (window, name, title, ID):"
+    ids=$(curl -fsS "http://127.0.0.1:$port/api/sessions" | jq -c '[.sessions[].id]')
+    db "SELECT cwd, name, CASE title WHEN '' THEN '-' ELSE title END, id FROM agent_sessions
+        WHERE id IN (SELECT value FROM json_each($(quoted "$ids"))) ORDER BY cwd" | awk -F'\t' -v lab="$lab/" '{ window = "-"; if (index($1, lab) == 1) { split(substr($1, length(lab) + 1), part, "/"); window = part[1] } printf "  %-8s %-24s %s  %s\n", window, $2, $3, $4 }'
+}
+
+pair() {
+    local file=${1:?file for the pairing code} usb=${2-} code
+    case $file in "$repo"/*) die "Not into the repository" ;; esac
+    code=$(link)
+    # Through adb reverse the phone reaches the Host at its own address.
+    [ "$usb" != --usb ] || code+="&address=127.0.0.1%3A$port"
+    rm -f "$file"
+    printf '%s\n' "$code" >"$file"
+    echo "The pairing code is in $file. Delete it when the phone has it."
+}
+
+case $action in
+status) status ;;
+pair) pair "$@" ;;
+*) sed -n 's/^\.\/lab-host /lab-host /p' "$here/../SKILL.md" >&2; exit 2 ;;
+esac
