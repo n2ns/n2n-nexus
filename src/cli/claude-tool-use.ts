@@ -1,11 +1,10 @@
 /**
  * Local short-lived cache of Claude Code's PreToolUse binding for our own MCP tools.
  *
- * The host keeps `tool_use_bindings` in memory and loses it on a restart; and if
- * the host was already down when Claude Code ran PreToolUse, the binding never
- * reached the host at all. Saving the minimal PreToolUse input here lets the MCP
- * adapter replay it once the host comes back so the retrying tool call still
- * identifies its Claude conversation.
+ * Written only when PreToolUse could not reach the host (unreachable, timed out, or
+ * skipped after a recent silence), so normal tool calls do no local disk I/O. Once
+ * the host comes back, the MCP adapter replays the saved payload so the retrying
+ * tool call still identifies its Claude conversation.
  */
 import fs from "node:fs";
 import os from "node:os";

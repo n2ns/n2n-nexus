@@ -175,11 +175,6 @@ async function forwardEvent(argv: string[], client: HookClient, configured: stri
     }
     // Every event says where the conversation runs; the host refuses one without it.
     input.machine = machineInfo();
-    // Keep a short-lived local copy of Claude Code's PreToolUse binding for our own MCP
-    // tools so the MCP adapter can re-bind after a host outage or restart.
-    if (client === "claude" && event === "PreToolUse" && typeof input.tool_name === "string" && input.tool_name.startsWith(`mcp__${MCP_SERVER_NAME}__`)) {
-        saveClaudeToolUse(input);
-    }
     // A pi process names itself (--client-pid, its extension passes it): tool calls from it find the session.
     if (client === "pi") {
         const pid = parsePid(argValue(argv, "--client-pid"));
@@ -213,16 +208,25 @@ async function forwardEvent(argv: string[], client: HookClient, configured: stri
     let target = await resolveEndpoint(configured);
     let response: HookResponse;
     try {
-        response = await send(target);
+        try {
+            response = await send(target);
+        } catch (error) {
+            // The cached daemon is gone: look again, and fall back to the local endpoint if none answers.
+            const code = error instanceof NexusTransportError ? error.code ?? "" : "";
+            const unreachable = UNREACHABLE_CODES.has(code) || code === REQUEST_TIMEOUT_CODE;
+            if (configured !== DISCOVER_ENDPOINT || !unreachable || single) throw error;
+            const found = await resolveEndpoint(configured, { fresh: true });
+            if (found === target) throw error;
+            target = found;
+            response = await send(target);
+        }
     } catch (error) {
-        // The cached daemon is gone: look again, and fall back to the local endpoint if none answers.
-        const code = error instanceof NexusTransportError ? error.code ?? "" : "";
-        const unreachable = UNREACHABLE_CODES.has(code) || code === REQUEST_TIMEOUT_CODE;
-        if (configured !== DISCOVER_ENDPOINT || !unreachable || single) throw error;
-        const found = await resolveEndpoint(configured, { fresh: true });
-        if (found === target) throw error;
-        target = found;
-        response = await send(target);
+        // Save Claude Code's PreToolUse binding only when it could not reach the host,
+        // avoiding any local disk I/O on normal tool calls.
+        if (client === "claude" && event === "PreToolUse" && typeof input.tool_name === "string" && input.tool_name.startsWith(`mcp__${MCP_SERVER_NAME}__`)) {
+            saveClaudeToolUse(input);
+        }
+        throw error;
     }
 
     if (!isPlainObject(response) || !("output" in response)) throw new Error("invalid response from n2n-nexus-host");

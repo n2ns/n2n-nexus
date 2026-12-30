@@ -261,9 +261,49 @@ describe("MCP adapter requestId generation, retry and 0.23.0 host compatibility"
         const failed = await client.callTool({ name: "send", arguments: { to: "codex:r", text: "still here" }, _meta: { sessionId: "s" } });
         expect(failed.isError).toBe(true);
         const text = (failed.content as Array<{ text: string }>)[0].text;
-        expect(text).toMatch(/not delivered/i);
+        expect(text).toMatch(/was not delivered/i);
         expect(text).toMatch(/content is still here/i);
-        expect(text).toMatch(/send it again/i);
+        expect(text).toMatch(/send it again with requestId "[0-9a-f-]+"/i);
+    });
+
+    it("when the host accepts the connection but never answers within resendTimeoutMs, says it may already have been delivered and gives the same requestId", async () => {
+        const tools = [{ name: "send", description: "s", inputSchema: { type: "object", properties: { to: { type: "string" }, text: { type: "string" }, requestId: { type: "string" } }, required: ["to", "text"] } }];
+        const seenIds: string[] = [];
+        const hanging = await listen((req, res) => {
+            const chunks: Buffer[] = [];
+            req.on("data", (c) => chunks.push(c));
+            req.on("end", () => {
+                if (req.url === "/api/tools") {
+                    res.end(JSON.stringify({ tools }));
+                    return;
+                }
+                const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+                if (parsed.args?.requestId) seenIds.push(parsed.args.requestId);
+                // Keep socket open without answering until client times out.
+            });
+        });
+        cleanups.push(() => hanging.close());
+
+        process.env.NEXUS_ENDPOINT = hanging.endpoint;
+        process.env.NEXUS_INSTANCE_ID = "hang-budget-test";
+        const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+        const proxy = new NexusServer({ retryIntervalMs: 50, requestTimeoutMs: 150, resendTimeoutMs: 380, resendDelayMs: 40 });
+        cleanups.push(() => proxy.shutdown());
+        await proxy.run({ transport: serverSide });
+        const client = new Client({ name: "codex-mcp-client", version: "1.0" });
+        cleanups.push(() => client.close());
+        await client.connect(clientSide);
+        await client.listTools();
+
+        const timedOut = await client.callTool({ name: "send", arguments: { to: "codex:r", text: "maybe sent" }, _meta: { sessionId: "s" } });
+        expect(timedOut.isError).toBe(true);
+        const text = (timedOut.content as Array<{ text: string }>)[0].text;
+        expect(seenIds.length).toBeGreaterThanOrEqual(2);
+        expect(new Set(seenIds).size).toBe(1);
+        expect(text).not.toMatch(/was not delivered/i);
+        expect(text).toMatch(/may already have been delivered/i);
+        expect(text).toMatch(/content is still here/i);
+        expect(text).toContain(`with requestId "${seenIds[0]}"`);
     });
 
     it("against a 0.23.0 host (no requestId on reply/broadcast/report_task), omits requestId, retries only before connect, and never duplicates on timeout", async () => {
@@ -367,23 +407,32 @@ describe("MCP adapter requestId generation, retry and 0.23.0 host compatibility"
         await client.connect(clientSide);
         await client.listTools();
 
-        // Stop the host BEFORE Claude's PreToolUse hook runs, then run the real hook CLI so it saves the local binding.
-        await host.stop();
+        // 1. When PreToolUse reaches the host normally, it must NOT write any local cache file (no extra disk I/O on hot path).
         const { runHook } = await import("../src/cli/hook.js");
         const { PassThrough } = await import("node:stream");
-        const origStdin = process.stdin;
-        const fakeStdin = new PassThrough();
-        Object.defineProperty(process, "stdin", { value: fakeStdin, configurable: true });
-        const hookPromise = runHook(["claude", "--endpoint", `http://127.0.0.1:${host.port}`]);
-        fakeStdin.end(JSON.stringify({
-            hook_event_name: "PreToolUse",
-            session_id: "c-worker",
-            cwd: "/tmp",
-            tool_name: "mcp__n2n-nexus__reply",
-            tool_use_id: "toolu_offline_1"
-        }));
-        await hookPromise;
-        Object.defineProperty(process, "stdin", { value: origStdin, configurable: true });
+        const sendHook = async (toolUseId: string) => {
+            const origStdin = process.stdin;
+            const fakeStdin = new PassThrough();
+            Object.defineProperty(process, "stdin", { value: fakeStdin, configurable: true });
+            const hookPromise = runHook(["claude", "--endpoint", `http://127.0.0.1:${host.port}`]);
+            fakeStdin.end(JSON.stringify({
+                hook_event_name: "PreToolUse",
+                session_id: "c-worker",
+                cwd: "/tmp",
+                tool_name: "mcp__n2n-nexus__reply",
+                tool_use_id: toolUseId
+            }));
+            await hookPromise;
+            Object.defineProperty(process, "stdin", { value: origStdin, configurable: true });
+        };
+        await sendHook("toolu_online_1");
+        const cacheDir = path.join(tmpHome, ".local/state/n2n-nexus/claude-tool-use");
+        expect(fs.existsSync(cacheDir)).toBe(false);
+
+        // 2. Stop the host BEFORE Claude's PreToolUse hook runs: now PreToolUse cannot reach the host, so it saves the local binding.
+        await host.stop();
+        await sendHook("toolu_offline_1");
+        expect(fs.existsSync(path.join(cacheDir, "toolu_offline_1.json"))).toBe(true);
 
         // Restart host 300 ms later on the same port while Claude calls reply with that tool_use_id.
         const restartTimer = setTimeout(() => { void host.start(); }, 300);

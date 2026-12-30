@@ -474,15 +474,15 @@ export class NexusServer {
             await this.daemonUnavailable();
         }
         const waitedSec = Math.max(1, Math.round(this.resendTimeoutMs / 1000));
-        const reqNote = lastUsedRequestId ? ` (requestId: ${lastUsedRequestId})` : "";
+        const reqHint = lastUsedRequestId ? ` with requestId "${lastUsedRequestId}"` : "";
         const hint = lastError?.code === "ECONNREFUSED" ? ` ${noDaemonHint(this.endpoint)}` : "";
+        const text = everConnected
+            ? `This ${name} was not confirmed: n2n-nexus-host at ${this.endpoint} accepted the connection but did not answer within ${waitedSec} s, so it may already have been delivered. Your content is still here — once n2n-nexus-host is responsive, call ${name} again${reqHint} so it is not sent twice.${hint}`
+            : `This ${name} was not delivered: n2n-nexus-host at ${this.endpoint} could not be reached within ${waitedSec} s. Your content is still here — please send it again${reqHint} once n2n-nexus-host is back.${hint}`;
         return {
             ok: false,
             errorResponse: {
-                content: [{
-                    type: "text",
-                    text: `This ${name} was not delivered${reqNote}: n2n-nexus-host at ${this.endpoint} did not respond within ${waitedSec} s. Your content is still here — please send it again once n2n-nexus-host is back.${hint}`
-                }],
+                content: [{ type: "text", text }],
                 isError: true
             }
         };
