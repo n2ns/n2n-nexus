@@ -40,6 +40,7 @@ Upgrade the standalone Host manually; it does not upgrade to this release by its
 - Quitting the Host while an update downloads no longer starts it again. The new version is installed and runs at the next start.
 - Windows: `install` takes over from a tray that was started in the extracted folder before, instead of leaving it running and starting at login.
 - Windows: `install` starts the new tray with the data directory given with `autostart on --root`, not with the default one.
+- macOS: the release archives run on macOS 13.3 and later. They needed macOS 26.
 - macOS: `service install` waits until launchd has ended the previous service before it registers the new one.
 - The author of a meeting draft is told about the stances on it also when it is a session of a direct client, such as a web chat.
 - Starting a second tray shows a notice and ends, also while the background service runs the Host, instead of leaving an icon that stays without a Host.
