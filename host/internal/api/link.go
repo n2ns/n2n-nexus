@@ -312,9 +312,7 @@ func (l *Link) Close() {
 		l.stopTasks()
 	}
 	l.requests.Wait()
-	if l.s.opts.Modules != nil {
-		l.s.opts.Modules.Leave(l.watcher)
-	}
+	l.s.opts.Modules.Leave(l.watcher)
 	// linkMu until they are told: an event of a session on its next link then comes after it.
 	l.s.linkMu.Lock()
 	defer l.s.linkMu.Unlock()
@@ -325,7 +323,7 @@ func (l *Link) Close() {
 			delete(l.s.linkOf, id)
 		}
 	}
-	if l.s.opts.LinkClosed != nil && len(ids) > 0 {
+	if len(ids) > 0 {
 		l.s.opts.LinkClosed(ids)
 	}
 }
@@ -366,7 +364,7 @@ func (s *Server) leftBehind(call json.RawMessage) {
 	var req struct {
 		Caller json.RawMessage `json:"caller"`
 	}
-	if s.opts.LinkClosed == nil || s.opts.SessionOf == nil || json.Unmarshal(call, &req) != nil {
+	if json.Unmarshal(call, &req) != nil {
 		return
 	}
 	caller := parseCaller(req.Caller)

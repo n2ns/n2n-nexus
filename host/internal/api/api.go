@@ -11,7 +11,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"strconv"
@@ -203,7 +205,7 @@ func Errorf(format string, args ...any) error {
 	return &ToolError{Message: fmt.Sprintf(format, args...)}
 }
 
-// Options configure a Server.
+// Options configure a Server. Relays may be nil; everything else is required.
 type Options struct {
 	Version      string
 	Contract     *protocol.Contract
@@ -212,13 +214,12 @@ type Options struct {
 	RateLimit    float64
 	RateBurst    float64
 	Logger       *log.Logger
-	// Health adds fields to GET /health (the agents' session count), nil for none.
+	// Health adds fields to GET /health (the agents' session count).
 	Health func() map[string]any
-	// Sessions lists the online sessions for GET /api/sessions (read-only), nil for none.
+	// Sessions lists the online sessions for GET /api/sessions (read-only).
 	Sessions func() ([]OnlineSession, error)
 	// SessionOf names the conversation a caller belongs to, "" when it cannot be
-	// identified; tool calls are then limited per conversation instead of per
-	// instance. Nil limits every call per instance.
+	// identified; tool calls are then limited per conversation instead of per instance.
 	SessionOf func(c *Caller) string
 	// LinkClosed is told which sessions sent hook events on a link that ended.
 	// Not those that have since moved to another link.
@@ -370,40 +371,23 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// A GET with a body: nobody reads it, so the connection cannot be used again.
+	if r.Method == http.MethodGet && path != linkPath && (r.ContentLength != 0 || len(r.TransferEncoding) > 0) {
+		w.Header().Set("Connection", "close")
+	}
 	switch {
 	case r.Method == http.MethodGet && path == "/health":
-		if r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
-			w.Header().Set("Connection", "close")
-		}
 		body := map[string]any{}
-		if s.opts.Health != nil {
-			for k, v := range s.opts.Health() {
-				body[k] = v
-			}
-		}
-		for k, v := range map[string]any{"ok": true, "service": "n2n-nexus", "version": s.opts.Version, "contractVersion": s.opts.Contract.Version} {
-			body[k] = v
-		}
+		maps.Copy(body, s.opts.Health())
+		maps.Copy(body, map[string]any{"ok": true, "service": "n2n-nexus", "version": s.opts.Version, "contractVersion": s.opts.Contract.Version})
 		writeJSON(w, 200, body, nil)
 	case r.Method == http.MethodGet && path == "/api/tools":
-		if r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
-			w.Header().Set("Connection", "close")
-		}
 		writeJSON(w, 200, s.toolList(), map[string]string{"X-Nexus-Tools": toolsRevision})
 	case r.Method == http.MethodGet && path == "/api/sessions":
-		if r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
-			w.Header().Set("Connection", "close")
-		}
-		list := []OnlineSession{}
-		if s.opts.Sessions != nil {
-			got, err := s.opts.Sessions()
-			if err != nil {
-				writeCloseError(w, &httpError{status: http.StatusInternalServerError, message: err.Error()})
-				return
-			}
-			if got != nil {
-				list = got
-			}
+		list, err := s.opts.Sessions()
+		if err != nil {
+			writeCloseError(w, &httpError{status: http.StatusInternalServerError, message: err.Error()})
+			return
 		}
 		writeJSON(w, 200, map[string]any{"sessions": list}, nil)
 	case r.Method == http.MethodPost && path == "/api/tools/call":
@@ -465,7 +449,7 @@ func (s *Server) toolCall(ctx context.Context, body []byte) (map[string]any, *ht
 	instance, _ := req.InstanceID.(string)
 	caller := parseCaller(req.Caller)
 	session := ""
-	if caller != nil && s.opts.SessionOf != nil {
+	if caller != nil {
 		session = s.opts.SessionOf(caller)
 	}
 	switch {
@@ -612,7 +596,7 @@ func readBody(w http.ResponseWriter, r *http.Request) ([]byte, *httpError) {
 	}
 	rc := http.NewResponseController(w)
 	_ = rc.SetReadDeadline(time.Now().Add(bodyReadTimeout))
-	body, err := readAll(http.MaxBytesReader(nil, r.Body, MaxBodyBytes))
+	body, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, MaxBodyBytes))
 	if err != nil {
 		var mbe *http.MaxBytesError
 		if errors.As(err, &mbe) {

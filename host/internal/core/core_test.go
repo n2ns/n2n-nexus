@@ -15,6 +15,7 @@ import (
 
 	"nexus/host/internal/api"
 	"nexus/host/internal/clock"
+	"nexus/host/internal/modules"
 	"nexus/host/internal/protocol"
 	"nexus/host/internal/store"
 )
@@ -32,10 +33,27 @@ type harness struct {
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
-	return newHarnessWith(t, nil)
+	return newHarnessWith(t, instances{})
 }
 
-// newHarnessWith runs the core tools with an identity resolver (nil = every call acts as its instance).
+// instances: every call acts as its adapter instance.
+type instances struct{}
+
+func (instances) Identity(c api.Call) (api.Identity, error) {
+	return api.Identity{Kind: api.IdentityInstance, ID: c.Actor(), Instance: c.Actor()}, nil
+}
+
+// noAgents is the conversations' side of a host without any: nobody to tell, nothing to clean up.
+type noAgents struct{}
+
+func (noAgents) MeetingUpdated(string)                  {}
+func (noAgents) MeetingClosed(_, _ string)              {}
+func (noAgents) MeetingNotice(string, []string, string) {}
+func (noAgents) SessionNotice(_, _ string)              {}
+func (noAgents) Cleanup(context.Context, bool) (api.Cleanup, error) {
+	return api.Cleanup{}, nil
+}
+
 // newHarnessWith: a harness whose calls are resolved by ids and, when given, whose meeting changes go to meetings.
 func newHarnessWith(t *testing.T, ids api.IdentityResolver, meetings ...api.MeetingNotifier) *harness {
 	t.Helper()
@@ -50,8 +68,12 @@ func newHarnessWith(t *testing.T, ids api.IdentityResolver, meetings ...api.Meet
 	clk := &clock.Settable{}
 	clk.Set(start)
 	logger := log.New(io.Discard, "", 0)
-	srv := api.New(api.Options{Version: "test", Contract: contract, Clock: clk, Logger: logger})
-	d := Deps{Store: st, Clock: clk, Contract: contract, Logger: logger, Identities: ids, MeetingRetentionDays: 30, RetentionDays: 7}
+	srv := api.New(api.Options{Version: "test", Contract: contract, Clock: clk, Logger: logger,
+		SessionOf: func(*api.Caller) string { return "" }, Modules: modules.New(st, clk)})
+	d := Deps{Store: st, Clock: clk, Contract: contract, Logger: logger, Identities: ids, Meetings: noAgents{}, Sessions: noAgents{}, Cleaner: noAgents{},
+		SessionExpiry: func() store.SessionExpiry {
+			return store.SessionExpiry{StaleBefore: store.ISO(clk.Now().Add(-time.Duration(contract.Hook.Timing.StaleSessionMs) * time.Millisecond))}
+		}, MeetingRetentionDays: 30, RetentionDays: 7}
 	if len(meetings) > 0 {
 		d.Meetings = meetings[0]
 	}

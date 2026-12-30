@@ -19,19 +19,16 @@ import (
 // subagentError refuses a chat or meeting call a sub-agent makes (tool name).
 const subagentError = "%s cannot be called by a sub-agent: chat and meetings belong to the conversation that started you. A sub-agent can read the history with read_messages (latest or afterId); leave the rest to that conversation and go on with your task."
 
-// identity resolves who a chat or meeting call of tool acts as; without a
-// resolver every call acts as its instance. A sub-agent's call is refused: it
-// shares its conversation's session, and these tools act as the conversation. A call that names neither a
-// conversation nor an instance is refused: every such caller would act as one
-// shared identity ("unknown"), with one membership and one read cursor. Call
-// it outside c.tx: the resolver uses the store, which has one connection.
+// identity resolves who a chat or meeting call of tool acts as. A sub-agent's
+// call is refused: it shares its conversation's session, and these tools act as
+// the conversation. A call that names neither a conversation nor an instance is
+// refused: every such caller would act as one shared identity ("unknown"), with
+// one membership and one read cursor. Call it outside c.tx: the resolver uses
+// the store, which has one connection.
 func (c *Core) identity(call api.Call, tool string) (api.Identity, error) {
-	id := api.Identity{Kind: api.IdentityInstance, ID: call.Actor(), Instance: call.Actor()}
-	if c.d.Identities != nil {
-		var err error
-		if id, err = c.d.Identities.Identity(call); err != nil {
-			return id, err
-		}
+	id, err := c.d.Identities.Identity(call)
+	if err != nil {
+		return id, err
 	}
 	// Posting, reading unread, stances and membership are the conversation's own.
 	if id.Subagent {
@@ -76,90 +73,104 @@ func (c *Core) sendMessage(call api.Call, a sendMessageArgs) (any, error) {
 		a.Category = "PROPOSAL"
 	}
 	var result map[string]any
-	err = c.tx(call, func(tx *sql.Tx) error {
-		meetingID := a.MeetingID
-		if meetingID == "" && !a.Global {
-			var err error
-			if meetingID, err = defaultMeetingID(tx); err != nil {
+	err = c.tx(call, func(tx *sql.Tx) (err error) {
+		if a.MeetingID == "" && !a.Global {
+			if a.MeetingID, err = defaultMeetingID(tx); err != nil {
 				return err
 			}
 		}
-		if meetingID != "" {
-			m, err := loadMeeting(tx, meetingID)
-			if err != nil {
-				return err
-			}
-			if m.status != "active" {
-				return api.Errorf("Meeting '%s' is %s, cannot add messages.", meetingID, m.status)
-			}
-			u, err := loadUnread(tx, meetingID, id.ID)
-			if err != nil {
-				return err
-			}
-			text := a.Message
-			if len(u.messages) > 0 {
-				// A draft or a DECISION becomes a decision's text: it is never let through unread.
-				final := a.Draft || a.Category == "DECISION"
-				if !u.refused || final {
-					attached, note, err := c.attach(tx, u)
-					if err != nil {
-						return err
-					}
-					next := " Your next send_message to this meeting goes through even if more arrive, with a note of what was unread; a draft or a DECISION is posted only once everything is read."
-					if final {
-						next = " A draft or a DECISION is posted only once everything is read."
-					}
-					result = map[string]any{"ok": false, "refused": true, "sentTo": "meeting", "meetingId": meetingID, "identity": id.Kind, "unread": attached,
-						"message": "Not sent: " + unreadNote(u) + " Take them into account and post again only if you still have something to add; do not resend the same text." + next + note}
-					return c.setSendRefused(tx, u, true)
-				}
-				text += "\n\n" + fmt.Sprintf(c.d.Contract.Hook.Texts.SentWithUnread, u.span())
-			}
-			if u.refused {
-				if err := c.setSendRefused(tx, u, false); err != nil {
-					return err
-				}
-			}
-			messageID, err := c.addMeetingMessage(tx, meetingID, id.ID, text, a.Category)
-			if err != nil {
-				return err
-			}
-			result = map[string]any{"ok": true, "sentTo": "meeting", "meetingId": meetingID, "messageId": messageID,
-				"identity": id.Kind, "message": fmt.Sprintf("Message sent to meeting %s.", meetingID)}
-			if !a.Draft {
-				return nil
-			}
-			var row int64
-			if err := tx.QueryRow(`SELECT id FROM meeting_messages WHERE meeting_id = ? AND seq = ?`, meetingID, messageID).Scan(&row); err != nil {
-				return err
-			}
-			result["currentProposalId"] = messageID
-			return publishDraft(tx, meetingID, row)
+		switch {
+		case a.MeetingID != "":
+			result, err = c.postToMeeting(tx, id, a)
+		case a.Draft:
+			err = api.Errorf("A draft is published to a meeting: give meetingId, or start one; no meeting is active.")
+		default:
+			result, err = c.postToGlobalChat(tx, id, a)
 		}
-		if a.Draft {
-			return api.Errorf("A draft is published to a meeting: give meetingId, or start one; no meeting is active.")
-		}
-		res, err := tx.Exec(`INSERT INTO global_messages (sender, text, category, timestamp, sender_name, sender_machine)
-			VALUES (?, ?, ?, ?, `+snapshotName+`, `+snapshotMachine+`)`,
-			id.ID, a.Message, nullString(a.Category), c.now(), id.ID, id.ID)
-		if err != nil {
-			return err
-		}
-		messageID, err := res.LastInsertId()
-		if err != nil {
-			return err
-		}
-		result = map[string]any{"ok": true, "sentTo": "global", "messageId": messageID, "identity": id.Kind,
-			"message": "Message sent to global chat."}
-		return nil
+		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	if meetingID, ok := result["meetingId"].(string); ok && result["ok"] == true && c.d.Meetings != nil {
-		c.d.Meetings.MeetingUpdated(meetingID)
+	if a.MeetingID != "" && result["ok"] == true {
+		c.d.Meetings.MeetingUpdated(a.MeetingID)
 	}
 	return result, nil
+}
+
+// postToMeeting adds the message to the active meeting a.MeetingID, as its draft
+// when a.Draft, or refuses it when id has not read what others wrote there.
+func (c *Core) postToMeeting(tx *sql.Tx, id api.Identity, a sendMessageArgs) (map[string]any, error) {
+	m, err := loadMeeting(tx, a.MeetingID)
+	if err != nil {
+		return nil, err
+	}
+	if m.status != "active" {
+		return nil, api.Errorf("Meeting '%s' is %s, cannot add messages.", a.MeetingID, m.status)
+	}
+	u, err := loadUnread(tx, a.MeetingID, id.ID)
+	if err != nil {
+		return nil, err
+	}
+	text := a.Message
+	if len(u.messages) > 0 {
+		// A draft or a DECISION becomes a decision's text: it is never let through unread.
+		final := a.Draft || a.Category == "DECISION"
+		if !u.refused || final {
+			return c.refusePost(tx, id, u, final)
+		}
+		text += "\n\n" + fmt.Sprintf(c.d.Contract.Hook.Texts.SentWithUnread, u.span())
+	}
+	if u.refused {
+		if err := c.setSendRefused(tx, u, false); err != nil {
+			return nil, err
+		}
+	}
+	messageID, err := c.addMeetingMessage(tx, a.MeetingID, id.ID, text, a.Category)
+	if err != nil {
+		return nil, err
+	}
+	result := map[string]any{"ok": true, "sentTo": "meeting", "meetingId": a.MeetingID, "messageId": messageID,
+		"identity": id.Kind, "message": fmt.Sprintf("Message sent to meeting %s.", a.MeetingID)}
+	if !a.Draft {
+		return result, nil
+	}
+	var row int64
+	if err := tx.QueryRow(`SELECT id FROM meeting_messages WHERE meeting_id = ? AND seq = ?`, a.MeetingID, messageID).Scan(&row); err != nil {
+		return nil, err
+	}
+	result["currentProposalId"] = messageID
+	return result, publishDraft(tx, a.MeetingID, row)
+}
+
+// refusePost is the result of a message refused for the unread messages u, which
+// it attaches; final: a draft or a DECISION, which needs everything read.
+func (c *Core) refusePost(tx *sql.Tx, id api.Identity, u unread, final bool) (map[string]any, error) {
+	attached, note, err := c.attach(tx, u)
+	if err != nil {
+		return nil, err
+	}
+	next := " Your next send_message to this meeting goes through even if more arrive, with a note of what was unread; a draft or a DECISION is posted only once everything is read."
+	if final {
+		next = " A draft or a DECISION is posted only once everything is read."
+	}
+	return map[string]any{"ok": false, "refused": true, "sentTo": "meeting", "meetingId": u.meetingID, "identity": id.Kind, "unread": attached,
+		"message": "Not sent: " + unreadNote(u) + " Take them into account and post again only if you still have something to add; do not resend the same text." + next + note}, c.setSendRefused(tx, u, true)
+}
+
+func (c *Core) postToGlobalChat(tx *sql.Tx, id api.Identity, a sendMessageArgs) (map[string]any, error) {
+	res, err := tx.Exec(`INSERT INTO global_messages (sender, text, category, timestamp, sender_name, sender_machine)
+		VALUES (?, ?, ?, ?, `+snapshotName+`, `+snapshotMachine+`)`,
+		id.ID, a.Message, nullString(a.Category), c.now(), id.ID, id.ID)
+	if err != nil {
+		return nil, err
+	}
+	messageID, err := res.LastInsertId()
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"ok": true, "sentTo": "global", "messageId": messageID, "identity": id.Kind,
+		"message": "Message sent to global chat."}, nil
 }
 
 // addMeetingMessage appends to an active meeting, adds the sender to its

@@ -1,7 +1,6 @@
 // Package discovery answers LAN discovery queries ("n2n-nexus/discover" on the
-// discovery UDP port) when the host listens on a non-loopback address. It
-// behaves like startDiscoveryResponder in src/client/discovery.ts: an IPv4
-// socket on all interfaces with SO_REUSEADDR, answering each query with
+// discovery UDP port) when the host listens on a non-loopback address, on an
+// IPv4 socket on all interfaces with SO_REUSEADDR. It answers each query with
 // {"service":"n2n-nexus","version","host","port"}, where host is the HTTP bind
 // address and port the HTTP port.
 package discovery
@@ -36,7 +35,7 @@ type Reply struct {
 }
 
 // AnswersDiscovery reports whether a host bound to host is reachable from the
-// LAN and so answers discovery (answersDiscovery in src/client/discovery.ts).
+// LAN and so answers discovery.
 func AnswersDiscovery(host string) bool {
 	switch host {
 	case "127.0.0.1", "localhost", "::1":

@@ -317,7 +317,7 @@ func (c *Core) cancelTask(call api.Call, a taskIDArgs) (any, error) {
 	}
 	// Identities uses the database too, so it is asked before the transaction.
 	var caller api.Identity
-	if d.owner != "" && c.d.Identities != nil {
+	if d.owner != "" {
 		if caller, err = c.d.Identities.Identity(call); err != nil {
 			return nil, err
 		}

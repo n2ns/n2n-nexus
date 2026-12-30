@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"nexus/host/internal/api"
+	"nexus/host/internal/modules"
 )
 
 // The sessions of a device have a minute after the end of its link to come
@@ -17,7 +18,7 @@ import (
 func TestDeviceSessionGoesOfflineAMinuteAfterItsLink(t *testing.T) {
 	h := start(t)
 	h.hook("codex", "SessionStart", "pc")
-	srv := api.New(api.Options{Version: "test", Contract: testContract, Clock: h.clk, Logger: log.New(io.Discard, "", 0), SessionOf: h.ag.SessionOf, LinkClosed: h.ag.LinkClosed})
+	srv := api.New(api.Options{Version: "test", Contract: testContract, Clock: h.clk, Logger: log.New(io.Discard, "", 0), SessionOf: h.ag.SessionOf, LinkClosed: h.ag.LinkClosed, Modules: modules.New(h.st, h.clk)})
 	h.ag.Register(srv)
 	srv.SetHook(h.ag.Hook)
 	open := func() *api.Link {
@@ -111,7 +112,7 @@ func (d *device) wake() hookOutput {
 func TestWakeIntoADeadLinkIsDeliveredOnTheNextOne(t *testing.T) {
 	h := start(t)
 	h.hook("codex", "SessionStart", "pc")
-	srv := api.New(api.Options{Version: "test", Contract: testContract, Clock: h.clk, RateLimit: 10000, RateBurst: 10000, Logger: log.New(io.Discard, "", 0), SessionOf: h.ag.SessionOf, LinkClosed: h.ag.LinkClosed})
+	srv := api.New(api.Options{Version: "test", Contract: testContract, Clock: h.clk, RateLimit: 10000, RateBurst: 10000, Logger: log.New(io.Discard, "", 0), SessionOf: h.ag.SessionOf, LinkClosed: h.ag.LinkClosed, Modules: modules.New(h.st, h.clk)})
 	h.ag.Register(srv)
 	srv.SetHook(h.ag.Hook)
 	open := func(source string) *device {

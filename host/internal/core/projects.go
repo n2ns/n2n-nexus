@@ -10,18 +10,6 @@ import (
 	"nexus/host/internal/store"
 )
 
-type projectTools struct{ coreStore }
-
-func (c projectTools) register(srv *api.Server) {
-	srv.Register("sync_project_assets", api.Tool(syncArgs{}, c.syncProjectAssets))
-	srv.Register("update_project", api.Tool(updateProjectArgs{}, c.updateProject))
-	srv.Register("rename_project", api.Tool(renameArgs{}, c.renameProject))
-	srv.Register("search_projects", api.Tool(searchArgs{Limit: 10}, c.searchProjects))
-	srv.Register("get_global_topology", api.Tool(topologyArgs{}, c.getGlobalTopology))
-	srv.Register("get_project", api.Tool(getProjectArgs{IncludeDocs: true}, c.getProject))
-	srv.Register("host_delete_project", api.Tool(projectIDArgs{}, c.deleteProject))
-}
-
 type relation struct {
 	TargetID string `json:"targetId"`
 	Type     string `json:"type"`
@@ -175,7 +163,7 @@ type syncArgs struct {
 	InternalDocs string     `json:"internalDocs"`
 }
 
-func (c projectTools) syncProjectAssets(call api.Call, a syncArgs) (any, error) {
+func (c *Core) syncProjectAssets(call api.Call, a syncArgs) (any, error) {
 	m := a.Manifest
 	now := c.now()
 	lastUpdated := m.LastUpdated
@@ -240,7 +228,7 @@ type updateProjectArgs struct {
 	Patch     manifestPatch `json:"patch"`
 }
 
-func (c projectTools) updateProject(call api.Call, a updateProjectArgs) (any, error) {
+func (c *Core) updateProject(call api.Call, a updateProjectArgs) (any, error) {
 	p := a.Patch
 	now := c.now()
 	sets := []string{"last_updated = ?", "last_active = ?"}
@@ -295,7 +283,7 @@ type renameArgs struct {
 	NewID string `json:"newId"`
 }
 
-func (c projectTools) renameProject(call api.Call, a renameArgs) (any, error) {
+func (c *Core) renameProject(call api.Call, a renameArgs) (any, error) {
 	if a.OldID == a.NewID {
 		return nil, api.Errorf("oldId and newId are identical.")
 	}
@@ -337,7 +325,7 @@ type projectIDArgs struct {
 	ProjectID string `json:"projectId"`
 }
 
-func (c projectTools) deleteProject(call api.Call, a projectIDArgs) (any, error) {
+func (c *Core) deleteProject(call api.Call, a projectIDArgs) (any, error) {
 	err := c.tx(call, func(tx *sql.Tx) error {
 		// Its relations go with it (ON DELETE CASCADE); relations of
 		// other projects that name it stay, as they did in the manifests.

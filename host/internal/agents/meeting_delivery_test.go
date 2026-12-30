@@ -17,7 +17,7 @@ func startMeetingDelivery(t *testing.T) *harness {
 
 func (h *harness) registerMeetingTools() {
 	c := core.New(core.Deps{Store: h.st, Clock: h.clk, Contract: testContract,
-		Logger: h.opts.Logger, Identities: h.ag, SessionExpiry: h.ag.SessionExpiry, Meetings: h.ag, Sessions: h.ag})
+		Logger: h.opts.Logger, Identities: h.ag, SessionExpiry: h.ag.SessionExpiry, Meetings: h.ag, Sessions: h.ag, Cleaner: h.ag})
 	c.Register(h.srv.Config.Handler.(*api.Server))
 	for _, id := range []string{"a", "b"} {
 		h.hook("codex", "SessionStart", id)
