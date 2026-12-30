@@ -41,6 +41,24 @@ func TestSessionPulse(t *testing.T) {
 	}
 }
 
+// The Codex daemon restarts by itself after an upgrade and loads its conversations again.
+func TestMonitorDaemonRestart(t *testing.T) {
+	h := start(t, listenWait(time.Minute))
+	for _, r := range []string{"waiting", "busy"} {
+		h.hook("codex", "SessionStart", r, map[string]any{"monitor_id": "m"})
+		h.hook("codex", "SessionPulse", r, map[string]any{"monitor_id": "m"})
+	}
+	h.openHook("codex", texts0BackgroundWait(), "waiting")
+	h.untilStatus("codex:waiting", "listening")
+	h.hook("codex", "UserPromptSubmit", "busy")
+	restarted := map[string]any{"monitor_id": "m", "restarted": true}
+	eq(t, h.hook("codex", "SessionPulse", "waiting", restarted)["active"], any(true))
+	eq(t, h.status("codex:waiting"), "listening")
+	// A turn that was cut off never ends by itself.
+	eq(t, h.hook("codex", "SessionPulse", "busy", restarted)["active"], any(false))
+	eq(t, h.status("codex:busy"), "offline")
+}
+
 func TestMonitorDeadline(t *testing.T) {
 	h := start(t, listenWait(time.Minute))
 	offer := map[string]any{"monitor_id": "m"}

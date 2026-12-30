@@ -266,11 +266,14 @@ async function forwardEvent(argv: string[], client: HookClient, configured: stri
             const owner = pid ? { pid, stamp: (await processStamps([pid])).get(pid) }
                 : client === "pi" ? undefined : await hookOwner();
             if (owner) {
-                const watch = { client, session: input.session_id, token: input.monitor_id, ...owner };
+                const { codexDaemonFile } = await import("./codex-daemon.js");
+                const daemon = client === "codex" ? codexDaemonFile(owner.pid) : undefined;
+                const watch = { client, session: input.session_id, token: input.monitor_id, ...owner, ...(daemon ? { daemon } : {}) };
                 if (!await registerWatch(target, watch)) {
                     const args = [entryScript(), "hook", client, "--monitor", watch.token, "--session", watch.session,
                         "--endpoint", target, "--client-pid", String(owner.pid)];
                     if (owner.stamp) args.push("--stamp", owner.stamp);
+                    if (daemon) args.push("--daemon", daemon);
                     await startDetached(process.execPath, args);
                 }
             }
@@ -333,7 +336,7 @@ export const OFFLINE_RECHECK_MS = 60_000;
  * that reports the event, and the host has it asked again until it knows the
  * session; once it has held the wait, it is one like any other.
  */
-export async function waitForWake(client: HookClient, sessionId: string, configured: string, deadlineMs = WAIT_DEADLINE_MS, stop: () => boolean = () => false, about: Record<string, unknown> = {}): Promise<Wake | typeof OFFLINE | null> {
+export async function waitForWake(client: HookClient, sessionId: string, configured: string, deadlineMs = WAIT_DEADLINE_MS, stop: () => boolean | Promise<boolean> = () => false, about: Record<string, unknown> = {}): Promise<Wake | typeof OFFLINE | null> {
     const deadline = Date.now() + deadlineMs;
     let endpoint = await resolveEndpoint(configured);
     let delay = WAKE_RETRY_FIRST_DELAY_MS;
@@ -345,7 +348,7 @@ export async function waitForWake(client: HookClient, sessionId: string, configu
     while (Date.now() < deadline) {
         if (fresh) endpoint = await resolveEndpoint(configured, { fresh: true });
         const remaining = deadline - Date.now();
-        if (remaining <= 0 || stop()) return null;
+        if (remaining <= 0 || await stop()) return null;
         let response: HookResponse;
         try {
             response = await new NexusClient({ endpoint }).hook({ client, input: { hook_event_name: BACKGROUND_WAIT_EVENT, session_id: sessionId, ...about } }, Math.min(WAIT_REQUEST_TIMEOUT_MS, remaining), Math.min(HOOK_REQUEST_TIMEOUT_MS, remaining));
@@ -408,7 +411,8 @@ export function nextQueueRetry(delay: number): number | null {
  * The wait ends when the client it would wake is gone (Claude Code's
  * CLAUDE_PID, or the Codex process the Stop hook passes as `--client-pid`),
  * checked before each request, so a client that was killed is not kept
- * listening; a wake that arrives after it is gone is reported as not delivered.
+ * listening. A Codex daemon that restarted is not gone: the wait goes on with
+ * its successor (codex-daemon.ts). A wake that arrives after it is gone is reported as not delivered.
  * A request is never cut short for it: the host may already have handed over a
  * wake on it, which only a report can undo.
  */
@@ -442,8 +446,16 @@ async function runWait(argv: string[]): Promise<number> {
     }
     if (promptId) about.prompt_id = promptId;
     if (turnWait) about.turn_wait = true;
-    const clientPid = parsePid(client === "claude" ? process.env.CLAUDE_PID : argValue(argv, "--client-pid"));
-    const clientGone = () => clientPid !== undefined && !processAlive(clientPid);
+    let clientPid = parsePid(client === "claude" ? process.env.CLAUDE_PID : argValue(argv, "--client-pid"));
+    const { awaitCodexSuccessor, codexDaemonFile } = await import("./codex-daemon.js");
+    const daemon = client === "codex" && clientPid !== undefined ? codexDaemonFile(clientPid) : undefined;
+    const clientGone = async () => {
+        if (clientPid === undefined || processAlive(clientPid)) return false;
+        const successor = daemon && await awaitCodexSuccessor(daemon, clientPid);
+        if (!successor) return true;
+        clientPid = successor;
+        return false;
+    };
     // Load what a wake needs before waiting: the wait lasts up to a day, and an
     // upgrade or a cleared npx cache may remove the package's files meanwhile.
     const { spawnClientSync } = client === "codex" ? await import("./client-command.js") : { spawnClientSync: undefined };
@@ -454,7 +466,7 @@ async function runWait(argv: string[]): Promise<number> {
     for (let delay: number | null = WAKE_RETRY_FIRST_DELAY_MS; ; delay = nextQueueRetry(delay)) {
         const wake = await waitForWake(client, sessionId, configured, deadline - Date.now(), clientGone, about);
         if (wake === null || wake === OFFLINE) return 0;
-        if (clientGone()) {
+        if (await clientGone()) {
             await report(wake, false);
             return 0;
         }
@@ -620,7 +632,7 @@ export async function runHook(argv: string[]): Promise<number> {
         if (!pid || !session) return 0;
         const { client, configured } = clientAndEndpoint(argv);
         const { monitorSession } = await import("./session-monitor.js");
-        await monitorSession(configured, { client, session, token: monitor, pid, stamp: argValue(argv, "--stamp") });
+        await monitorSession(configured, { client, session, token: monitor, pid, stamp: argValue(argv, "--stamp"), daemon: argValue(argv, "--daemon") });
         return 0;
     }
     if (argv.includes("--wait")) {

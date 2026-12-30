@@ -1222,6 +1222,62 @@ describe("n2n-nexus hook --wait, client gone", () => {
     });
 });
 
+describe("n2n-nexus hook, Codex daemon restarted", () => {
+    let fake: FakeDaemon;
+    const home = path.join(TMP, "codex-daemon-home");
+    const file = path.join(home, "app-server-daemon", "daemon.pid");
+    const daemons: ReturnType<typeof spawn>[] = [];
+    /** A process standing in for the daemon, named in its file. */
+    const daemon = () => {
+        const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
+        daemons.push(child);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, JSON.stringify({ pid: child.pid }));
+        return child;
+    };
+    const inputs = () => fake.requests.map((r) => (r.body as { input: Record<string, unknown> }).input);
+    beforeEach(async () => { fake = await startFakeDaemon(); });
+    afterEach(async () => { for (const child of daemons.splice(0)) child.kill(); await fake.close(); });
+
+    it("goes on waiting and hands a wake to the new daemon once", async () => {
+        const old = daemon();
+        const dir = path.join(TMP, "codex-daemon-queue");
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, "queue"), "");
+        let waits = 0;
+        fake.respond = (body) => {
+            const event = (body.input as { hook_event_name: string }).hook_event_name;
+            if (event !== "BackgroundWait") return { raw: JSON.stringify({ output: null }) };
+            if (++waits === 1) {
+                old.kill();
+                setTimeout(daemon, 1000);
+                return { delayMs: 300, raw: JSON.stringify({ output: { timeout: true } }) };
+            }
+            return { raw: JSON.stringify({ output: { wake: "hello", dispatchId: "d1" } }) };
+        };
+        const result = await runHook(["codex", "--wait", "--session", "c1", "--client-pid", String(old.pid), "--endpoint", fake.endpoint], "",
+            { CODEX_HOME: home, NEXUS_CODEX_COMMAND: process.execPath }, dir);
+        expect(result).toMatchObject({ code: 0, stdout: "", stderr: "" });
+        expect(inputs().map((i) => i.hook_event_name)).toEqual(["BackgroundWait", "BackgroundWait", "WakeResult"]);
+        expect(inputs()[2]).toMatchObject({ dispatch_id: "d1", ok: true });
+    }, 15000);
+
+    it("keeps the session of the old daemon and reports the exit of the new one", async () => {
+        const old = daemon();
+        let next: ReturnType<typeof daemon> | undefined;
+        fake.respond = (body) => {
+            const { restarted } = body.input as { restarted?: boolean };
+            if (restarted) { fs.rmSync(file); next!.kill(); return { raw: JSON.stringify({ output: { active: false } }) }; }
+            old.kill();
+            next = daemon();
+            return { raw: JSON.stringify({ output: { active: true } }) };
+        };
+        const result = await runHook(["codex", "--monitor", "t", "--session", "c1", "--client-pid", String(old.pid), "--daemon", file, "--endpoint", fake.endpoint], "", { CODEX_HOME: home });
+        expect(result).toMatchObject({ code: 0, stdout: "", stderr: "" });
+        expect(inputs().map(({ exited, restarted }) => ({ exited, restarted }))).toEqual([{ exited: false, restarted: undefined }, { exited: false, restarted: true }]);
+    }, 15000);
+});
+
 describe("nextQueueRetry", () => {
     it("doubles the delay after each failed codex queue and gives up before it reaches the maximum", () => {
         const delays: number[] = [];
