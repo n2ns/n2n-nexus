@@ -193,9 +193,17 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 	a.follows(id, event, frame)
 	if event == a.o.Contract.Hook.BackgroundWaitEvent {
 		delete(a.disconnected, id)
+		atStart, _ := input["session_start"].(bool)
 		s, err := getSession(a.storage.db(), id)
-		if err != nil || s == nil {
+		if err != nil {
 			return nil, nil, err
+		}
+		if atStart && (s == nil || s.HasRuntime && s.Status == "offline") {
+			// Its SessionStart, sent at the same time, has not been handled yet.
+			return map[string]any{"retry": true}, nil, nil
+		}
+		if s == nil {
+			return nil, nil, nil
 		}
 		turnWait, _ := input["turn_wait"].(bool)
 		turnWait = turnWait && client == "claude"
@@ -205,9 +213,13 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		if !turnWait && waitPrompt != "" && a.prompts[id] != "" && waitPrompt != a.prompts[id] {
 			return nil, nil, nil
 		}
-		if m := a.monitors[id]; m != nil && !m.continued && s.Status == "working" && !turnWait && client != "antigravity" {
+		atStop := s.Status == "working" && !turnWait && !atStart && client != "antigravity"
+		if m := a.monitors[id]; m != nil && !a.heldStop[id] && atStop {
 			m.postTurnWait = true
 		}
+		// The wait that came with a held Stop belongs to a turn that goes on.
+		active, _ := input["stop_hook_active"].(bool)
+		atStop = atStop && client == "claude" && (active || !a.heldStop[id])
 		if !s.HasRuntime {
 			// A reconnecting client can establish presence after a restart.
 			// A standby wait for a Claude turn cannot establish reachability.
@@ -247,7 +259,12 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		if err := a.expireAll(now); err != nil {
 			return nil, nil, err
 		}
-		return nil, a.backgroundWait(ctx, id, turnWait), nil
+		w := a.backgroundWait(ctx, id, turnWait)
+		w.sessionStart = atStart
+		if atStop && !w.finished {
+			a.expectStop(w)
+		}
+		return nil, w, nil
 	}
 	if event == a.o.Contract.Hook.WakeResultEvent {
 		// A report from the background wait's client, not activity of the conversation.
@@ -390,6 +407,7 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 			a.prompts[id] = promptID
 		} else if event == "SessionStart" && !compacted {
 			a.prompts[id] = ""
+			delete(a.heldStop, id)
 		}
 	}
 	if client == "claude" && agentID == "" {
@@ -481,7 +499,7 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		text, err := a.introduce(id)
 		return contextOutput(client, "SessionStart", text), nil, err
 	case "UserPromptSubmit":
-		a.monitorTurn(id, false)
+		a.setHeldStop(id, false)
 		delete(a.goingOffline, id)
 		delete(a.toolAnnounced, id)
 		delete(a.toolMeetings, id)
@@ -558,7 +576,11 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		if a.goingOffline[id] {
 			return nil, nil, a.endSession(client, id, now)
 		}
-		a.monitorTurn(id, false)
+		a.setHeldStop(id, false)
+		if ctx.Err() != nil && !a.isDirect(client) {
+			// The hook is gone: nobody would get what holds the turn, so the background wait delivers it.
+			input["stop_hook_active"] = true
+		}
 		out, err := a.stop(client, id, input, answer)
 		// Codex can report the same turn as interrupted after its Stop has ended it here and the
 		// wait has begun another: that Interrupt must match no turn. One after a held Stop still does.
@@ -588,6 +610,7 @@ func (a *Agents) endSession(client, id string, now time.Time) error {
 		return err
 	}
 	delete(a.prompts, id)
+	delete(a.heldStop, id)
 	delete(a.approvals, id)
 	if client == "pi" {
 		if _, err := a.storage.db().ExecContext(bg, "DELETE FROM pi_client_pids WHERE session_id = ?", id); err != nil {
@@ -626,7 +649,7 @@ func (a *Agents) stop(client, id string, input map[string]any, answer *dispatch)
 			if err := a.storage.setStatus(id, "working"); err != nil {
 				return nil, err
 			}
-			a.monitorTurn(id, true)
+			a.setHeldStop(id, true)
 			return blockOutput(client, text), nil
 		}
 	} else if len(toolAnnounced) > 0 || len(toolMeetings) > 0 {

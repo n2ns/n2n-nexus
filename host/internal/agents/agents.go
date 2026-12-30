@@ -81,6 +81,8 @@ type Agents struct {
 	toolMeetings map[string]map[string]int64
 	// goingOffline: sessions that called go_offline; their next Stop ends them as SessionEnd does.
 	goingOffline map[string]bool
+	// heldStop: sessions whose running turn goes on because its Stop was held.
+	heldStop map[string]bool
 	// inEvent is the session whose own hook event runs now: its background waits,
 	// which an Antigravity event leaves open, deliver nothing meanwhile.
 	inEvent string
@@ -125,8 +127,13 @@ type wakeMark struct {
 
 // waiter is one held background-wait request. Its functions run with Agents.mu held.
 type waiter struct {
-	session    string
-	turnWait   bool
+	session  string
+	turnWait bool
+	// sessionStart: opened by the SessionStart hook. Until that event was handled, the client asks again.
+	sessionStart bool
+	// stopDue: the turn's Stop comes before this time or not at all; zero when none is missed.
+	stopDue    time.Time
+	stopTimer  *time.Timer
 	superseded bool
 	check      func()
 	onTimeout  func()
@@ -164,6 +171,7 @@ func New(o Options) (*Agents, error) {
 		toolAnnounced: map[string][]string{},
 		toolMeetings:  map[string]map[string]int64{},
 		goingOffline:  map[string]bool{},
+		heldStop:      map[string]bool{},
 	}
 	if err := a.undoKept(); err != nil {
 		return nil, err
@@ -291,6 +299,9 @@ func (a *Agents) endWait(w *waiter, out map[string]any) bool {
 	}
 	w.finished = true
 	w.out = out
+	if w.stopTimer != nil {
+		w.stopTimer.Stop()
+	}
 	list := a.waiters[w.session]
 	for i, x := range list {
 		if x == w {
@@ -413,6 +424,11 @@ func (a *Agents) backgroundWait(ctx context.Context, sessionID string, turnWait 
 		if turnWait && (before == nil || !before.Armed) {
 			return
 		}
+		if s.Status == "working" && !w.stopDue.IsZero() && !a.o.Clock.Now().Before(w.stopDue) && a.inEvent != sessionID {
+			w.stopDue = time.Time{}
+			a.logErr("background wait", a.stopWasLost(s)) // checks this wait again
+			return
+		}
 		if s.Status == "working" || a.inEvent == sessionID {
 			return
 		}
@@ -528,6 +544,37 @@ func (a *Agents) undoTurn(sessionID string, d *dispatch) error {
 	return a.storage.setStatusIf(sessionID, "working", status)
 }
 
+// lostStopMargin is how much later than the time limit of a Stop hook its event may still arrive,
+// counted from the wait that Claude Code starts with it.
+const lostStopMargin = 5 * time.Second
+
+// expectStop: w was opened next to the Stop of the turn that still runs. A hook that Claude Code
+// ended at its time limit sends none, and nothing else would say that the turn is over (mu held).
+func (a *Agents) expectStop(w *waiter) {
+	d := time.Duration(a.o.Contract.Hook.Timing.HookTimeoutSec)*time.Second + lostStopMargin
+	w.stopDue = a.o.Clock.Now().Add(d)
+	w.stopTimer = time.AfterFunc(d, func() {
+		a.mu.Lock()
+		defer a.unlockAndNotifyPeers()
+		if !a.closed {
+			w.check()
+		}
+	})
+}
+
+// stopWasLost ends the turn of s as its Stop would have, without holding it: the wait that
+// noticed delivers what is unread (mu held).
+func (a *Agents) stopWasLost(s *session) error {
+	a.o.Logger.Printf("agents: the Stop of %s did not arrive within its time limit: its turn counts as ended", s.ID)
+	a.setHeldStop(s.ID, false)
+	delete(a.approvals, s.ID)
+	if a.goingOffline[s.ID] {
+		return a.endSession(s.Client, s.ID, a.o.Clock.Now())
+	}
+	_, err := a.stop(s.Client, s.ID, map[string]any{"stop_hook_active": true}, nil)
+	return err
+}
+
 func (a *Agents) endTurnWait(id string) {
 	for _, w := range a.backgroundWaits(id) {
 		if w.turnWait {
@@ -537,10 +584,13 @@ func (a *Agents) endTurnWait(id string) {
 }
 
 // cancelBackgroundWaits: the session became active again; its background waits
-// end and the client handles messages itself (mu held).
+// end and the client handles messages itself (mu held). keepTurn is false for a
+// SessionStart: the wait opened with it came first and is asked for again.
 func (a *Agents) cancelBackgroundWaits(sessionID string, keepTurn bool) {
 	for _, w := range a.backgroundWaits(sessionID) {
-		if !keepTurn || !w.turnWait {
+		if !keepTurn && w.sessionStart {
+			a.endWait(w, map[string]any{"retry": true})
+		} else if !keepTurn || !w.turnWait {
 			w.onAbort()
 		}
 	}

@@ -179,19 +179,20 @@ describe("install claude", () => {
         expect(result.code).toBe(0);
 
         const entry = (timeout: number) => ({ type: "command", command: command("claude"), timeout });
+        const wait = { hooks: [{ type: "command", command: `${command("claude")} --wait`, asyncRewake: true, timeout: 86400 }] };
         expect(readJson(claudeSettings())).toEqual({
             model: "opus",
             permissions: { allow: ["Bash(ls:*)"] },
             hooks: {
-                PreToolUse: [userSettings.hooks.PreToolUse[0], { hooks: [entry(10)] }],
-                Stop: [userSettings.hooks.Stop[0], { hooks: [entry(10)] }, { hooks: [{ type: "command", command: `${command("claude")} --wait`, asyncRewake: true, timeout: 86400 }] }],
+                PreToolUse: [userSettings.hooks.PreToolUse[0], { hooks: [{ ...entry(10), onFailure: "continue" }] }],
+                Stop: [userSettings.hooks.Stop[0], { hooks: [entry(10)] }, wait],
                 Notification: userSettings.hooks.Notification,
-                SessionStart: [{ hooks: [entry(10)] }],
+                SessionStart: [{ hooks: [entry(10)] }, wait],
                 SessionEnd: [{ hooks: [entry(10)] }],
                 UserPromptSubmit: [{ hooks: [entry(10)] }, { hooks: [{ type: "command", command: `${command("claude")} --wait`, async: true, timeout: 10 }] }],
                 CwdChanged: [{ hooks: [entry(10)] }],
                 FileChanged: [{ hooks: [{ type: "command", command: `${command("claude")} --wake`, asyncRewake: true, timeout: 10 }] }],
-                PermissionRequest: [{ hooks: [entry(10)] }],
+                PermissionRequest: [{ hooks: [{ ...entry(10), onFailure: "continue" }] }],
                 PostToolUseFailure: [{ hooks: [entry(10)] }],
                 PostToolBatch: [{ hooks: [entry(10)] }],
                 Interrupt: [{ hooks: [entry(10)] }],
@@ -208,6 +209,27 @@ describe("install claude", () => {
         expect(result.stdout).toContain(claudeSettings());
         expect(result.stdout).toContain(`Ran: ${mcpAdd("claude").join(" ")}\n`);
         expect(fs.readdirSync(claudeDir).sort()).toEqual(["CLAUDE.md", "settings.json", "skills"]);
+    });
+
+    it("an update brings the hooks of 0.23.0 up to date: the wait of a new conversation, and tool calls that go on", () => {
+        fs.mkdirSync(claudeDir, { recursive: true });
+        fs.writeFileSync(claudeSettings(), JSON.stringify(userSettings));
+        expect(run(["install", "claude"]).code).toBe(0);
+        const current = readJson(claudeSettings());
+        const old = structuredClone(current) as { hooks: Record<string, Array<{ hooks: Array<{ onFailure?: string }> }>> };
+        expect(old.hooks.SessionStart).toHaveLength(2);
+        old.hooks.SessionStart.pop();
+        for (const event of ["PreToolUse", "PermissionRequest"]) delete old.hooks[event].at(-1)!.hooks[0].onFailure;
+        fs.writeFileSync(claudeSettings(), JSON.stringify(old));
+        const home = process.env.CLAUDE_CONFIG_DIR;
+        process.env.CLAUDE_CONFIG_DIR = claudeDir;
+        try {
+            expect(refreshHooks("claude", { node: NODE, entry: ENTRY })).toBe(true);
+        } finally {
+            if (home === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+            else process.env.CLAUDE_CONFIG_DIR = home;
+        }
+        expect(readJson(claudeSettings())).toEqual(current);
     });
 
     it("writes the instructions into CLAUDE.md after the user's own text, once, and uninstall restores the file", () => {
@@ -248,7 +270,7 @@ describe("install claude", () => {
 
         expect(run(["install", "claude", "--endpoint", "http://127.0.0.1:5799"]).code).toBe(0);
         const ours = ourCommands(claudeSettings(), "claude");
-        expect(ours).toHaveLength(15);
+        expect(ours).toHaveLength(16);
         for (const hook of ours) expect(hook).toBe(command("claude", "http://127.0.0.1:5799"));
         expect(calls().at(-1)).toEqual(mcpAdd("claude", NODE, "http://127.0.0.1:5799"));
     });
@@ -1040,7 +1062,7 @@ describe("node path", () => {
         const result = run(["install", "claude"]);
         expect(result.code).toBe(0);
         expect(link).not.toBe(NODE);
-        expect(ourCommands(claudeSettings(), "claude")).toEqual(Array(15).fill(command("claude", undefined, link)));
+        expect(ourCommands(claudeSettings(), "claude")).toEqual(Array(16).fill(command("claude", undefined, link)));
         expect(calls().at(-1)).toEqual(mcpAdd("claude", link));
         // The same call spelled out, not worked out with npxFor: the link's folder first on PATH, and npm's npx next to the Node the link leads to.
         if (process.platform !== "win32") {
@@ -1069,19 +1091,19 @@ describe("node path", () => {
             env: { SystemRoot: process.env.SystemRoot, PATH: [path.relative(path.join(dir, "cwd"), path.dirname(relative)) || ".", path.join("..", "cwd", process.platform === "win32" ? "node" : ""), bin, path.dirname(multishell)].join(path.delimiter), HOME: dir, CLAUDE_CONFIG_DIR: claudeDir, CALLS_LOG: callsLog }
         });
         expect(result.code).toBe(0);
-        expect(ourCommands(claudeSettings(), "claude")).toEqual(Array(15).fill(command("claude")));
+        expect(ourCommands(claudeSettings(), "claude")).toEqual(Array(16).fill(command("claude")));
         expect(calls().at(-1)).toEqual(mcpAdd("claude", NODE));
         expect(run(["install", "codex", "--node", multishell]).stdout).toContain("--node <path>");
     });
 
     it("falls back to process.execPath when PATH has no node or a different one", () => {
         expect(run(["install", "claude"]).code).toBe(0);
-        expect(ourCommands(claudeSettings(), "claude")).toEqual(Array(15).fill(command("claude")));
+        expect(ourCommands(claudeSettings(), "claude")).toEqual(Array(16).fill(command("claude")));
 
         writeExecutable(path.join(bin, "node"), "process.exit(0);");
         const result = run(["install", "claude"]);
         expect(result.code).toBe(0);
-        expect(ourCommands(claudeSettings(), "claude")).toEqual(Array(15).fill(command("claude")));
+        expect(ourCommands(claudeSettings(), "claude")).toEqual(Array(16).fill(command("claude")));
         expect(calls().at(-1)).toEqual(mcpAdd("claude", NODE));
         expect(result.stdout).toContain(`Node: ${NODE}\n`);
     });
@@ -1090,7 +1112,7 @@ describe("node path", () => {
         linkNode("bin/node");
         const link = linkNode("stable/node");
         expect(run(["install", "claude", "--node", link, "--endpoint", "http://127.0.0.1:5799"]).code).toBe(0);
-        expect(ourCommands(claudeSettings(), "claude")).toEqual(Array(15).fill(command("claude", "http://127.0.0.1:5799", link)));
+        expect(ourCommands(claudeSettings(), "claude")).toEqual(Array(16).fill(command("claude", "http://127.0.0.1:5799", link)));
         expect(calls().at(-1)).toEqual(mcpAdd("claude", link, "http://127.0.0.1:5799"));
 
         expect(run(["install", "codex", "--node", link]).code).toBe(0);
@@ -1141,11 +1163,11 @@ describe("node path", () => {
         const first = linkNode("node-v1.0.0/bin/node");
         const second = linkNode("stable/node");
         expect(run(["install", "claude", "--node", first]).code).toBe(0);
-        expect(ourCommands(claudeSettings(), "claude")).toEqual(Array(15).fill(command("claude", undefined, first)));
+        expect(ourCommands(claudeSettings(), "claude")).toEqual(Array(16).fill(command("claude", undefined, first)));
 
         expect(run(["install", "claude", "--node", second]).code).toBe(0);
         const once = fs.readFileSync(claudeSettings(), "utf8");
-        expect(ourCommands(claudeSettings(), "claude")).toEqual(Array(15).fill(command("claude", undefined, second)));
+        expect(ourCommands(claudeSettings(), "claude")).toEqual(Array(16).fill(command("claude", undefined, second)));
         expect(once).not.toContain(first);
         expect(run(["install", "claude", "--node", second]).code).toBe(0);
         expect(fs.readFileSync(claudeSettings(), "utf8")).toBe(once);
