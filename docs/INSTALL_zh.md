@@ -115,14 +115,16 @@ MCP 服务器会自己更新：它通过 npm 的 npx 运行 `n2n-nexus@latest`�
 
 Codex 不会运行别人写的 hooks，除非它们被信任。没有信任，Codex 对话仍能用共享工具，但收发不了直接消息，host 也看不到它们上线。
 
-`n2n-nexus install codex` 会替你信任 n2n-nexus 的 hooks：它通过 Codex 自己（`codex app-server`）取得每条 hook 的信任哈希并存下，和 Codex 自己的设置做的一样。Windows 上用 Codex 桌面应用实际运行的那份 Codex（`%LOCALAPPDATA%\OpenAI\Codex\bin\<build>\codex.exe`），其他系统用 `PATH` 上的 `codex`（`NEXUS_CODEX_COMMAND` 可替换两者）。成功时输出 `Trusted the 6 n2n-nexus hooks in Codex (...)`，之后新开一个 Codex 对话即可。
+`n2n-nexus install codex` 会替你信任 n2n-nexus 的 hooks：它通过 Codex 自己（`codex app-server`）取得每条 hook 的信任哈希并存下，和 Codex 自己的设置做的一样。Windows 上用 Codex 桌面应用实际运行的那份 Codex（`%LOCALAPPDATA%\OpenAI\Codex\bin\<build>\codex.exe`），其他系统用 `PATH` 上的 `codex`（`NEXUS_CODEX_COMMAND` 可替换两者）。成功时输出 `Trusted the 8 n2n-nexus hooks in Codex (...)`。
 
 如果输出 `Could not trust the hooks automatically`，就手动信任：
 
 - Codex 桌面应用：打开设置，找到 hooks，信任 n2n-nexus 的几条。
 - Codex 命令行：运行 `codex`，输入 `/hooks`，信任 n2n-nexus 的几条。
 
-这几条是 SessionStart、SessionEnd、UserPromptSubmit、PostToolUse 和两条 Stop，命令都是 `n2n-nexus … hook codex`。
+这 8 条 hook 包括 SessionStart、SessionEnd、UserPromptSubmit、PostToolUse 各一条，Stop 和 Interrupt 各两条，命令都是 `n2n-nexus … hook codex`。
+
+**确认可以接任务。** 在 Codex CLI 新开的窗口或用 `codex resume` 重新打开的窗口里，先发一句话。等这一轮结束，在另一个会话用 `peers` 确认它显示为 `listening`。只打开窗口可能还收不到任务，详见[使用手册](USER_GUIDE_zh.md#codex-命令行)。
 
 需要知道的：
 

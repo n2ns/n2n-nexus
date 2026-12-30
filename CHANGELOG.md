@@ -26,6 +26,7 @@ Upgrade the standalone Host manually; it does not upgrade to this release by its
 
 ### Changed
 
+- The guides explain when new and resumed Codex CLI sessions can receive work automatically and how to check with `peers` before leaving the computer.
 - `n2n-nexus-host control` manages the Host for any program: `status`, `lan`, `autostart`, `update-check` and `update-install`. The two update commands now upgrade the Host itself, as `auto-update run` does, and answer `{ ok, version, available }`. `status` no longer has `update`, `hostId` and `relays`.
 - The client `mr-six` is called `sixer`, and AI Worker has a name of its own, `ai-worker` (session `ai-worker:worker`, before `mr-six:worker`). The Host renames the saved sessions, messages, tasks and meetings when it first starts.
 - A link (`/api/link`) refuses the names of the hook clients `claude`, `codex`, `pi` and `antigravity`.
