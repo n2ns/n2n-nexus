@@ -169,7 +169,7 @@ HTTP clients: hooks call `POST /api/hook` with `{ client: "claude" | "codex" | "
 
 ### Connect your own program
 
-A program that runs by itself, such as a bot, a voice assistant or a worker, needs neither the npm adapter nor hooks. It calls the host under a client name of its own; the host needs no setup for it. The name matches `^[a-z][a-z0-9-]{0,31}$` and is not `claude`, `codex`, `pi` or `antigravity`, which are the hook clients: a link refuses those. `web` belongs to the Chrome extension. Sixer (`sixer`) and AI Worker (`ai-worker`, session `ai-worker:worker-<computer>`) connect this way.
+A program that runs by itself, such as a bot, a voice assistant or a worker, needs neither the npm adapter nor hooks. It calls the host under a client name of its own; the host needs no setup for it. The name matches `^[a-z][a-z0-9-]{0,31}$` and is not `claude`, `codex`, `pi` or `antigravity`, which are the hook clients: a link refuses those. `web` belongs to the Chrome extension. Sixer (`sixer`) and AI Worker (`ai-worker`, session `ai-worker:worker-<id>`) connect this way.
 
 1. **Connect.** Open a WebSocket to `ws://127.0.0.1:5688/api/link`. Every request is a JSON frame with a numeric `id` of yours, and its answer is `{ id, status, body }`; answers can arrive out of order. Send `{ "beat": true }` every 15 seconds. The first frame of the host has the `contractVersion` it speaks: when yours differs, tell your user which side to update. The same requests work over `POST /api/hook` and `POST /api/tools/call`.
 2. **Register.** The session is `<client>:<session_id>`; keep the `session_id` to stay the same session after a restart. `machine` goes with every event except `BackgroundWait` and `WakeResult`; `platform` is `darwin`, `linux`, `wsl` or `win32`.

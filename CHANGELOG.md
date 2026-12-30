@@ -12,7 +12,7 @@ Upgrade the standalone Host manually; it does not upgrade to this release by its
 
 ### Added
 
-- `peers` and `watchPeers` take `clients`: `known` then has all sessions of these programs, offline ones included. AI Workers on several computers can share one Host: each is a session of its own, `ai-worker:worker-<computer>`.
+- `peers` and `watchPeers` take `clients`: `known` then has all sessions of these programs, offline ones included. AI Workers on several computers can share one Host: each is a session of its own, `ai-worker:worker-<id>`.
 - `broadcast` returns each recipient’s ID and name. It skips sessions marked `tasksOnly` in `peers`, which can still receive tasks through `assign_task`.
 
 - Use `n2n-nexus-host pair` to display a QR code and a link for a phone on the same LAN. `control pair` returns the same link for other programs. Both commands also show a six-digit code that expires after ten minutes, one use or five wrong attempts.

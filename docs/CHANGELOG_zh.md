@@ -12,7 +12,7 @@
 
 ### 新增
 
-- `peers` 和 `watchPeers` 可以带 `clients`：`known` 里列出这些程序的全部会话，离线的也有。几台电脑的 AI Worker 可以连同一台 Host，各是一个会话，ID 是 `ai-worker:worker-<电脑名>`。
+- `peers` 和 `watchPeers` 可以带 `clients`：`known` 里列出这些程序的全部会话，离线的也有。几台电脑的 AI Worker 可以连同一台 Host，各是一个会话，ID 是 `ai-worker:worker-<编号>`。
 - `broadcast` 返回每位收件人的 ID 和名称。群发跳过 `peers` 中标有 `tasksOnly` 的会话，仍可用 `assign_task` 给它们派活。
 
 - 在同一局域网内，用 `n2n-nexus-host pair` 显示手机配对二维码和可复制的链接。其他程序可通过 `control pair` 获取同一链接。两条命令也给出 6 位短码，10 分钟后、兑换一次或输错 5 次即失效。

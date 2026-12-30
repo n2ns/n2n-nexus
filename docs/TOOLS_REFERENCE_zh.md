@@ -169,7 +169,7 @@ HTTP 客户端：hooks 调用 `POST /api/hook`，请求体为 `{ client: "claude
 
 ### 接入你自己的程序
 
-自己运行的程序（机器人、语音助手、干活的 Worker 等）不需要 npm 适配器，也不需要 hooks，用自己的 client 名直接调用 host 即可，host 那边不用做任何设置。名字要匹配 `^[a-z][a-z0-9-]{0,31}$`，并且不能是 `claude`、`codex`、`pi`、`antigravity`：它们是钩子客户端，长连接会拒绝。`web` 归 Chrome 扩展使用。老六（`sixer`）和 AI Worker（`ai-worker`，会话 `ai-worker:worker-<电脑名>`）都这样接入。
+自己运行的程序（机器人、语音助手、干活的 Worker 等）不需要 npm 适配器，也不需要 hooks，用自己的 client 名直接调用 host 即可，host 那边不用做任何设置。名字要匹配 `^[a-z][a-z0-9-]{0,31}$`，并且不能是 `claude`、`codex`、`pi`、`antigravity`：它们是钩子客户端，长连接会拒绝。`web` 归 Chrome 扩展使用。老六（`sixer`）和 AI Worker（`ai-worker`，会话 `ai-worker:worker-<编号>`）都这样接入。
 
 1. **连接。** 打开 WebSocket `ws://127.0.0.1:5688/api/link`。每个请求是一帧 JSON，带你自己编的数字 `id`；应答是 `{ id, status, body }`，可以乱序到达。每 15 秒发一次 `{ "beat": true }`。host 的第一帧带有它的协议版本 `contractVersion`：和你的不同时，告诉用户该更新哪一边。同样的请求也可以走 `POST /api/hook` 和 `POST /api/tools/call`。
 2. **登记。** 会话是 `<client>:<session_id>`；保存好 `session_id`，重启后就还是同一个会话。除 `BackgroundWait` 和 `WakeResult` 外，每个事件都要带 `machine`；`platform` 是 `darwin`、`linux`、`wsl` 或 `win32`。
