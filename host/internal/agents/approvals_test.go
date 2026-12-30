@@ -250,3 +250,59 @@ func TestCodexQuestions(t *testing.T) {
 	h.hook("codex", "SessionEnd", "s")
 	l.removed(p.ID, "gone")
 }
+
+func TestCodexQuestionsOutliveTheHost(t *testing.T) {
+	h := start(t)
+	h.hook("codex", "SessionStart", "s")
+	h.hook("codex", "UserPromptSubmit", "s")
+	h.hook(direct, "SessionStart", "phone")
+	l := watchApprovals(t, h)
+	l.next()
+	ask := func(call string) approval {
+		q := func(text string) any {
+			return map[string]any{"question": text, "header": "", "options": []any{map[string]any{"label": "Red", "description": ""}}, "multiSelect": false}
+		}
+		h.hook("codex", "PreToolUse", "s", map[string]any{"tool_name": "request_user_input_async", "tool_use_id": call, "approval": map[string]any{
+			"kind": "question", "via": "say", "tool": "request_user_input_async", "input": map[string]any{"a": "b"}, "truncated": false, "questions": []any{q("Color?"), q("Fruit?")}}})
+		return l.opened()
+	}
+	answer := func(call string, n int) {
+		h.hook("codex", "UserPromptSubmit", "s", map[string]any{"answered_questions": []any{map[string]any{"tool_use_id": call, "question": n}}})
+	}
+	restart := func(want ...approval) {
+		t.Helper()
+		h.restart()
+		l = watchApprovals(t, h)
+		f := l.next()
+		eq(t, len(f.Body.Approvals), len(want))
+		for i, p := range f.Body.Approvals {
+			got, _ := json.Marshal(p)
+			was, _ := json.Marshal(want[i])
+			eq(t, string(got), string(was))
+		}
+	}
+
+	restart(ask("c1"))
+	answer("c1", 0)
+	left := l.opened()
+	restart(left)
+	answer("c1", 1)
+	l.removed(left.ID, "computer")
+	restart()
+
+	// Answered on the phone while Codex has not come back yet.
+	p := ask("c2")
+	restart(p)
+	h.hook(direct, "SessionStart", "phone")
+	h.direct("phone", "send", map[string]any{"to": "codex:s", "text": "red, an apple"})
+	l.removed(p.ID, "answered")
+	restart()
+
+	// Codex was closed while there was no host.
+	p = ask("c3")
+	restart(p)
+	h.at(31 * time.Minute)
+	h.hook(direct, "SessionStart", "phone")
+	l.removed(p.ID, "gone")
+	restart()
+}

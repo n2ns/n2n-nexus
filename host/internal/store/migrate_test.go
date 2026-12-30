@@ -44,8 +44,11 @@ func historicalDatabase(t *testing.T, version int, rows ...string) string {
 
 func assertLatestVersion(t *testing.T, s *Store) {
 	t.Helper()
-	const latest = 30
-	var got int
+	files, err := migrations.ReadDir("migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	latest, got := len(files), 0
 	if err := s.DB.QueryRow("PRAGMA user_version").Scan(&got); err != nil || got != latest {
 		t.Fatalf("user_version %d, want %d: %v", got, latest, err)
 	}

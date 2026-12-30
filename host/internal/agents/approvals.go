@@ -2,6 +2,7 @@ package agents
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -141,6 +142,10 @@ func (a *Agents) findApproval(id string) *approval {
 // again finds it in approvalOutputs (mu held).
 func (a *Agents) closeApproval(p *approval, reason string, out map[string]any) {
 	a.asked = slices.DeleteFunc(a.asked, func(x *approval) bool { return x == p })
+	if p.hook == nil {
+		_, err := a.storage.db().ExecContext(bg, "DELETE FROM open_questions WHERE id = ?", p.ID)
+		a.logErr("open question", err)
+	}
 	a.publishApproval(p, reason)
 	if p.hook != nil && !a.endWait(p.hook, out) {
 		a.approvalOutputs[p.ID] = out
@@ -316,10 +321,84 @@ func (a *Agents) ask(id string, input map[string]any) error {
 		return err
 	}
 	p, err := a.openApproval(s, "", input, toolCall{})
-	if err == nil {
-		p.callID, _ = input["tool_use_id"].(string)
+	if err != nil {
+		return err
 	}
+	p.callID, _ = input["tool_use_id"].(string)
+	return a.keepQuestion(p)
+}
+
+// keepQuestion saves an open question for a restart of the host (mu held).
+func (a *Agents) keepQuestion(p *approval) error {
+	numbers := make([]int, len(p.Questions))
+	for i, q := range p.Questions {
+		numbers[i] = q.number
+	}
+	var input []byte
+	questions, err := json.Marshal(p.Questions)
+	if err == nil && p.Input != nil {
+		input, err = json.Marshal(p.Input)
+	}
+	if err != nil {
+		return err
+	}
+	left, err := json.Marshal(numbers)
+	if err != nil {
+		return err
+	}
+	_, err = a.storage.db().ExecContext(bg, `
+		INSERT INTO open_questions (id, session_id, call_id, asked_at, tool, input, questions, numbers) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+		ON CONFLICT (id) DO UPDATE SET questions = ?7, numbers = ?8`,
+		p.ID, p.Session, p.callID, store.ISO(p.asked), p.Tool, string(input), string(questions), string(left))
 	return err
+}
+
+// restoreQuestions opens again what was open when the host stopped.
+func (a *Agents) restoreQuestions() error {
+	rows, err := a.storage.db().QueryContext(bg, `
+		SELECT q.id, s.id, s.name, s.title, s.hostname, s.platform, s.environment, s.cwd, q.call_id, q.asked_at, q.tool, q.input, q.questions, q.numbers
+		FROM open_questions q JOIN session_states s ON s.id = q.session_id ORDER BY q.asked_at, q.rowid`)
+	a.asked, err = store.Append(a.asked, rows, err, func(rows *sql.Rows) (*approval, error) {
+		p := &approval{Kind: "question", Via: "say"}
+		var input, questions, left string
+		if err := rows.Scan(&p.ID, &p.Session, &p.Name, &p.Title, &p.Machine.Hostname, &p.Machine.Platform, &p.Machine.Environment, &p.Cwd, &p.callID, &p.AskedAt, &p.Tool, &input, &questions, &left); err != nil {
+			return nil, err
+		}
+		p.AskedAt = store.Local(p.AskedAt)
+		p.Truncated = input == ""
+		if !p.Truncated {
+			if err := json.Unmarshal([]byte(input), &p.Input); err != nil {
+				return nil, err
+			}
+		}
+		var numbers []int
+		if err := json.Unmarshal([]byte(left), &numbers); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(questions), &p.Questions); err != nil {
+			return nil, err
+		}
+		for i := range p.Questions {
+			p.Questions[i].number = numbers[i]
+		}
+		return p, nil
+	})
+	return err
+}
+
+// dropLostQuestions: a session that has not been heard of since the host started some time ago
+// ended while there was none (mu held).
+func (a *Agents) dropLostQuestions() error {
+	for _, p := range slices.Clone(a.asked) {
+		s, err := getSession(a.storage.db(), p.Session)
+		if err != nil {
+			return err
+		}
+		if s == nil || !s.HasRuntime {
+			a.dropApprovals(p.Session)
+		}
+	}
+	return nil
 }
 
 // answeredAtComputer takes back the questions that a Codex prompt answers: input.answered_questions
@@ -350,6 +429,9 @@ func (a *Agents) answeredAtComputer(id string, woken bool, input map[string]any)
 			a.closeApproval(p, goneComputer, nil)
 		} else if len(left) < len(p.Questions) {
 			p.Questions = left
+			if err := a.keepQuestion(p); err != nil {
+				return err
+			}
 			a.publishApproval(p, "")
 		}
 	}
