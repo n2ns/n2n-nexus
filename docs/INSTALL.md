@@ -19,6 +19,7 @@ This guide installs n2n-nexus so that your AI coding sessions (Claude Code, Code
 | Windows (release zip) | download `n2n-nexus-host_<version>_windows_<amd64\|arm64>.zip` from [Releases](https://github.com/n2ns/n2n-nexus/releases), extract it and run `n2n-nexus-host.exe install` in that folder |
 | Windows (winget) | coming soon |
 | macOS (Homebrew) | `brew install n2ns/tap/n2n-nexus-host` |
+| macOS (release archive) | download `n2n-nexus-host_<version>_darwin_<amd64\|arm64>.tar.gz` from [Releases](https://github.com/n2ns/n2n-nexus/releases), extract it and run `./n2n-nexus-host install` in that folder |
 | Linux | download `n2n-nexus-host_<version>_linux_<amd64\|arm64>.tar.gz` from [Releases](https://github.com/n2ns/n2n-nexus/releases), extract it and put `n2n-nexus-host` on your `PATH` |
 
 [Releases](https://github.com/n2ns/n2n-nexus/releases) (tags `host-v<version>`) has the archives for every platform: `n2n-nexus-host_<version>_<os>_<arch>.zip` for Windows and `.tar.gz` for macOS and Linux, amd64 and arm64. Verify a download against the release's `SHA256SUMS` and its build provenance:
@@ -30,10 +31,29 @@ gh attestation verify n2n-nexus-host_<version>_<os>_<arch>.tar.gz --repo n2ns/n2
 
 Good to know:
 
-- The binaries are not code-signed yet. On Windows, the first start of `n2n-nexus-host.exe` or `n2n-nexus-host-tray.exe` may show a SmartScreen warning: click **More info → Run anyway**. Homebrew builds the host from source on your Mac, so there is no Gatekeeper prompt.
-- `n2n-nexus-host.exe install` (Windows) copies both programs to `%LOCALAPPDATA%\Programs\N2N Nexus` (`--dir` for another folder), turns **Start at login** on the first time, starts the tray and says what it did. It is also how you upgrade: run it again from a newer release; it replaces the programs (the running ones are moved aside as `.old` and removed by the next install), ends the previous tray and starts the new one, and, when the background service runs the installed program, restarts the service on the new one for the same data directory after an administrator prompt. Scoop and Homebrew installs upgrade with their package manager instead.
+- The binaries are not code-signed yet. On Windows, the first start of `n2n-nexus-host.exe` or `n2n-nexus-host-tray.exe` may show a SmartScreen warning: click **More info → Run anyway**. Homebrew builds the host from source on your Mac, so there is no Gatekeeper prompt. When macOS blocks the program of a downloaded archive, allow it under **System Settings → Privacy & Security → Open Anyway**.
+- `n2n-nexus-host.exe install` (Windows) copies both programs to `%LOCALAPPDATA%\Programs\N2N Nexus` (`--dir` for another folder), turns **Start at login** on the first time, starts the tray and says what it did. It is also how you upgrade: run it again from a newer release; it replaces the programs (the running ones are moved aside as `.old` and removed by the next install), ends the previous tray and starts the new one, and, when the background service runs the installed program, restarts the service on the new one for the same data directory after an administrator prompt. A tray that you started from the extracted folder before is ended too, start at login moves to the installed one, and a data directory given with `autostart on --root` is kept. Scoop and Homebrew installs upgrade with their package manager instead.
+- `n2n-nexus-host install` on macOS does the same: it copies the program to `~/Applications/N2N Nexus`, and an upgrade replaces it, restarts the tray and lets the background service continue on the new version without a password.
 - To move from `%LOCALAPPDATA%\Programs\n2n-nexus-host`, run `n2n-nexus-host.exe install` from a new release. Confirm the administrator prompt for an existing service. If the service is stopped and the tray is running the host, quit the tray and retry. If you decline the prompt, CLI updates continue to target the old installation until you retry. The installer switches the service, login update task and tray startup entry that point to the old default. It leaves the old files in place for recovery. If you added the old folder to PATH, replace it with the new folder. Automatic updates stay in place. The CLI prefers the new default over the old one when both exist.
 - On Windows the package has two programs: `n2n-nexus-host.exe` for commands, and `n2n-nexus-host-tray.exe`, the tray, which opens no console window. `n2n-nexus-host` without arguments starts the tray program and returns.
+
+### Installing the host from another installer
+
+A program that needs the host runs the command from an extracted release as the user, not elevated:
+
+```bash
+n2n-nexus-host install --if-absent [--dir <dir>]
+```
+
+It looks for any host on the computer: one that runs or answers on the configured port, the background service, start at login, the default folders, Homebrew or Scoop, and `PATH`. When there is one it changes nothing, whether or not that host runs now and whatever its version is. Otherwise it installs the release, starts it and waits until it answers. It never asks a question. Standard output is one line of JSON, everything else goes to standard error:
+
+| Exit code | Output |
+|---|---|
+| 0 | `{"ok":true,"result":"installed","version":"…","executable":"…"}`, or `"result":"present"`; `executable` is empty when a host answers whose program is not known |
+| 1 | `{"ok":false,"error":"…"}` |
+| 2 | wrong command line, nothing on standard output |
+
+The installed host upgrades itself (section 8). Linux is not supported by `install`.
 
 ## 2. Start the host
 
@@ -138,7 +158,7 @@ The adapter can start before the host. It loads the host's tool list once the ho
 
 ### Direct clients
 
-The host runs independently of the npm adapter, Sixer and AI Worker. Start the host first. Check `GET /health` for its `hostId` and `contractVersion`. Use a build with `/api/link` for persistent connections.
+The host runs independently of the npm adapter, Sixer and AI Worker. Start the host first. Check `GET /health` for its `contractVersion`. Use a build with `/api/link` for persistent connections.
 
 - **Sixer** can connect directly. The `install sixer` command above is for the hooks and MCP tools of its built-in tasks. It does not install the voice application or AI Worker.
 - **AI Worker** runs separately. After configuring a model, point it at this host with `nexus-worker --host 127.0.0.1:5688 --root <worker-state-directory>`. Give it its own directory and specify the host port explicitly. Look for `sixer:worker` in `peers`. Only connect a worker to a trusted host because its tools can run commands on the worker's machine.
@@ -167,10 +187,6 @@ On macOS the first connection may trigger a **Local Network** permission prompt 
 
 IPv6 discovery keeps the HTTP address family: a host bound to `::` on this machine resolves to `[::1]`, and a concrete IPv6 bind address is used as advertised. An IPv4 UDP reply from another machine cannot identify that machine's IPv6 wildcard address (`::`); configure a concrete reachable IPv6 bind address or an explicit `http://[IPv6]:port` endpoint for that case.
 
-### Outside the LAN
-
-Pair the host with a [relay you control](../relay/deploy/README.md). Run `n2n-nexus-host relay pair` once per relay, passing the pairing code on standard input. Check `n2n-nexus-host relay status`. The host connects out, so it can keep listening on loopback. Run `n2n-nexus-host relay off <address>` to remove one pairing or omit the address to remove all. The relay sees the messages it forwards.
-
 ## 7. Check the installation
 
 `n2n-nexus doctor [claude|codex|pi|antigravity|sixer]` checks that the Node path and the entry script in the installed hook commands, and the Node path and npx in the MCP command, still exist and run, that Claude Code's background wait and wake hooks are as this client writes them (an older install wrote others), that Codex trusts the Codex hooks (asking Codex itself), that the instructions files of Claude Code, Codex and pi that `install` writes to hold the n2n-nexus block (without it a session may not carry out the tasks that other sessions send it; `FAIL n2n-nexus instructions in <file>: missing`, fixed by running `n2n-nexus install <client>` again), that Antigravity has the n2n-nexus rule naming the waiter command, the waiter's grant in both settings files and `n2n-nexus` on `PATH`, that Sixer has the Stop hook that wakes a waiting task, and that the host they talk to answers with the client's contract version; it exits with code 1 when a check fails. It checks both the hooks' endpoints and the MCP registration's `env.NEXUS_ENDPOINT`; one healthy endpoint cannot hide a failure at the other. With `discover`, an unreachable cached address triggers one fresh lookup.
@@ -198,7 +214,7 @@ Each component remembers an explicit `off` across restarts, upgrades and reinsta
 
 On Windows the boot service can start before anyone signs in. It requests the update in the service owner's signed-in session, using a limited Task Scheduler task so the updater can use that user's network credentials. If the owner is signed out, the check waits for sign-in. The owner's tray can also pick up a pending check.
 
-The host detects Scoop, Homebrew and release-archive installations. Archive updates require GitHub CLI on PATH with working `gh attestation verify` to verify the build provenance. When several hosts start from the same executable with different data directories, each waits for the installation to finish and verifies its own running version after restarting. A stopped host stays stopped. The combined command searches PATH and standard install locations. Put a custom installation directory on PATH. It uses the data directory recorded when the host starts or when you run `auto-update on --root <dir>`. Turning off startup checks does not erase this location. You can also set `NEXUS_ROOT`.
+The host detects Scoop, Homebrew and release-archive installations. Archive updates require GitHub CLI on PATH with working `gh attestation verify` to verify the build provenance. When the new version of an archive installation does not start, the updater puts the previous programs back and starts them again. A host with unfinished tasks keeps running the previous version, and the new one runs after its next restart. When several hosts start from the same executable with different data directories, each waits for the installation to finish and verifies its own running version after restarting. A stopped host stays stopped. The combined command searches PATH and standard install locations. Put a custom installation directory on PATH. It uses the data directory recorded when the host starts or when you run `auto-update on --root <dir>`. Turning off startup checks does not erase this location. You can also set `NEXUS_ROOT`.
 
 If the global npm installation directories are not writable, `install` warns you and `doctor` reports the problem. This check skips project dependencies.
 

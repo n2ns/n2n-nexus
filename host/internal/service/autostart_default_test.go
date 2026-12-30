@@ -13,16 +13,16 @@ func TestAutostartDefaultsOnOnce(t *testing.T) {
 	}
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", "")
-	if err := EnsureAutostartDefault("/x/n2n-nexus-host"); err != nil {
+	if err := EnsureAutostartDefault("/x/n2n-nexus-host", ""); err != nil {
 		t.Fatal(err)
 	}
 	if !AutostartEnabled("/x/n2n-nexus-host") {
 		t.Fatal("first run did not turn on start at login")
 	}
-	if _, err := SetAutostart("/x/n2n-nexus-host", false); err != nil {
+	if _, err := SetAutostart("/x/n2n-nexus-host", "", false); err != nil {
 		t.Fatal(err)
 	}
-	if err := EnsureAutostartDefault("/x/n2n-nexus-host"); err != nil {
+	if err := EnsureAutostartDefault("/x/n2n-nexus-host", ""); err != nil {
 		t.Fatal(err)
 	}
 	if AutostartEnabled("/x/n2n-nexus-host") {
@@ -37,10 +37,10 @@ func TestAutostartChoiceBeforeFirstTrayRun(t *testing.T) {
 	}
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", "")
-	if _, err := SetAutostartChoice("/x/n2n-nexus-host", false); err != nil {
+	if _, err := SetAutostartChoice("/x/n2n-nexus-host", "", false); err != nil {
 		t.Fatal(err)
 	}
-	if err := EnsureAutostartDefault("/x/n2n-nexus-host"); err != nil {
+	if err := EnsureAutostartDefault("/x/n2n-nexus-host", ""); err != nil {
 		t.Fatal(err)
 	}
 	if AutostartEnabled("/x/n2n-nexus-host") {

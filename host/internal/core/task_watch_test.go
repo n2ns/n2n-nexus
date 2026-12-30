@@ -26,7 +26,7 @@ type taskView struct {
 func (h *harness) openLink() (*api.Link, chan map[string]any) {
 	h.t.Helper()
 	frames := make(chan map[string]any, 1000)
-	l := h.srv.OpenLink("device:watch", func(_ context.Context, frame any) error {
+	l := h.srv.OpenLink("address:watch", func(_ context.Context, frame any) error {
 		raw, err := json.Marshal(frame)
 		if err != nil {
 			return err

@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"log"
 	"testing"
@@ -12,8 +11,8 @@ import (
 	"nexus/host/internal/protocol"
 )
 
-// The rate limits count the requests of a device together, on whatever link
-// they come, and those of another device apart.
+// The rate limits count the requests of an address together, on whatever link
+// they come, and those of another address apart.
 func TestLinksOfOneAddressShareItsLimits(t *testing.T) {
 	contract, err := protocol.Load()
 	if err != nil {
@@ -41,21 +40,15 @@ func TestLinksOfOneAddressShareItsLimits(t *testing.T) {
 	}
 	for frame, allowed := range map[string]int{`{"id":1,"call":{"tool":"no_such_tool"}}`: 404, `{"id":1,"hook":{"client":"web","input":{}}}`: 200} {
 		for range AddressLimitFactor {
-			if status := ask("device:a", frame); status != allowed {
+			if status := ask("address:a", frame); status != allowed {
 				t.Fatalf("%s: %d, want %d", frame, status, allowed)
 			}
 		}
-		if status := ask("device:a", frame); status != 429 {
+		if status := ask("address:a", frame); status != 429 {
 			t.Fatalf("%s past the limit: %d", frame, status)
 		}
-		if status := ask("device:b", frame); status != allowed {
-			t.Fatalf("%s of another device: %d", frame, status)
+		if status := ask("address:b", frame); status != allowed {
+			t.Fatalf("%s of another address: %d", frame, status)
 		}
-	}
-	// A call that was left waits instead of being refused, until its connection ends.
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-	defer cancel()
-	if status, body := srv.CallLater(ctx, "device:a", json.RawMessage(`{"tool":"no_such_tool"}`)); status != 0 {
-		t.Fatalf("answered %d %v", status, body)
 	}
 }

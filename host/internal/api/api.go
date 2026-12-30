@@ -218,8 +218,6 @@ type Options struct {
 	LinkClosed func(ids []string)
 	// Modules keeps the data of modules, reached on a link.
 	Modules *modules.Data
-	// Relays are the addresses of the relays the host is paired with, nil for none.
-	Relays func() []string
 }
 
 // Server routes requests to the registered tools and hook handler.

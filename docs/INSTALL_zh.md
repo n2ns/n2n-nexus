@@ -19,6 +19,7 @@
 | Windows（发布的 zip） | 从 [Releases](https://github.com/n2ns/n2n-nexus/releases) 下载 `n2n-nexus-host_<版本>_windows_<amd64\|arm64>.zip`，解压后在该目录里运行 `n2n-nexus-host.exe install` |
 | Windows（winget） | 即将提供 |
 | macOS（Homebrew） | `brew install n2ns/tap/n2n-nexus-host` |
+| macOS（发布的压缩包） | 从 [Releases](https://github.com/n2ns/n2n-nexus/releases) 下载 `n2n-nexus-host_<版本>_darwin_<amd64\|arm64>.tar.gz`，解压后在该目录里运行 `./n2n-nexus-host install` |
 | Linux | 从 [Releases](https://github.com/n2ns/n2n-nexus/releases) 下载 `n2n-nexus-host_<版本>_linux_<amd64\|arm64>.tar.gz`，解压后把 `n2n-nexus-host` 放到 `PATH` 里 |
 
 [Releases](https://github.com/n2ns/n2n-nexus/releases)（标签 `host-v<版本>`）里有各平台的压缩包：Windows 为 `n2n-nexus-host_<版本>_<os>_<arch>.zip`，macOS 和 Linux 为 `.tar.gz`，均有 amd64 和 arm64。用 Release 里的 `SHA256SUMS` 和构建证明校验下载的文件：
@@ -30,10 +31,29 @@ gh attestation verify n2n-nexus-host_<版本>_<os>_<arch>.tar.gz --repo n2ns/n2n
 
 需要知道的：
 
-- 程序暂未做代码签名。Windows 上第一次运行 `n2n-nexus-host.exe` 或 `n2n-nexus-host-tray.exe` 可能弹出 SmartScreen 提示：点 **更多信息 → 仍要运行**。Homebrew 在你的 Mac 上从源码编译 host，所以不会有 Gatekeeper 提示。
-- `n2n-nexus-host.exe install`（Windows）把两个程序复制到 `%LOCALAPPDATA%\Programs\N2N Nexus`（`--dir` 指定别的目录），第一次安装时打开 **登录后自启**，启动托盘，并说明做了什么。升级也用它：从新版本的发布包里再运行一次；它会替换程序（正在运行的程序先改名为 `.old`，下次安装时删除），结束旧托盘并启动新托盘；后台服务运行的是已安装的程序时，经管理员确认后让服务改用新版本、按原来的数据目录重启。用 Scoop、Homebrew 安装的，用包管理器升级。
+- 程序暂未做代码签名。Windows 上第一次运行 `n2n-nexus-host.exe` 或 `n2n-nexus-host-tray.exe` 可能弹出 SmartScreen 提示：点 **更多信息 → 仍要运行**。Homebrew 在你的 Mac 上从源码编译 host，所以不会有 Gatekeeper 提示。macOS 拦下从压缩包里解压的程序时，在 **系统设置 → 隐私与安全性 → 仍要打开** 放行。
+- `n2n-nexus-host.exe install`（Windows）把两个程序复制到 `%LOCALAPPDATA%\Programs\N2N Nexus`（`--dir` 指定别的目录），第一次安装时打开 **登录后自启**，启动托盘，并说明做了什么。升级也用它：从新版本的发布包里再运行一次；它会替换程序（正在运行的程序先改名为 `.old`，下次安装时删除），结束旧托盘并启动新托盘；后台服务运行的是已安装的程序时，经管理员确认后让服务改用新版本、按原来的数据目录重启。用 Scoop、Homebrew 安装的，用包管理器升级。此前从解压目录启动过的托盘也会结束，登录后自启改为指向装好的程序；`autostart on --root` 指定的数据目录会保留。
+- macOS 上的 `n2n-nexus-host install` 作用相同：程序复制到 `~/Applications/N2N Nexus`；升级时替换程序、重启托盘，后台服务不用输入密码就换到新版本。
 - 旧版默认安装在 `%LOCALAPPDATA%\Programs\n2n-nexus-host`。从新发布包运行 `n2n-nexus-host.exe install` 即可迁移，已有后台服务时请确认管理员提示。如果服务已停止且托盘正在运行主机，请先退出托盘再重试。取消管理员授权后，命令行更新仍会使用旧安装，重新执行安装即可继续迁移。安装器会切换指向旧默认位置的后台服务、登录更新任务和托盘自启动项，保留旧文件以便恢复。如果之前手动把旧目录加入了 PATH，请改为新目录。自动更新仍在原目录执行。新旧默认目录同时存在时，命令行更新器优先选择新目录。
 - Windows 安装包里有两个程序：`n2n-nexus-host.exe` 用于命令，`n2n-nexus-host-tray.exe` 是托盘程序，不会打开控制台窗口。不带参数运行 `n2n-nexus-host` 会启动托盘程序后立即返回。
+
+### 由别的安装器安装 host
+
+需要 host 的程序，以用户自己的身份（不提升权限）运行解压后的发布包里的命令：
+
+```bash
+n2n-nexus-host install --if-absent [--dir <目录>]
+```
+
+它先找这台电脑上有没有 host：正在运行或在配置的端口上应答的、后台服务、登录后自启、默认安装目录、Homebrew 或 Scoop，以及 `PATH`。有就什么也不改，不管它现在是否在运行、是哪个版本；没有就安装、启动，并等到它应答。全程不提问。标准输出只有一行 JSON，其他内容都写到标准错误：
+
+| 退出码 | 输出 |
+|---|---|
+| 0 | `{"ok":true,"result":"installed","version":"…","executable":"…"}`，或 `"result":"present"`；有 host 应答但不知道是哪个程序时 `executable` 为空 |
+| 1 | `{"ok":false,"error":"…"}` |
+| 2 | 命令行写错，标准输出没有内容 |
+
+装好的 host 以后自己升级（见第 8 节）。`install` 不支持 Linux。
 
 ## 2. 启动 host
 
@@ -138,7 +158,7 @@ Claude Code 不需要这一步：`install claude` 写入 `settings.json` 后，h
 
 ### 直连客户端
 
-Host 可以独立运行，无需启动 npm 适配器、老六或 AI Worker。先启动 host，用 `GET /health` 查看 `hostId` 和 `contractVersion`。长连接需要支持 `/api/link` 的版本。
+Host 可以独立运行，无需启动 npm 适配器、老六或 AI Worker。先启动 host，用 `GET /health` 查看 `contractVersion`。长连接需要支持 `/api/link` 的版本。
 
 - **老六（Sixer）**可以直接连 host。上面的 `install sixer` 只给它的内置任务配置 hooks 和 MCP 工具。语音程序和 AI Worker 各自单独安装。
 - **AI Worker** 独立运行。配置好模型后，用 `nexus-worker --host 127.0.0.1:5688 --root <Worker状态目录>` 指向本机 host。为它指定独立的状态目录，显式写出 host 的端口。连接成功后在 `peers` 里能找到 `sixer:worker`。Worker 的工具能在所在机器执行命令，只连接可信的 host。
@@ -167,10 +187,6 @@ macOS 上第一次连接时，系统可能会为运行客户端的应用（Claud
 
 IPv6 发现会保持 HTTP 的地址族：本机监听 `::` 时使用 `[::1]`，具体 IPv6 监听地址则按应答中的地址连接。另一台机器的 IPv4 UDP 应答无法确定它的 IPv6 通配监听地址（`::`）；这种情况请配置具体可达的 IPv6 监听地址，或显式指定 `http://[IPv6]:端口`。
 
-### 在局域网外连接
-
-给 host 配对[自己管理的中枢](../relay/deploy/README.md)。每台中枢运行一次 `n2n-nexus-host relay pair`，从标准输入传入配对码。用 `n2n-nexus-host relay status` 查看状态。host 主动连出去，本机可以继续只监听回环地址。`n2n-nexus-host relay off <地址>` 解除一台的配对，省略地址会解除全部配对。中枢能看到转发的消息内容。
-
 ## 7. 检查安装
 
 `n2n-nexus doctor [claude|codex|pi|antigravity|sixer]` 检查已安装的 hook 命令里的 Node 路径与入口脚本、MCP 命令里的 Node 路径与 npx 是否仍然存在、能否运行，Claude Code 的后台等待和唤醒 hook 是否与当前客户端写入的一致（旧版 install 写入的不同），Codex 是否信任 Codex 的 hooks（直接问 Codex），Claude Code、Codex 和 pi 由 `install` 写入的指令文件里是否有 n2n-nexus 的那一段（缺了它，会话可能不照别的会话派来的任务做；报告为 `FAIL n2n-nexus instructions in <文件>: missing`，重新运行 `n2n-nexus install <client>` 即可补上），Antigravity 是否有写着等待器命令的 n2n-nexus 规则、两个设置文件里是否有等待器的授权、`PATH` 上能否找到 `n2n-nexus`，Sixer 是否有叫醒等待中任务的 Stop hook，以及它们连接的 host 是否应答、协议版本是否与客户端一致，有检查失败时以退出码 1 退出。检查会同时读取 hooks 的地址和 MCP 注册中的 `env.NEXUS_ENDPOINT`，一方连接正常不会掩盖另一方的连接故障。使用 `discover` 时，缓存地址连不上会重新查找一次。
@@ -198,7 +214,7 @@ n2n-nexus-host auto-update off  # 本机 host
 
 Windows 后台服务在无人登录时也能启动。升级检查由安装服务的用户在登录会话中以普通权限运行，可以使用该用户的网络凭据。用户尚未登录时，检查会等到登录后执行；登录托盘也能补查待处理的请求。
 
-host 会识别原来的 Scoop、Homebrew 或压缩包安装。压缩包升级需要 PATH 上有可用的 GitHub CLI（`gh attestation verify`）以验证发布来源。多个 host 使用同一程序、不同数据目录同时启动时，会等待安装完成，各自重启并验证实际运行版本。已停止的 host 会保持停止。统一命令从 PATH 和标准安装位置查找本机程序，自定义安装目录应在 PATH 上。它会读取主机启动时或执行 `auto-update on --root <目录>` 时记录的数据目录；关闭启动检查不会清除这个位置，也可通过 `NEXUS_ROOT` 指定。
+host 会识别原来的 Scoop、Homebrew 或压缩包安装。压缩包升级需要 PATH 上有可用的 GitHub CLI（`gh attestation verify`）以验证发布来源。压缩包安装的新版本启动不了时，升级程序换回原来的程序并重新启动。还有任务没做完的 host 继续运行旧版本，下次重启后用新版本。多个 host 使用同一程序、不同数据目录同时启动时，会等待安装完成，各自重启并验证实际运行版本。已停止的 host 会保持停止。统一命令从 PATH 和标准安装位置查找本机程序，自定义安装目录应在 PATH 上。它会读取主机启动时或执行 `auto-update on --root <目录>` 时记录的数据目录；关闭启动检查不会清除这个位置，也可通过 `NEXUS_ROOT` 指定。
 
 如果 npm 全局安装目录不可写，`install` 会发出警告，`doctor` 会报告问题。此项检查会跳过项目依赖。
 

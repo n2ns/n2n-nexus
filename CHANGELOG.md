@@ -10,22 +10,27 @@ Upgrade Host, the npm client, Sixer and AI Worker together: the contract version
 
 ### Added
 
-- Clients can subscribe to the task list on a link with `watchTasks`. The Host sends the tasks once and then every change, so clients no longer have to call `list_tasks` repeatedly. Phones connected through the relay can subscribe too. Changes do not wake a model.
+- Clients can subscribe to the task list on a link with `watchTasks`. The Host sends the tasks once and then every change, so clients no longer have to call `list_tasks` repeatedly. Changes do not wake a model.
+- `n2n-nexus-host install` works on macOS: it installs or upgrades from an extracted release in `~/Applications/N2N Nexus`.
+- `n2n-nexus-host install --if-absent` lets another installer set up the Host. It installs and starts it only when the computer has none, asks nothing and answers with one line of JSON.
 
 ### Changed
 
 - The client `mr-six` is called `sixer`, in session ids (`sixer:worker`), names and the commands `n2n-nexus install`, `uninstall` and `doctor`. The Host renames the saved sessions, messages, tasks and meetings when it first starts.
 - `n2n-nexus install sixer` writes `hooks.json` and `mcp.json` beside the settings file that Sixer and AI Worker read now, in the folder `nexus`. `NEXUS_CONFIG` replaces `MR_SIX_CONFIG`.
-- The desktop updater is called `sixer-update` and the Mac app `Sixer.app`.
-- `control status` and `sixer-update` report the progress of a download (`downloaded`, `total`) and how the last installation ended (`lastInstall`).
+- `n2n-nexus-host control` manages the Host for any program: `status`, `lan`, `autostart`, `update-check` and `update-install`. The two update commands now upgrade the Host itself, as `auto-update run` does, and answer `{ ok, version, available }`. `status` no longer has `update`, `hostId` and `relays`.
 
 ### Fixed
 
-- The desktop update no longer fails on a slow network: it gives up only after a minute without data, not after 15 minutes in all. An interrupted download continues where it stopped.
-- A desktop update that was not installed is reported with its reason and the installation log, instead of leaving no trace. The tray shows a notice.
+- When a new version from a release archive does not start, the updater puts the previous version back and starts it again.
+- Windows: `install` takes over from a tray that was started in the extracted folder before, instead of leaving it running and starting at login.
+- Windows: `install` starts the new tray with the data directory given with `autostart on --root`, not with the default one.
+- macOS: `service install` waits until launchd has ended the previous service before it registers the new one.
 
 ### Removed
 
+- The Host no longer connects phones and relays: `n2n-nexus-host relay`, `control relay-pair` and `relay-off`, the `relays` request of `/api/link` and `hostId` in `GET /health` are gone. **If your phone was connected through the Host, pair it with Sixer on the computer.** Existing `relay.json` and `host-id` files stay for Sixer to take over. Access from other computers in the local network is unchanged.
+- The relay server (`relay/`), the desktop updater `sixer-update` and the Host build for the Sixer desktop bundle moved to Sixer. There is one Host: port 5688 and the data directory `n2n-nexus`.
 - The tray no longer has **Settings…**, which opened a program that is not shipped any more.
 
 ## [Host 0.23.0 / Client 0.23.0] - 2026-12-30

@@ -82,22 +82,19 @@ n2n-nexus-host service status [--host <addr>] [--port <port>] [--root <dir>]
 # 托盘登录后自启 / 取消
 n2n-nexus-host autostart on|off [--root <dir>]
 
-# Windows：在解压后的发布包目录里安装或升级（默认装到 %LOCALAPPDATA%\Programs\N2N Nexus）
+# Windows、macOS：在解压后的发布包目录里安装或升级
+# （默认装到 %LOCALAPPDATA%\Programs\N2N Nexus、~/Applications/N2N Nexus）
 n2n-nexus-host install [--dir <dir>]
 
-# 经自己服务器上的中枢从外面连到这个 host。pair 从标准输入读一台中枢的配对码（nexus://pair?...），
-# 有几台就各跑一次，最先配对的是主用。运行中的 host 几秒内生效。
-n2n-nexus-host relay pair|status [--root <dir>]
-n2n-nexus-host relay off [--root <dir>] [<中枢的地址>]   # 不写地址就是全部
+# 供别的安装器调用：这台电脑上没有 host 才安装并启动，打印一行 JSON
+n2n-nexus-host install --if-absent [--dir <dir>]
 
 # 供本机其他程序调用的 JSON 控制接口（见 contract/control.json；退出码 0 成功、1 失败、2 参数错）
 n2n-nexus-host control status [--root <dir>]
 n2n-nexus-host control lan on|off [--root <dir>]
 n2n-nexus-host control autostart on|off [--root <dir>]
-n2n-nexus-host control relay-pair [--root <dir>]      # 从标准输入读配对码
-n2n-nexus-host control relay-off <地址> [--root <dir>]
-n2n-nexus-host control update-check [--root <dir>]
-n2n-nexus-host control update-install [--root <dir>]
+n2n-nexus-host control update-check [--root <dir>]     # 有没有新版本
+n2n-nexus-host control update-install [--root <dir>]   # 和 auto-update run 一样升级，用 JSON 回答
 
 n2n-nexus-host auto-update check|status|off [--root <dir>]
 n2n-nexus-host auto-update on|run [--root <dir>] [--method archive|brew|scoop]
@@ -106,8 +103,6 @@ n2n-nexus-host version
 ```
 
 用 `sudo` 执行时，服务使用执行 `sudo` 的用户的默认数据目录和日志目录，除非 `--root` 指定了别的数据目录。每个数据目录只能运行一个 host：第二个会报“another n2n-nexus-host is running”并退出。
-
-从压缩包、Homebrew 或 Scoop 安装的独立 host 用 `auto-update` 升级。`control update-check` 和 `control update-install` 适用于构建时配置了签名更新源的整套安装包。
 
 ### n2n-nexus 命令
 
@@ -183,8 +178,6 @@ host 把全部协作数据保存在数据目录里的一个 SQLite 数据库中�
 <数据目录>/
 ├── nexus.db          # 模块数据、项目、资产、文档、会议、全局聊天、事件、任务、未读游标、对话和直接消息
 ├── settings.json     # host 设置（见上）
-├── host-id           # 这个 host 的随机编号，配对过的设备靠它认出它
-├── relay.json        # 和各台中枢的配对信息和令牌，只有你能读（relay-state.json：连接状态）
 └── host.lock         # 每个数据目录只运行一个 host
 ```
 

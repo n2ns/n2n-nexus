@@ -152,7 +152,7 @@ Limits:
 
 ## 💾 Data Persistence
 
-All data lives in one SQLite file, `nexus.db`, in the host's data directory, next to `settings.json`, `host.lock`, `host-id` (the `hostId` of `GET /health`) and, once paired with a relay, `relay.json` (the pairings with their tokens, readable by this user only) and `relay-state.json` (locations per OS: [User guide](USER_GUIDE.md#data-and-logs)).
+All data lives in one SQLite file, `nexus.db`, in the host's data directory, next to `settings.json` and `host.lock` (locations per OS: [User guide](USER_GUIDE.md#data-and-logs)).
 
 - **Schema**: numbered migrations embedded in the host (`host/internal/store/migrations/0001_core.sql` to `0025_session_gone.sql`) run in order at startup, each in one transaction; the version is `PRAGMA user_version`. A database whose version is above the host's is refused, with a message to upgrade the host or, when the release says so, to delete `nexus.db`. The first two files hold the initial schema of one owner each (`0001_core.sql`: internal/core; `0002_agents.sql`: internal/agents); every schema change since adds a numbered file, so the current schema is all of them together.
 - **Tables**: `projects` (scalar manifest fields as columns, structured fields as JSON, internal docs as text), `project_relations` and `project_assets` (asset bytes as BLOBs; both cascade on project rename and delete), `global_strategy`, `global_docs`, `meetings` (with `status`, `is_default` and the user's seat), `meeting_messages` (numbered per meeting with `seq`), `meeting_members` (who takes part, how, and what they were told), `meeting_approvers` (the required approvers of a meeting's current draft), `meeting_stances` (each member's stance on a proposal), `decisions`, `global_messages`, `events`, `tasks` and `task_dispatches` (assigned work, the recipient’s status at assignment, reports, and whether the owner was told it was not accepted in time; `tasks.request_id` is the `requestId` that created a task, unique per creating conversation), `read_cursors` (what each reader has read of global chat and each meeting, and whether its last post to a meeting was refused for unread messages), and for conversations `agent_sessions`, `agent_messages` (`request_id` is the `requestId` of `send`, unique per sender; `wake` = 0 for a notice that an assignee sends its task's owner, which never wakes it or holds its Stop), `broadcasts` and `broadcast_deliveries` (one row per broadcast and per recipient; the `agent_inbox` view joins direct messages and deliveries into one inbox), `agent_notices`, `agent_idle_subscriptions` and `hooked_instances` (adapter instances whose calls resolved a conversation, for chat and meeting identity).
@@ -212,7 +212,7 @@ A host takes an exclusive lock on `<data dir>/host.lock` before it opens the dat
 
 ```
 host/
-├── cmd/n2n-nexus-host/   command line: tray (default), serve, service, autostart, install (Windows), auto-update, relay, control, version
+├── cmd/n2n-nexus-host/   command line: tray (default), serve, service, autostart, install (Windows, macOS), auto-update, control, version
 └── internal/
     ├── config/           data and log directories, settings.json
     ├── protocol/         loads the embedded contract (contract/contract.go), compiles the JSON Schemas,
@@ -225,8 +225,7 @@ host/
     ├── modules/          JSON storage and subscriptions by module and key prefix
     ├── api/              HTTP server: the endpoints and the link, Host / Origin guard, body limit, rate limits
     ├── discovery/        UDP LAN discovery responder
-    ├── relay/            the pairings with the user's relays and the connections to them
-    ├── host/             assembles one host: lock, database, tools, server, discovery, relay, hourly cleanup, logs
+    ├── host/             assembles one host: lock, database, tools, server, discovery, hourly cleanup, logs
     ├── tray/             tray menu and its English / Chinese texts
     ├── service/          boot service, tray autostart, the `serve --supervise` supervisor, firewall script
     ├── update/           startup and manual host release verification and upgrade
@@ -234,7 +233,7 @@ host/
     └── testhooks/        test-build only (`-tags testclock`): POST /test/clock, POST /test/shutdown, --test-listen-wait-ms
 ```
 
-`n2n-nexus-host`: tray by default, `serve` in the foreground, `service install|uninstall|status`, `autostart on|off`, `auto-update check|run|on|off|status`, `install` (Windows: install or upgrade from a release folder), `control`, `relay pair|off|status`, `version` (`host/cmd/n2n-nexus-host/main.go`).
+`n2n-nexus-host`: tray by default, `serve` in the foreground, `service install|uninstall|status`, `autostart on|off`, `auto-update check|run|on|off|status`, `install` (Windows, macOS: install or upgrade from a release folder; `--if-absent` for other installers), `control`, `version` (`host/cmd/n2n-nexus-host/main.go`).
 
 Per package:
 
@@ -246,8 +245,7 @@ Per package:
 - `internal/agents` — conversations: the hook handler, the direct-message tools, their tables (`0002_agents.sql`). `agents.Agents` is the in-process coordinator holding all wait state behind one mutex.
 - `internal/taskdispatch` — shared SQL expressions and helpers for current task dispatches, deadlines and assignment message invalidation.
 - `internal/modules` — the data of modules, small programs loaded by clients such as AI Worker (`0021_module_data.sql`): JSON values under the keys of a module, with word of every change to the links that watch it. The host knows no module.
-- `internal/api` — HTTP server: `GET /health`, `GET /api/sessions`, `GET /api/tools`, `POST /api/tools/call`, `POST /api/hook`, and `GET /api/link`, one WebSocket that carries the same requests (`link.go`, whose `Link` does not know what carries its frames, so a device behind the relay is served by the same code); Host / Origin guard, 16 MB body limit, rate limits per conversation (per instance when none is identified), per address and per hook session.
-- `internal/relay` — the pairings (`relay.json`), the connections to the user's relays and the phones that are brought from one to the others (`phones.go`), see [Relay](#relay). The messages and their transport are in `link/` at the repository root, shared with the relay.
+- `internal/api` — HTTP server: `GET /health`, `GET /api/sessions`, `GET /api/tools`, `POST /api/tools/call`, `POST /api/hook`, and `GET /api/link`, one WebSocket that carries the same requests (`link.go`); Host / Origin guard, 16 MB body limit, rate limits per conversation (per instance when none is identified), per address and per hook session.
 - `internal/discovery` — UDP LAN discovery responder. `internal/host` — assembles one host (single-instance `host.lock`, database, tools, server, discovery, hourly cleanup, `host.log` / `tray.log` rotation). `internal/tray` — tray menu and texts. `internal/service` — boot service and autostart files per OS, `serve --supervise`, Windows firewall script. `internal/update` — startup and on-demand host release verification and upgrade (archive, Homebrew, Scoop). `internal/clock`, `internal/testhooks` — the settable clock and `POST /test/clock` / `POST /test/shutdown` / `--test-listen-wait-ms`, compiled only with `-tags testclock`.
 
 The Go module is `nexus` at the repository root, so the host embeds `contract/` directly. A tool exists only if it is in `contract/tools.json`; the host registers one handler per tool and logs any tool without a handler at startup.
@@ -256,20 +254,9 @@ The Go module is `nexus` at the repository root, so the host embeds `contract/` 
 
 **Session discovery**. Subscribe with `watchPeers` for a snapshot and subsequent `peerDelta` frames. Subscribe again after reconnect. MCP exposes `nexus://sessions` and notifies subscribers without waking a model. Call `peers` for a fresh query including tasks and approvals. A turn ending does not close a session, and a late Stop cannot reopen an explicitly closed session. The `publish` operation on `live-` channels notifies current watchers without storing the payload.
 
-**Task changes**. Send `{ id, watchTasks: { limit } }` once on a link for the tasks that `list_tasks` returns with the same `limit` (optional). `{ taskDelta: { upsert, removed } }` frames then follow. Applying each one and ordering by `created_at`, newest first, keeps the list equal to `list_tasks`, so `removed` also names a task that newer ones pushed past the limit. The database connection reports every write to a row the list shows (`Store.OnTaskChange`), whatever made it: a tool call of any client, a call left at the relay, or the hourly cleanup. `internal/core/task_watch.go` then queries once for all links and sends only what differs. Writes in quick succession can share a delta. A timer covers the next deadline of an assigned task, which then reads as failed without a write. There is no periodic query, and a change does not wake a model. Every link can subscribe and receives the same tasks: there is no authentication or filter by identity beyond the rules for the link itself. The relay forwards these frames like all others, so a phone behind it can subscribe too. Subscribe again after reconnect. An older host answers status 400.
+**Task changes**. Send `{ id, watchTasks: { limit } }` once on a link for the tasks that `list_tasks` returns with the same `limit` (optional). `{ taskDelta: { upsert, removed } }` frames then follow. Applying each one and ordering by `created_at`, newest first, keeps the list equal to `list_tasks`, so `removed` also names a task that newer ones pushed past the limit. The database connection reports every write to a row the list shows (`Store.OnTaskChange`), whatever made it: a tool call of any client or the hourly cleanup. `internal/core/task_watch.go` then queries once for all links and sends only what differs. Writes in quick succession can share a delta. A timer covers the next deadline of an assigned task, which then reads as failed without a write. There is no periodic query, and a change does not wake a model. Every link can subscribe and receives the same tasks: there is no authentication or filter by identity beyond the rules for the link itself. Subscribe again after reconnect. An older host answers status 400.
 
 **Discovery**: a host whose `host` is not a loopback address answers `n2n-nexus/discover` datagrams on UDP `discoveryPort` with `{"service":"n2n-nexus","version","host","port"}`. The query is padded with spaces to `discoveryQueryBytes` (512), and the host answers only that exact datagram and never with a reply longer than it: the source address is not verified, so a longer reply would let a forged query aim more bytes at another machine. Clients with `NEXUS_ENDPOINT=discover` broadcast the query on `NEXUS_DISCOVERY_PORT`, use the first answer and cache it in `~/.n2n-nexus/discovered-endpoint`.
-
-### Relay
-
-The user's devices reach the host from outside the local network through relays on the user's own servers ([deployment](../relay/deploy/README.md)). The host connects to all of them at once, so the computer needs no public address, and works the same when there is no relay or none can be reached.
-
-- `n2n-nexus-host relay pair` stores the relay's address and token from a pairing code. There can be several; one with the same address takes the place of the earlier one, and the first is the main one. The running host looks at the file every second and follows; the connections to the other relays go on. `relay off` ends one or all. Only `wss://` addresses are accepted, and `ws://127.0.0.1` for tests; redirects are not followed.
-- A device asks for the addresses of the relays with `{ id, relays: true }` on its link, and tries them by itself when it is away.
-- Each relay sends the registrations of its phones when the host connects and when they change (`phones`: digest of the token, name, times). The host merges them in memory and sends each relay what it lacks, so a phone added or revoked on one relay is so on all. A revoked phone stays revoked.
-- The host connects to `/api/host` with the token as `Authorization: Bearer` and first sends its `hostId`. After a lost connection it tries again after 1 s, doubling up to 60 s; when the relay refuses the token (401 or 403) or asks to wait (429), after 5 minutes. A change of the state is logged once and shown by `relay status`.
-- Each device is a channel of that connection (`open`, `on`, `close`) and one `api.Link`, like a WebSocket on `/api/link`, without the `hostname` frame. When its channel or the whole connection ends, its requests and waits end and its sessions have a minute to come back. A device that changes networks often comes back before the host knows that: the `SessionStart` of `sixer` and `web` means a new link, and undoes the wake that was not confirmed on the old one, which is then delivered again. The host ends a channel itself, with `close`, after a frame that is no JSON object or when the device falls too far behind. The per-address limits count by device.
-- A call that a device left at the relay (`later`) runs like any tool call, one after the other in the order of arrival, and is answered with its status and body. It waits for the rate limit to clear because the relay forwards the first answer. The relay repeats a call whose answer it did not get. A queued `assign_task` should include a `requestId` in its tool arguments: the same conversation repeating it gets the first task. `send` takes a `requestId` as well, for a device that lost its connection before the answer.
 
 ---
 
@@ -289,7 +276,7 @@ The Go host embeds the public tool definitions, hook settings, error formats and
 
 ### Link and module data
 
-`GET /api/link` upgrades to a WebSocket. Send `{ id, hook }` or `{ id, call }` with the corresponding HTTP request body. Match each response `{ id, status, body }` to its request by numeric `id`. Hooks, calls and waits can finish out of order. A client can ask for `{ id, tools: true }` or `{ id, relays: true }`. A local connection also receives `{ hostname }`. Send `{ beat: true }` every 15 seconds to keep an idle link open. The host closes a silent link after 45 seconds.
+`GET /api/link` upgrades to a WebSocket. Send `{ id, hook }` or `{ id, call }` with the corresponding HTTP request body. Match each response `{ id, status, body }` to its request by numeric `id`. Hooks, calls and waits can finish out of order. A client can ask for `{ id, tools: true }`. A local connection also receives `{ hostname }`. Send `{ beat: true }` every 15 seconds to keep an idle link open. The host closes a silent link after 45 seconds.
 
 For module data send `{ id, data: { module, op, key, value } }`. A module name matches `[a-z0-9-]{1,48}`. Keys are up to 300 bytes. Use `get`, `put` (with a JSON value) or `delete` for a single key. For `list` and `watch`, the key is a prefix, empty for all. A watch returns a snapshot, then ordered `changed` frames including the caller's own writes. After reconnecting, watch again. The host stores the data in `module_data`. Module code runs in the client.
 
@@ -319,7 +306,7 @@ Tests in `tests/mcp_proxy.test.ts` run the request and response cases and the to
 The host has six endpoints (see `contract/errors.json`):
 
 ```
-GET  /health                 { ok, service: "n2n-nexus", version, contractVersion, hostId, sessions: { online } }
+GET  /health                 { ok, service: "n2n-nexus", version, contractVersion, sessions: { online } }
 GET  /api/sessions           { sessions: [{ id, name, client }] }  online sessions only
 GET  /api/tools              Tool definitions from contract/tools.json (JSON Schema)
 POST /api/tools/call         { tool, args, instanceId, caller? } → { ok: true, result }
@@ -335,7 +322,7 @@ The host trusts local callers and restricts web access. It rejects browser-origi
 
 Rate limits are token buckets (`rateLimit` per second, `rateBurst` at once; `rateLimit: 0` disables them), answered with 429 and `Retry-After`:
 
-- tool calls per conversation (the session the hooks identify from the caller's Claude `toolUseId`, Codex `sessionId`, Antigravity `sessionId` or pi `clientPids` and `machine`), else per `instanceId`, and, because these IDs are self-declared, per client address (per device through the relay) at 5x;
+- tool calls per conversation (the session the hooks identify from the caller's Claude `toolUseId`, Codex `sessionId`, Antigravity `sessionId` or pi `clientPids` and `machine`), else per `instanceId`, and, because these IDs are self-declared, per client address at 5x;
 - hooks per conversation (`<client>:<session_id>`) and per client address at 5x, in buckets of their own, so a busy conversation's hooks do not use up the tool-call budget of its address;
 - `GET /health`, `GET /api/sessions` and `GET /api/tools` are not limited.
 
@@ -343,7 +330,7 @@ The trust model is unchanged: every process of the same operating-system user is
 
 ## Scope Boundaries
 
-- No cloud bridge by default. The host connects only to relays that the user paired it with.
+- No cloud bridge. The host opens no connection to other machines, except for the update check.
 - No cross-machine live sync by default — point `NEXUS_ENDPOINT` at a reachable host for that, or set it to `discover` to find a host with LAN access on through a UDP broadcast.
 - Single host node; no built-in clustering.
-- The host trusts local clients. Relays authenticate paired devices.
+- The host trusts local clients.

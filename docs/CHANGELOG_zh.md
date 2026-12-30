@@ -10,22 +10,27 @@ Host、npm 客户端、老六和 AI Worker 要一起升级：协议版本升到 
 
 ### 新增
 
-- 客户端可以在连接上用 `watchTasks` 订阅任务列表。Host 先发送一次全部列表，之后只推送变化，客户端不必再反复调用 `list_tasks`。经中枢接入的手机也能订阅。变化不会唤醒模型。
+- 客户端可以在连接上用 `watchTasks` 订阅任务列表。Host 先发送一次全部列表，之后只推送变化，客户端不必再反复调用 `list_tasks`。变化不会唤醒模型。
+- macOS 上可以用 `n2n-nexus-host install` 从解压后的发布包安装或升级，装在 `~/Applications/N2N Nexus`。
+- 别的安装器可以用 `n2n-nexus-host install --if-absent` 装好 Host：电脑上没有时才安装并启动，全程不提问，用一行 JSON 回答结果。
 
 ### 变更
 
 - 客户端 `mr-six` 改名为 `sixer`，会话 ID（`sixer:worker`）、会话名和 `n2n-nexus install`、`uninstall`、`doctor` 命令都用新名字。Host 首次启动时会把已保存的会话、消息、任务和会议里的旧名一起改过来。
 - `n2n-nexus install sixer` 把 `hooks.json` 和 `mcp.json` 写到老六和 AI Worker 现在读取的设置文件旁边，即 `nexus` 目录。环境变量 `MR_SIX_CONFIG` 换成 `NEXUS_CONFIG`。
-- 桌面更新程序改名为 `sixer-update`，Mac 上的应用改名为 `Sixer.app`。
-- `control status` 和 `sixer-update` 会报告下载进度（`downloaded`、`total`）和上次安装的结果（`lastInstall`）。
+- `n2n-nexus-host control` 供任何程序管理 Host，命令有 `status`、`lan`、`autostart`、`update-check` 和 `update-install`。后两条现在升级 Host 自己，做法和 `auto-update run` 相同，回答 `{ ok, version, available }`。`status` 不再包含 `update`、`hostId` 和 `relays`。
 
 ### 修复
 
-- 网络慢时桌面更新不再失败：连续一分钟收不到数据才算失败，不再限制总共 15 分钟。下载中断后，下次从断开处继续。
-- 桌面更新没有装上时，会报告原因和安装日志的位置，不再毫无痕迹。托盘会弹出通知。
+- 从发布包升级后新版本启动不了时，升级程序会换回原来的版本并重新启动。
+- Windows：先在解压目录里启动过托盘再运行 `install` 时，会结束那个托盘并改掉登录后自启，不再继续用旧的那份。
+- Windows：用 `autostart on --root` 指定了数据目录时，`install` 启动的新托盘仍用这个目录，不再打开默认目录。
+- macOS：`service install` 等 launchd 结束原来的服务后再注册新的。
 
 ### 移除
 
+- Host 不再连接手机和中枢：去掉 `n2n-nexus-host relay`、`control relay-pair` 和 `relay-off`、`/api/link` 的 `relays` 请求，以及 `GET /health` 里的 `hostId`。**以前经 Host 连接手机的，请改用电脑版老六配对。** 已有的 `relay.json` 和 `host-id` 文件保留，供老六接手。局域网内其他电脑的访问不受影响。
+- 中枢程序（`relay/`）、桌面更新程序 `sixer-update` 和老六整包专用的 Host 构建移到老六项目。Host 只剩一种：端口 5688，数据目录 `n2n-nexus`。
 - 托盘菜单去掉“设置…”，它打开的程序早已不再附带。
 
 ## [Host 0.23.0 / 客户端 0.23.0] - 2026-12-30

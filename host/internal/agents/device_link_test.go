@@ -53,13 +53,6 @@ func TestDeviceSessionGoesOfflineAMinuteAfterItsLink(t *testing.T) {
 		t.Fatal("offline within the minute")
 	}
 	eq(t, status(3*time.Minute+10*time.Second), "offline")
-
-	left := json.RawMessage(`{"tool":"assign_task","args":{"to":"codex:pc","brief":"Work","requestId":"r"},"caller":{"client":"web","sessionId":"p"}}`)
-	code, body := srv.CallLater(t.Context(), "device:phone", left)
-	if code != 200 {
-		t.Fatalf("%d %v", code, body)
-	}
-	eq(t, status(4*time.Minute+20*time.Second), "offline")
 }
 
 // device is one link of the session sixer:p, as a phone has it.

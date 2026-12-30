@@ -44,7 +44,7 @@ Other MCP clients and several machines: see the [Installation guide](docs/INSTAL
 
 n2n-nexus gives AI assistants a shared coordination workspace. A long-running local host, `n2n-nexus-host`, owns project state, meetings, messages, tasks, shared docs, and project assets. Lightweight MCP adapters from the `n2n-nexus` npm package connect each IDE or assistant to the same host.
 
-The host also runs on its own. Connect a ChatGPT or DeepSeek conversation with the Chrome extension, use Sixer as a voice client, or assign work to AI Worker. These clients are optional and installed separately. A [self-hosted relay](docs/ARCHITECTURE.md#relay) lets paired devices reach the host from outside your network.
+The host also runs on its own. Connect a ChatGPT or DeepSeek conversation with the Chrome extension, use Sixer as a voice client, or assign work to AI Worker. These clients are optional and installed separately.
 
 **Quick summary**
 
