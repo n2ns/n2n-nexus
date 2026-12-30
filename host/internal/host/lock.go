@@ -65,15 +65,15 @@ func AcquireLock(dataDir string, pid, supervisor int, role string) (*Lock, error
 		}
 		return nil, errors.New(msg)
 	}
-	if err := writeRecord(dataDir, pid, supervisor, role); err != nil {
+	if err := writeRecord(LockFile(dataDir), pid, supervisor, role); err != nil {
 		_ = fl.Unlock()
 		return nil, err
 	}
 	return &Lock{fl: fl}, nil
 }
 
-func writeRecord(dataDir string, pid, supervisor int, role string) error {
-	f, err := os.OpenFile(LockFile(dataDir), os.O_RDWR, 0o600)
+func writeRecord(file string, pid, supervisor int, role string) error {
+	f, err := os.OpenFile(file, os.O_RDWR, 0o600)
 	if err != nil {
 		return err
 	}
@@ -85,7 +85,7 @@ func writeRecord(dataDir string, pid, supervisor int, role string) error {
 	return err
 }
 
-// Release unlocks host.lock (the file stays).
+// Release unlocks the file, which stays.
 func (l *Lock) Release() {
 	if l != nil {
 		_ = l.fl.Unlock()

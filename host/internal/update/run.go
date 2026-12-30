@@ -105,16 +105,26 @@ func run(ctx context.Context, self, v, root string, startup bool, out io.Writer)
 		fmt.Fprintf(out, "Host %s is current.\n", v)
 		return nil
 	}
+	// The restored host checks again as soon as it starts: without this it
+	// would install the release that does not start over and over.
+	manual := ManualUpdate(root, v)
+	if startup && manual.Version == targetVersion && manual.Failed != "" {
+		fmt.Fprintf(out, "Host %s is not installed automatically: it did not start here (%s). To try it again: n2n-nexus-host auto-update run\n", targetVersion, manual.Failed)
+		return nil
+	}
 	target, err := releaseBuild(ctx, targetVersion)
 	if err != nil {
 		return err
 	}
 	if err = current.compatible(target); err != nil {
 		// The tray shows it.
-		return errors.Join(err, noteManual(root, target.Version))
+		return errors.Join(err, noteManual(root, Manual{Version: target.Version}))
 	}
-	if err = noteManual(root, ""); err != nil {
-		return err
+	// A note about a release that did not start stays until an upgrade succeeds.
+	if manual.Failed == "" {
+		if err = noteManual(root, Manual{}); err != nil {
+			return err
+		}
 	}
 	if err = checkRunning(before, target); err != nil {
 		return err
@@ -154,12 +164,17 @@ func run(ctx context.Context, self, v, root string, startup bool, out io.Writer)
 		return err
 	}
 	before, err = finish(ctx, root, exe, target, before, out)
-	if err == nil || previous == "" {
+	if err == nil {
+		return noteManual(root, Manual{})
+	}
+	if previous == "" {
 		return err
 	}
 	if notRestarted(root, before) {
 		return fmt.Errorf("%w; the new version runs after the next restart of the host", err)
 	}
+	// Before the previous version runs again, which checks for updates.
+	err = errors.Join(err, noteManual(root, Manual{Version: target.Version, Failed: err.Error()}))
 	// The request to update may be over by now; the rollback has its own time limit.
 	if restoreErr := rollback(context.WithoutCancel(ctx), root, exe, v, previous, names, before); restoreErr != nil {
 		return errors.Join(err, fmt.Errorf("restore host %s: %w", v, restoreErr))
@@ -183,6 +198,12 @@ func finish(ctx context.Context, root, exe string, target Build, before host.Loc
 		if err != nil {
 			return before, err
 		}
+	} else if now, err := host.ReadLock(root); err != nil {
+		return before, err
+	} else if stopped(now, before) {
+		before = now // its user stopped it meanwhile
+	} else if now.Held && now.Version != "" {
+		before = now // it may have been restarted meanwhile
 	}
 	if before.Held {
 		return before, activate(ctx, root, exe, target, before, out)
@@ -191,11 +212,18 @@ func finish(ctx context.Context, root, exe string, target Build, before host.Loc
 	return before, nil
 }
 
+// stopped reports whether nothing runs any more of the host that ran before:
+// a service whose supervisor still runs starts its host again.
+func stopped(now, before host.LockInfo) bool {
+	return !now.Held && (before.Supervisor == 0 || !service.Running(before.Supervisor))
+}
+
 // notRestarted reports whether the host that ran before the update still runs:
-// it waits for unfinished tasks before it restarts.
+// it waits for unfinished tasks before it restarts. The lock tells, however late
+// a busy host answers.
 func notRestarted(root string, before host.LockInfo) bool {
 	now, err := host.ReadLock(root)
-	return err == nil && before.Held && now.Held && now.PID == before.PID && healthy(now, before.Version)
+	return err == nil && before.Held && now.Held && now.PID == before.PID && now.Version == before.Version
 }
 
 // rollback puts the previous programs, version v, back and has a host that ran before run
@@ -211,12 +239,19 @@ func rollback(ctx context.Context, root, exe, v, previous string, names []string
 	if err != nil {
 		return err
 	}
-	if now.Held {
-		if now.Executable != "" && !program.Same(now.Executable, exe) {
+	pid := now.PID
+	if !now.Held && before.Role == host.RoleTray {
+		// The tray of the new version can stay open without a host. It keeps other trays from opening.
+		if pid, err = host.TrayPID(root); err != nil {
+			return err
+		}
+	}
+	if now.Held || (before.Role == host.RoleTray && pid != 0) {
+		if now.Held && now.Executable != "" && !program.Same(now.Executable, exe) {
 			return errors.New("another installation has taken over")
 		}
 		file := filepath.Join(root, host.UpdateRestartFile)
-		if err := os.WriteFile(file, []byte(strconv.Itoa(now.PID)), 0600); err != nil {
+		if err := os.WriteFile(file, []byte(strconv.Itoa(pid)), 0600); err != nil {
 			return err
 		}
 		defer os.Remove(file)
@@ -333,8 +368,13 @@ func activate(ctx context.Context, root, exe string, target Build, before host.L
 	if err != nil {
 		return err
 	}
+	if stopped(info, before) {
+		fmt.Fprintf(out, "Installed host %s; the host is stopped.\n", target.Version)
+		return nil
+	}
 	if !info.Held {
-		return errors.New("host stopped during update; restart it to verify the installed version")
+		// The supervisor starts the new version by itself.
+		return confirm(ctx, root, exe, target.Version, out)
 	}
 	if !program.Same(exe, info.Executable) {
 		return errors.New("running installation changed during update")
@@ -356,11 +396,33 @@ func activate(ctx context.Context, root, exe string, target Build, before host.L
 		return err
 	}
 	defer os.Remove(file)
+	err = confirm(ctx, root, exe, target.Version, out)
+	if err == nil {
+		return nil
+	}
+	// A host removes the request when it restarts for it. One that ended with
+	// the request still there was stopped by its user, not by the new version,
+	// unless a tray is open: its user restarted it, and the host does not start.
+	if _, statErr := os.Stat(file); statErr == nil {
+		tray, trayErr := 0, error(nil)
+		if info.Role == host.RoleTray {
+			tray, trayErr = host.TrayPID(root)
+		}
+		if now, lockErr := host.ReadLock(root); lockErr == nil && trayErr == nil && tray == 0 && stopped(now, info) {
+			fmt.Fprintf(out, "Installed host %s; the host is stopped.\n", target.Version)
+			return nil
+		}
+	}
+	return err
+}
+
+// confirm waits for the new version v to run.
+func confirm(ctx context.Context, root, exe, v string, out io.Writer) error {
 	wait, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	if err := awaitVersion(wait, root, exe, target.Version); err != nil {
-		return fmt.Errorf("installed host %s, but %w", target.Version, err)
+	if err := awaitVersion(wait, root, exe, v); err != nil {
+		return fmt.Errorf("installed host %s, but %w", v, err)
 	}
-	fmt.Fprintf(out, "Host %s is running.\n", target.Version)
+	fmt.Fprintf(out, "Host %s is running.\n", v)
 	return nil
 }

@@ -217,7 +217,7 @@ Each component remembers an explicit `off` across restarts, upgrades and reinsta
 
 On Windows the boot service can start before anyone signs in. It requests the update in the service owner's signed-in session, using a limited Task Scheduler task so the updater can use that user's network credentials. If the owner is signed out, the check waits for sign-in. The owner's tray can also pick up a pending check.
 
-The host detects Scoop, Homebrew and release-archive installations. Archive updates require GitHub CLI on PATH with working `gh attestation verify` to verify the build provenance. When the new version of an archive installation does not start, the updater puts the previous programs back and starts them again. A host with unfinished tasks keeps running the previous version, and the new one runs after its next restart. When several hosts start from the same executable with different data directories, each waits for the installation to finish and verifies its own running version after restarting. A stopped host stays stopped. The combined command searches PATH and standard install locations. Put a custom installation directory on PATH. It uses the data directory recorded when the host starts or when you run `auto-update on --root <dir>`. Turning off startup checks does not erase this location. You can also set `NEXUS_ROOT`.
+The host detects Scoop, Homebrew and release-archive installations. Archive updates require GitHub CLI on PATH with working `gh attestation verify` to verify the build provenance. When the new version of an archive installation does not start, the updater puts the previous programs back and starts them again. Automatic updates then skip that version: the tray and `n2n-nexus-host auto-update status` say so, `status` with the reason. `n2n-nexus-host auto-update run` tries it again, and a later version installs automatically as usual. A host with unfinished tasks keeps running the previous version, and the new one runs after its next restart. When several hosts start from the same executable with different data directories, each waits for the installation to finish and verifies its own running version after restarting. A stopped host stays stopped, also when you quit it while the update downloads: the new version is installed and runs at the next start. The combined command searches PATH and standard install locations. Put a custom installation directory on PATH. It uses the data directory recorded when the host starts or when you run `auto-update on --root <dir>`. Turning off startup checks does not erase this location. You can also set `NEXUS_ROOT`.
 
 If the global npm installation directories are not writable, `install` warns you and `doctor` reports the problem. This check skips project dependencies.
 
@@ -240,7 +240,7 @@ For the first upgrade from versions without these commands, or for a coordinated
   - Release archive on Windows and macOS: run `n2n-nexus-host.exe install` or `./n2n-nexus-host install` from the new release.
   - Other archive installs: replace the program, then choose **Restart** in the tray, or restart it the way it was launched.
 
-When a release cannot be installed automatically because its protocol or database differs, the tray shows **Version X is available; upgrade manually**.
+When a release cannot be installed automatically because its protocol or database differs, the tray shows **Version X is available; upgrade manually**. `n2n-nexus-host auto-update status` shows it too.
 
 ## 9. Uninstalling
 

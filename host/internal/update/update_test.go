@@ -128,7 +128,7 @@ func TestArchiveUpdate(t *testing.T) {
 			var out bytes.Buffer
 			if tc.wantError == "" {
 				// Left of an earlier release that this one replaces.
-				if err := noteManual(root, "1.2.11"); err != nil {
+				if err := noteManual(root, Manual{Version: "1.2.11"}); err != nil {
 					t.Fatal(err)
 				}
 				if next, err := Available(t.Context(), old.Version); err != nil || next != newer.Version {
@@ -136,6 +136,18 @@ func TestArchiveUpdate(t *testing.T) {
 				}
 				if disk, err := Inspect(t.Context(), exe); err != nil || disk != old {
 					t.Fatalf("check changed installation: %+v %v", disk, err)
+				}
+			}
+			if tc.wantError == "" {
+				// A release that did not start here is left to the user.
+				if err := noteManual(root, Manual{Version: newer.Version, Failed: "no answer"}); err != nil {
+					t.Fatal(err)
+				}
+				if err := run(t.Context(), exe, old.Version, root, true, &out); err != nil || !strings.Contains(out.String(), "no answer") {
+					t.Fatalf("automatic update: %v %s", err, out.String())
+				}
+				if disk, err := Inspect(t.Context(), exe); err != nil || disk != old {
+					t.Fatalf("the automatic update changed the installation: %+v %v", disk, err)
 				}
 			}
 			err = run(t.Context(), exe, old.Version, root, false, &out)
@@ -151,7 +163,7 @@ func TestArchiveUpdate(t *testing.T) {
 				if tc.wantError == "coordinated upgrade" {
 					byHand = newer.Version
 				}
-				if got := ManualVersion(root, old.Version); got != byHand || ManualVersion(root, newer.Version) != "" {
+				if got := ManualUpdate(root, old.Version).Version; got != byHand || ManualUpdate(root, newer.Version).Version != "" {
 					t.Fatalf("release to upgrade to by hand: %q, want %q", got, byHand)
 				}
 				return
@@ -162,7 +174,7 @@ func TestArchiveUpdate(t *testing.T) {
 			if disk, err := Inspect(t.Context(), exe); err != nil || disk != newer {
 				t.Fatalf("on disk: %+v %v", disk, err)
 			}
-			if got := ManualVersion(root, old.Version); got != "" {
+			if got := ManualUpdate(root, old.Version).Version; got != "" {
 				t.Fatalf("release to upgrade to by hand: %q", got)
 			}
 			if left, _ := filepath.Glob(filepath.Join(root, "updates", "*")); len(left) != 0 {
@@ -208,6 +220,102 @@ func TestRunningHostMustConfirmVersion(t *testing.T) {
 	}
 	if _, err = os.Stat(filepath.Join(root, host.UpdateRestartFile)); !os.IsNotExist(err) {
 		t.Fatal("left an upgrade request after timeout")
+	}
+}
+
+// The host of a tray ends while it still has unfinished tasks, so without taking
+// the request. A tray that is open without a host then runs a release that does
+// not start; without a tray its user quit it.
+func TestTrayWithoutHostIsNotStopped(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	build, err := LocalBuild("1.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := build
+	target.Version = "1.0.1"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"ok":true,"service":"n2n-nexus","version":"1.0.0"}`)
+	}))
+	defer srv.Close()
+	for _, open := range []bool{true, false} {
+		t.Run(fmt.Sprintf("tray open %v", open), func(t *testing.T) {
+			root := t.TempDir()
+			lock, err := host.AcquireLock(root, 123, 0, host.RoleTray)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lock.Release()
+			if err := host.RecordListener(root, strings.TrimPrefix(srv.URL, "http://"), exe, build.Version, build.Contract, build.Schema); err != nil {
+				t.Fatal(err)
+			}
+			before, err := active(root, exe)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if open {
+				tray, err := host.AcquireTrayLock(root)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer tray.Release()
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			go func() {
+				for ctx.Err() == nil {
+					if _, err := os.Stat(filepath.Join(root, host.UpdateRestartFile)); err == nil {
+						lock.Release()
+						return
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+			}()
+			var out bytes.Buffer
+			err = activate(ctx, root, exe, target, before, &out)
+			if open && err == nil {
+				t.Fatalf("a release that does not start was accepted: %s", out.String())
+			}
+			if !open && (err != nil || !strings.Contains(out.String(), "the host is stopped")) {
+				t.Fatalf("a tray that its user quit: %v %s", err, out.String())
+			}
+		})
+	}
+}
+
+// A busy host that answers late still runs: the new version did not fail.
+func TestHostThatAnswersLateDidNotRestart(t *testing.T) {
+	root := t.TempDir()
+	record := func(pid int, v string) *host.Lock {
+		t.Helper()
+		lock, err := host.AcquireLock(root, pid, 0, host.RoleTray)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := host.RecordListener(root, "127.0.0.1:1", "", v, 1, ""); err != nil { // nothing answers there
+			t.Fatal(err)
+		}
+		return lock
+	}
+	lock := record(123, "1.0.0")
+	before, err := host.ReadLock(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !notRestarted(root, before) {
+		t.Fatal("the host that still runs counts as restarted")
+	}
+	lock.Release()
+	if notRestarted(root, before) {
+		t.Fatal("a host that ended counts as running")
+	}
+	lock = record(123, "1.0.1") // a program replaced in place keeps its PID
+	defer lock.Release()
+	if notRestarted(root, before) {
+		t.Fatal("the new version counts as the old host")
 	}
 }
 
