@@ -264,6 +264,99 @@ describe("a connected conversation", () => {
         expect(states.at(-1)![0]).toBe("stuck");
     });
 
+    it("goes on after many messages whose answers use tool results", async () => {
+        await connected();
+        for (let i = 0; i < 30; i++) {
+            wake!({ wake: `message ${i}`, dispatchId: `d${i}`, messageIds: [`m${i}`] });
+            await pass();
+            page.answer(nexus({ tool: "peers" }));
+            await pass();
+            page.answer("<p>done</p>");
+            await pass();
+            expect(states.at(-1)).toEqual(["on", ""]);
+        }
+        expect(page.prompts.filter((p) => p.startsWith("message "))).toHaveLength(30);
+        // One message is still not answered in rounds without end.
+        wake!({ wake: "last", dispatchId: "d", messageIds: ["m"] });
+        for (let i = 0; i < 27; i++) {
+            await pass();
+            page.answer(nexus({ tool: "peers" }));
+        }
+        await pass();
+        expect(states.at(-1)![0]).toBe("stuck");
+    });
+
+    /** The host goes and comes back while the message `m1` waits for the user to stop typing. */
+    async function restarted() {
+        await connected();
+        page.input()!.value = "my dra";
+        wake!({ wake: "message", dispatchId: "d1", messageIds: ["m1"] });
+        await pass();
+        await conversation.linkChanged(false);
+        await pass();
+        void conversation.linkChanged(true);
+        await pass();
+    }
+
+    it("keeps the message that waits to be typed when the host restarts and no longer has it", async () => {
+        await restarted();
+        expect(states.at(-1)![0]).toBe("waiting");
+        page.input()!.value = "";
+        await pass();
+        expect(page.prompts.at(-1)).toBe("message");
+        page.answer("<p>ok</p>");
+        await pass();
+        // The host has it after all.
+        wake!({ wake: "message", dispatchId: "d2", messageIds: ["m1"] });
+        await pass();
+        expect(page.prompts.filter((p) => p === "message")).toHaveLength(1);
+        wake!({ wake: "another", dispatchId: "d3", messageIds: ["m2"] });
+        await pass();
+        expect(page.prompts.at(-1)).toBe("another");
+    });
+
+    it("types it once when the host delivers it again, with one that came meanwhile", async () => {
+        await restarted();
+        wake!({ wake: "message and another", dispatchId: "d2", messageIds: ["m1", "m2"] });
+        await pass();
+        page.input()!.value = "";
+        await pass();
+        page.answer("<p>ok</p>");
+        await pass(9000);
+        expect(page.prompts).toEqual(["[n2n-nexus] hello", "message and another"]);
+    });
+
+    it("types it after the turn of a user who sends first", async () => {
+        await restarted();
+        page.take("mine");
+        await pass();
+        page.answer("<p>ok</p>");
+        await pass(6000);
+        expect(page.prompts).toEqual(["[n2n-nexus] hello", "mine", "message"]);
+    });
+
+    it("types it together with a message that comes while it still waits", async () => {
+        await restarted();
+        wake!({ wake: "another", dispatchId: "d2", messageIds: ["m2"] });
+        await pass();
+        page.input()!.value = "";
+        await pass();
+        expect(page.prompts.slice(1)).toEqual(["message\n\nanother"]);
+        expect(asked).toContainEqual(["WakeResult", true]);
+    });
+
+    it("does not lose a message that arrives as the user sends", async () => {
+        await connected();
+        const deliver = wake!;
+        page.take("mine");
+        conversation.look();
+        deliver({ wake: "message", dispatchId: "d1", messageIds: ["m1"] });
+        await pass();
+        page.answer("<p>ok</p>");
+        await pass(6000);
+        expect(page.prompts).toEqual(["[n2n-nexus] hello", "mine", "message"]);
+    });
+
     it("goes offline at another click", async () => {
         await connected();
         await conversation.toggle();

@@ -43,6 +43,7 @@ const MAX_RESULT_CHARS = 30_000;
 const DELIVERED_KEPT = 100;
 const RAN_KEPT = 20;
 const LOAD_MS = 10_000;         // until a page that was opened again shows its answers
+const REDELIVERY_MS = 2000;     // until the host has delivered again what it still had
 
 type Wake = { text: string; dispatchId: string; keys: string[] };
 
@@ -70,6 +71,10 @@ export class Conversation {
     /** Text for the page that did not come from a background wait: the introduction, tool results. */
     private outbox = "";
     private wake: Wake | null = null;
+    /** Messages the host handed over that were not typed when the link or the wait went away. The host may deliver them again or not. */
+    private kept: Wake[] = [];
+    /** When the present background wait was opened; the host delivers again at once what it still has. */
+    private waitingSince = Infinity;
     /** Counts the background waits; the answer to an earlier one is not acted on. */
     private waits = 0;
     private rounds = 0;
@@ -116,6 +121,7 @@ export class Conversation {
         this.turn = this.linked = this.ours = this.finishing = false;
         this.outbox = this.stuck = "";
         this.wake = null;
+        this.kept = [];
         this.link.own(null, ended);
         this.show();
     }
@@ -130,7 +136,8 @@ export class Conversation {
     async linkChanged(up: boolean): Promise<void> {
         this.linked = up && this.session !== null;
         this.waits++;
-        this.wake = null; // the host delivers it again
+        this.waitingSince = Infinity;
+        this.keep();
         this.show();
         if (this.linked) await this.register();
     }
@@ -239,15 +246,17 @@ export class Conversation {
         this.stopped = false;
         this.stuck = "";
         this.waits++;
+        this.waitingSince = Infinity;
         this.aliveAt = Date.now();
-        const wake = this.wake;
         if (this.ours) {
             this.ours = false;
+            this.keep();
         } else {
             // The user went first: the host keeps the message for the end of this turn.
             this.rounds = this.malformed = 0;
+            const wake = this.wake;
             this.wake = null;
-            if (wake && !this.sending) await this.report(wake, false);
+            if (wake) await this.giveBack(wake);
         }
         this.show();
         await this.hook("UserPromptSubmit");
@@ -330,11 +339,19 @@ export class Conversation {
 
     private async wait(): Promise<void> {
         const wait = ++this.waits;
+        const session = this.session;
+        this.waitingSince = Date.now();
         for (;;) {
             const answer = await this.link.ask({ hook: { client: "web", input: { hook_event_name: "BackgroundWait", session_id: this.session! } } });
-            if (wait !== this.waits || answer.status === 0) return;
+            if (answer.status === 0) return;
             const out: HookOutput = answer.body.output ?? null;
-            if (out?.wake) return this.woken({ text: out.wake, dispatchId: out.dispatchId!, keys: [...(out.messageIds ?? []), ...(out.noticeIds ?? []).map((n) => `notice ${n}`)] });
+            const wake = out?.wake ? { text: out.wake, dispatchId: out.dispatchId!, keys: [...(out.messageIds ?? []), ...(out.noticeIds ?? []).map((n) => `notice ${n}`)] } : null;
+            if (wait !== this.waits) {
+                // It came as a turn began or the link went away.
+                if (wake && this.session === session) this.kept.push(wake);
+                return;
+            }
+            if (wake) return this.woken(wake);
             if (out?.offline) return this.disconnect();
             if (!out?.timeout) {
                 // The host no longer counts the session as online, or refused: come back.
@@ -346,15 +363,33 @@ export class Conversation {
     }
 
     private async woken(wake: Wake): Promise<void> {
-        if (wake.keys.length && wake.keys.every((k) => this.saved.delivered.includes(k))) {
+        if (this.delivered(wake)) {
             await this.report(wake, true);
             return this.rest();
         }
+        this.kept = this.kept.filter((k) => !k.keys.length || !k.keys.every((key) => wake.keys.includes(key)));
         this.wake = wake;
         await this.flush();
     }
 
-    private report(wake: Wake, ok: boolean): Promise<unknown> {
+    private delivered(wake: Wake): boolean {
+        return wake.keys.length > 0 && wake.keys.every((k) => this.saved.delivered.includes(k));
+    }
+
+    /** The message that waits to be typed stays here, also when the host has no more of it. */
+    private keep(): void {
+        if (this.wake) this.kept.push(this.wake);
+        this.wake = null;
+    }
+
+    /** Tell the host that the message was not typed; it stays here when the host does not hear it. */
+    private async giveBack(wake: Wake): Promise<void> {
+        const session = this.session;
+        const { status } = await this.report(wake, false);
+        if (status === 0 && this.session === session) this.kept.push(wake);
+    }
+
+    private report(wake: Wake, ok: boolean): Promise<Answer> {
         return this.link.ask({ hook: { client: "web", input: { hook_event_name: "WakeResult", session_id: this.session!, dispatch_id: wake.dispatchId, ok } } });
     }
 
@@ -362,17 +397,23 @@ export class Conversation {
 
     /** Type what is waiting, unless the user is using the box. */
     private async flush(): Promise<void> {
-        const wake = this.wake;
-        const text = this.outbox || wake?.text;
+        this.kept = this.kept.filter((k) => !this.delivered(k));
+        const waiting = this.outbox ? [] : [...(this.wake || Date.now() - this.waitingSince >= REDELIVERY_MS ? this.kept : []), ...(this.wake ? [this.wake] : [])];
+        const text = this.outbox || waiting.map((w) => w.text).join("\n\n");
         if (!text || !this.session || !this.linked || this.turn || this.finishing || this.sending || this.stuck) return;
         const box = this.site.input();
         if (!box || draft(box) || this.composing || Date.now() - this.keyAt < QUIET_KEYS_MS) return this.link.show("waiting", box ? "" : "页面上没有输入框");
         this.sending = true;
         try {
             const introduction = !this.saved.introduced;
-            const typed = this.outbox ? null : wake;
+            if (waiting.length) {
+                this.kept = [];
+                this.wake = null;
+                // The limits are for the answers to one message.
+                this.rounds = this.malformed = 0;
+            }
             const before = this.saved;
-            this.saved = { ...before, introduced: true, delivered: [...before.delivered, ...(typed?.keys ?? [])].slice(-DELIVERED_KEPT) };
+            this.saved = { ...before, introduced: true, delivered: [...before.delivered, ...waiting.flatMap((w) => w.keys)].slice(-DELIVERED_KEPT) };
             await this.save();
             const session = this.session;
             const sent = await this.submit(box, text);
@@ -380,14 +421,12 @@ export class Conversation {
             if (!sent) {
                 this.saved = before;
                 await this.save();
-                if (typed) await this.report(typed, false);
-                this.wake = null;
+                for (const wake of waiting) await this.giveBack(wake);
                 if (!introduction) this.outbox = "";
                 return this.halt("消息没有发出去，请看一下页面（登录、用量限制或人机验证）。你发一条消息就继续。");
             }
             this.outbox = "";
-            this.wake = null;
-            if (typed) await this.report(typed, true);
+            for (const wake of waiting) await this.report(wake, true);
             this.show();
         } finally {
             this.sending = false;
