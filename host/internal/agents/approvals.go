@@ -3,6 +3,7 @@ package agents
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"time"
 
@@ -291,7 +292,10 @@ func (a *Agents) approve(id string, allow bool, message string, answers map[stri
 	case p.Kind == "question" && allow && len(answers) == 0:
 		return refuse(400, "A question needs answers")
 	}
-	if !allow && message == "" {
+	// The session sees it as the result of its call, so it has to say who refused and whose words these are.
+	if !allow && message != "" {
+		message = fmt.Sprintf(a.o.Contract.Hook.Texts.ApprovalDeniedWith, message)
+	} else if !allow {
 		message = a.o.Contract.Hook.Texts.ApprovalDenied
 	}
 	answer := map[string]any{"allow": allow}
