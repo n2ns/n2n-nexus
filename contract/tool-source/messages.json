@@ -1,5 +1,90 @@
 [
   {
+    "name": "send_image",
+    "title": "Send Image to User",
+    "description": "Send a PNG or JPEG (up to 8 MiB and 24 megapixels) to the user's devices on this Host. Include an optional caption. Returns the stored image metadata. It does not confirm that a device has downloaded or displayed the image.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 11184812,
+          "description": "Standard base64 of the original file bytes."
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 2000,
+          "description": "Optional caption."
+        }
+      },
+      "required": [
+        "data"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "imageId": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "sentAt": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "mimeType": {
+          "type": "string",
+          "enum": [
+            "image/png",
+            "image/jpeg"
+          ]
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "imageId",
+        "session",
+        "name",
+        "text",
+        "sentAt",
+        "sha256",
+        "mimeType",
+        "size",
+        "width",
+        "height"
+      ]
+    },
+    "publishOutputSchema": true
+  },
+  {
     "name": "send_message",
     "title": "Post Message",
     "description": "Post to a meeting or to the global chat; a direct message to one session is send (or reply). Post to a meeting (meetingId, else the active meeting) or, when no meeting is active or global is true, to the shared global chat that every session can read with read_messages; nobody is notified of a global chat message, broadcast notifies every online session. The sender is this conversation's session id (claude:<id> / codex:<id> / pi:<id> / antigravity:<id>) when the n2n-nexus hooks are installed, else the MCP adapter instance; identity says which. messageId is the message's number in its meeting (from 1), or its global chat id. draft: true publishes the message as the meeting's current draft (a PROPOSAL; currentProposalId is its number): its required approvers are the members that are required approvers and conversation sessions at that moment, and the members take a stance on it with stance. Only a draft replaces the current draft and starts its stances afresh; a PROPOSAL sent without draft changes neither. Before posting to a meeting, read what others said: when messages of others came after you last read the meeting (read_messages in unread mode, a notification that showed them whole, or an earlier refusal; history reads do not count), the message is not sent: ok is false, refused true and unread has those messages, which now count as read. Take them into account rather than resending the same text. The next send_message to that meeting goes through even if more messages arrived, with a note of the unread numbers appended to its text; a draft or a DECISION never does: it is posted only once everything is read. Global chat has no such check.",
