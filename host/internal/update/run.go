@@ -219,10 +219,11 @@ func stopped(now, before host.LockInfo) bool {
 }
 
 // notRestarted reports whether the host that ran before the update still runs:
-// it waits for unfinished tasks before it restarts.
+// it waits for unfinished tasks before it restarts. The lock tells, however late
+// a busy host answers.
 func notRestarted(root string, before host.LockInfo) bool {
 	now, err := host.ReadLock(root)
-	return err == nil && before.Held && now.Held && now.PID == before.PID && healthy(now, before.Version)
+	return err == nil && before.Held && now.Held && now.PID == before.PID && now.Version == before.Version
 }
 
 // rollback puts the previous programs, version v, back and has a host that ran before run
@@ -400,9 +401,14 @@ func activate(ctx context.Context, root, exe string, target Build, before host.L
 		return nil
 	}
 	// A host removes the request when it restarts for it. One that ended with
-	// the request still there was stopped by its user, not by the new version.
+	// the request still there was stopped by its user, not by the new version,
+	// unless a tray is open: its user restarted it, and the host does not start.
 	if _, statErr := os.Stat(file); statErr == nil {
-		if now, lockErr := host.ReadLock(root); lockErr == nil && stopped(now, info) {
+		tray, trayErr := 0, error(nil)
+		if info.Role == host.RoleTray {
+			tray, trayErr = host.TrayPID(root)
+		}
+		if now, lockErr := host.ReadLock(root); lockErr == nil && trayErr == nil && tray == 0 && stopped(now, info) {
 			fmt.Fprintf(out, "Installed host %s; the host is stopped.\n", target.Version)
 			return nil
 		}

@@ -223,6 +223,102 @@ func TestRunningHostMustConfirmVersion(t *testing.T) {
 	}
 }
 
+// The host of a tray ends while it still has unfinished tasks, so without taking
+// the request. A tray that is open without a host then runs a release that does
+// not start; without a tray its user quit it.
+func TestTrayWithoutHostIsNotStopped(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	build, err := LocalBuild("1.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := build
+	target.Version = "1.0.1"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"ok":true,"service":"n2n-nexus","version":"1.0.0"}`)
+	}))
+	defer srv.Close()
+	for _, open := range []bool{true, false} {
+		t.Run(fmt.Sprintf("tray open %v", open), func(t *testing.T) {
+			root := t.TempDir()
+			lock, err := host.AcquireLock(root, 123, 0, host.RoleTray)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lock.Release()
+			if err := host.RecordListener(root, strings.TrimPrefix(srv.URL, "http://"), exe, build.Version, build.Contract, build.Schema); err != nil {
+				t.Fatal(err)
+			}
+			before, err := active(root, exe)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if open {
+				tray, err := host.AcquireTrayLock(root)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer tray.Release()
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			go func() {
+				for ctx.Err() == nil {
+					if _, err := os.Stat(filepath.Join(root, host.UpdateRestartFile)); err == nil {
+						lock.Release()
+						return
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+			}()
+			var out bytes.Buffer
+			err = activate(ctx, root, exe, target, before, &out)
+			if open && err == nil {
+				t.Fatalf("a release that does not start was accepted: %s", out.String())
+			}
+			if !open && (err != nil || !strings.Contains(out.String(), "the host is stopped")) {
+				t.Fatalf("a tray that its user quit: %v %s", err, out.String())
+			}
+		})
+	}
+}
+
+// A busy host that answers late still runs: the new version did not fail.
+func TestHostThatAnswersLateDidNotRestart(t *testing.T) {
+	root := t.TempDir()
+	record := func(pid int, v string) *host.Lock {
+		t.Helper()
+		lock, err := host.AcquireLock(root, pid, 0, host.RoleTray)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := host.RecordListener(root, "127.0.0.1:1", "", v, 1, ""); err != nil { // nothing answers there
+			t.Fatal(err)
+		}
+		return lock
+	}
+	lock := record(123, "1.0.0")
+	before, err := host.ReadLock(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !notRestarted(root, before) {
+		t.Fatal("the host that still runs counts as restarted")
+	}
+	lock.Release()
+	if notRestarted(root, before) {
+		t.Fatal("a host that ended counts as running")
+	}
+	lock = record(123, "1.0.1") // a program replaced in place keeps its PID
+	defer lock.Release()
+	if notRestarted(root, before) {
+		t.Fatal("the new version counts as the old host")
+	}
+}
+
 // An updater for another root owns the installation lock and replaces the binary.
 // This listener must activate that version even if the release server is now offline.
 func TestStartupWaitsAndActivatesInstalledBuild(t *testing.T) {
