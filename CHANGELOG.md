@@ -4,7 +4,9 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [Host 0.23.0 / Client 0.23.0] - 2026-12-30
+
+Upgrade the standalone Host manually. The database schema has changed. Stop the Host and back up its data directory before upgrading. To roll back, restore the matching backup before starting the older Host. Use both 0.23.0 components for live MCP session discovery. Existing clients can still query `peers`.
 
 ### Added
 
@@ -19,7 +21,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
-- Two things the host takes from the list of clients that `n2n-nexus install` sets up, which now holds `mr-six`, come with the host's next release: the error of a call that names no session lists `mr-six`, and a session of Mr Six that posted a meeting draft gets the notices about the stances on it, like any conversation.
+- The Host lists `mr-six` in the error for calls with no session. Mr Six sessions that post a meeting draft now receive notifications when participants vote.
 
 ## [Client 0.22.4] - 2026-12-28
 
