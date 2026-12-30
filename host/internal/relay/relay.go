@@ -373,6 +373,7 @@ func (s *session) open(number int64, device string) {
 		}
 		channel.Close()
 	}()
+	channel.Greet("")
 }
 
 // take ends a channel that the relay closed, if it is still open.

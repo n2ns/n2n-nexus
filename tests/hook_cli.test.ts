@@ -582,7 +582,7 @@ process.exit(code);
             stamps.push(Date.now());
             n++;
             if (n === 1) return { raw: JSON.stringify({ output: null }) };                                  // session not known yet
-            if (n === 2) return { status: 400, raw: JSON.stringify({ ok: false, error: "Invalid hook request" }) }; // an older host
+            if (n === 2) return { status: 400, raw: JSON.stringify({ ok: false, error: "Invalid hook request" }) }; // the host refuses it
             if (n === 3) return { raw: JSON.stringify({ output: { wake: "hi", dispatchId: "d2" } }) };
             if (n === 4) return { raw: JSON.stringify({ output: { wake: "hi", dispatchId: "d2b" } }) };     // host undid d2 and re-delivers
             return { raw: JSON.stringify({ output: { timeout: true } }), delayMs: 60_000 };

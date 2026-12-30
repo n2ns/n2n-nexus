@@ -23,6 +23,7 @@ import (
 
 	"nexus/host/internal/config"
 	"nexus/host/internal/host"
+	"nexus/host/internal/protocol"
 	"nexus/host/internal/relay"
 	"nexus/link"
 )
@@ -142,9 +143,19 @@ type device struct {
 	session     string
 }
 
+// open connects a device. Its first frame tells the contract version of the host, but not the name of the host's computer.
 func (c *hostConn) open(channel int64, name, session string) *device {
+	c.t.Helper()
+	contract, err := protocol.Load()
+	if err != nil {
+		c.t.Fatal(err)
+	}
 	_ = c.Send(link.Message{Open: channel, Device: name})
-	return &device{hostConn: c, channel: channel, session: session}
+	d := &device{hostConn: c, channel: channel, session: session}
+	if first := d.next(); len(first) != 1 || first["contractVersion"] != float64(contract.Version) {
+		c.t.Fatalf("the first frame on channel %d is %v, want contract version %d", channel, first, contract.Version)
+	}
+	return d
 }
 
 func (d *device) send(frame any) {
@@ -347,7 +358,6 @@ func TestHostNamesItselfAndCarriesSeveralDevices(t *testing.T) {
 	var all sync.WaitGroup
 	for _, d := range devices {
 		all.Go(func() {
-			// The answer is the first frame: a device is not told the name of the host's computer.
 			d.hook("SessionStart", nil)
 			for range 20 {
 				d.ask(map[string]any{"call": call("web", d.session, "peers", map[string]any{})})

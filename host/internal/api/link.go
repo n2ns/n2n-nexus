@@ -180,6 +180,16 @@ func (s *Server) OpenLink(address string, write func(ctx context.Context, frame 
 	return l
 }
 
+// Greet sends the first frame of the host: its contract version, and the name
+// of its computer unless that is empty. It comes before the first Receive.
+func (l *Link) Greet(computer string) {
+	first := map[string]any{"contractVersion": l.s.opts.Contract.Version}
+	if computer != "" {
+		first["hostname"] = computer
+	}
+	l.send(first)
+}
+
 // Done closes when the link ends.
 func (l *Link) Done() <-chan struct{} { return l.ctx.Done() }
 
@@ -530,14 +540,12 @@ func (s *Server) serveLink(w http.ResponseWriter, r *http.Request) {
 		return conn.Write(ctx, websocket.MessageText, raw)
 	})
 	defer link.Close()
-	first := map[string]any{"contractVersion": s.opts.Contract.Version}
+	computer := ""
 	// A browser does not know the name of its computer: this host's, when the browser is on it.
 	if ip := net.ParseIP(remoteIP(r)); ip != nil && ip.IsLoopback() {
-		if name := config.ComputerName(); name != "" {
-			first["hostname"] = name
-		}
+		computer = config.ComputerName()
 	}
-	link.send(first)
+	link.Greet(computer)
 	for {
 		ctx, done := context.WithTimeout(link.ctx, linkSilence)
 		_, raw, err := conn.Read(ctx)

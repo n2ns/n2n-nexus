@@ -274,7 +274,7 @@ Go 模块是仓库根目录的 `nexus`，所以 host 直接嵌入 `contract/`。
 
 **会话发现**。通过 `watchPeers` 接收全量名单和后续 `peerDelta`，重连后重新订阅。MCP 适配器把名单作为 `nexus://sessions` 资源提供，变更通知不唤醒模型。随时可主动调用 `peers` 查看当前名单、任务和审批。结束一轮不代表会话退出，明确退出后的迟到 Stop 不恢复在线状态。模块在 `live-` 通道使用 `publish` 时仅通知当前监听者，数据不落库。
 
-**任务变化**。在连接上发一次 `{ id, watchTasks: { limit } }`，先收到同样 `limit`（可省略）的 `list_tasks` 所返回的任务，之后收到 `{ taskDelta: { upsert, removed } }`。逐条应用并按 `created_at` 从新到旧排列，得到的列表始终与 `list_tasks` 一致，所以被新任务挤出上限的任务也会出现在 `removed` 里。列表所显示的行每次写入都由数据库连接报告（`Store.OnTaskChange`），不论来源是哪个客户端的工具调用还是每小时的清理。随后 `internal/core/task_watch.go` 为所有连接查询一次，只发送有差异的部分。短时间内的多次写入可合并成一条增量。已派出的任务到期后不经写入就显示为失败，由定时器在最近的截止时间处理。host 不定期查询，变化也不唤醒模型。任何连接都能订阅，收到的任务相同：除连接本身的规则外，不另做认证，也不按身份过滤。重连后要重新订阅。旧版 host 返回状态 400。
+**任务变化**。在连接上发一次 `{ id, watchTasks: { limit } }`，先收到同样 `limit`（可省略）的 `list_tasks` 所返回的任务，之后收到 `{ taskDelta: { upsert, removed } }`。逐条应用并按 `created_at` 从新到旧排列，得到的列表始终与 `list_tasks` 一致，所以被新任务挤出上限的任务也会出现在 `removed` 里。列表所显示的行每次写入都由数据库连接报告（`Store.OnTaskChange`），不论来源是哪个客户端的工具调用还是每小时的清理。随后 `internal/core/task_watch.go` 为所有连接查询一次，只发送有差异的部分。短时间内的多次写入可合并成一条增量。已派出的任务到期后不经写入就显示为失败，由定时器在最近的截止时间处理。host 不定期查询，变化也不唤醒模型。任何连接都能订阅，收到的任务相同：除连接本身的规则外，不另做认证，也不按身份过滤。重连后要重新订阅。
 
 **停下时说的话**。在连接上发一次 `{ id, watchTurns: {} }`，先收到每个 Claude Code、Codex、pi 和 Antigravity 会话最近一轮结束时说的话（`contract/errors.json` 的 `Turn`）。之后每有一轮结束收到 `{ turnDelta: { turn } }`，用户在那个会话说了新的话则收到 `{ turnDelta: { gone } }`。`host/internal/agents/turns.go` 把它存在 `session_turns` 里，每个会话只留一份，host 重启后仍在。因消息被拦下的 Stop 不算结束，用户自己停止的一轮也不算。由消息开始的一轮，在结束前保留上一轮的内容。Claude Code 和 Codex 随 `Stop` 带来这段话。pi 扩展从 `agent_end` 取得，等整轮停下才发送。Antigravity 给 hook 的记录文件会截断长回答，所以 hook 读它旁边的 `transcript_full.jsonl` 的末尾（`src/cli/turn-text.ts`）。
 
@@ -303,7 +303,7 @@ Go host 嵌入 `contract/` 里的公开工具定义、hook 设置、错误格式
 
 ### 长连接和模块数据
 
-`GET /api/link` 升级到 WebSocket。用 `{ id, hook }` 或 `{ id, call }` 发送对应的 HTTP 请求体。长连接只给直连客户端用，写钩子客户端名字的帧得到 400。用数字 `id` 把响应 `{ id, status, body }` 对应到请求，hook、工具调用和等待可以乱序完成。工具调用的应答，和它引起的 `taskDelta`、`peerDelta`、`changed` 之间，先后也不固定：列表只能用快照加之后的变化来建，不能用应答来建。用 `{ id, tools: true }` 查询工具。host 的第一帧是 `{ contractVersion, hostname }`，`hostname` 只有本机连接才有。客户端自己的协议版本与它不同时，应告诉用户该更新哪一边；没有这个字段的旧 host 只发 `{ hostname }`，或者不发。空闲时每 15 秒发一次 `{ beat: true }` 保持连接。连续 45 秒没有消息时 host 关闭连接；积压到 1024 帧，或者 10 秒内收不下一帧，也会关闭。客户端在连接上收到而没有确认的内容会重新送达（见[接入你自己的程序](TOOLS_REFERENCE_zh.md#接入你自己的程序)）。
+`GET /api/link` 升级到 WebSocket。用 `{ id, hook }` 或 `{ id, call }` 发送对应的 HTTP 请求体。长连接只给直连客户端用，写钩子客户端名字的帧得到 400。用数字 `id` 把响应 `{ id, status, body }` 对应到请求，hook、工具调用和等待可以乱序完成。工具调用的应答，和它引起的 `taskDelta`、`peerDelta`、`changed` 之间，先后也不固定：列表只能用快照加之后的变化来建，不能用应答来建。用 `{ id, tools: true }` 查询工具。host 的第一帧是 `{ contractVersion, hostname }`，`hostname` 只有本机连接才有。手机经中枢连接时，先收到中枢的 `hosts` 名单，再收到这一帧。客户端自己的协议版本与它不同时，应告诉用户该更新哪一边。空闲时每 15 秒发一次 `{ beat: true }` 保持连接。连续 45 秒没有消息时 host 关闭连接；积压到 1024 帧，或者 10 秒内收不下一帧，也会关闭。客户端在连接上收到而没有确认的内容会重新送达（见[接入你自己的程序](TOOLS_REFERENCE_zh.md#接入你自己的程序)）。
 
 用 `{ id, data: { module, op, key, value } }` 操作模块数据。模块名匹配 `[a-z0-9-]{1,48}`，键最长 300 字节。对单个键用 `get`、`put`（附 JSON 值）或 `delete`。`list` 和 `watch` 用键作前缀，空前缀表示全部。`watch` 先返回快照，随后按顺序推送 `changed`，也包含本连接自己的写入。重连后要重新订阅。host 把数据存进 `module_data`，模块代码由客户端运行。
 

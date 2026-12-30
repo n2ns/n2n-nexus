@@ -2,12 +2,13 @@ import { afterEach, describe, expect, it } from "vitest";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 
 import { NexusServer } from "../src/server/nexus.js";
 import { agentKit } from "./conformance/agents.js";
-import { Host } from "./conformance/harness.js";
+import { Host, until } from "./conformance/harness.js";
 import { closedPort, listen } from "./helpers/http.js";
 
 const RESEND_TOOLS = ["send", "reply", "broadcast", "create_task", "assign_task", "report_task"] as const;
@@ -258,6 +259,8 @@ describe("MCP adapter requestId generation and retry", () => {
 
         // Now close the server so it stays unreachable past resendTimeoutMs (400 ms).
         await fake.close();
+        // A request on a connection that the server has just closed counts as one that may have arrived.
+        await until(() => Object.keys(http.globalAgent.freeSockets).length === 0);
         const failed = await client.callTool({ name: "send", arguments: { to: "codex:r", text: "still here" }, _meta: { sessionId: "s" } });
         expect(failed.isError).toBe(true);
         const text = (failed.content as Array<{ text: string }>)[0].text;

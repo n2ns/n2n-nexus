@@ -30,7 +30,7 @@ Upgrade the standalone Host manually; it does not upgrade to this release by its
 - A background wait gives a program that calls the Host itself the news as data, too: `messages`, `notices` and `meetings`, with whole texts and the task, status and text of a report. The text in `wake` is unchanged.
 - A program that calls the Host itself can confirm the messages it gets with `read` and with the output of an event (`confirm`). Until then the Host delivers them again when the connection breaks or the Host restarts.
 - `create_task`, `reply`, `broadcast` and `report_task` now take an optional `requestId`, like `send` and `assign_task`: repeating a call with the same ID from the same conversation returns the original result without sending a duplicate or waking the recipient again.
-- The first frame of a link has the `contractVersion` of the Host. The Chrome extension shows on its icon when the two do not match and which one to update.
+- The first frame of a link has the `contractVersion` of the Host, also for a phone behind a relay. The Chrome extension shows on its icon when the two do not match and which one to update.
 - The tray shows the version and where the Host runs: in this tray, in the background service, in a terminal or in another tray.
 - The tray shows when a new version needs a manual upgrade.
 - `n2n-nexus-host auto-update on|off` confirms what it did. Commands name the option or argument they do not know.

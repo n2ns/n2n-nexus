@@ -30,7 +30,7 @@ Host、npm 客户端、Chrome 扩展、老六和 AI Worker 要一起升级，先
 - 直接调用 Host 的程序在后台等待的应答里还会得到结构化内容：`messages`、`notices` 和 `meetings`，正文完整，任务汇报带任务、状态和正文。`wake` 里的文字不变。
 - 直接调用 Host 的程序可以确认 `read` 和事件输出带来的消息（`confirm`）。确认之前，连接断开或 Host 重启时，Host 会重新送达这些消息。
 - `create_task`、`reply`、`broadcast` 和 `report_task` 现在都和 `send`、`assign_task` 一样支持可选的 `requestId`：同一会话因没收到答复而用同一个编号重试时，直接返回第一次的结果，不再重复发送、重复建任务或再次叫醒对方。
-- 长连接的第一帧带有 Host 的协议版本 `contractVersion`。Chrome 扩展发现两边版本不同时，会在图标上提示该更新哪一边。
+- 长连接的第一帧带有 Host 的协议版本 `contractVersion`，手机经中枢连接时也有。Chrome 扩展发现两边版本不同时，会在图标上提示该更新哪一边。
 - 托盘显示版本号，并写明 Host 在哪里运行：本托盘、后台服务、前台或另一个托盘。
 - 有新版本需要手动升级时，托盘会显示一行提示。
 - `n2n-nexus-host auto-update on|off` 执行后会确认结果。命令遇到不认识的选项或参数时会写明是哪一个。

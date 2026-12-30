@@ -313,7 +313,7 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 	}
 	promptID, _ := input["prompt_id"].(string)
 	piInterrupt := client == "pi" && event == "Interrupt"
-	// So the extension opens the wait after an interrupt only at a host that holds what waited (0.23.0 does not).
+	// The extension opens the wait after an interrupt only when the host says that it holds what waited.
 	var holds map[string]any
 	if piInterrupt {
 		holds = map[string]any{"holds": true}
