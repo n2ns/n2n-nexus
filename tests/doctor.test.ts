@@ -7,7 +7,7 @@ import { cleanupExecutables, executablePath, writeExecutable } from "./helpers/e
 import { closedPort, listen } from "./helpers/http.js";
 import { HOOK, Host } from "./conformance/harness.js";
 
-import { CLAUDE_EVENTS } from "../src/cli/hook-command.js";
+import { CLAUDE_EVENTS, CODEX_EVENTS } from "../src/cli/hook-command.js";
 import { DIRECT_MESSAGE_RULE, instructionsFor } from "../src/cli/install.js";
 import { npxFor } from "../src/cli/node-runtime.js";
 import { antigravityHook, renderRule, waiterGrant } from "../src/cli/antigravity.js";
@@ -76,7 +76,9 @@ function writeClaude(command: string, mcp?: { command: string; args: string[]; e
 
 function writeCodex(command: string, mcp?: { command: string; args: string[]; env?: Record<string, string> }): void {
     fs.mkdirSync(codexHome, { recursive: true });
-    fs.writeFileSync(path.join(codexHome, "hooks.json"), JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: "command", command, timeout: 10 }] }] } }));
+    const hooks: Record<string, unknown[]> = Object.fromEntries(CODEX_EVENTS.map((event) => [event, [{ hooks: [{ type: "command", command, timeout: 10 }] }]]));
+    for (const event of ["Stop", "Interrupt"]) hooks[event].push({ hooks: [{ type: "command", command: `${command} --wait`, timeout: 10 }] });
+    fs.writeFileSync(path.join(codexHome, "hooks.json"), JSON.stringify({ hooks }));
     fs.writeFileSync(path.join(codexHome, "AGENTS.md"), `${instructionsFor("codex")}\n`);
     if (mcp) {
         fs.writeFileSync(path.join(codexHome, "config.toml"), [
@@ -148,16 +150,28 @@ process.stdin.on("data", (chunk) => {
 }
 
 describe("doctor", () => {
+    it("tells a Codex installation from before the Interrupt hook to install again", async () => {
+        writeCodex(hookCommand("codex"), { command: NODE, args: MCP_ARGS });
+        expect((await run(["codex"])).stdout).toContain(`ok   Codex hooks in ${path.join(codexHome, "hooks.json")}: all events`);
+        const file = path.join(codexHome, "hooks.json");
+        const { Interrupt: _, ...hooks } = JSON.parse(fs.readFileSync(file, "utf8")).hooks;
+        fs.writeFileSync(file, JSON.stringify({ hooks }));
+        const result = await run(["codex"]);
+        expect(result.code).toBe(1);
+        expect(result.stdout).toContain("missing or restricted: Interrupt, Interrupt background wait");
+        expect(result.stdout).toContain('fix: run "n2n-nexus install codex" again');
+    });
+
     it("checks with Codex that it trusts the hooks", async () => {
         writeCodex(hookCommand("codex"), { command: NODE, args: MCP_ARGS });
         codexCommand = fakeCodex("trusted");
         let result = await run(["codex"]);
         expect(result.code).toBe(0);
-        expect(result.stdout).toContain(`ok   hook trust (${codexCommand}): 1 hooks trusted`);
+        expect(result.stdout).toContain(`ok   hook trust (${codexCommand}): 8 hooks trusted`);
         codexCommand = fakeCodex("modified");
         result = await run(["codex"]);
         expect(result.code).toBe(1);
-        expect(result.stdout).toContain(`FAIL hook trust (${codexCommand}): not trusted: Stop:0:0`);
+        expect(result.stdout).toContain(`FAIL hook trust (${codexCommand}): not trusted: SessionStart:0:0,`);
         expect(result.stdout).toContain('fix: run "n2n-nexus install codex" again, or trust the n2n-nexus hooks by hand');
         // A Codex that lists none of them (its hooks feature turned off) is told what to check.
         codexCommand = fakeCodex("none");
@@ -181,8 +195,8 @@ describe("doctor", () => {
         expect(result.stdout).toContain(`ok   MCP npx ${NPX}: ok`);
         expect(result.stdout).not.toContain("FAIL");
         expect(result.stdout).not.toContain("fix:");
-        // Claude: the hook command, the background wait command and the wake command; Codex: the hook command.
-        expect(result.stdout.match(/hook Node/g)).toHaveLength(4);
+        // Claude: the hook command, the background wait command and the wake command; Codex: the hook command and the background wait command.
+        expect(result.stdout.match(/hook Node/g)).toHaveLength(5);
         expect(result.stdout.endsWith(hostOk())).toBe(true);
     });
 

@@ -232,7 +232,7 @@ func (a *Agents) toolBroadcast(c api.Call, args broadcastArgs) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	online, err := a.storage.onlineSessions(self.ID)
+	online, err := a.storage.listPeers(self.ID)
 	if err != nil {
 		return nil, err
 	}

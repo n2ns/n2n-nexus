@@ -27,7 +27,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import {
-    CODEX_SESSION_END_TIMEOUT_SEC, HOOK_TIMEOUT_SEC, MCP_SERVER_NAME, WAIT_HOOK_TIMEOUT_SEC, isHookClient,
+    CODEX_SHORT_HOOK_TIMEOUT_SEC, HOOK_TIMEOUT_SEC, MCP_SERVER_NAME, WAIT_HOOK_TIMEOUT_SEC, isHookClient,
     type HookClient
 } from "../contract.js";
 import {
@@ -37,7 +37,7 @@ import { spawnClientSync } from "./client-command.js";
 import { claudeConfigDir, codexHome, piAgentDir } from "./client-dirs.js";
 import { entryScript } from "./entry.js";
 import { currentUpdatePermissionIssue, installHint, migrationHint } from "./update-permissions.js";
-import { CLAUDE_EVENTS, hookCommand, isOurs, windowsHookCommand } from "./hook-command.js";
+import { CLAUDE_EVENTS, CODEX_EVENTS, hookCommand, isOurs, windowsHookCommand } from "./hook-command.js";
 import { mcpConfigFile, readMcpCommand } from "./mcp-config.js";
 import { PI_EXTENSION_MARK, type PiExtensionCommand, piExtensionFile, readPiExtensionFile, renderPiExtension, writePiExtension } from "./pi.js";
 import { MCP_PACKAGE, VERSIONED_NODE_DIR, checkNodePath, npxFor, stableNodePath } from "./node-runtime.js";
@@ -51,7 +51,7 @@ type HookGroup = { matcher?: string; hooks?: unknown[] } & Record<string, unknow
 
 const EVENTS: Record<HookClient, string[]> = {
     claude: CLAUDE_EVENTS,
-    codex: ["SessionStart", "SessionEnd", "UserPromptSubmit", "PostToolUse", "Stop"],
+    codex: CODEX_EVENTS,
     pi: [],
     antigravity: []
 };
@@ -97,8 +97,8 @@ export function removeOurEntries(config: HooksFile, client: string, file: string
 function addOurEntries(config: HooksFile, client: HookClient, command: string, commandWindows?: string): void {
     const hooks = (config.hooks ??= {});
     for (const event of EVENTS[client]) {
-        // Codex clamps a SessionEnd hook timeout above 3 s (and warns in its settings), so ask for 3 s there.
-        const timeout = client === "codex" && event === "SessionEnd" ? CODEX_SESSION_END_TIMEOUT_SEC : HOOK_TIMEOUT_SEC;
+        // Codex clamps the timeout of these hooks to 3 s and warns about a longer one, so ask for 3 s there.
+        const timeout = client === "codex" && (event === "SessionEnd" || event === "Interrupt") ? CODEX_SHORT_HOOK_TIMEOUT_SEC : HOOK_TIMEOUT_SEC;
         const entry: HookEntry = { type: "command", command, timeout };
         if (commandWindows) entry.commandWindows = commandWindows;
         const group: HookGroup = { hooks: [entry] };
@@ -112,6 +112,9 @@ function addOurEntries(config: HooksFile, client: HookClient, command: string, c
         ? { type: "command", command: `${command} --wait`, asyncRewake: true, timeout: WAIT_HOOK_TIMEOUT_SEC }
         : { type: "command", command: `${command} --wait`, ...(commandWindows ? { commandWindows: `${commandWindows} '--wait'` } : {}), timeout: HOOK_TIMEOUT_SEC };
     (hooks.Stop as unknown[]).push({ hooks: [wait] });
+    // An interrupted Codex turn has no Stop. Codex shows the turn as running until the hooks of
+    // Interrupt end, and the start of the wait takes over a second on Windows, so it is async.
+    if (client === "codex") (hooks.Interrupt as unknown[]).push({ hooks: [{ ...wait, async: true, timeout: CODEX_SHORT_HOOK_TIMEOUT_SEC }] });
     if (client !== "claude") return;
     // Claude ignores asyncRewake on Interrupt, so the prompt starts a standby wait. It is detached: on
     // UserPromptSubmit Claude can wait for an asyncRewake hook before it answers (see claude-wake.ts).

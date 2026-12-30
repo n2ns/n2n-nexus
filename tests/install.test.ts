@@ -445,7 +445,9 @@ describe("install codex", () => {
                 SessionEnd: [{ hooks: [entry(3)] }],
                 UserPromptSubmit: [{ hooks: [entry(10)] }],
                 PostToolUse: [{ hooks: [entry(10)] }],
-                Stop: [{ hooks: [entry(10)] }, { hooks: [{ ...entry(10), command: `${command("codex", "http://127.0.0.1:5799")} --wait`, commandWindows: `${codexWindowsCommand("http://127.0.0.1:5799")} '--wait'` }] }]
+                Stop: [{ hooks: [entry(10)] }, { hooks: [{ ...entry(10), command: `${command("codex", "http://127.0.0.1:5799")} --wait`, commandWindows: `${codexWindowsCommand("http://127.0.0.1:5799")} '--wait'` }] }],
+                // Codex stops these after 3 s, and an interrupted turn shows as running until those that are not async end.
+                Interrupt: [{ hooks: [entry(3)] }, { hooks: [{ ...entry(10), command: `${command("codex", "http://127.0.0.1:5799")} --wait`, commandWindows: `${codexWindowsCommand("http://127.0.0.1:5799")} '--wait'`, async: true, timeout: 3 }] }]
             }
         });
         expect(calls()).toEqual([
@@ -455,9 +457,9 @@ describe("install codex", () => {
             ["codex", "app-server"]
         ]);
         expect(result.stdout).toContain(codexHooks());
-        expect(result.stdout).toContain("Trusted the 6 n2n-nexus hooks in Codex (codex)");
+        expect(result.stdout).toContain("Trusted the 8 n2n-nexus hooks in Codex (codex)");
         const trusted = readJson(path.join(codexHome, "trust.json"));
-        expect(Object.keys(trusted)).toHaveLength(6);
+        expect(Object.keys(trusted)).toHaveLength(8);
     });
 
     it("trusts only its own hooks, again after they change", () => {
@@ -466,12 +468,12 @@ describe("install codex", () => {
         expect(run(["install", "codex"]).code).toBe(0);
         const first = readJson(path.join(codexHome, "trust.json"));
         expect(Object.keys(first).some((key) => key.endsWith(":Stop:0:0"))).toBe(false); // "say done" is not ours
-        expect(Object.keys(first)).toHaveLength(6);
+        expect(Object.keys(first)).toHaveLength(8);
         // A new endpoint changes our commands: Codex sees them as modified, and install trusts them again.
         const again = run(["install", "codex", "--endpoint", "http://127.0.0.1:5799"]);
-        expect(again.stdout).toContain("Trusted the 6 n2n-nexus hooks");
+        expect(again.stdout).toContain("Trusted the 8 n2n-nexus hooks");
         const hashes = Object.values(readJson(path.join(codexHome, "trust.json")) as Record<string, { trusted_hash: string }>).map((v) => v.trusted_hash);
-        expect(hashes.filter((h) => h.includes("http://127.0.0.1:5799"))).toHaveLength(6);
+        expect(hashes.filter((h) => h.includes("http://127.0.0.1:5799"))).toHaveLength(8);
     });
 
     it("recognizes its hooks as Codex lists them, in both command forms", () => {
@@ -1009,7 +1011,7 @@ describe("node path", () => {
         const link = linkNode("stable/node");
         const result = run(["install", "codex"], { PATH: [bin, other, path.dirname(link)].join(path.delimiter) });
         expect(result.code).toBe(0);
-        expect(ourCommands(codexHooks(), "codex")).toEqual(Array(6).fill(command("codex", undefined, link)));
+        expect(ourCommands(codexHooks(), "codex")).toEqual(Array(8).fill(command("codex", undefined, link)));
         expect(calls().filter((call) => call[1] !== "app-server").at(-1)).toEqual(mcpAdd("codex", link));
     });
 
@@ -1046,7 +1048,7 @@ describe("node path", () => {
         expect(calls().at(-1)).toEqual(mcpAdd("claude", link, "http://127.0.0.1:5799"));
 
         expect(run(["install", "codex", "--node", link]).code).toBe(0);
-        expect(ourCommands(codexHooks(), "codex")).toEqual(Array(6).fill(command("codex", undefined, link)));
+        expect(ourCommands(codexHooks(), "codex")).toEqual(Array(8).fill(command("codex", undefined, link)));
         expect(calls().filter((call) => call[1] !== "app-server").at(-1)).toEqual(mcpAdd("codex", link));
     });
 

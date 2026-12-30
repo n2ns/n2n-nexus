@@ -183,4 +183,15 @@ Override the data directory with `--root <path>` or `NEXUS_ROOT`.
 
 The background service, and the tray while it runs the host itself, log to `host.log` in the log directory (10 MB per file, 3 old files kept); the tray's own lines go to `tray.log` there; `n2n-nexus-host serve` logs to standard error. The background startup update check writes its result to `update.log` in the same log directory. What the host deletes and when: [Architecture](ARCHITECTURE.md#maintenance-and-retention).
 
-Data of n2n-nexus before 0.9.0 (`~/.n2n-nexus`) is not imported: the host does not read it and leaves it in place. The client still keeps one file in that folder, `discovered-endpoint`, the cached result of `discover`.
+Data of n2n-nexus before 0.9.0 (`~/.n2n-nexus`) is not imported: the host does not read it and leaves it in place. The client keeps files of its own, some of them in that folder, on every machine it is installed on:
+
+| Path | Content |
+| --- | --- |
+| `~/.n2n-nexus/discovered-endpoint` | the cached result of `discover` |
+| `~/.n2n-nexus/unreachable-endpoint` | the host address that last did not answer; tool calls leave it alone for a minute |
+| `~/.n2n-nexus/launches/` | records of the worker conversations started with `n2n-nexus launch` |
+| `~/.local/state/n2n-nexus/claude-wake/` | files that hand a wake to a Claude Code conversation, with the text of the message until it is taken |
+| `~/.local/state/n2n-nexus/client-update/` | state of the automatic client update: lock, unfinished update, last failure |
+| `~/.local/share/n2n-nexus/updates/client-choice` (Windows: `%LOCALAPPDATA%\n2n-nexus\updates\client-choice`) | whether the client updates itself |
+
+These paths are the same on Windows, where `~` is `%USERPROFILE%`, except for the last one. What `install` writes into the configuration of your AI clients is listed in the [install guide](INSTALL.md).

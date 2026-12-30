@@ -24,7 +24,7 @@ import {
     ANTIGRAVITY_EVENTS, ANTIGRAVITY_HOOK_NAME, RULE_MARK, antigravityGrantFiles, antigravityHookCommands, antigravityHooksFile, antigravityRuleFile, grantsIn, waiterCommand, waiterGrant
 } from "./antigravity.js";
 import { onPath } from "./client-command.js";
-import { CLAUDE_EVENTS, hookEndpoint, isOurs, ourCommands, parseAntigravityHookCommand, parseHookCommand } from "./hook-command.js";
+import { CLAUDE_EVENTS, CODEX_EVENTS, hookEndpoint, isOurs, ourCommands, parseAntigravityHookCommand, parseHookCommand } from "./hook-command.js";
 import { type InstructionClient, instructionFilesStatus } from "./install.js";
 import { MCP_PACKAGE, VERSIONED_NODE_DIR, probeNode } from "./node-runtime.js";
 import { configFile, readConfig, readJsonObject } from "./hook-config.js";
@@ -73,15 +73,15 @@ export async function checkHost(endpoint: string): Promise<Check> {
 
 type ClaudeEntry = { command: string; asyncRewake?: boolean; timeout?: number };
 
-/** Only an unrestricted Nexus command covers every occurrence of the event. */
-function claudeEntries(config: { hooks?: Record<string, unknown> }, event: string): ClaudeEntry[] {
+/** Only an unrestricted Nexus command covers every occurrence of the event. Codex's hooks.json has the form of Claude Code's hooks. */
+function claudeEntries(config: { hooks?: Record<string, unknown> }, event: string, client: "claude" | "codex" = "claude"): ClaudeEntry[] {
     const groups = config.hooks?.[event];
     if (!Array.isArray(groups)) return [];
     const entries: ClaudeEntry[] = [];
     for (const group of groups) {
         if (!Array.isArray(group?.hooks) || ![undefined, "", "*", ".*"].includes(group.matcher)) continue;
         for (const entry of group.hooks) {
-            if (entry?.type === "command" && isOurs(entry, "claude")) entries.push(entry);
+            if (entry?.type === "command" && isOurs(entry, client)) entries.push(entry);
         }
     }
     return entries;
@@ -133,11 +133,6 @@ async function doctorHosts(endpoints: Set<string>): Promise<boolean> {
     return passed;
 }
 
-
-/**
- * Check one client; prints the report and returns whether everything passed, or undefined when nothing is installed.
- * Adds the endpoints its hook and MCP commands use to `endpoints`, falling back to defaultEndpoint.
- */
 /** The MCP server registration of `client`: whether there is one (reported), and the endpoints it names. */
 function doctorMcp(client: HookClient, endpoints: Set<string>, defaultEndpoint: string, report: (label: string, check: Check) => void, mcp: ReturnType<typeof readMcpCommand>): void {
     const mcpFile = mcpConfigFile(client);
@@ -254,6 +249,10 @@ function doctorAntigravity(endpoints: Set<string>, defaultEndpoint: string): boo
     return !failed;
 }
 
+/**
+ * Check one client; prints the report and returns whether everything passed, or undefined when nothing is installed.
+ * Adds the endpoints its hook and MCP commands use to `endpoints`, falling back to defaultEndpoint.
+ */
 function doctorClient(client: HookClient, endpoints: Set<string>, defaultEndpoint: string, named: boolean): boolean | undefined {
     if (client === "pi") return doctorPi(endpoints, defaultEndpoint);
     if (client === "antigravity") {
@@ -300,6 +299,12 @@ function doctorClient(client: HookClient, endpoints: Set<string>, defaultEndpoin
         for (const hook of CLAUDE_WAKE_HOOKS) {
             report(`${hook.label} in ${hooksFile}`, checkClaudeWake(claudeEntries(config, hook.event), hook));
         }
+    }
+    if (client === "codex" && commands.size > 0) {
+        const missing = CODEX_EVENTS.filter(event => !claudeEntries(config, event, client).some(entry => !isWait(entry)));
+        // The waits that Stop and Interrupt start are what wakes the conversation.
+        for (const event of ["Stop", "Interrupt"]) if (!claudeEntries(config, event, client).some(isWait)) missing.push(`${event} background wait`);
+        report(`Codex hooks in ${hooksFile}`, missing.length ? bad(`missing or restricted: ${missing.join(", ")}`) : ok("all events"));
     }
     if (commands.size > 0) doctorInstructions(client, report);
     doctorMcp(client, endpoints, defaultEndpoint, report, mcp);

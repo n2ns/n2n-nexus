@@ -6,19 +6,21 @@
 
 ## [未发布]
 
-Host、npm 客户端、老六和 AI Worker 要一起升级：协议版本升到 7，新旧版本不能混用。
+老六和 AI Worker 要和 Host 一起换新版。旧 Host 会拒绝新版的它们；新 Host 只让旧版以旧名 `mr-six` 接入，看不到已经转到新名下的消息和任务。0.23.0 的 Claude Code、Codex、pi、Antigravity hooks、MCP 服务器和 Chrome 扩展可以继续配合新 Host（调用已删除的工具 `upload_project_asset` 会得到 "Unknown tool"），npm 客户端照常自动更新。Host 的数据库有变，需要手动升级。请尽快升级：在 Codex 和 pi 里按 Esc 的修复需要新 Host 和新客户端都到位。
 
 ### 新增
 
 - 客户端可以在连接上用 `watchTasks` 订阅任务列表。Host 先发送一次全部列表，之后只推送变化，客户端不必再反复调用 `list_tasks`。变化不会唤醒模型。
 - macOS 上可以用 `n2n-nexus-host install` 从解压后的发布包安装或升级，装在 `~/Applications/N2N Nexus`。
 - 别的安装器可以用 `n2n-nexus-host install --if-absent` 装好 Host：电脑上没有时才安装并启动，全程不提问，用一行 JSON 回答结果。
+- 任何程序都可以用自己的 client 名接入，Host 不再有固定的客户端名单。接法见 `docs/TOOLS_REFERENCE_zh.md` 的“接入你自己的程序”。
+- 直接调用 Host 的程序在后台等待的应答里还会得到结构化内容：`messages`、`notices` 和 `meetings`，正文完整，任务汇报带任务、状态和正文。`wake` 里的文字不变。
 
 ### 变更
 
-- 客户端 `mr-six` 改名为 `sixer`，会话 ID（`sixer:worker`）、会话名和 `n2n-nexus install`、`uninstall`、`doctor` 命令都用新名字。Host 首次启动时会把已保存的会话、消息、任务和会议里的旧名一起改过来。
-- `n2n-nexus install sixer` 把 `hooks.json` 和 `mcp.json` 写到老六和 AI Worker 现在读取的设置文件旁边，即 `nexus` 目录。环境变量 `MR_SIX_CONFIG` 换成 `NEXUS_CONFIG`。
 - `n2n-nexus-host control` 供任何程序管理 Host，命令有 `status`、`lan`、`autostart`、`update-check` 和 `update-install`。后两条现在升级 Host 自己，做法和 `auto-update run` 相同，回答 `{ ok, version, available }`。`status` 不再包含 `update`、`hostId` 和 `relays`。
+- 客户端 `mr-six` 改名为 `sixer`；AI Worker 用自己的名字 `ai-worker`（会话 `ai-worker:worker`，原来是 `mr-six:worker`）。Host 首次启动时会把已保存的会话、消息、任务和会议里的旧名一起改过来。
+- 长连接（`/api/link`）拒绝钩子客户端的名字 `claude`、`codex`、`pi` 和 `antigravity`。
 
 ### 修复
 
@@ -46,6 +48,13 @@ Host、npm 客户端、老六和 AI Worker 要一起升级：协议版本升到 
 - Chrome 扩展：模型读取消息时连接断开，或者消息恰好在你自己发送时到达，消息都不再丢失。
 - 老六、AI Worker 或网页对话已经收到但还没确认的消息，在 Host 被强制结束后会重新送达，不再丢失。Windows 上安装新版本时就是这样结束正在运行的 Host 的。
 - 桌面更新没有装上时，会报告原因和安装日志的位置，不再毫无痕迹。托盘会弹出通知。
+- 在 Codex 里按 Esc 停止一轮后，对话不再半小时一直显示为工作中。按 Esc 之后，Codex 自己可能会扣住由别人发起的轮次，直到你继续对话，这时新消息随你的下一条输入送达。hooks 会自动更新；缺少新的 hook 时 `n2n-nexus doctor` 会提示，运行 `n2n-nexus install codex` 即可补上。
+- pi 在按 Esc、`/reload` 之后，以及第一次输入之前，都能被消息叫醒。按 Esc 时正在等待的消息留到你下次输入时送达。
+- 网页对话在约 25 条消息都用到工具调用之后，仍能继续接收消息。
+- Host 重启时，Chrome 扩展会保留正在等待送入的消息，之后只送入一次。
+- Host 所在的电脑关机时，每次工具调用不再都卡约 15 秒。地址没有回应后，工具调用一分钟内不再尝试它，你下次发消息时会重试。
+- Host 恢复后，空闲对话最多 30 秒就重新上线，不再要等最多 5 分钟。
+- 对话换了工作目录后会显示新目录，按 `project` 的 `broadcast` 能发给正确的会话。
 - 客户端在请求（如 `cancel_task`）进行到一半时断开，不再让所有会话一起变成离线。
 - 任务取消后，正在做它的会话会收到通知并被唤醒。以前它毫不知情，会继续做下去。
 - 仍在参加进行中会议的会话，7 天没有活动也不再被清理，会议的已读位置得以保留。

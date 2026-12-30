@@ -6,19 +6,21 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-Upgrade Host, the npm client, Sixer and AI Worker together: the contract version is 7 and the older ones do not work with the new ones.
+Replace Sixer and AI Worker together with the Host. An older Host refuses the new ones. The new Host lets the older ones connect only under their old name `mr-six`, without the messages and tasks it moved to the new names. The hooks of Claude Code, Codex, pi and Antigravity, the MCP server and the Chrome extension of 0.23.0 go on working with the new Host (a call of the removed tool `upload_project_asset` is answered with "Unknown tool"), and the npm client updates itself as usual. The Host has to be upgraded by hand, because its database changes. Do it soon: the fixes for pressing Esc in Codex and pi need the new Host and the new client.
 
 ### Added
 
 - Clients can subscribe to the task list on a link with `watchTasks`. The Host sends the tasks once and then every change, so clients no longer have to call `list_tasks` repeatedly. Changes do not wake a model.
 - `n2n-nexus-host install` works on macOS: it installs or upgrades from an extracted release in `~/Applications/N2N Nexus`.
 - `n2n-nexus-host install --if-absent` lets another installer set up the Host. It installs and starts it only when the computer has none, asks nothing and answers with one line of JSON.
+- Any program can connect under a client name of its own: the Host no longer has a list of clients. `docs/TOOLS_REFERENCE.md` has a short guide, "Connect your own program".
+- A background wait gives a program that calls the Host itself the news as data, too: `messages`, `notices` and `meetings`, with whole texts and the task, status and text of a report. The text in `wake` is unchanged.
 
 ### Changed
 
-- The client `mr-six` is called `sixer`, in session ids (`sixer:worker`), names and the commands `n2n-nexus install`, `uninstall` and `doctor`. The Host renames the saved sessions, messages, tasks and meetings when it first starts.
-- `n2n-nexus install sixer` writes `hooks.json` and `mcp.json` beside the settings file that Sixer and AI Worker read now, in the folder `nexus`. `NEXUS_CONFIG` replaces `MR_SIX_CONFIG`.
 - `n2n-nexus-host control` manages the Host for any program: `status`, `lan`, `autostart`, `update-check` and `update-install`. The two update commands now upgrade the Host itself, as `auto-update run` does, and answer `{ ok, version, available }`. `status` no longer has `update`, `hostId` and `relays`.
+- The client `mr-six` is called `sixer`, and AI Worker has a name of its own, `ai-worker` (session `ai-worker:worker`, before `mr-six:worker`). The Host renames the saved sessions, messages, tasks and meetings when it first starts.
+- A link (`/api/link`) refuses the names of the hook clients `claude`, `codex`, `pi` and `antigravity`.
 
 ### Fixed
 
@@ -46,6 +48,13 @@ Upgrade Host, the npm client, Sixer and AI Worker together: the contract version
 - Chrome extension: a message is no longer lost when the connection breaks while the model reads it, or when it arrives just as you send a message of your own.
 - A message that Sixer, AI Worker or a web conversation had received but not yet confirmed is delivered again after the Host was killed, instead of being lost. On Windows, installing another version ends the running Host that way.
 - A desktop update that was not installed is reported with its reason and the installation log, instead of leaving no trace. The tray shows a notice.
+- A Codex conversation whose turn you stop with Esc no longer shows as working for half an hour. Codex itself may hold back turns that others start after Esc until you go on; new messages then come with your next prompt. The hooks update themselves; `n2n-nexus doctor` tells when the new one is missing, and `n2n-nexus install codex` adds it.
+- pi is woken by messages after Esc, after `/reload` and before its first prompt. Messages that waited when you pressed Esc stay for your next prompt.
+- A web conversation goes on receiving messages after about 25 of them were answered with tool calls.
+- The Chrome extension keeps a message that waits to be typed when the Host restarts, and types it once.
+- When the Host's computer is off, a tool call is no longer held up by about 15 seconds each time. Once an address did not answer, tool calls leave it alone for a minute; your next prompt tries it again.
+- Idle conversations are back online at most 30 seconds after the Host, no longer up to 5 minutes.
+- A conversation that moved to another directory shows the new one, and `broadcast` with `project` reaches the right sessions.
 - All sessions no longer go offline at once when a client disconnects in the middle of a request, such as `cancel_task`.
 - When a task is cancelled, the session that works on it is told and woken. Before, it went on working without knowing.
 - A session that takes part in an active meeting is no longer deleted after 7 days without activity, so it keeps what it has read of the meeting.

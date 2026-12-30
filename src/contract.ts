@@ -98,14 +98,14 @@ export const HOOK_REQUEST_TIMEOUT_MS: number = contract.timing.hookRequestTimeou
 export const WAIT_HOOK_TIMEOUT_SEC: number = contract.timing.waitHookTimeoutSec;
 /** `timeout` (seconds) written into the client hook configuration. */
 export const HOOK_TIMEOUT_SEC: number = contract.timing.hookTimeoutSec;
-/** `timeout` (seconds) of the Codex SessionEnd hook: Codex clamps a longer one to 3 s and warns about it. */
-export const CODEX_SESSION_END_TIMEOUT_SEC: number = contract.timing.codexSessionEndTimeoutSec;
-/** HTTP timeout of a SessionEnd hook, which is not resent after a timeout so it ends within CODEX_SESSION_END_TIMEOUT_SEC. */
+/** `timeout` (seconds) of the Codex SessionEnd and Interrupt hooks: Codex clamps a longer one to 3 s and warns about it. */
+export const CODEX_SHORT_HOOK_TIMEOUT_SEC: number = contract.timing.codexSessionEndTimeoutSec;
+/** HTTP timeout of a hook that is not resent after a timeout, so that it ends within CODEX_SHORT_HOOK_TIMEOUT_SEC. */
 export const SESSION_END_REQUEST_TIMEOUT_MS: number = contract.timing.sessionEndRequestTimeoutMs;
 /**
  * After a failed `codex queue`, the Codex wait asks again after the first
  * delay, doubled on each failure, and gives up once it would reach the maximum
- * (nextQueueRetry). The maximum also caps the wait's reconnect delay.
+ * (nextQueueRetry).
  */
 export const WAKE_RETRY_FIRST_DELAY_MS: number = contract.timing.wakeRetryFirstDelayMs;
 export const WAKE_RETRY_MAX_DELAY_MS: number = contract.timing.wakeRetryMaxDelayMs;

@@ -35,7 +35,7 @@ describe("pi extension", () => {
     it("registers the session at start and gives its introduction for the next prompt", async () => {
         const s = ids()("start");
         const pi = await started(s);
-        expect(await kit.profile(`pi:${s}`)).toMatchObject({ client: "pi", cwd: "/work/proj", status: "idle" });
+        expect(await kit.profile(`pi:${s}`)).toMatchObject({ client: "pi", cwd: "/work/proj", status: expect.stringMatching(/^(idle|listening)$/) });
         expect(pi.customMessages).toHaveLength(1);
         expect(pi.customMessages[0].opts).toEqual({ deliverAs: "nextTurn" });
         expect(pi.customMessages[0].msg).toMatchObject({ customType: "n2n-nexus", display: false });
@@ -49,9 +49,12 @@ describe("pi extension", () => {
         await kit.hook("codex", "SessionStart", sender);
         const to = (await kit.profile(`pi:${s}`))!.name;
 
-        // Waiting for the prompt: the run starts with the message as context.
+        // Waiting for the prompt, as after an interrupt: the run starts with the message as context.
+        await pi.emit("before_agent_start", { messageType: "user", prompt: "hi" }, ctxOf(s));
         await kit.send(sender, to, "first note");
-        const prompt = await pi.emit("before_agent_start", { messageType: "user", prompt: "hi" }, ctxOf(s)) as { message: { content: string } };
+        await pi.emit("agent_settled", { aborted: true }, ctxOf(s));
+        await until(async () => (await kit.status(`pi:${s}`)) === "listening");
+        const prompt = await pi.emit("before_agent_start", { messageType: "user", prompt: "go on" }, ctxOf(s)) as { message: { content: string } };
         expect(prompt.message).toMatchObject({ customType: "n2n-nexus", display: false });
         expect(prompt.message.content).toContain("first note");
         expect(await kit.status(`pi:${s}`)).toBe("working");
@@ -114,7 +117,7 @@ describe("pi extension", () => {
         expect(other.payload.error).toBe(NO_AGENT_SESSION_ERROR);
     });
 
-    it("does not continue a run the user aborted: Stop is not sent and nothing wakes the session", async () => {
+    it("does not continue a run the user aborted with what waited: that stays for the user's next prompt", async () => {
         const s = ids()("abort");
         const sender = ids()("sender");
         const pi = await started(s);
@@ -123,15 +126,46 @@ describe("pi extension", () => {
         await kit.send(sender, (await kit.profile(`pi:${s}`))!.name, "while you were busy");
         const before = hooks.started();
         await pi.emit("agent_settled", { aborted: true }, ctxOf(s));
-        // Only Interrupt runs. A Stop or background wait would deliver the pending message.
-        await hooks.done();
-        expect(hooks.started()).toBe(before + 1);
-        expect(await kit.status(`pi:${s}`)).toBe("idle");
+        // Interrupt and the background wait run, no Stop. The wait has looked for messages once it shows as listening.
+        await until(async () => (await kit.status(`pi:${s}`)) === "listening");
+        expect(hooks.started()).toBe(before + 2);
+        await new Promise((resolve) => setTimeout(resolve, 500));
         expect(pi.userMessages).toEqual([]);
         // The message is still to be announced: the user's next prompt gets it.
         const prompt = await pi.emit("before_agent_start", { messageType: "user", prompt: "next" }, ctxOf(s)) as { message: { content: string } };
         expect(prompt.message.content).toContain("while you were busy");
         expect(pi.userMessages).toEqual([]);
+    });
+
+    it("wakes pi for a message that comes after the user aborted a run, without what waited before", async () => {
+        const s = ids()("abort-wake");
+        const sender = ids()("sender");
+        const pi = await started(s);
+        await kit.hook("codex", "SessionStart", sender);
+        const to = (await kit.profile(`pi:${s}`))!.name;
+        await pi.emit("before_agent_start", { messageType: "user", prompt: "hi" }, ctxOf(s));
+        await kit.send(sender, to, "before the abort");
+        await pi.emit("agent_settled", { aborted: true }, ctxOf(s));
+        await until(async () => (await kit.status(`pi:${s}`)) === "listening");
+        await kit.send(sender, to, "after the abort");
+        await until(() => pi.userMessages.length === 1);
+        expect(pi.userMessages[0].text).toContain("after the abort");
+        expect(pi.userMessages[0].text).not.toContain("before the abort");
+    });
+
+    it.each(["startup", "reload"])("wakes pi for a message before its first prompt after %s", async (reason) => {
+        const s = ids()(`first-${reason}`);
+        const sender = ids()("sender");
+        let pi = await started(s);
+        await kit.hook("codex", "SessionStart", sender);
+        if (reason === "reload") {
+            await pi.emit("session_shutdown", { reason }, ctxOf(s));
+            pi = await started(s);
+        }
+        await until(async () => (await kit.status(`pi:${s}`)) === "listening");
+        await kit.send(sender, (await kit.profile(`pi:${s}`))!.name, "are you there");
+        await until(() => pi.userMessages.length === 1);
+        expect(pi.userMessages[0].text).toContain("are you there");
     });
 
     it("keeps the session when pi reloads its extensions", async () => {
@@ -144,7 +178,7 @@ describe("pi extension", () => {
     it("ends the session when pi shuts down, and the session is offline", async () => {
         const s = ids()("end");
         const pi = await started(s);
-        expect(await kit.status(`pi:${s}`)).toBe("idle");
+        await until(async () => (await kit.status(`pi:${s}`)) === "listening");
         await pi.emit("session_shutdown", { reason: "quit" }, pi.shutdownCtx);
         expect(await kit.status(`pi:${s}`)).toBe("offline");
     });
