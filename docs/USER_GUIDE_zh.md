@@ -190,4 +190,15 @@ host 把全部协作数据保存在数据目录里的一个 SQLite 数据库中�
 
 后台服务，以及自己运行 host 时的托盘，把日志写到日志目录的 `host.log`（单个 10 MB，保留 3 个旧文件）；托盘自己的日志写到同一目录的 `tray.log`；`n2n-nexus-host serve` 输出到标准错误。启动时的后台升级检查会把结果写到同一日志目录的 `update.log`。host 删除哪些数据、什么时候删，见[架构说明](ARCHITECTURE_zh.md#清理与保留期)。
 
-n2n-nexus 0.9.0 之前的数据（`~/.n2n-nexus`）不会导入：host 不读取它，也不动它。客户端在这个文件夹里仍保留一个文件 `discovered-endpoint`，即 `discover` 的缓存结果。
+n2n-nexus 0.9.0 之前的数据（`~/.n2n-nexus`）不会导入：host 不读取它，也不动它。客户端自己的文件在别处，装了客户端的每台机器上都有：
+
+| 路径 | 内容 |
+| --- | --- |
+| `~/.n2n-nexus/discovered-endpoint` | `discover` 的缓存结果 |
+| `~/.n2n-nexus/unreachable-endpoint` | 最近一次没有回应的 host 地址，工具调用在一分钟内不再尝试它 |
+| `~/.n2n-nexus/launches/` | 用 `n2n-nexus launch` 启动的工作会话的记录 |
+| `~/.local/state/n2n-nexus/claude-wake/` | 把唤醒交给 Claude Code 对话的文件，消息正文被取走前存在这里 |
+| `~/.local/state/n2n-nexus/client-update/` | 客户端自动更新的状态：锁、未完成的更新、上次失败的原因 |
+| `~/.local/share/n2n-nexus/updates/client-choice`（Windows：`%LOCALAPPDATA%\n2n-nexus\updates\client-choice`） | 客户端是否自动更新 |
+
+除最后一个外，Windows 上的路径相同，`~` 就是 `%USERPROFILE%`。`install` 写进各 AI 客户端配置的内容见[安装说明](INSTALL_zh.md)。

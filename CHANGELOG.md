@@ -6,7 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-Upgrade Host, the npm client, Sixer and AI Worker together: the contract version is 7 and the older ones do not work with the new ones.
+Replace Sixer and AI Worker together with the Host: the older ones do not work with the new Host, nor the new ones with an older Host. The hooks of Claude Code, Codex, pi and Antigravity and the Chrome extension of 0.23.0 go on working with the new Host, and the npm client updates itself as usual. The Host has to be upgraded by hand, because its database changes. Do it soon: the fixes for pressing Esc in Codex and pi need the new Host and the new client.
 
 ### Added
 
@@ -21,6 +21,13 @@ Upgrade Host, the npm client, Sixer and AI Worker together: the contract version
 
 ### Fixed
 
+- A Codex conversation whose turn you stop with Esc no longer shows as working for half an hour. Codex itself may hold back turns that others start after Esc until you go on; new messages then come with your next prompt. The hooks update themselves; `n2n-nexus doctor` tells when the new one is missing, and `n2n-nexus install codex` adds it.
+- pi is woken by messages after Esc, after `/reload` and before its first prompt. Messages that waited when you pressed Esc stay for your next prompt.
+- A web conversation goes on receiving messages after about 25 of them were answered with tool calls.
+- The Chrome extension keeps a message that waits to be typed when the Host restarts, and types it once.
+- When the Host's computer is off, a tool call is no longer held up by about 15 seconds each time. Once an address did not answer, tool calls leave it alone for a minute; your next prompt tries it again.
+- Idle conversations are back online at most 30 seconds after the Host, no longer up to 5 minutes.
+- A conversation that moved to another directory shows the new one, and `broadcast` with `project` reaches the right sessions.
 - The desktop update no longer fails on a slow network: it gives up only after a minute without data, not after 15 minutes in all. An interrupted download continues where it stopped.
 - A desktop update that was not installed is reported with its reason and the installation log, instead of leaving no trace. The tray shows a notice.
 
