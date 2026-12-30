@@ -258,6 +258,8 @@ describe("n2n-nexus hook, forwarding", () => {
         const plan = await ask("ExitPlanMode", { plan: "p" }, { approval: { allow: false, message: "smaller" } });
         expect(plan.approval).toMatchObject({ kind: "plan", input: { plan: "p" } });
         expect(plan.decision).toEqual(decided({ behavior: "deny", message: "smaller" }));
+        const agreed = await ask("ExitPlanMode", { plan: "p" }, { approval: { allow: true } });
+        expect(agreed.decision).toEqual(decided({ behavior: "allow", updatedInput: { plan: "p" } }));
         const long = await ask("Write", { content: "界".repeat(30_000) }, { gone: true });
         expect(long).toEqual({ count: 1, approval: { kind: "permission", via: "approve", tool: "Write", truncated: true }, decision: "" });
     });
@@ -269,7 +271,7 @@ describe("n2n-nexus hook, forwarding", () => {
             await runHook(["codex", "--endpoint", fake.endpoint], JSON.stringify({ ...base, ...event }));
             return (fake.requests[0].body as { input: Record<string, unknown> }).input;
         };
-        const tool_input = { questions: [{ question: "Color?", options: ["green", "red"] }] };
+        const tool_input = { questions: [{ title: "Color?", options: ["green", "red"] }] };
         expect((await send({ hook_event_name: "PreToolUse", tool_name: "request_user_input_async", tool_use_id: "c1", tool_input })).approval).toEqual({
             kind: "question", via: "say", tool: "request_user_input_async", input: tool_input, truncated: false,
             questions: [{ question: "Color?", header: "", options: [{ label: "green", description: "" }, { label: "red", description: "" }], multiSelect: false }]

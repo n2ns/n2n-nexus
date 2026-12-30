@@ -237,10 +237,16 @@ func TestCodexQuestions(t *testing.T) {
 	answer("c1", 1)
 	l.removed(p.ID, "computer")
 
+	// An ordinary prompt during the turn leaves the question open, one after it answers it.
 	p = ask("c2")
+	h.hook("codex", "UserPromptSubmit", "s")
+	h.hook("codex", "Stop", "s")
+	h.hook("codex", "UserPromptSubmit", "s")
+	l.removed(p.ID, "computer")
+	p = ask("c3")
 	h.direct("phone", "send", map[string]any{"to": "codex:s", "text": "green, an apple"})
 	l.removed(p.ID, "answered")
-	p = ask("c3")
+	p = ask("c4")
 	h.hook("codex", "SessionEnd", "s")
 	l.removed(p.ID, "gone")
 }
