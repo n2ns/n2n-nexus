@@ -65,7 +65,7 @@ func TestPiInterruptAfterAHostRestart(t *testing.T) {
 	eq(t, h.status("pi:p"), "working")
 }
 
-// A host that keeps what waited says so with each Interrupt; an older one answers nothing, and pi then opens no wait.
+// A host that keeps what waited says so with each Interrupt: pi opens its wait only then.
 func TestPiInterruptSaysThatTheHostHolds(t *testing.T) {
 	h := start(t)
 	h.hook("pi", "SessionStart", "p")

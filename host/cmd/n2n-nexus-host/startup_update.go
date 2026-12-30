@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"time"
 
 	"github.com/gofrs/flock"
@@ -244,32 +243,4 @@ func lockPreferences(ctx context.Context, dir string) (*flock.Flock, error) {
 		return nil, fmt.Errorf("host update preferences are busy")
 	}
 	return lock, nil
-}
-
-// Move only the binding for the old default. Startup checks may be disabled
-// and a manually chosen root may differ from the background service's root.
-func migrateUpdateRoot(old, next string) error {
-	file, err := updateRootFile()
-	if err != nil {
-		return err
-	}
-	if _, err := os.Stat(file); os.IsNotExist(err) {
-		return nil
-	} else if err != nil {
-		return err
-	}
-	lock, err := lockPreferences(context.Background(), filepath.Dir(file))
-	if err != nil {
-		return err
-	}
-	defer lock.Unlock()
-	setting, err := readUpdateSetting(file)
-	if err != nil || setting == nil {
-		return err
-	}
-	if !strings.EqualFold(filepath.Clean(setting.Executable), old) {
-		return nil
-	}
-	setting.Executable = next
-	return writeUpdateSetting(file, *setting)
 }

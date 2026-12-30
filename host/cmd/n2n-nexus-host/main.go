@@ -339,7 +339,7 @@ func install(args []string) int {
 		fmt.Fprintf(os.Stderr, "install: unexpected argument %q\n", fs.Arg(0))
 		return 2
 	}
-	o := service.SelfInstallOptions{Exe: executable(), Dir: *dir, Out: os.Stdout, MigrateUpdateRoot: migrateUpdateRoot}
+	o := service.SelfInstallOptions{Exe: executable(), Dir: *dir, Out: os.Stdout}
 	if *ifAbsent {
 		o.Out = os.Stderr
 		found, installed, err := service.InstallIfAbsent(o)

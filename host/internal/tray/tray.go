@@ -71,12 +71,6 @@ func Run(o Options, checkUpdate func(string, *log.Logger)) error {
 		return err
 	}
 	defer lock.Release()
-	// A tray of an earlier version holds only the lock of its host.
-	if info, err := host.ReadLock(o.DataDir); err == nil && info.Held && info.Role == host.RoleTray {
-		a.logger.Printf("the tray with PID %d already runs the host for %s", info.PID, o.DataDir)
-		notify(a.t.Tooltip, a.t.AlreadyOpen)
-		return nil
-	}
 	a.checkUpdate = checkUpdate
 	relaunch := make(chan struct{}, 1)
 	a.onUpdate = func() {

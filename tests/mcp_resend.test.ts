@@ -78,7 +78,7 @@ class FixedPortHost {
     }
 }
 
-describe("MCP adapter requestId generation, retry and 0.23.0 host compatibility", () => {
+describe("MCP adapter requestId generation and retry", () => {
     const cleanups: Array<() => Promise<void> | void> = [];
     afterEach(async () => {
         for (const fn of cleanups.splice(0).reverse()) await fn();
@@ -304,80 +304,6 @@ describe("MCP adapter requestId generation, retry and 0.23.0 host compatibility"
         expect(text).toMatch(/may already have been delivered/i);
         expect(text).toMatch(/content is still here/i);
         expect(text).toContain(`with requestId "${seenIds[0]}"`);
-    });
-
-    it("against a 0.23.0 host (no requestId on reply/broadcast/report_task), omits requestId, retries only before connect, and never duplicates on timeout", async () => {
-        // Simulate 0.23.0 tools: report_task has additionalProperties:false and NO requestId; reply/broadcast have NO requestId.
-        const oldTools = [
-            { name: "reply", description: "r", inputSchema: { type: "object", properties: { messageId: { type: "string" }, text: { type: "string" } }, required: ["messageId", "text"] } },
-            { name: "broadcast", description: "b", inputSchema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] } },
-            { name: "report_task", description: "rt", inputSchema: { type: "object", additionalProperties: false, properties: { taskId: { type: "string" }, dispatchId: { type: "string" }, status: { type: "string" }, report: { type: "string" }, expectedRevision: { type: "integer" } }, required: ["taskId", "dispatchId", "status", "report", "expectedRevision"] } }
-        ];
-        const port = await closedPort();
-        const receivedPayloads: Array<Record<string, unknown>> = [];
-        let hang = false;
-
-        const startOldHost = () => listen((req, res) => {
-            const chunks: Buffer[] = [];
-            req.on("data", (c) => chunks.push(c));
-            req.on("end", () => {
-                if (req.url === "/api/tools") {
-                    res.end(JSON.stringify({ tools: oldTools }));
-                    return;
-                }
-                const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-                receivedPayloads.push(parsed.args);
-                if (parsed.tool === "report_task" && "requestId" in parsed.args) {
-                    res.writeHead(400, { "content-type": "application/json" });
-                    res.end(JSON.stringify({ ok: false, error: "Invalid arguments: additionalProperties" }));
-                    return;
-                }
-                if (hang) {
-                    setTimeout(() => { if (!res.destroyed) res.end(JSON.stringify({ ok: true, result: { messageId: "late" } })); }, 800);
-                    return;
-                }
-                res.end(JSON.stringify({ ok: true, result: { taskId: "t1", dispatchId: "d1", status: "completed", revision: 1, applied: true, messageId: "m1" } }));
-            });
-        }, port);
-
-        let oldHost = await startOldHost();
-        cleanups.push(async () => { await oldHost.close().catch(() => { }); });
-
-        process.env.NEXUS_ENDPOINT = oldHost.endpoint;
-        process.env.NEXUS_INSTANCE_ID = "old-host-test";
-        const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-        const proxy = new NexusServer({ retryIntervalMs: 50, requestTimeoutMs: 250, resendTimeoutMs: 3000, resendDelayMs: 40 });
-        cleanups.push(() => proxy.shutdown());
-        await proxy.run({ transport: serverSide });
-        const client = new Client({ name: "codex-mcp-client", version: "1.0" });
-        cleanups.push(() => client.close());
-        await client.connect(clientSide);
-        await client.listTools();
-
-        // 1. report_task against 0.23.0 host while host is down -> retries before connect, omits requestId, succeeds once host is back.
-        await oldHost.close();
-        const upTimer = setTimeout(() => { void startOldHost().then((h) => { oldHost = h; }); }, 200);
-        cleanups.push(() => clearTimeout(upTimer));
-        const rt = await client.callTool({
-            name: "report_task",
-            arguments: { taskId: "t1", dispatchId: "d1", status: "completed", report: "ok", expectedRevision: 0 },
-            _meta: { sessionId: "r" }
-        });
-        expect(rt.isError).toBeFalsy();
-        expect(receivedPayloads).toHaveLength(1);
-        expect(receivedPayloads[0]).not.toHaveProperty("requestId");
-
-        // 2. reply against 0.23.0 host when host accepts connection and times out -> MUST NOT retry (no duplicate send!).
-        hang = true;
-        receivedPayloads.length = 0;
-        const timedOut = await client.callTool({
-            name: "reply",
-            arguments: { messageId: "m0", text: "once only" },
-            _meta: { sessionId: "r" }
-        });
-        expect(timedOut.isError).toBe(true);
-        expect(receivedPayloads).toHaveLength(1);
-        expect(receivedPayloads[0]).not.toHaveProperty("requestId");
     });
 
     it("replays a saved Claude PreToolUse binding when the host was down during PreToolUse or restarted before reply", async () => {

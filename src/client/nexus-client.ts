@@ -111,8 +111,7 @@ export class NexusClient {
                             reject(new NexusToolError(typeof error === "string" && error ? error : `HTTP ${status}`, status));
                         } else {
                             if (path === "/api/tools" && Array.isArray((parsed as { tools?: unknown } | null)?.tools)) {
-                                // Older hosts omit the header. A later upgrade must still invalidate their list.
-                                this.toolsRevision = res.headers["x-nexus-tools"]?.toString() || "legacy";
+                                this.toolsRevision = res.headers["x-nexus-tools"]?.toString();
                             }
                             resolve(parsed as T);
                         }

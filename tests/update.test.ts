@@ -50,32 +50,21 @@ it("never executes a scheduler script from the user profile through the manual c
     expect(spawnSync).not.toHaveBeenCalled();
 });
 
-it("prefers the branded Windows installation even with the old default on PATH", () => {
+it("finds the default Windows installation, and one on PATH first", () => {
     const local = path.resolve("Local");
-    const old = path.join(local, "Programs", "n2n-nexus-host");
     const next = path.join(local, "Programs", "N2N Nexus", "n2n-nexus-host.exe");
+    const custom = path.join(path.resolve("custom"), "n2n-nexus-host.exe");
     vi.stubEnv("LOCALAPPDATA", local);
-    vi.stubEnv("PATH", old);
-    const legacy = path.join(old, "n2n-nexus-host.exe");
-    const files = new Set([next, legacy]);
+    vi.stubEnv("PATH", path.dirname(custom));
+    const files = new Set([next]);
     vi.spyOn(fs, "statSync").mockImplementation(file => ({ isFile: () => files.has(String(file)) }) as fs.Stats);
     vi.mocked(spawnSync).mockReturnValue(statusResult("N2N Nexus Host dev"));
     const original = process.platform;
     try {
         Object.defineProperty(process, "platform", { value: "win32" });
         expect(localHostCommand()?.exe).toBe(next);
-        vi.stubEnv("PATH", "");
-        expect(localHostCommand()?.exe).toBe(next);
-        const pending = path.join(path.dirname(next), ".n2n-nexus-host-migration-pending");
-        files.add(pending);
-        expect(localHostCommand()?.exe).toBe(legacy);
-        files.delete(pending);
-        files.delete(next);
-        expect(localHostCommand()?.exe).toBe(legacy);
-        const custom = path.resolve("custom");
-        files.add(path.join(custom, "n2n-nexus-host.exe"));
-        vi.stubEnv("PATH", custom);
-        expect(localHostCommand()?.exe).toBe(path.join(custom, "n2n-nexus-host.exe"));
+        files.add(custom);
+        expect(localHostCommand()?.exe).toBe(custom);
     } finally {
         Object.defineProperty(process, "platform", { value: original });
     }
@@ -123,7 +112,7 @@ it.each(["win32", "darwin"])("finds the host in its install folder on %s when PA
 });
 
 it("does not run a host updater that lacks status, and still upgrades the client", async () => {
-    vi.stubEnv("PATH", path.resolve("legacy"));
+    vi.stubEnv("PATH", path.resolve("other"));
     vi.spyOn(fs, "statSync").mockImplementation(() => ({ isFile: () => true }) as fs.Stats);
     vi.mocked(spawnSync).mockReturnValue(statusResult("", 2));
     expect(await runUpdate([])).toBe(0);

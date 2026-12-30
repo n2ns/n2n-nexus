@@ -34,7 +34,6 @@ gh attestation verify n2n-nexus-host_<版本>_<os>_<arch>.tar.gz --repo n2ns/n2n
 - 程序暂未做代码签名。Windows 上第一次运行 `n2n-nexus-host.exe` 或 `n2n-nexus-host-tray.exe` 可能弹出 SmartScreen 提示：点 **更多信息 → 仍要运行**。Homebrew 在你的 Mac 上从源码编译 host，所以不会有 Gatekeeper 提示。macOS 拦下从压缩包里解压的程序时，在 **系统设置 → 隐私与安全性 → 仍要打开** 放行。
 - `n2n-nexus-host.exe install`（Windows）把两个程序复制到 `%LOCALAPPDATA%\Programs\N2N Nexus`（`--dir` 指定别的目录），第一次安装时打开 **登录后自启**，启动托盘，并说明做了什么。升级也用它：从新版本的发布包里再运行一次；它会替换程序（正在运行的程序先改名为 `.old`，下次安装时删除），结束旧托盘并启动新托盘；后台服务运行的是已安装的程序时，经管理员确认后让服务改用新版本、按原来的数据目录重启。用 Scoop、Homebrew 安装的，用包管理器升级。此前从解压目录启动过的托盘也会结束，登录后自启改为指向装好的程序；`autostart on --root` 指定的数据目录会保留。
 - macOS 上的 `n2n-nexus-host install` 作用相同：程序复制到 `~/Applications/N2N Nexus`；升级时替换程序、重启托盘，后台服务不用输入密码就换到新版本。
-- 旧版默认安装在 `%LOCALAPPDATA%\Programs\n2n-nexus-host`。从新发布包运行 `n2n-nexus-host.exe install` 即可迁移，已有后台服务时请确认管理员提示。如果服务已停止且托盘正在运行主机，请先退出托盘再重试。取消管理员授权后，命令行更新仍会使用旧安装，重新执行安装即可继续迁移。安装器会切换指向旧默认位置的后台服务、登录更新任务和托盘自启动项，保留旧文件以便恢复。如果之前手动把旧目录加入了 PATH，请改为新目录。自动更新仍在原目录执行。新旧默认目录同时存在时，命令行更新器优先选择新目录。
 - Windows 安装包里有两个程序：`n2n-nexus-host.exe` 用于命令，`n2n-nexus-host-tray.exe` 是托盘程序，不会打开控制台窗口。不带参数运行 `n2n-nexus-host` 会启动托盘程序后立即返回。
 
 ### 由别的安装器安装 host
@@ -93,7 +92,7 @@ n2n-nexus doctor             # 全面检查，包括 host 是否应答
 
 Claude Code 使用 `CLAUDE.md`。对 Codex，如果 `AGENTS.override.md` 不存在、为空或只有空白字符，安装器会把指令写入 `AGENTS.md`，缺少时创建；已有的空白 override 会原样保留。这样 Codex 仍会读取普通文件里的个人规则。Codex 把换行符 U+0085 视为空白，把 UTF-8 字节顺序标记（BOM）视为内容。如果 override 有内容，安装器会写入 override，同时也写入已有的 `AGENTS.md`。
 
-对 pi，`AGENTS.override.md` 和 `AGENTS.md` 都可读时两份都写，只有一份可读时就写那一份。两份都读不到时，pi 优先使用可读的 `CLAUDE.md`；普通 `AGENTS.md` 路径空缺时可以创建。卸载会跳过不可读的指令文件并移除 MCP 注册。pi 也识别扩展名为 `.MD` 的写法，切换模型共用同一份会话规则。重装 pi 时，旧安装器生成的纯默认 `AGENTS.md` 如果遮住了已有指令，会迁回原文件。
+对 pi，`AGENTS.override.md` 和 `AGENTS.md` 都可读时两份都写，只有一份可读时就写那一份。两份都读不到时，pi 优先使用可读的 `CLAUDE.md`；普通 `AGENTS.md` 路径空缺时可以创建。卸载会跳过不可读的指令文件并移除 MCP 注册。pi 也识别扩展名为 `.MD` 的写法，切换模型共用同一份会话规则。
 
 `install` 还会给每个客户端复制两个 skill，对话只在需要时才读取：`nexus-meeting`（主持或参加会议）和 `nexus-launch-worker`（在独立的 git 工作树里启动工作会话，以及验收和合并工作会话做的工作）。Claude Code 从 `~/.claude/skills`（或 `$CLAUDE_CONFIG_DIR/skills`）读取；Codex、pi 和 Antigravity 共用 `~/.agents/skills` 里的一份。同名但不是 n2n-nexus 写的 skill 不会被改动。你可以修改或删除这些副本：自动更新会保留你的改动，再次 `install` 会重新写入。
 
@@ -222,7 +221,7 @@ IPv6 发现会保持 HTTP 的地址族：本机监听 `::` 时使用 `[::1]`，�
 1. 在运行 Host 的电脑上执行 `n2n-nexus-host pair`。有多个数据目录时用 `--root <目录>` 指定正在运行的那一份。也可以用电脑版老六的「设置 → 连接 → 连接手机」显示二维码。保持 Host 运行即可，手机无需经过桌面应用。
 2. 在可信的局域网内打开 Host 的局域网访问。在手机老六里扫码、粘贴配对链接、输入 6 位短码或点选搜索到的电脑。短码 10 分钟内有效，成功一次或输错五次就要换新码。手机核对 Host 编号后保存。用「设置 → 电脑 → 添加电脑」继续配对。
 3. 需要外出连接时，按[部署说明](../relay/deploy/README.md)安装自己控制的中枢。在每台中枢的管理页登记每台 Host，在对应电脑运行 `n2n-nexus-host relay pair`，从标准输入交给它这台电脑的中枢配对码。用 `n2n-nexus-host relay status` 确认连接。只经中枢使用的 Host 可以不开局域网访问。
-4. 重新运行 `n2n-nexus-host pair`。用带中枢的手机配对码，不能只点选局域网电脑。手机在外面也能用短码，首次按提示填域名，兑换时 Host 要在线。手机通过中枢收到名单后会添加其他 Host，用户主动移除的除外。升级前用旧版电脑版老六配过手机的，请重新配对。
+4. 重新运行 `n2n-nexus-host pair`。用带中枢的手机配对码，不能只点选局域网电脑。手机在外面也能用短码，首次按提示填域名，兑换时 Host 要在线。手机通过中枢收到名单后会添加其他 Host，用户主动移除的除外。
 
 配对链接和二维码可能带有设备令牌，请保密。中枢能读取转发内容。要移除中枢，运行 `n2n-nexus-host relay off <地址>`，省略地址会移除所有中枢。
 
@@ -240,7 +239,7 @@ host 和 npm 客户端都可以用 `auto-update check` 只检查版本、`auto-u
 n2n-nexus update
 ```
 
-这条命令依次检查本机的 host 和全局 npm 客户端，分别报告结果。一项失败仍会检查另一项，任一项失败时最终退出码为 1。如果 host 无法通过 `auto-update status` 表明身份，命令会跳过它。旧版 host 请先按原安装方式升级一次。如果兼容的 host 和全局客户端都找不到，命令退出码为 1。通过局域网连接的其他机器各自更新。MCP 适配器仍在新对话启动时使用最新版。
+这条命令依次检查本机的 host 和全局 npm 客户端，分别报告结果。一项失败仍会检查另一项，任一项失败时最终退出码为 1。如果 host 无法通过 `auto-update status` 表明身份，命令会跳过它。如果兼容的 host 和全局客户端都找不到，命令退出码为 1。通过局域网连接的其他机器各自更新。MCP 适配器仍在新对话启动时使用最新版。
 
 默认情况下，正式版 host 每次开始监听后（前台、托盘内或后台服务）会在后台检查更新。全局 npm 客户端在每次已接入会话的 `SessionStart` 事件中启动独立进程检查，不在每次工具调用时检查。两者都不等待网络才启动，只安装兼容版本，不注册每日任务。需要关闭时，可以分别执行：
 
@@ -249,7 +248,7 @@ n2n-nexus auto-update off       # 全局 npm 客户端及其 hooks
 n2n-nexus-host auto-update off  # 本机 host
 ```
 
-重启、升级和重新安装都会保留关闭选择。把 `off` 换成 `on` 可以重新开启。`off` 只关闭启动检查，不影响手动升级。运行组件的账户需要能联网并写入安装目录。如果试用过未发布的每日任务测试版，请先用旧版的两条 `auto-update off` 命令注销任务，再更换程序；在新版执行 `on` 即可开启启动检查。
+重启、升级和重新安装都会保留关闭选择。把 `off` 换成 `on` 可以重新开启。`off` 只关闭启动检查，不影响手动升级。运行组件的账户需要能联网并写入安装目录。
 
 Windows 后台服务在无人登录时也能启动。升级检查由安装服务的用户在登录会话中以普通权限运行，可以使用该用户的网络凭据。用户尚未登录时，检查会等到登录后执行；登录托盘也能补查待处理的请求。
 
@@ -282,7 +281,7 @@ host 会识别原来的 Scoop、Homebrew 或压缩包安装。压缩包升级需
 
 先退出托盘（菜单里的**退出**）：托盘还在运行时，host 和程序文件都在使用中。在 Windows 上开启过局域网访问的，退出前先取消勾选**允许局域网访问**，经 UAC 确认后会删除防火墙规则。
 
-`n2n-nexus uninstall <claude|codex|pi|antigravity>` 删除 `install` 写入的 hooks（pi 是它的扩展文件）、MCP 服务，以及 Claude Code、Codex、pi 用户级指令文件里的标记段落（文件里没有别的内容时连文件一起删）；Antigravity 会先删除规则文件和命名 hook，并撤销等待器和 Nexus MCP 工具的授权（授权列表、设置文件、`hooks.json` 或 `rules` 目录里没有别的内容时连同它们一起删）；配置里的其他内容不动。它复制的两个 skill 也会删除；`~/.agents/skills` 里的副本要到 Codex、pi、Antigravity 中最后一个卸载时才删除。如果其他已注册客户端（包括 Claude Code）通过链接共用同一份技能，卸载时会保留它。已打开的 Antigravity 对话会保留它们的消息等待器，直到对话关闭。 `n2n-nexus uninstall sixer` 清掉旧版（`install sixer` 或 `install mr-six`）写进老六 `hooks.json` 和 `mcp.json` 的内容；老六现在直接连 host。
+`n2n-nexus uninstall <claude|codex|pi|antigravity>` 删除 `install` 写入的 hooks（pi 是它的扩展文件）、MCP 服务，以及 Claude Code、Codex、pi 用户级指令文件里的标记段落（文件里没有别的内容时连文件一起删）；Antigravity 会先删除规则文件和命名 hook，并撤销等待器和 Nexus MCP 工具的授权（授权列表、设置文件、`hooks.json` 或 `rules` 目录里没有别的内容时连同它们一起删）；配置里的其他内容不动。它复制的两个 skill 也会删除；`~/.agents/skills` 里的副本要到 Codex、pi、Antigravity 中最后一个卸载时才删除。如果其他已注册客户端（包括 Claude Code）通过链接共用同一份技能，卸载时会保留它。已打开的 Antigravity 对话会保留它们的消息等待器，直到对话关闭。
 
 ```bash
 n2n-nexus uninstall claude

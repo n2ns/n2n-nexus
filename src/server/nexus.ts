@@ -309,44 +309,23 @@ export class NexusServer {
         await this.server?.sendToolListChanged().catch(() => { });
     }
 
-    /** Whether the host's tool schema advertises `requestId` (false on 0.23.0 for reply/broadcast/report_task/create_task). */
-    private toolSupportsRequestId(tool: Tool | undefined): boolean {
-        const schema = tool?.inputSchema;
-        return isPlainObject(schema) && isPlainObject(schema.properties) && Object.hasOwn(schema.properties, "requestId");
-    }
-
-    /** Attach a generated requestId when the host supports it and the model omitted one. */
+    /** Attach a generated requestId when the model omitted one. */
     private prepareResendArgs(
         name: string,
         rawArgs: unknown,
-        tool: Tool,
         caller: Caller | undefined,
         generatedId: string,
         omitGeneratedForCreateTask: boolean
     ): { args: unknown; generatedRequestId: boolean; requestId: string | undefined; safeToRetryAfterConnect: boolean } {
-        if (!isPlainObject(rawArgs)) {
-            return { args: rawArgs, generatedRequestId: false, requestId: undefined, safeToRetryAfterConnect: false };
+        const asIs = { args: rawArgs, generatedRequestId: false, requestId: undefined };
+        if (!isPlainObject(rawArgs)) return { ...asIs, safeToRetryAfterConnect: false };
+        if (typeof rawArgs.requestId === "string" && rawArgs.requestId.length > 0) {
+            return { ...asIs, requestId: rawArgs.requestId, safeToRetryAfterConnect: true };
         }
-        const hostSupports = this.toolSupportsRequestId(tool);
-        const modelId = typeof rawArgs.requestId === "string" && rawArgs.requestId.length > 0 ? rawArgs.requestId : undefined;
-        if (modelId) {
-            return { args: rawArgs, generatedRequestId: false, requestId: modelId, safeToRetryAfterConnect: hostSupports };
-        }
-        const hasTaskId = name === "assign_task" && typeof rawArgs.taskId === "string" && rawArgs.taskId.length > 0;
-        if (hostSupports) {
-            const skipCreateTask = name === "create_task" && (!caller || omitGeneratedForCreateTask);
-            if (!hasTaskId && !skipCreateTask) {
-                return {
-                    args: { ...rawArgs, requestId: generatedId },
-                    generatedRequestId: true,
-                    requestId: generatedId,
-                    safeToRetryAfterConnect: true
-                };
-            }
-            return { args: rawArgs, generatedRequestId: false, requestId: undefined, safeToRetryAfterConnect: hasTaskId };
-        }
-        // Older 0.23.0 host does not know requestId on this tool: omit it and never retry after connect.
-        return { args: rawArgs, generatedRequestId: false, requestId: undefined, safeToRetryAfterConnect: false };
+        // The host recognises a repeated assignment by its taskId.
+        if (name === "assign_task" && typeof rawArgs.taskId === "string" && rawArgs.taskId.length > 0) return { ...asIs, safeToRetryAfterConnect: true };
+        if (name === "create_task" && (!caller || omitGeneratedForCreateTask)) return { ...asIs, safeToRetryAfterConnect: false };
+        return { args: { ...rawArgs, requestId: generatedId }, generatedRequestId: true, requestId: generatedId, safeToRetryAfterConnect: true };
     }
 
     private canReplayClaudeBinding(caller: Caller | undefined, error: NexusToolError): boolean {
@@ -375,10 +354,9 @@ export class NexusServer {
     }
 
     /**
-     * Execute one of RESEND_TOOLS with an adapter-generated requestId (when the host supports it),
-     * retrying across host outages or slow answers up to `resendTimeoutMs` (default 50 s).
-     * Explicit host refusals are never retried; against an older 0.23.0 host without requestId on
-     * reply/broadcast/report_task, retries happen only when the connection never succeeded.
+     * Execute one of RESEND_TOOLS with an adapter-generated requestId, retrying across host outages or
+     * slow answers up to `resendTimeoutMs` (default 50 s). Explicit host refusals are never retried; a call
+     * the host could not recognise as a repeat is retried only when the connection never succeeded.
      */
     private async callResendable(
         name: string,
@@ -416,8 +394,8 @@ export class NexusServer {
                 needReconnect = false;
             }
 
-            const current = ensureSchema();
-            const prepared = this.prepareResendArgs(name, rawArgs, current, caller, generatedId, omitGeneratedForCreateTask);
+            ensureSchema();
+            const prepared = this.prepareResendArgs(name, rawArgs, caller, generatedId, omitGeneratedForCreateTask);
             if (prepared.requestId) lastUsedRequestId = prepared.requestId;
 
             try {
@@ -455,10 +433,7 @@ export class NexusServer {
 
                 lastError = transportErr;
                 if (!transportErr.beforeConnect) everConnected = true;
-                if (!transportErr.beforeConnect && !prepared.safeToRetryAfterConnect) {
-                    // Older host without requestId on this tool, after TCP connect: do not retry or duplicate.
-                    throw transportErr;
-                }
+                if (!transportErr.beforeConnect && !prepared.safeToRetryAfterConnect) throw transportErr;
                 if (transportErr.beforeConnect || transportErr.code !== REQUEST_TIMEOUT_CODE) {
                     needReconnect = true;
                     replayedBinding = false;

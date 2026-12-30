@@ -23,10 +23,8 @@ func installPlaces() []string {
 		home, _ := os.UserHomeDir()
 		scoop = filepath.Join(home, "scoop")
 	}
-	dir := DefaultInstallDir()
 	return []string{
-		filepath.Join(dir, installedPrograms[0]),
-		filepath.Join(legacyInstallDir(dir), installedPrograms[0]),
+		filepath.Join(DefaultInstallDir(), installedPrograms[0]),
 		filepath.Join(scoop, "apps", "n2n-nexus-host", "current", installedPrograms[0]),
 	}
 }
@@ -34,20 +32,8 @@ func installPlaces() []string {
 // autostartProgram is the program that the Run value starts and its --root, "" when there is none.
 func autostartProgram() (program, root string) { return splitRunValue(runValue()) }
 
-// Only the standard destination takes over registrations from the old default.
-func legacyInstallDir(dir string) string {
-	if !strings.EqualFold(filepath.Clean(dir), DefaultInstallDir()) {
-		return ""
-	}
-	return filepath.Join(filepath.Dir(dir), "n2n-nexus-host")
-}
-
-func legacyProgram(path, legacy, name string) bool {
-	return legacy != "" && strings.EqualFold(filepath.Clean(path), filepath.Join(legacy, name))
-}
-
-// SelfInstall copies an extracted release and switches registered service
-// and tray paths. Only a default install takes over the previous default.
+// SelfInstall copies an extracted release and has the service, the tray and
+// start at login run it.
 func SelfInstall(o SelfInstallOptions) error {
 	srcDir := filepath.Dir(o.Exe)
 	dir, err := installDir(o.Dir)
@@ -62,7 +48,6 @@ func SelfInstall(o SelfInstallOptions) error {
 	program, tray := filepath.Join(dir, installedPrograms[0]), filepath.Join(dir, installedPrograms[1])
 	same := strings.EqualFold(filepath.Clean(srcDir), filepath.Clean(dir))
 
-	legacy := legacyInstallDir(dir)
 	code, out, err := RunPowerShell(WindowsTaskActionScript())
 	if err != nil {
 		return err
@@ -72,28 +57,22 @@ func SelfInstall(o SelfInstallOptions) error {
 	}
 	execute, args, _ := strings.Cut(strings.TrimSpace(out), "\n")
 	execute = strings.TrimSpace(execute)
-	migrateService := legacyProgram(execute, legacy, installedPrograms[0])
 	service := strings.EqualFold(filepath.Clean(execute), program)
 	serviceRoot := taskRoot(args)
-	if migrateService && !filepath.IsAbs(serviceRoot) {
-		return errors.New("cannot migrate the scheduled task without its original --root")
-	}
 
 	var trays []int
-	if legacy != "" {
-		trays = processesRunning(filepath.Join(legacy, installedPrograms[1]))
-	}
 	if !same {
-		trays = append(trays, processesRunning(tray)...)
+		trays = processesRunning(tray)
 		// Tried from the extracted release first: that tray would keep running the host.
 		trays = append(trays, processesRunning(filepath.Join(srcDir, installedPrograms[1]))...)
 	}
-	migrationRoot := ""
-	if migrateService {
-		migrationRoot = serviceRoot
-	}
-	if err := installPrograms(o, dir, same, migrationRoot, restartServiceElevated); err != nil {
-		return err
+	if !same {
+		if err := ReplacePrograms(srcDir, dir, installedPrograms); err != nil {
+			return err
+		}
+		fmt.Fprintf(o.Out, "Installed n2n-nexus-host into %s.\n", dir)
+	} else {
+		fmt.Fprintf(o.Out, "n2n-nexus-host is installed in %s.\n", dir)
 	}
 	for _, pid := range trays {
 		if err := KillPID(pid); err != nil {
@@ -110,13 +89,7 @@ func SelfInstall(o SelfInstallOptions) error {
 			fmt.Fprintf(o.Out, "The background service still runs the previous version: %v. Run \"%s\" service install from an administrator terminal.\n", err, program)
 		}
 	}
-	if legacy != "" {
-		if err := runScript(migrateLoginTaskScript(filepath.Join(legacy, installedPrograms[1]), tray), o.Out); err != nil {
-			return fmt.Errorf("migrate the login update task: %w", err)
-		}
-	}
-
-	trayRoot, err := refreshAutostart(tray, o.Out, dir, srcDir, legacy)
+	trayRoot, err := refreshAutostart(tray, o.Out, dir, srcDir)
 	if err != nil {
 		return err
 	}
@@ -208,58 +181,4 @@ func processesRunning(exe string) []int {
 		}
 	}
 	return pids
-}
-
-// Update only the companion task created by WindowsInteractiveUpdateScript.
-// It may still exist when startup updates have since been turned off.
-func migrateLoginTaskScript(oldTray, tray string) string {
-	return psPreamble + fmt.Sprintf(`$name = %s
-$task = Get-ScheduledTask -TaskPath '\' -TaskName $name -ErrorAction SilentlyContinue
-if ($task -and @($task.Actions).Count -eq 1 -and $task.Actions[0].Execute -eq %s -and $task.Actions[0].Arguments -eq 'auto-update service-login') {
-    $action = New-ScheduledTaskAction -Execute %s -Argument $task.Actions[0].Arguments
-    Set-ScheduledTask -TaskPath '\' -TaskName $name -Action $action | Out-Null
-}
-`, psQuote(TaskName+"-startup-update"), psQuote(oldTray), psQuote(tray))
-}
-
-// Copy first. A failed copy or declined administrator prompt must leave the
-// old tray running and CLI updates targeted at the registered service.
-func installPrograms(o SelfInstallOptions, dir string, same bool, migrationRoot string, restart func(string, string, SelfInstallOptions) error) error {
-	srcDir := filepath.Dir(o.Exe)
-	program := filepath.Join(dir, installedPrograms[0])
-	pending := filepath.Join(dir, ".n2n-nexus-host-migration-pending")
-	if migrationRoot != "" {
-		// Until the task switches, CLI updates must still target the old service.
-		if err := os.MkdirAll(dir, 0755); err != nil {
-			return err
-		}
-		if err := os.WriteFile(pending, nil, 0600); err != nil {
-			return err
-		}
-	}
-	if !same {
-		if err := ReplacePrograms(srcDir, dir, installedPrograms); err != nil {
-			return err
-		}
-		fmt.Fprintf(o.Out, "Installed n2n-nexus-host into %s.\n", dir)
-	} else {
-		fmt.Fprintf(o.Out, "n2n-nexus-host is installed in %s.\n", dir)
-	}
-	if migrationRoot != "" {
-		// Keep the controlling tray available if the user declines the prompt.
-		if err := restart(program, migrationRoot, o); err != nil {
-			return fmt.Errorf("migrate the background service: %w; run install again", err)
-		}
-	}
-	if legacy := legacyInstallDir(dir); legacy != "" {
-		if err := os.Remove(pending); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		if o.MigrateUpdateRoot != nil {
-			if err := o.MigrateUpdateRoot(filepath.Join(legacy, installedPrograms[0]), program); err != nil {
-				return fmt.Errorf("migrate the host update settings: %w", err)
-			}
-		}
-	}
-	return nil
 }

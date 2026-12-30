@@ -106,7 +106,7 @@ func TestAnswersWithoutConfirmation(t *testing.T) {
 	directSession(t, h)
 	h.send("s", direct+":app", "one", false)
 	if out := h.hook(direct, "UserPromptSubmit", "app"); out["dispatchId"] != nil || out["messageIds"] != nil {
-		t.Fatalf("an old client got %v", out)
+		t.Fatalf("a hook client got %v", out)
 	}
 	h.ag.LinkClosed(h.link.Load())
 	if wake := h.news(); wake["wake"] != nil {

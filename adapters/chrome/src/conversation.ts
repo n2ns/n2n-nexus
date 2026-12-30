@@ -120,8 +120,7 @@ export class Conversation {
         this.session = session;
         const saved = await this.store.get(session);
         if (this.session !== session) return;
-        // Up to 0.23.0 nothing was saved as kept.
-        this.saved = saved ? { ...saved, kept: saved.kept ?? [] } : { introduced: false, ran: [this.blocksKey()], delivered: [], kept: [] };
+        this.saved = saved ?? { introduced: false, ran: [this.blocksKey()], delivered: [], kept: [] };
         if (!saved) await this.save();
         this.link.own(session);
         this.show();

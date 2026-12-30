@@ -203,7 +203,7 @@ export default function (pi: ExtensionAPI) {
         if (settled.aborted) {
             // Report the interrupted turn without a Stop that could continue it. The host keeps what waited
             // for the user's next prompt and says so, so the wait after it wakes pi only for what comes later.
-            // A host up to 0.23.0 says nothing: its wait would begin a turn with what waited at once.
+            // Without that answer the host may not know of the interrupt, and a wait would begin a turn with what waited.
             continued = false;
             const myEpoch = ++epoch;
             void run(hookArgs(), event("Interrupt", { prompt_id: promptId }), HOOK_TIMEOUT_MS).then(({ stdout }) => {

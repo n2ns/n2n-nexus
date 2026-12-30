@@ -6,7 +6,7 @@
 
 ## [未发布]
 
-老六和 AI Worker 要和 Host 一起换新版。旧 Host 会拒绝新版的它们；新 Host 只让旧版以旧名 `mr-six` 接入，看不到已经转到新名下的消息和任务。0.23.0 的 Claude Code、Codex、pi、Antigravity hooks、MCP 服务器和 Chrome 扩展可以继续配合新 Host（调用已删除的工具 `upload_project_asset` 会得到 "Unknown tool"），npm 客户端照常自动更新。请尽快升级：在 Codex 和 pi 里按 Esc 的修复需要新 Host 和新客户端都到位。
+Host、npm 客户端、Chrome 扩展、老六和 AI Worker 要一起升级，先升 Host：本版不兼容旧版的任何一端。npm 客户端照常自动更新。
 
 独立 Host 需要手动升级，不会自动升到这一版。本次数据库结构有变，升级前请先停止 Host 并备份数据目录。旧版 Host 打不开升级后的数据库，回退时请先恢复对应的备份，再启动旧版 Host。
 
@@ -40,7 +40,7 @@
 - `--endpoint discover` 只用你选定的那一台 Host，不再用第一个应答的。安装时列出局域网里的 Host 让你选，以后用 `n2n-nexus discover` 改选。那台 Host 换了地址，客户端能重新找到它；它关机时直接报错，不连别的，也不连本机的。以前用 `discover` 安装过的电脑，更新后要各运行一次 `n2n-nexus discover`，选定之前那里的会话连不上。Host 也要升到这一版。
 - 文档说明了新开或恢复的 Codex 命令行会话何时能自动接任务，以及离开电脑前如何用 `peers` 确认。
 - `n2n-nexus-host control` 的 `update-check` 和 `update-install` 管理 Host 自身的更新，返回 `{ ok, version, available }`。`status` 包含 `hostId` 和 `relays`，不再包含 `update`。
-- 客户端 `mr-six` 改名为 `sixer`；AI Worker 用自己的名字 `ai-worker`（原来的会话是 `mr-six:worker`）。Host 首次启动时会把已保存的会话、消息、任务和会议里的旧名一起改过来。
+- 客户端 `mr-six` 改名为 `sixer`；AI Worker 用自己的名字 `ai-worker`（原来的会话是 `mr-six:worker`）。
 - 长连接（`/api/link`）拒绝钩子客户端的名字 `claude`、`codex`、`pi` 和 `antigravity`。
 - 托盘的**重启**会启动磁盘上的程序，用 Homebrew 升级后点它就能换成新版。
 - 在 Windows 上关闭局域网访问时，经管理员确认后会删除防火墙规则。
@@ -81,7 +81,7 @@
 - 托盘不再把别的数据目录的 Host 当成自己的，会写明是哪个程序占用了端口。
 - `settings.json` 有误时点**重启**，不再停掉正在运行的 Host。
 - Antigravity 在开启终端沙箱的默认 `Auto` 模式下现在可以免弹窗启动消息等待器并回复直接消息：`install antigravity` 在 `~/.gemini/config/rules/n2n-nexus.md` 中指示模型在可用时传 `BypassSandbox: true`，并在两个权限文件（IDE `config.json` 和 CLI `settings.json`）中把 `mcp(n2n-nexus/*)` 与 `command(n2n-nexus hook antigravity --wait ...)` 一并写入，不改动用户原有权限、沙箱设置或全局权限模式；`uninstall antigravity` 一起移除这两条授权，`doctor antigravity` 同时检查两条，老版本升级会自动刷新规则并补齐缺少的授权。已在个人账号的 `agy` CLI 下实测通过；商业/企业账号与桌面版 Antigravity IDE 尚未实测。
-- 回话、发消息、群发或汇报任务时若正好碰上 Host 重启、短暂停机或磁盘忙导致应答超过 5 秒，不再丢回话也不再重复发送：MCP 适配器会在模型未传 `requestId` 时自动生成一个，并用同一编号重试最多 50 秒（Host 明确拒绝的不重试；50 秒后仍未成功则如实说明未送到或可能已送到、内容还在，并附上同一个 `requestId` 供 Host 恢复后再发而不重复）。连接不认识新字段的 0.23.0 旧 Host 时，不附带 `requestId` 且只在根本没连上时重试。Claude Code 的 `PreToolUse` 钩子仅在连不上或超时未能交给 Host 时才本地短时缓存绑定，让恢复后的重试调用仍能找回所属会话。
+- 回话、发消息、群发或汇报任务时若正好碰上 Host 重启、短暂停机或磁盘忙导致应答超过 5 秒，不再丢回话也不再重复发送：MCP 适配器会在模型未传 `requestId` 时自动生成一个，并用同一编号重试最多 50 秒（Host 明确拒绝的不重试；50 秒后仍未成功则如实说明未送到或可能已送到、内容还在，并附上同一个 `requestId` 供 Host 恢复后再发而不重复）。Claude Code 的 `PreToolUse` 钩子仅在连不上或超时未能交给 Host 时才本地短时缓存绑定，让恢复后的重试调用仍能找回所属会话。
 - 在 macOS 和 Windows 上退出托盘，以及在 Linux 上结束会话时，会正常停止 Host。
 - 网络慢时 Host 自动升级不再失败：连续一分钟收不到数据才放弃，下次检查时接着下载。
 
@@ -90,7 +90,8 @@
 - 去掉工具 `upload_project_asset`：它只能存文件，从来取不出来。已存的文件在数据库 `nexus.db` 的 `project_assets` 表里，升级时会一并删除。还需要的话，请在升级前备份数据目录，再从备份中取出。
 - 托盘菜单去掉“设置…”，它打开的程序早已不再附带。
 - 桌面更新程序 `sixer-update` 和老六整包专用的 Host 构建移到老六项目。Host 只剩一种：端口 5688，数据目录 `n2n-nexus`。
-- `n2n-nexus install mr-six` 和 `doctor mr-six`：老六和 AI Worker 都直接连 Host。`n2n-nexus uninstall sixer`（或 `mr-six`）会清掉旧版写进 `hooks.json` 和 `mcp.json` 的内容。
+- `n2n-nexus install mr-six` 和 `doctor mr-six`：老六和 AI Worker 都直接连 Host。
+- 去掉 `n2n-nexus uninstall sixer`（或 `mr-six`），也不再接管装在 `%LOCALAPPDATA%\Programs\n2n-nexus-host`（改用 `N2N Nexus` 之前的默认目录）里的 Host。
 - `SessionPulse` 不再让老六的会话变为正在监听；和所有直连客户端一样，由开着的 `BackgroundWait` 决定。
 - `n2n-nexus-host auto-update` 去掉 `--method`；`check`、`status` 和 `off` 去掉不起作用的 `--root`。
 

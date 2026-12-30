@@ -46,7 +46,6 @@ import { PI_EXTENSION_MARK, type PiExtensionCommand, piExtensionFile, readPiExte
 import { MCP_PACKAGE, VERSIONED_NODE_DIR, checkNodePath, npxFor, stableNodePath } from "./node-runtime.js";
 import { type HooksFile, configFile, linkTarget, readConfig, readJsonObject, removeEmptyDir, replaceFile, writeConfig } from "./hook-config.js";
 import { InstallError } from "./install-error.js";
-import { isLegacySixer, uninstallLegacySixer } from "./legacy-sixer.js";
 import { installSkills, uninstallSkills } from "./skills.js";
 
 type HookEntry = { type: "command"; command: string; commandWindows?: string; async?: boolean; asyncRewake?: boolean; onFailure?: "continue"; timeout: number };
@@ -73,7 +72,7 @@ type InstallOptions = {
 };
 
 /** Remove our entries but those in `keep`; groups and event arrays emptied by the removal go too. Returns whether anything was removed. */
-export function removeOurEntries(config: HooksFile, client: string, file: string, keep = new Set<unknown>()): boolean {
+function removeOurEntries(config: HooksFile, client: string, file: string, keep = new Set<unknown>()): boolean {
     const hooks = config.hooks;
     if (!hooks) return false;
     let changed = false;
@@ -233,12 +232,6 @@ function installInstructionFiles(client: InstructionClient, existing: string[], 
         if (override && !/\P{White_Space}/u.test(fs.readFileSync(override, "utf8"))) return [fallback];
     }
     const agents = agentInstructionFiles(existing);
-    // Older pi installers created AGENTS.md even when CLAUDE.md was in use.
-    // Restore the shadowed file only when the higher one is entirely our default.
-    if (client === "pi" && agents.length === 1 && agents[0] === fallback && existing.length > 1 &&
-        fs.readFileSync(fallback, "utf8") === instructionsFor(client) + "\n") {
-        return [existing[1]];
-    }
     return agents.length ? agents : [existing[0] ?? fallback];
 }
 
@@ -296,15 +289,9 @@ function writeInstructions(client: InstructionClient, file: string, install: boo
 
 function updateInstructionFiles(client: InstructionClient, install: boolean): void {
     const { existing, fallback } = instructionPaths(client);
-    const targets = install ? installInstructionFiles(client, existing, fallback) : [];
-    for (const file of targets) {
-        if (writeInstructions(client, file, true)) process.stdout.write(`Wrote the n2n-nexus instructions to ${file}\n`);
-    }
-    // Only the legacy default-only AGENTS.md needs removal after migrating pi
-    // to its original instructions. Other inactive files belong to the user.
-    for (const file of existing) {
-        if (install && (file !== fallback || targets.includes(file))) continue;
-        if (writeInstructions(client, file, false)) process.stdout.write(`Removed the n2n-nexus instructions from ${file}\n`);
+    for (const file of install ? installInstructionFiles(client, existing, fallback) : existing) {
+        if (!writeInstructions(client, file, install)) continue;
+        process.stdout.write(install ? `Wrote the n2n-nexus instructions to ${file}\n` : `Removed the n2n-nexus instructions from ${file}\n`);
     }
 }
 
@@ -596,7 +583,6 @@ export function refreshHooks(client: HookClient, installed: PiExtensionCommand, 
 /** Parse `<claude|codex|pi|antigravity> [--endpoint <url>] [--node <path>]` and run. */
 export async function runInstallCommand(action: "install" | "uninstall", argv: string[]): Promise<number> {
     const client = argv[0];
-    if (action === "uninstall" && isLegacySixer(client)) return uninstallLegacySixer();
     if (!isHookClient(client)) {
         process.stderr.write(`Usage: n2n-nexus ${action} <claude|codex|pi|antigravity>${action === "install" ? " [--endpoint <url>] [--node <path>]" : ""}\n`);
         return 1;

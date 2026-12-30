@@ -187,10 +187,9 @@ func TestRunStopsItsHostAndRefusesASecondTray(t *testing.T) {
 	notify = func(_, msg string) { told <- msg }
 	dir := t.TempDir()
 	serviceSettings(t, dir)
-	first, _ := newTestApp(t, dir)
-	first.start()
-	if first.h == nil {
-		t.Fatal(first.lastErr)
+	open, err := host.AcquireTrayLock(dir)
+	if err != nil {
+		t.Fatal(err)
 	}
 	loops := 0
 	runLoop = func(*app) { loops++ }
@@ -204,7 +203,7 @@ func TestRunStopsItsHostAndRefusesASecondTray(t *testing.T) {
 	if msg := <-told; msg != english.AlreadyOpen && msg != chinese.AlreadyOpen {
 		t.Fatalf("the user was told %q", msg)
 	}
-	first.stopHost()
+	open.Release()
 
 	runLoop = func(a *app) {
 		a.mu.Lock()

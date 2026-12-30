@@ -517,45 +517,6 @@ func TestMigrationOpensTheClients(t *testing.T) {
 	}
 }
 
-// 0026 gives the sessions of 'mr-six' to 'ai-worker' and 'sixer' and keeps them and what refers to them.
-func TestMigrationRenamesMrSix(t *testing.T) {
-	dir := historicalDatabase(t, 25,
-		`INSERT INTO agent_sessions (id, client, name, cwd, created_at, retained_at, title, hostname, platform, utc_offset, gone)
-			VALUES ('mr-six:worker', 'mr-six', 'mr-six@work#1', '/p', 't', 't', 'about mr-six', 'box', 'win32', 0, 0),
-			       ('mr-six:phone-a', 'mr-six', 'mr-six@phone#2', '/p', 't', 't', '', 'phone', 'linux', 0, 0),
-			       ('claude:1', 'claude', 'claude@mr-six#1', '/p', 't', 't', '', 'box', 'wsl', 0, 0)`,
-		`INSERT INTO agent_messages (id, from_id, to_id, text, status, created_at, expires_at, expects_reply)
-			VALUES ('m', 'mr-six:worker', 'claude:1', 'mr-six:worker did it', 'unread', 't', 't', 1)`,
-		`INSERT INTO tasks (id, status, created_at, updated_at, creator_id) VALUES ('t', 'pending', 't', 't', 'mr-six:phone-a')`,
-		`INSERT INTO task_dispatches (id, task_id, owner_id, assignee_id, assignee_name, owner_name, brief, message_id, status, updated_at)
-			VALUES ('d', 't', 'mr-six:phone-a', 'mr-six:worker', 'mr-six@work#1', 'mr-six@phone#2', 'b', 'm', 'assigned', 't')`,
-		`INSERT INTO meetings (id, topic, status, is_default, active_order, initiator, participants, created_at) VALUES ('g', 'x', 'active', 0, 1, 'mr-six:worker', '["claude:1","mr-six:worker"]', 't')`,
-		`INSERT INTO module_data (module, key, value, updated_at) VALUES ('a', 'k', '{"owner":"mr-six:phone-a","by":"mr-six:worker"}', 't')`,
-	)
-	s, err := Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	assertLatestVersion(t, s)
-	for q, want := range map[string]int{
-		`SELECT COUNT(*) FROM agent_sessions WHERE id = 'ai-worker:worker' AND client = 'ai-worker' AND name = 'ai-worker@work#1' AND title = 'about mr-six' AND gone = 1`:                   1,
-		`SELECT COUNT(*) FROM agent_sessions WHERE id = 'sixer:phone-a' AND client = 'sixer' AND name = 'sixer@phone#2'`:                                                                     1,
-		`SELECT COUNT(*) FROM agent_sessions WHERE id = 'claude:1' AND name = 'claude@mr-six#1'`:                                                                                             1,
-		`SELECT COUNT(*) FROM agent_messages WHERE from_id = 'ai-worker:worker' AND text = 'mr-six:worker did it'`:                                                                           1,
-		`SELECT COUNT(*) FROM tasks WHERE creator_id = 'sixer:phone-a'`:                                                                                                                      1,
-		`SELECT COUNT(*) FROM task_dispatches WHERE owner_id = 'sixer:phone-a' AND owner_name = 'sixer@phone#2' AND assignee_id = 'ai-worker:worker' AND assignee_name = 'ai-worker@work#1'`: 1,
-		`SELECT COUNT(*) FROM meetings WHERE initiator = 'ai-worker:worker' AND participants = '["claude:1","ai-worker:worker"]'`:                                                            1,
-		`SELECT COUNT(*) FROM module_data WHERE value = '{"owner":"sixer:phone-a","by":"ai-worker:worker"}'`:                                                                                 1,
-		`SELECT COUNT(*) FROM pragma_foreign_key_check`:                                                                                                                                      0,
-	} {
-		var got int
-		if err := s.DB.QueryRow(q).Scan(&got); err != nil || got != want {
-			t.Fatalf("%s = %d, want %d: %v", q, got, want, err)
-		}
-	}
-}
-
 // 0027 keeps what a report message says as data, also for the reports that wait during the upgrade.
 func TestMigrationKeepsWaitingReportsAsData(t *testing.T) {
 	dir := historicalDatabase(t, 26,

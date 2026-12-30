@@ -20,22 +20,7 @@ export function localHostCommand(): Command | undefined {
     const dirs = (process.env.PATH ?? "").split(path.delimiter).filter(dir => path.isAbsolute(dir));
     const name = windows ? "n2n-nexus-host.exe" : "n2n-nexus-host";
     if (windows) {
-        if (process.env.LOCALAPPDATA) {
-            const programs = path.join(process.env.LOCALAPPDATA, "Programs");
-            const current = path.join(programs, "N2N Nexus");
-            const legacy = path.join(programs, "n2n-nexus-host");
-            // A PATH entry left by an older install must not select the retired copy.
-            const pending = isFile(path.join(current, ".n2n-nexus-host-migration-pending"));
-            const index = dirs.findIndex(dir => path.win32.relative(legacy, dir) === "");
-            if (pending) {
-                // A cancelled administrator prompt leaves the old task in charge.
-                for (let i = dirs.length - 1; i >= 0; i--) {
-                    if (path.win32.relative(current, dirs[i]) === "") dirs.splice(i, 1);
-                }
-                if (index < 0) dirs.push(legacy);
-            } else if (index >= 0) dirs.splice(index, 0, current);
-            else dirs.push(current, legacy);
-        }
+        if (process.env.LOCALAPPDATA) dirs.push(path.join(process.env.LOCALAPPDATA, "Programs", "N2N Nexus"));
         dirs.push(path.join(process.env.SCOOP || path.join(os.homedir(), "scoop"), "apps/n2n-nexus-host/current"));
     } else if (process.platform === "darwin") {
         dirs.push("/opt/homebrew/bin", "/usr/local/bin", path.join(os.homedir(), "Applications", "N2N Nexus"));
@@ -43,7 +28,7 @@ export function localHostCommand(): Command | undefined {
     for (const dir of new Set(dirs)) {
         const file = path.join(dir, name);
         if (!isFile(file)) continue;
-        // Both host distributions use this name. Older builds accept run but cannot identify themselves.
+        // Another program can have this name: ours identifies itself.
         const status = spawnSync(file, ["auto-update", "status"], { windowsHide: true, timeout: 10_000, encoding: "utf8" });
         if (status.error) throw status.error;
         if (status.status === 2) continue;
@@ -68,7 +53,6 @@ export async function runUpdate(argv: string[]): Promise<number> {
             process.stdout.write("Checking local host…\n");
             const result = spawnSync(host.exe, host.args, { stdio: "inherit", windowsHide: true });
             if (result.error) throw result.error;
-            if (result.status === 2) throw new Error("This host did not accept auto-update. Upgrade a legacy host once using its original installation method.");
             if (result.status !== 0) throw new Error(`host updater exited with ${result.signal ?? result.status}`);
         } else {
             process.stdout.write("Host: no compatible local installation found on PATH or in the standard install locations, skipped.\n");

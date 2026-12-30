@@ -139,8 +139,8 @@ func parseRecord(s string) (pid, supervisor int, role string) {
 	return pid, supervisor, role
 }
 
-// RecordListener extends the existing lock record once the socket is bound. Older
-// readers still read the first line. The holder alone writes to the locked file.
+// RecordListener extends the existing lock record once the socket is bound.
+// The holder alone writes to the locked file.
 func RecordListener(dataDir, address, exe, v string, contract int, schema string) error {
 	f, err := os.OpenFile(LockFile(dataDir), os.O_WRONLY, 0)
 	if err != nil {

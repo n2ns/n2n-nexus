@@ -6,7 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-Replace Sixer and AI Worker together with the Host. An older Host refuses the new ones. The new Host lets the older ones connect only under their old name `mr-six`, without the messages and tasks it moved to the new names. The hooks of Claude Code, Codex, pi and Antigravity, the MCP server and the Chrome extension of 0.23.0 go on working with the new Host (a call of the removed tool `upload_project_asset` is answered with "Unknown tool"), and the npm client updates itself as usual. Upgrade soon: the fixes for pressing Esc in Codex and pi need the new Host and the new client.
+Upgrade the Host, the npm client, the Chrome extension, Sixer and AI Worker together, the Host first: this release does not work with components of an earlier one. The npm client updates itself as usual.
 
 Upgrade the standalone Host manually; it does not upgrade to this release by itself. The database schema has changed. Stop the Host and back up its data directory before upgrading. To roll back, restore the matching backup before starting the older Host, which cannot open the upgraded database.
 
@@ -40,7 +40,7 @@ Upgrade the standalone Host manually; it does not upgrade to this release by its
 - `--endpoint discover` uses the one Host that you choose, no longer the first that answers. Install lists the Hosts on the LAN and asks; `n2n-nexus discover` chooses another one. Clients find that Host again when its address changes. While it is off they report it and use no other, not even one on the same computer. If you installed with `discover` before, run `n2n-nexus discover` once on each of those computers after the update: until then their sessions are not connected. The Host needs this release, too.
 - The guides explain when new and resumed Codex CLI sessions can receive work automatically and how to check with `peers` before leaving the computer.
 - `n2n-nexus-host control update-check` and `update-install` manage the Host’s own updates and return `{ ok, version, available }`. `status` includes `hostId` and `relays` and drops `update`.
-- The client `mr-six` is called `sixer`, and AI Worker has a name of its own, `ai-worker` (before, its session was `mr-six:worker`). The Host renames the saved sessions, messages, tasks and meetings when it first starts.
+- The client `mr-six` is called `sixer`, and AI Worker has a name of its own, `ai-worker` (before, its session was `mr-six:worker`).
 - A link (`/api/link`) refuses the names of the hook clients `claude`, `codex`, `pi` and `antigravity`.
 - **Restart** in the tray starts the program on disk, so it also finishes a Homebrew upgrade.
 - Turning off LAN access on Windows removes the firewall rules after a confirmation by the administrator.
@@ -81,7 +81,7 @@ Upgrade the standalone Host manually; it does not upgrade to this release by its
 - The tray no longer treats a Host of another data directory as its own. It names the program that uses the port.
 - **Restart** with an error in `settings.json` no longer stops the running Host.
 - Antigravity conversations in default `Auto` mode (with the terminal sandbox on) now start the message waiter and answer direct messages without confirmation prompts: `install antigravity` instructs the model in `~/.gemini/config/rules/n2n-nexus.md` to pass `BypassSandbox: true` when available and adds `mcp(n2n-nexus/*)` alongside `command(n2n-nexus hook antigravity --wait ...)` in both Antigravity permission files (`config.json` and `settings.json`), leaving all other grants, the sandbox and the global permission mode untouched. `uninstall antigravity` removes both grants, `doctor antigravity` checks both, and upgrading from an older release refreshes the rule and adds the missing grant automatically. Verified on personal accounts with the `agy` CLI; business/enterprise accounts and the desktop Antigravity IDE were not tested.
-- Replying, sending, broadcasting or reporting a task while the Host is restarting, briefly down or slow (> 5 s) no longer drops the reply or duplicates it: the MCP adapter generates a `requestId` when omitted and retries with the same ID for up to 50 s (stopping immediately on explicit Host refusals, and after 50 s telling the model whether the Host was unreachable or did not answer in time along with the same `requestId` so a manual retry does not duplicate it). Against a 0.23.0 Host that does not know the new `requestId` field, the adapter omits it and retries only when the connection never succeeded. When Claude Code's `PreToolUse` hook cannot reach the Host, its tool-use binding is cached locally so the retrying call still identifies the conversation once the Host returns.
+- Replying, sending, broadcasting or reporting a task while the Host is restarting, briefly down or slow (> 5 s) no longer drops the reply or duplicates it: the MCP adapter generates a `requestId` when omitted and retries with the same ID for up to 50 s (stopping immediately on explicit Host refusals, and after 50 s telling the model whether the Host was unreachable or did not answer in time along with the same `requestId` so a manual retry does not duplicate it). When Claude Code's `PreToolUse` hook cannot reach the Host, its tool-use binding is cached locally so the retrying call still identifies the conversation once the Host returns.
 - Quitting the tray stops the Host properly on macOS and Windows, and when the session ends on Linux.
 - Automatic Host upgrades no longer fail on a slow network: they give up only after a minute without data, and the next check continues the download.
 
@@ -90,7 +90,8 @@ Upgrade the standalone Host manually; it does not upgrade to this release by its
 - `upload_project_asset`: files could be stored with it but never read back. The files are in the database `nexus.db` (table `project_assets`) and the upgrade deletes them. If you still need one, back up the data directory before you upgrade and take the file from the backup.
 - The tray no longer has **Settings…**, which opened a program that is not shipped any more.
 - The desktop updater `sixer-update` and the Host build for the Sixer desktop bundle moved to Sixer. There is one Host: port 5688 and the data directory `n2n-nexus`.
-- `n2n-nexus install mr-six` and `doctor mr-six`: Sixer and AI Worker connect directly. `n2n-nexus uninstall sixer` (or `mr-six`) removes what an earlier version wrote into `hooks.json` and `mcp.json`.
+- `n2n-nexus install mr-six` and `doctor mr-six`: Sixer and AI Worker connect directly.
+- `n2n-nexus uninstall sixer` (or `mr-six`), and the takeover of a Host installed in `%LOCALAPPDATA%\Programs\n2n-nexus-host`, the default folder before `N2N Nexus`.
 - `SessionPulse` no longer makes a session of Sixer listen; an open `BackgroundWait` does, as for every direct client.
 - `n2n-nexus-host auto-update` no longer takes `--method`, and `check`, `status` and `off` no longer take `--root`, which had no effect.
 

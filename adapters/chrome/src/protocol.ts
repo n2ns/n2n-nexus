@@ -12,7 +12,7 @@ export type Answer = { status: number; body: { output?: HookOutput; result?: unk
 export type HookOutput = {
     hookSpecificOutput?: { additionalContext: string };
     wake?: string; dispatchId?: string; messageIds?: string[] | null; noticeIds?: number[] | null;
-    /** The messages of the wake; cut: `wake` does not show it whole. A host up to 0.23.0 gives none. */
+    /** The messages of the wake; cut: `wake` does not show it whole. */
     messages?: { id: string; cut: boolean }[] | null;
     meetings?: { messages: { id: string; cut: boolean }[] }[] | null;
     timeout?: boolean; offline?: boolean;

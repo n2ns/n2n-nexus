@@ -409,20 +409,6 @@ describe("a connected conversation", () => {
         expect(saved.get("test/one")!.kept).toEqual([]);
     });
 
-    it("goes on from what an earlier version of the extension saved", async () => {
-        await restarted();
-        const { kept: _, ...earlier } = saved.get("test/one")!;
-        saved.set("test/one", earlier as Saved);
-        open();
-        await pass(500);
-        void conversation.linkChanged(true);
-        page.input()!.value = "";
-        await pass(6000);
-        wake!({ wake: "message", dispatchId: "d2", messageIds: ["m1"] });
-        await pass();
-        expect(page.prompts.slice(1)).toEqual(["message"]);
-    });
-
     /** A wake that shows the message `m1` cut, as the host says. */
     const cut = (dispatchId: string) => ({ wake: "beginning [cut]", dispatchId, messageIds: ["m1"], messages: [{ id: "m1", cut: true }] });
     const whole = (dispatchId: string) => ({ wake: "beginning and end", dispatchId, messageIds: ["m1"], messages: [{ id: "m1", cut: false }] });
