@@ -11,11 +11,13 @@ Upgrade Host, the npm client, Sixer and AI Worker together: the contract version
 ### Added
 
 - Clients can subscribe to the task list on a link with `watchTasks`. The Host sends the tasks once and then every change, so clients no longer have to call `list_tasks` repeatedly. Phones connected through the relay can subscribe too. Changes do not wake a model.
+- Any program can connect under a client name of its own: the Host no longer has a list of clients. `docs/TOOLS_REFERENCE.md` has a short guide, "Connect your own program".
+- A background wait gives a program that calls the Host itself the news as data, too: `messages`, `notices` and `meetings`, with whole texts and the task, status and text of a report. The text in `wake` is unchanged.
 
 ### Changed
 
-- The client `mr-six` is called `sixer`, in session ids (`sixer:worker`), names and the commands `n2n-nexus install`, `uninstall` and `doctor`. The Host renames the saved sessions, messages, tasks and meetings when it first starts.
-- `n2n-nexus install sixer` writes `hooks.json` and `mcp.json` beside the settings file that Sixer and AI Worker read now, in the folder `nexus`. `NEXUS_CONFIG` replaces `MR_SIX_CONFIG`.
+- The client `mr-six` is called `sixer`, and AI Worker has a name of its own, `ai-worker` (session `ai-worker:worker`, before `mr-six:worker`). The Host renames the saved sessions, messages, tasks and meetings when it first starts.
+- A link (`/api/link`) refuses the names of the hook clients `claude`, `codex`, `pi` and `antigravity`.
 - The desktop updater is called `sixer-update` and the Mac app `Sixer.app`.
 - `control status` and `sixer-update` report the progress of a download (`downloaded`, `total`) and how the last installation ended (`lastInstall`).
 
@@ -23,10 +25,13 @@ Upgrade Host, the npm client, Sixer and AI Worker together: the contract version
 
 - The desktop update no longer fails on a slow network: it gives up only after a minute without data, not after 15 minutes in all. An interrupted download continues where it stopped.
 - A desktop update that was not installed is reported with its reason and the installation log, instead of leaving no trace. The tray shows a notice.
+- The author of a meeting draft is told about the stances on it also when it is a session of a direct client, such as a web chat.
 
 ### Removed
 
 - The tray no longer has **Settings…**, which opened a program that is not shipped any more.
+- `n2n-nexus install mr-six` and `doctor mr-six`: Sixer and AI Worker connect directly. `n2n-nexus uninstall sixer` (or `mr-six`) removes what an earlier version wrote into `hooks.json` and `mcp.json`.
+- `SessionPulse` no longer makes a session of Sixer listen; an open `BackgroundWait` does, as for every direct client.
 
 ## [Host 0.23.0 / Client 0.23.0] - 2026-12-30
 

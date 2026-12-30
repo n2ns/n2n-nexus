@@ -1,5 +1,5 @@
 /**
- * `n2n-nexus hook <claude|codex|pi|sixer> [--endpoint <url>] [--wait]`,
+ * `n2n-nexus hook <claude|codex|pi> [--endpoint <url>] [--wait]`,
  * `n2n-nexus hook claude --wake` (Claude Code's FileChanged hook, claude-wake.ts) and
  * `n2n-nexus hook antigravity <Event>|--wait [--endpoint <url>]`: forward one client
  * hook event to the daemon and print its output, or with `--wait` run the
@@ -55,7 +55,7 @@ function note(source: string, error: unknown): void {
 /** The client named by `<client> [--endpoint <url>]` and the configured endpoint; throws on an unknown client. */
 function clientAndEndpoint(argv: string[]): { client: HookClient; configured: string } {
     const client = argv[0];
-    if (!isHookClient(client)) throw new Error(`unknown client "${client ?? ""}" (expected claude, codex, pi, antigravity or sixer)`);
+    if (!isHookClient(client)) throw new Error(`unknown client "${client ?? ""}" (expected claude, codex, pi or antigravity)`);
     return { client, configured: configuredEndpoint(argValue(argv, "--endpoint")) };
 }
 
@@ -172,9 +172,7 @@ async function forwardEvent(argv: string[], client: HookClient, configured: stri
     }
     // SessionEnd must finish within Codex's 3 s hook limit (discovery included): a short budget and a single attempt.
     const sessionEnd = event === "SessionEnd";
-    // Not for Sixer: the host takes a pulse of that client for the presence of its program, which calls the
-    // host itself and listens for as long as it runs; a task at work must not be turned into listening.
-    const offer = (event === "SessionStart" || event === "UserPromptSubmit") && !input.agent_id && input.session_id && client !== "sixer";
+    const offer = (event === "SessionStart" || event === "UserPromptSubmit") && !input.agent_id && input.session_id;
     if (offer) input.monitor_id = randomUUID();
     const timeoutMs = sessionEnd ? SESSION_END_REQUEST_TIMEOUT_MS : HOOK_REQUEST_TIMEOUT_MS;
 
@@ -303,8 +301,7 @@ export function nextQueueRetry(delay: number): number | null {
 /**
  * `--wait`, started by a Stop hook when a turn ends. Claude runs it as an
  * asyncRewake hook: exit code 2 with the notification on stderr wakes the
- * conversation. Sixer does the same for a task whose model says it waits
- * for an answer, and ends the hook when the task goes on or ends. Codex has no such hook, so its Stop hook starts a detached copy
+ * conversation. Codex has no such hook, so its Stop hook starts a detached copy
  * (`--session <id>`) and returns at once; the copy hands the notification (one
  * line; the started turn's UserPromptSubmit hook brings the texts) to
  * `codex queue` (NEXUS_CODEX_COMMAND, default `codex`), which starts a turn,
@@ -320,8 +317,7 @@ export function nextQueueRetry(delay: number): number | null {
  * reports and retries like the Codex copy.
  *
  * The wait ends when the client it would wake is gone (Claude Code's
- * CLAUDE_PID, the Codex process the Stop hook passes as `--client-pid`, or the
- * Sixer process that ran the hook, found on Linux and macOS),
+ * CLAUDE_PID, or the Codex process the Stop hook passes as `--client-pid`),
  * checked before each request, so a client that was killed is not kept
  * listening; a wake that arrives after it is gone is reported as not delivered.
  * A request is never cut short for it: the host may already have handed over a
@@ -349,7 +345,7 @@ async function runWait(argv: string[]): Promise<number> {
             return 0;
         }
     }
-    const clientPid = client === "sixer" ? hookClientPid() : parsePid(client === "claude" ? process.env.CLAUDE_PID : argValue(argv, "--client-pid"));
+    const clientPid = parsePid(client === "claude" ? process.env.CLAUDE_PID : argValue(argv, "--client-pid"));
     const clientGone = () => clientPid !== undefined && !processAlive(clientPid);
     // Load what a wake needs before waiting: the wait lasts up to a day, and an
     // upgrade or a cleared npx cache may remove the package's files meanwhile.

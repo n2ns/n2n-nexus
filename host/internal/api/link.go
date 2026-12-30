@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -204,7 +206,11 @@ func (l *Link) Receive(raw []byte) error {
 				Session string `json:"session_id"`
 			} `json:"input"`
 		}
-		if json.Unmarshal(req.Hook, &hook) == nil && hook.Input.Session != "" {
+		parsed := json.Unmarshal(req.Hook, &hook) == nil
+		if l.refuse(req.ID, hook.Client) {
+			return nil
+		}
+		if parsed && hook.Input.Session != "" {
 			s.linkMu.Lock()
 			s.linkOf[hook.Client+":"+hook.Input.Session] = l
 			s.linkMu.Unlock()
@@ -216,6 +222,15 @@ func (l *Link) Receive(raw []byte) error {
 			return s.hookCall(l.ctx, req.Hook)
 		})
 	case req.Call != nil:
+		var call struct {
+			Caller struct {
+				Client string `json:"client"`
+			} `json:"caller"`
+		}
+		_ = json.Unmarshal(req.Call, &call)
+		if l.refuse(req.ID, call.Caller.Client) {
+			return nil
+		}
 		l.run(req.ID, func() (map[string]any, *httpError) {
 			if wait := s.addresses.Take(l.address); wait > 0 {
 				return nil, rateLimited(wait, "this client address")
@@ -232,6 +247,17 @@ func (l *Link) Receive(raw []byte) error {
 		l.send(linkAnswer{req.ID, http.StatusBadRequest, errorBody("Expected one of hook, call, data, watchPeers, watchTasks, tools, relays and beat")})
 	}
 	return nil
+}
+
+// refuse answers a frame that speaks for a session of a hook client: those
+// come from its hooks and the npm adapter, which use the HTTP endpoints. A
+// program with a link is a direct client and has a name of its own.
+func (l *Link) refuse(id int64, client string) bool {
+	if !slices.Contains(l.s.opts.Contract.Hook.Clients, client) {
+		return false
+	}
+	l.push(linkAnswer{id, http.StatusBadRequest, errorBody(fmt.Sprintf("%q is connected by its hooks; a program on a link uses a client name of its own", client))})
+	return true
 }
 
 func (l *Link) watchPeers(id int64, raw json.RawMessage) {
@@ -369,7 +395,7 @@ func (s *Server) leftBehind(call json.RawMessage) {
 	if s.opts.LinkClosed == nil || s.opts.SessionOf == nil || json.Unmarshal(call, &req) != nil {
 		return
 	}
-	caller := parseCaller(req.Caller)
+	caller := s.parseCaller(req.Caller)
 	if caller == nil {
 		return
 	}

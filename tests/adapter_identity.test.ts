@@ -112,17 +112,6 @@ for (const stateless of [false, true]) {
             }
         });
 
-        it("names a Sixer caller by the task's sessionId in _meta, each task its own, and invents none", async () => {
-            await fakeDaemon();
-            const client = await connect("sixer", stateless);
-            expect((await callEcho(client, { sessionId: "task-a" })).caller).toEqual({ client: "sixer", sessionId: "task-a" });
-            // Another task through the same adapter; nothing else in _meta is passed on.
-            expect((await callEcho(client, { sessionId: "task-b", threadId: "task-b" })).caller).toEqual({ client: "sixer", sessionId: "task-b" });
-            for (const meta of [{}, { sessionId: "" }, { sessionId: 7 }, { "claudecode/toolUseId": "toolu_1" }]) {
-                expect(await callEcho(client, meta), JSON.stringify(meta)).not.toHaveProperty("caller");
-            }
-        });
-
         it("sends no caller for other clients or when the identifying _meta is missing", async () => {
             await fakeDaemon();
             const other = await connect("Cursor", stateless);

@@ -28,7 +28,7 @@ Each conversation appears in `peers`. A new direct message is announced to the r
 
 ### Direct clients and web conversations
 
-Use `peers` to find connected clients. You can also inspect `GET /api/sessions` on the host for the IDs, names and clients of online sessions. Sixer can participate directly. To give the separate AI Worker a task, use `assign_task({ to: "sixer:worker", brief: "Report the working directory" })` and check its report. This requires a running worker with a model configured.
+Use `peers` to find connected clients. You can also inspect `GET /api/sessions` on the host for the IDs, names and clients of online sessions. Sixer can participate directly. To give the separate AI Worker a task, use `assign_task({ to: "ai-worker:worker", brief: "Report the working directory" })` and check its report. This requires a running worker with a model configured.
 
 A connected Chrome chat appears as `web:<site>/<conversation id>`. The extension delivers messages through the chat box when the page is ready. It processes tool requests in fenced `nexus` code blocks after the assistant finishes replying. See [direct client setup](INSTALL.md#direct-clients).
 
@@ -117,14 +117,14 @@ For a standalone host installed through an archive, Homebrew or Scoop, use `auto
 NEXUS_ENDPOINT=http://127.0.0.1:5688 n2n-nexus mcp [--id <instance id>]
 
 # Install / remove the hooks and MCP server for Claude Code, Codex, pi or Antigravity (and the block in the client's user-level instructions; for pi the hooks are an extension file; for Antigravity also its rule file and the waiter's permission grants)
-n2n-nexus install <claude|codex|pi|antigravity|sixer> [--endpoint <url>] [--node <path>]
-n2n-nexus uninstall <claude|codex|pi|antigravity|sixer>
+n2n-nexus install <claude|codex|pi|antigravity> [--endpoint <url>] [--node <path>]
+n2n-nexus uninstall <claude|codex|pi|antigravity>
 n2n-nexus update
 n2n-nexus auto-update check|run|on|off|status
 
 # Check that the installed hook and MCP commands still run and that the host answers
 # with the client's contract version (exit 1 when not)
-n2n-nexus doctor [claude|codex|pi|antigravity|sixer]
+n2n-nexus doctor [claude|codex|pi|antigravity]
 
 # Start a worker conversation for a task in its own worktree and tmux server; end it again
 n2n-nexus launch --repo <path> --base <branch> --client <claude|codex|pi|antigravity> --task <taskId> --prompt <text>

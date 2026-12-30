@@ -76,7 +76,7 @@ func (a *Agents) SessionOf(c *api.Caller) string {
 }
 
 // callerSession is the session key the caller names: a Claude toolUseId bound
-// within the binding TTL, a Codex, Antigravity or Sixer session id, or a pi process; "" when there is none. With
+// within the binding TTL, the session id of a Codex or Antigravity conversation or of a direct client, or a pi process; "" when there is none. With
 // prune, expired tool-use bindings are removed first.
 func (a *Agents) callerSession(c api.Call, prune bool) (string, error) {
 	id, _, err := a.callerAgent(c, prune)
@@ -138,8 +138,6 @@ func (a *Agents) otherCallerSession(c api.Call) (string, error) {
 			return sessionKey("antigravity", c.Caller.RootSessionID), nil
 		}
 		return sessionKey("antigravity", c.Caller.SessionID), nil
-	case sixer, web:
-		return sessionKey(c.Caller.Client, c.Caller.SessionID), nil
 	case "pi":
 		// The session the nearest of the adapter's ancestors that is a pi process on this
 		// machine last reported in a hook event; no expiry, as the process reports on every
@@ -159,5 +157,6 @@ func (a *Agents) otherCallerSession(c api.Call) (string, error) {
 		}
 		return "", nil
 	}
-	return "", nil
+	// A direct client names its session (api.parseCaller lets no other name through).
+	return sessionKey(c.Caller.Client, c.Caller.SessionID), nil
 }

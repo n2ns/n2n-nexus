@@ -59,3 +59,43 @@ func TestLinksOfOneAddressShareItsLimits(t *testing.T) {
 		t.Fatalf("answered %d %v", status, body)
 	}
 }
+
+// Any well-formed name of its own makes a program a direct client, on a link
+// and over HTTP. The names of the hook clients are not for a link, and a
+// caller of theirs needs what their adapter sends.
+func TestDirectClientNames(t *testing.T) {
+	contract, err := protocol.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := New(Options{Version: "test", Contract: contract, Clock: clock.System{}, Logger: log.New(io.Discard, "", 0)})
+	answers := make(chan any, 1)
+	l := srv.OpenLink("device:a", func(_ context.Context, frame any) error {
+		answers <- frame
+		return nil
+	})
+	defer l.Close()
+	for name, status := range map[string]int{
+		"acme": 200, "a": 200, "ai-worker-2": 200, "web": 200, "a1234567890123456789012345678901": 200,
+		"claude": 400, "codex": 400, "pi": 400, "antigravity": 400,
+		"": 400, "Acme": 400, "1acme": 400, "-acme": 400, "ac me": 400, "acme:x": 400, "acme\n": 400, "a12345678901234567890123456789012": 400,
+	} {
+		raw, _ := json.Marshal(map[string]any{"id": 1, "hook": map[string]any{"client": name, "input": map[string]any{"session_id": "s"}}})
+		if err := l.Receive(raw); err != nil {
+			t.Fatal(err)
+		}
+		if got := (<-answers).(linkAnswer).Status; got != status {
+			t.Errorf("a hook event of %q on a link: %d, want %d", name, got, status)
+		}
+		caller, _ := json.Marshal(map[string]any{"client": name, "sessionId": "s"})
+		if got := srv.parseCaller(caller); (got != nil) != (status == 200 || name == "codex" || name == "antigravity") {
+			t.Errorf("caller of %q: %v", name, got)
+		}
+	}
+	if err := l.Receive([]byte(`{"id":1,"call":{"tool":"peers","caller":{"client":"codex","sessionId":"s"}}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got := (<-answers).(linkAnswer).Status; got != 400 {
+		t.Errorf("a call of a hook client on a link: %d", got)
+	}
+}
