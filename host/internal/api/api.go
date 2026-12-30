@@ -229,6 +229,7 @@ type Server struct {
 	tools      map[string]ToolFunc
 	hook       HookFunc
 	watchPeers PeerWatchFunc
+	watchTasks TaskWatchFunc
 	instances  *RateLimiter
 	addresses  *RateLimiter
 	hooks      *RateLimiter

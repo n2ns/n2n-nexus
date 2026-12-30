@@ -254,6 +254,8 @@ Go 模块是仓库根目录的 `nexus`，所以 host 直接嵌入 `contract/`。
 
 **会话发现**。通过 `watchPeers` 接收全量名单和后续 `peerDelta`，重连后重新订阅。MCP 适配器把名单作为 `nexus://sessions` 资源提供，变更通知不唤醒模型。随时可主动调用 `peers` 查看当前名单、任务和审批。结束一轮不代表会话退出，明确退出后的迟到 Stop 不恢复在线状态。模块在 `live-` 通道使用 `publish` 时仅通知当前监听者，数据不落库。
 
+**任务变化**。在连接上发一次 `{ id, watchTasks: { limit } }`，先收到同样 `limit`（可省略）的 `list_tasks` 所返回的任务，之后收到 `{ taskDelta: { upsert, removed } }`。逐条应用并按 `created_at` 从新到旧排列，得到的列表始终与 `list_tasks` 一致，所以被新任务挤出上限的任务也会出现在 `removed` 里。列表所显示的行每次写入都由数据库连接报告（`Store.OnTaskChange`），不论来源是哪个客户端的工具调用、留在中枢的调用还是每小时的清理。随后 `internal/core/task_watch.go` 为所有连接查询一次，只发送有差异的部分。短时间内的多次写入可合并成一条增量。已派出的任务到期后不经写入就显示为失败，由定时器在最近的截止时间处理。host 不定期查询，变化也不唤醒模型。任何连接都能订阅，收到的任务相同：除连接本身的规则外，不另做认证，也不按身份过滤。中枢像转发其他消息一样转发这些消息，所以经中枢接入的手机也能订阅。重连后要重新订阅。旧版 host 返回状态 400。
+
 **发现**：`host` 不是回环地址的 host 在 UDP `discoveryPort` 上应答 `n2n-nexus/discover`，回复 `{"service":"n2n-nexus","version","host","port"}`。查询用空格补齐到 `discoveryQueryBytes`（512 字节），host 只应答正好这样的数据报，回复也从不比它长：源地址未经验证，回复更长就会让伪造的查询把更多字节引向另一台机器。`NEXUS_ENDPOINT=discover` 的客户端在 `NEXUS_DISCOVERY_PORT` 上广播查询，使用第一个应答并缓存在 `~/.n2n-nexus/discovered-endpoint`。
 
 ### 中枢

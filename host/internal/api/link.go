@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net"
@@ -29,7 +30,7 @@ var linkSilence = 45 * time.Second
 // program. One that falls further behind loses its link and watches again.
 const linkBacklog = 1024
 
-// linkRequest is one frame to the host. Exactly one of Hook, Call, Data, WatchPeers, Tools, Relays and Beat is set.
+// linkRequest is one frame to the host. Exactly one of Hook, Call, Data, WatchPeers, WatchTasks, Tools, Relays and Beat is set.
 type linkRequest struct {
 	ID   int64           `json:"id"`
 	Hook json.RawMessage `json:"hook"`
@@ -37,6 +38,7 @@ type linkRequest struct {
 	// Data is an operation on the data of a module (internal/modules).
 	Data       json.RawMessage `json:"data"`
 	WatchPeers json.RawMessage `json:"watchPeers"`
+	WatchTasks json.RawMessage `json:"watchTasks"`
 	// Tools asks for the body of GET /api/tools.
 	Tools bool `json:"tools"`
 	// Relays asks for the addresses of the relays the host is paired with.
@@ -51,22 +53,42 @@ type linkAnswer struct {
 	Body   any   `json:"body"`
 }
 
-// PeerWatch queues a snapshot and then changes on one link. The callbacks
+// Watch queues a snapshot and then changes on one link. The callbacks
 // must not block. End drops the link if its view can no longer be kept current.
-type PeerWatch struct {
-	IDs      []string
+type Watch struct {
 	Snapshot func(body any)
 	Delta    func(change any)
 	End      func()
 }
 
+// PeerWatch watches the online sessions and the known profiles of IDs.
+type PeerWatch struct {
+	Watch
+	IDs []string
+}
+
+// TaskWatch watches what list_tasks returns with Limit; 0 is its default.
+type TaskWatch struct {
+	Watch
+	Limit int
+}
+
 // PeerWatchFunc starts a watch and returns the function that ends it.
 type PeerWatchFunc func(*PeerWatch) (func(), error)
+
+// TaskWatchFunc starts a watch and returns the function that ends it.
+type TaskWatchFunc func(*TaskWatch) (func(), error)
 
 func (s *Server) SetPeerWatch(fn PeerWatchFunc) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.watchPeers = fn
+}
+
+func (s *Server) SetTaskWatch(fn TaskWatchFunc) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.watchTasks = fn
 }
 
 // Link is what the host does for one link, whatever carries its frames: a
@@ -82,6 +104,7 @@ type Link struct {
 	queue     chan any
 	watcher   *modules.Watcher
 	stopPeers func()
+	stopTasks func()
 	requests  sync.WaitGroup
 	// mu: no request begins once Close waits for them.
 	mu     sync.Mutex
@@ -201,10 +224,12 @@ func (l *Link) Receive(raw []byte) error {
 		})
 	case req.WatchPeers != nil:
 		l.watchPeers(req.ID, req.WatchPeers)
+	case req.WatchTasks != nil:
+		l.watchTasks(req.ID, req.WatchTasks)
 	case req.Data != nil:
 		s.opts.Modules.Do(l.ctx, l.watcher, req.Data, func(status int, body map[string]any) { l.push(linkAnswer{req.ID, status, body}) })
 	default:
-		l.send(linkAnswer{req.ID, http.StatusBadRequest, errorBody("Expected one of hook, call, data, watchPeers, tools, relays and beat")})
+		l.send(linkAnswer{req.ID, http.StatusBadRequest, errorBody("Expected one of hook, call, data, watchPeers, watchTasks, tools, relays and beat")})
 	}
 	return nil
 }
@@ -225,18 +250,51 @@ func (l *Link) watchPeers(id int64, raw json.RawMessage) {
 	case s.opts.Contract.Tool("peers").ValidateArgs(raw) != nil || json.Unmarshal(raw, &params) != nil:
 		l.push(linkAnswer{id, http.StatusBadRequest, errorBody("watchPeers expects an object with optional peers ids")})
 	default:
-		stop, err := watch(&PeerWatch{
-			IDs:      params.IDs,
-			Snapshot: func(body any) { l.push(linkAnswer{id, http.StatusOK, body}) },
-			Delta:    func(change any) { l.push(map[string]any{"peerDelta": change}) },
-			End:      l.End,
-		})
-		if err != nil {
-			l.push(linkAnswer{id, http.StatusInternalServerError, errorBody(err.Error())})
-			return
-		}
-		l.stopPeers = stop
+		stop, err := watch(&PeerWatch{Watch: l.watch(id, "peerDelta"), IDs: params.IDs})
+		l.stopPeers = l.watching(id, stop, err)
 	}
+}
+
+func (l *Link) watchTasks(id int64, raw json.RawMessage) {
+	s := l.s
+	s.mu.RLock()
+	watch := s.watchTasks
+	s.mu.RUnlock()
+	// The limit is the one of list_tasks; its filters are not for a watch.
+	var params struct {
+		Limit int `json:"limit"`
+	}
+	strict := json.NewDecoder(bytes.NewReader(raw))
+	strict.DisallowUnknownFields()
+	switch {
+	case watch == nil:
+		l.push(linkAnswer{id, http.StatusNotImplemented, errorBody("Task watching unavailable")})
+	case l.stopTasks != nil:
+		l.push(linkAnswer{id, http.StatusBadRequest, errorBody("Already watching tasks on this link")})
+	case s.opts.Contract.Tool("list_tasks").ValidateArgs(raw) != nil || strict.Decode(&params) != nil:
+		l.push(linkAnswer{id, http.StatusBadRequest, errorBody("watchTasks expects an object with an optional list_tasks limit")})
+	default:
+		stop, err := watch(&TaskWatch{Watch: l.watch(id, "taskDelta"), Limit: params.Limit})
+		l.stopTasks = l.watching(id, stop, err)
+	}
+}
+
+// watch answers the request id with the snapshot and sends each change in a frame named delta.
+func (l *Link) watch(id int64, delta string) Watch {
+	return Watch{
+		Snapshot: func(body any) { l.push(linkAnswer{id, http.StatusOK, body}) },
+		Delta:    func(change any) { l.push(map[string]any{delta: change}) },
+		End:      l.End,
+	}
+}
+
+// watching returns the function that ends the watch, nil when it did not start.
+func (l *Link) watching(id int64, stop func(), err error) func() {
+	if err != nil {
+		l.push(linkAnswer{id, http.StatusInternalServerError, errorBody(err.Error())})
+		return nil
+	}
+	return stop
 }
 
 // Close ends the link with its requests and waits, and tells which sessions
@@ -249,6 +307,9 @@ func (l *Link) Close() {
 	l.mu.Unlock()
 	if l.stopPeers != nil {
 		l.stopPeers()
+	}
+	if l.stopTasks != nil {
+		l.stopTasks()
 	}
 	l.requests.Wait()
 	if l.s.opts.Modules != nil {

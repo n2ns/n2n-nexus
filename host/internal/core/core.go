@@ -37,7 +37,8 @@ type Deps struct {
 // Core holds the core tools.
 type Core struct {
 	coreStore
-	d Deps
+	d     Deps
+	tasks taskWatches
 }
 
 // New returns the core tools.
@@ -69,9 +70,11 @@ func (c *Core) Register(srv *api.Server) {
 	// Tasks
 	srv.Register("create_task", api.Tool(createTaskArgs{}, c.createTask))
 	srv.Register("get_task", api.Tool(taskIDArgs{}, c.getTask))
-	srv.Register("list_tasks", api.Tool(listTasksArgs{Limit: 50}, c.listTasks))
+	srv.Register("list_tasks", api.Tool(listTasksArgs{Limit: defaultTaskLimit}, c.listTasks))
 	srv.Register("update_task", api.Tool(updateTaskArgs{}, c.updateTask))
 	srv.Register("cancel_task", api.Tool(taskIDArgs{}, c.cancelTask))
+	c.d.Store.OnTaskChange(c.tasksChanged)
+	srv.SetTaskWatch(c.watchTasks)
 }
 
 type coreStore struct {

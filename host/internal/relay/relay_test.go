@@ -644,3 +644,75 @@ func TestPhonesOfOneRelayComeToTheOther(t *testing.T) {
 		t.Fatalf("the first relay is told again: %+v", <-c.phones)
 	}
 }
+
+// A phone behind the relay watches the tasks: those that conversations of the
+// computer change and those that a phone leaves at the relay.
+func TestPhoneWatchesTasks(t *testing.T) {
+	n, _, c := paired(t, nil)
+	n.start("pc")
+	n.start("worker")
+	phone := c.open(1, "phone", "chat")
+	phone.hook("SessionStart", nil)
+	if tasks := phone.ask(map[string]any{"watchTasks": map[string]any{"limit": 10}})["tasks"].([]any); len(tasks) != 0 {
+		t.Fatalf("snapshot %v", tasks)
+	}
+	// change returns the one task of the next delta, which is as list_tasks shows it.
+	change := func() map[string]any {
+		t.Helper()
+		frame := phone.next()
+		delta, _ := frame["taskDelta"].(map[string]any)
+		if delta == nil || len(delta["upsert"].([]any)) != 1 || len(delta["removed"].([]any)) != 0 {
+			t.Fatalf("delta %v", frame)
+		}
+		task := delta["upsert"].([]any)[0].(map[string]any)
+		for _, listed := range n.tool("pc", "list_tasks", map[string]any{})["tasks"].([]any) {
+			if listed.(map[string]any)["id"] == task["id"] {
+				if fmt.Sprint(listed) != fmt.Sprint(task) {
+					t.Fatalf("pushed %v, listed %v", task, listed)
+				}
+				return task
+			}
+		}
+		t.Fatalf("%v is not listed", task)
+		return nil
+	}
+	dispatch := func(task map[string]any) map[string]any { return task["dispatch"].(map[string]any) }
+
+	given := n.tool("pc", "assign_task", map[string]any{"to": "codex:worker", "brief": "check it"})
+	if task := change(); task["id"] != given["taskId"] || dispatch(task)["status"] != "assigned" || dispatch(task)["assigneeId"] != "codex:worker" {
+		t.Fatalf("assigned %v", task)
+	}
+	report := func(status string, revision int) {
+		n.tool("worker", "report_task", map[string]any{"taskId": given["taskId"], "dispatchId": given["dispatchId"], "status": status, "report": "it is " + status, "expectedRevision": revision})
+	}
+	report("accepted", 0)
+	if task := change(); task["status"] != "running" || dispatch(task)["status"] != "accepted" {
+		t.Fatalf("accepted %v", task)
+	}
+	// The list shows the present title of the owner.
+	n.tool("pc", "set_profile", map[string]any{"title": "lead"})
+	if task := change(); dispatch(task)["ownerName"] != "lead" {
+		t.Fatalf("renamed %v", task)
+	}
+	report("completed", 1)
+	if task := change(); task["status"] != "completed" || dispatch(task)["report"] != "it is completed" {
+		t.Fatalf("completed %v", task)
+	}
+
+	raw, _ := json.Marshal(call("web", "chat", "assign_task", map[string]any{"to": "codex:worker", "brief": "from the phone", "requestId": "r"}))
+	_ = c.Send(link.Message{Later: &link.Later{Device: "phone", RequestID: "r", Call: raw}})
+	left := change()
+	if dispatch(left)["brief"] != "from the phone" || dispatch(left)["ownerId"] != "web:chat" {
+		t.Fatalf("left at the relay %v", left)
+	}
+	// On the same link the answer to a call can come before or after its delta.
+	phone.send(map[string]any{"id": 99, "call": call("web", "chat", "cancel_task", map[string]any{"taskId": left["id"]})})
+	for answered, cancelled := false, false; !answered || !cancelled; {
+		frame := phone.next()
+		if delta, _ := frame["taskDelta"].(map[string]any); delta != nil {
+			cancelled = delta["upsert"].([]any)[0].(map[string]any)["status"] == "cancelled"
+		} else {
+			answered = frame["id"] == 99.0 && frame["status"] == 200.0
+		}
+	}
+}

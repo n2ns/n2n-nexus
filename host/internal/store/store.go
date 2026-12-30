@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"modernc.org/sqlite"
@@ -30,7 +31,11 @@ var migrations embed.FS
 var runtimeSchema string
 
 // Recreate the in-memory schema even when database/sql replaces a connection.
-type runtimeConnector struct{ driver.Connector }
+// Each connection also reports the changes for OnTaskChange.
+type runtimeConnector struct {
+	driver.Connector
+	store *Store
+}
 
 func (c runtimeConnector) Connect(ctx context.Context) (driver.Conn, error) {
 	conn, err := c.Connector.Connect(ctx)
@@ -41,6 +46,11 @@ func (c runtimeConnector) Connect(ctx context.Context) (driver.Conn, error) {
 		conn.Close()
 		return nil, fmt.Errorf("initialize session runtime: %w", err)
 	}
+	conn.(sqlite.HookRegisterer).RegisterPreUpdateHook(func(d sqlite.SQLitePreUpdateData) {
+		if fn := c.store.taskChange.Load(); fn != nil && d.DatabaseName == "main" && taskTables[d.TableName] {
+			(*fn)()
+		}
+	})
 	return conn, nil
 }
 
@@ -49,8 +59,17 @@ const FileName = "nexus.db"
 
 // Store is the open database.
 type Store struct {
-	DB *sql.DB
+	DB         *sql.DB
+	taskChange atomic.Pointer[func()]
 }
+
+// taskTables hold what list_tasks shows; agent_sessions has the present title of a task's owner.
+var taskTables = map[string]bool{"tasks": true, "task_dispatches": true, "agent_sessions": true}
+
+// OnTaskChange calls fn for every row written to taskTables, also by a foreign
+// key action. fn runs within the write, before its transaction ends: it must
+// neither block nor use the database. The transaction can still be rolled back.
+func (s *Store) OnTaskChange(fn func()) { s.taskChange.Store(&fn) }
 
 // Open opens (creating if needed) <dataDir>/nexus.db and migrates it to the latest version.
 func Open(dataDir string) (*Store, error) {
@@ -71,7 +90,7 @@ func Open(dataDir string) (*Store, error) {
 	}
 	// One connection: SQLite has one writer, and a single connection keeps
 	// every transaction strictly ordered without SQLITE_BUSY between our own goroutines.
-	s.DB = sql.OpenDB(runtimeConnector{base})
+	s.DB = sql.OpenDB(runtimeConnector{base, s})
 	s.DB.SetMaxOpenConns(1)
 	if err := s.DB.Ping(); err != nil {
 		s.DB.Close()
