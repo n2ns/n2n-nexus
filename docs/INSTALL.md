@@ -138,14 +138,16 @@ When an upgrade refreshes the Antigravity hooks, it fills in missing Nexus grant
 
 Codex does not run hooks that someone else wrote until they are trusted. Without trust, Codex conversations still get the shared tools, but they cannot send or receive direct messages, and the host never sees them come online.
 
-`n2n-nexus install codex` trusts the n2n-nexus hooks for you: it asks Codex itself for each hook's trust hash (`codex app-server`) and stores it, as Codex's own settings do. On Windows it uses the copy of Codex that the Codex app runs (`%LOCALAPPDATA%\OpenAI\Codex\bin\<build>\codex.exe`), elsewhere `codex` on `PATH` (`NEXUS_CODEX_COMMAND` overrides both). It prints `Trusted the 8 n2n-nexus hooks in Codex (...)`.
+`n2n-nexus install codex` trusts the n2n-nexus hooks for you: it asks Codex itself for each hook's trust hash (`codex app-server`) and stores it, as Codex's own settings do. On Windows it uses the copy of Codex that the Codex app runs (`%LOCALAPPDATA%\OpenAI\Codex\bin\<build>\codex.exe`), elsewhere `codex` on `PATH` (`NEXUS_CODEX_COMMAND` overrides both). It prints `Trusted the 9 n2n-nexus hooks in Codex (...)`.
 
 If it prints `Could not trust the hooks automatically`, trust them by hand:
 
 - Codex app: open its settings, find the hooks, and trust the n2n-nexus entries.
 - Codex CLI: run `codex`, type `/hooks`, and trust the n2n-nexus entries.
 
-The eight hooks run `n2n-nexus … hook codex`. There is one each for SessionStart, SessionEnd, UserPromptSubmit and PostToolUse, and two each for Stop and Interrupt.
+The nine hooks run `n2n-nexus … hook codex`. There is one each for SessionStart, SessionEnd, UserPromptSubmit, PreToolUse and PostToolUse, and two each for Stop and Interrupt.
+
+On Windows, Codex may refuse every command with `approval required by policy` after you open it for the first time and choose a sandbox. Quit Codex, run `codex app-server daemon stop` and open it again. This also happens without n2n-nexus.
 
 **Check that the session can receive work.** Send a prompt in a new Codex CLI window or one you reopened with `codex resume`. When the turn ends, use `peers` from another session to check for `listening`. Opening the window alone may leave the session unreachable. See [Codex CLI in the user guide](USER_GUIDE.md#codex-cli).
 
@@ -203,7 +205,7 @@ With `discover`, the first install lists the hosts that answer a broadcast on UD
 | --- | --- |
 | Same machine | `http://127.0.0.1:5688` |
 | WSL to a host on Windows | `http://127.0.0.1:5688` when `wslinfo --networking-mode` prints `mirrored`; with `nat` see below |
-| Windows IDE to WSL host | `http://<WSL-IP>:5688` |
+| Windows to a host in WSL | `http://127.0.0.1:5688` when `wslinfo --networking-mode` prints `mirrored` in WSL; `http://<WSL-IP>:5688` with `nat` |
 | Remote machine | `http://<Server-IP>:5688` |
 | A host on the LAN that you choose | `discover` |
 
