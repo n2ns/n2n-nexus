@@ -312,10 +312,13 @@ func (a *Agents) toolRead(c api.Call, args readArgs) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if a.late(self.ID, api.FrameOf(c.Ctx)) {
+		return nil, api.Errorf("This link is no longer the one of %s: it has started on another since", self.ID)
+	}
 	var answer *dispatch
 	var keep func(*sql.Tx, []*message) error
 	if c.Confirm && a.isDirect(self.Client) {
-		answer = newAnswer()
+		answer = newAnswer(c.Ctx)
 		keep = func(tx *sql.Tx, read []*message) error {
 			if len(read) == 0 {
 				answer = nil

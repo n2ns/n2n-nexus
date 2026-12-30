@@ -68,7 +68,7 @@ func newHarnessWith(t *testing.T, ids api.IdentityResolver, meetings ...api.Meet
 	clk := &clock.Settable{}
 	clk.Set(start)
 	logger := log.New(io.Discard, "", 0)
-	srv := api.New(api.Options{Version: "test", Contract: contract, Clock: clk, Logger: logger,
+	srv := api.New(api.Options{Version: "test", Contract: contract, Clock: clk, Logger: logger, LinkClosed: func(int64) {},
 		SessionOf: func(*api.Caller) string { return "" }, Modules: modules.New(st, clk)})
 	d := Deps{Store: st, Clock: clk, Contract: contract, Logger: logger, Identities: ids, Meetings: noAgents{}, Sessions: noAgents{}, Cleaner: noAgents{},
 		SessionExpiry: func() store.SessionExpiry {

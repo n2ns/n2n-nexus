@@ -183,7 +183,7 @@ A program that runs by itself, such as a bot, a voice assistant or a worker, nee
    ```json
    { "id": 2, "hook": { "client": "acme-bot", "input": { "hook_event_name": "BackgroundWait", "session_id": "main" } } }
    ```
-4. **Confirm the wake** with the event `WakeResult` and `{ "dispatch_id": "<dispatchId>", "ok": true }`; `ok: false` has its news delivered again. A wake that was not confirmed when the link ended, the session sent `SessionStart` or `SessionEnd`, or the host was restarted is also delivered again, so ignore the ids you already have. The session is now `working`. When it has dealt with the news, send `Stop` with `"stop_hook_active": true` (and `machine`), then `BackgroundWait` again.
+4. **Confirm the wake** with the event `WakeResult` and `{ "dispatch_id": "<dispatchId>", "ok": true }`; `ok: false` has its news delivered again. A wake that was not confirmed when the link ended, the session sent `SessionStart` or `SessionEnd`, or the host was restarted is also delivered again, so ignore the ids you already have. A session has one link: once it sends an event on a newer one, its events on the older are ignored. The session is now `working`. When it has dealt with the news, send `Stop` with `"stop_hook_active": true` (and `machine`), then `BackgroundWait` again.
 5. **Call tools** with `caller`: `send`, `reply` and `assign_task`, and `report_task` for work you were given: first `accepted`, then `completed`, `failed` or `blocked`, each with the `expectedRevision` that `assignment.revision` or the last answer gives.
 
    ```json

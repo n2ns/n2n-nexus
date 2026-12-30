@@ -1,11 +1,13 @@
 package agents
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"maps"
 	"slices"
 
+	"nexus/host/internal/api"
 	"nexus/host/internal/store"
 )
 
@@ -15,7 +17,9 @@ import (
 // starts is undone and delivered again (undeliver, undoKept).
 
 // newAnswer is the dispatch of an answer that a direct client confirms.
-func newAnswer() *dispatch { return &dispatch{id: newDispatchID(), kept: true} }
+func newAnswer(ctx context.Context) *dispatch {
+	return &dispatch{id: newDispatchID(), kept: true, link: api.FrameOf(ctx).Link}
+}
 
 // takes: d brings the messages and notices of b.
 func (d *dispatch) takes(b batch) {

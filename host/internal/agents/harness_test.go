@@ -33,15 +33,17 @@ var testContract = func() *protocol.Contract {
 }()
 
 type harness struct {
-	t      *testing.T
-	dir    string
-	clk    *clock.Settable
-	st     *store.Store
-	ag     *Agents
-	srv    *httptest.Server
-	t0     time.Time
-	toolNo atomic.Int64
-	opts   Options
+	// link: the events of the direct client come on this link, not over HTTP.
+	link, frames atomic.Int64
+	t            *testing.T
+	dir          string
+	clk          *clock.Settable
+	st           *store.Store
+	ag           *Agents
+	srv          *httptest.Server
+	t0           time.Time
+	toolNo       atomic.Int64
+	opts         Options
 	// machines: the machine a session reported in its last event, sent again with its later events.
 	machines map[string]any
 	// watch, while a test sets it, is told of each hook event that reaches the coordinator.
@@ -96,6 +98,9 @@ func (h *harness) open() {
 		watch := h.watch.Load()
 		if watch != nil {
 			watch.arrived <- ctx
+		}
+		if link := h.link.Load(); link != 0 && client == direct {
+			ctx = api.WithFrame(ctx, api.Frame{Link: link, N: h.frames.Add(1)})
 		}
 		out, err := ag.Hook(ctx, client, input)
 		if watch != nil {

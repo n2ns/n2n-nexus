@@ -20,7 +20,7 @@ func TestLinksOfOneAddressShareItsLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := New(Options{Version: "test", Contract: contract, Clock: clock.System{}, RateLimit: 0.001, RateBurst: 1, Logger: log.New(io.Discard, "", 0), Modules: modules.New(nil, clock.System{})})
+	srv := New(Options{Version: "test", Contract: contract, Clock: clock.System{}, RateLimit: 0.001, RateBurst: 1, Logger: log.New(io.Discard, "", 0), Modules: modules.New(nil, clock.System{}), LinkClosed: func(int64) {}})
 	ask := func(address, frame string) int {
 		t.Helper()
 		answers := make(chan any, 1)
@@ -64,7 +64,7 @@ func TestDirectClientNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := New(Options{Version: "test", Contract: contract, Clock: clock.System{}, Logger: log.New(io.Discard, "", 0),
-		Modules: modules.New(nil, clock.System{}), LinkClosed: func([]string) {}})
+		Modules: modules.New(nil, clock.System{}), LinkClosed: func(int64) {}})
 	answers := make(chan any, 1)
 	l := srv.OpenLink("device:a", func(_ context.Context, frame any) error {
 		answers <- frame

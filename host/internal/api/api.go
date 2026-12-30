@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"nexus/contract"
@@ -264,9 +265,8 @@ type Options struct {
 	// SessionOf names the conversation a caller belongs to, "" when it cannot be
 	// identified; tool calls are then limited per conversation instead of per instance.
 	SessionOf func(c *Caller) string
-	// LinkClosed is told which sessions sent hook events on a link that ended.
-	// Not those that have since moved to another link.
-	LinkClosed func(ids []string)
+	// LinkClosed is told that a link has ended (Frame.Link), with all its requests.
+	LinkClosed func(link int64)
 	// Modules keeps the data of modules, reached on a link.
 	Modules *modules.Data
 }
@@ -289,9 +289,7 @@ type Server struct {
 	links      sync.WaitGroup
 	linksCtx   context.Context
 	closeLinks context.CancelFunc
-	// linkOf is the link each session last sent an event on.
-	linkMu sync.Mutex
-	linkOf map[string]*Link
+	lastLink   atomic.Int64
 }
 
 // DefaultAllowedHosts may address the host besides IP literals.
@@ -308,7 +306,6 @@ func New(opts Options) *Server {
 	return &Server{
 		linksCtx:      linksCtx,
 		closeLinks:    closeLinks,
-		linkOf:        map[string]*Link{},
 		opts:          opts,
 		tools:         map[string]ToolFunc{},
 		instances:     NewRateLimiter(opts.RateLimit, opts.RateBurst, now),

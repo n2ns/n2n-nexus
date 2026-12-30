@@ -183,7 +183,7 @@ HTTP 客户端：hooks 调用 `POST /api/hook`，请求体为 `{ client: "claude
    ```json
    { "id": 2, "hook": { "client": "acme-bot", "input": { "hook_event_name": "BackgroundWait", "session_id": "main" } } }
    ```
-4. **确认唤醒。** 发 `WakeResult` 事件，带 `{ "dispatch_id": "<dispatchId>", "ok": true }`；`ok: false` 会让这些内容再送一次。连接断开、会话发出 `SessionStart` 或 `SessionEnd`、或 host 重启时还没确认的唤醒，也会再送一次，所以遇到已经有的 id 要忽略。此时会话是 `working`。处理完后发 `Stop`，带 `"stop_hook_active": true`（和 `machine`），再发 `BackgroundWait`。
+4. **确认唤醒。** 发 `WakeResult` 事件，带 `{ "dispatch_id": "<dispatchId>", "ok": true }`；`ok: false` 会让这些内容再送一次。连接断开、会话发出 `SessionStart` 或 `SessionEnd`、或 host 重启时还没确认的唤醒，也会再送一次，所以遇到已经有的 id 要忽略。一个会话只用一条连接：它在新的连接上发过事件后，旧连接上的事件不再起作用。此时会话是 `working`。处理完后发 `Stop`，带 `"stop_hook_active": true`（和 `machine`），再发 `BackgroundWait`。
 5. **调用工具**时带 `caller`：`send`、`reply`、`assign_task`；接到的活用 `report_task` 汇报：先 `accepted`，再 `completed`、`failed` 或 `blocked`，每次的 `expectedRevision` 取自 `assignment.revision` 或上一次的应答。
 
    ```json
