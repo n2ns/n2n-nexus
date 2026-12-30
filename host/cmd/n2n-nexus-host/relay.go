@@ -55,7 +55,7 @@ func relayCmd(args []string, in *os.File, out, errOut io.Writer) int {
 func pairRelay(root string, in *os.File, errOut io.Writer, prompt bool) (relay.Pairing, error) {
 	if prompt && errOut != nil {
 		if info, err := in.Stat(); err == nil && info.Mode()&os.ModeCharDevice != 0 {
-			fmt.Fprintln(errOut, "Paste the pairing code (nexus://pair?...) and press Enter:")
+			fmt.Fprintln(errOut, "Paste the pairing code (nexus://relay?...) and press Enter:")
 		}
 	}
 	code, err := bufio.NewReader(io.LimitReader(in, 16<<10)).ReadString('\n')

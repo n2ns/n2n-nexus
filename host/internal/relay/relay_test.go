@@ -3,6 +3,8 @@ package relay_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -71,7 +73,7 @@ func (r *fakeRelay) serve(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	c := &hostConn{t: r.t, Conn: link.New(context.Background(), ws), first: make(chan link.Host, 1), ended: make(chan struct{}),
-		devices: make(chan []link.Device, 1000), later: make(chan link.Later, 1000), closed: make(chan int64, 1000), frames: map[int64]chan json.RawMessage{}}
+		pairs: make(chan link.Pair, 1000), devices: make(chan []link.Device, 1000), later: make(chan link.Later, 1000), closed: make(chan int64, 1000), frames: map[int64]chan json.RawMessage{}}
 	greeted := false
 	_ = c.Run(false, func(raw []byte) error {
 		var m link.Message
@@ -93,6 +95,8 @@ func (r *fakeRelay) serve(w http.ResponseWriter, req *http.Request) {
 			c.closed <- m.Close
 		case m.Later != nil:
 			c.later <- *m.Later
+		case m.Pair != nil:
+			c.pairs <- *m.Pair
 		case m.Devices != nil:
 			c.devices <- m.Devices
 		}
@@ -114,6 +118,7 @@ type hostConn struct {
 	ended   chan struct{}
 	later   chan link.Later
 	devices chan []link.Device
+	pairs   chan link.Pair
 	closed  chan int64
 	mu      sync.Mutex
 	frames  map[int64]chan json.RawMessage
@@ -660,6 +665,51 @@ func TestDevicesOfOneRelayComeToTheOther(t *testing.T) {
 
 // A phone behind the relay watches the tasks: those that conversations of the
 // computer change and those that a phone leaves at the relay.
+func TestPairingRegistersThePhoneAtTheRelay(t *testing.T) {
+	n, r, c := paired(t, nil)
+	_ = c.Send(link.Message{Devices: []link.Device{}})
+	// The relay takes the phone and says so.
+	take := func() link.Device {
+		t.Helper()
+		phone := get(t, c.devices, "the registration of the phone")[0]
+		_ = c.Send(link.Message{Devices: []link.Device{phone}})
+		return phone
+	}
+	type answer = map[string]any
+	ask := func() chan answer {
+		done := make(chan answer, 1)
+		go func() { done <- n.post("/api/pairing", answer{}) }()
+		return done
+	}
+	reply := ask()
+	phone := take()
+	p := get(t, reply, "the pairing")
+	secret := p["token"].(string)
+	if sum := sha256.Sum256([]byte(secret)); p["url"] != "ws"+strings.TrimPrefix(r.server.URL, "http") || hex.EncodeToString(sum[:]) != phone.Token || p["problem"] != "" {
+		t.Fatalf("the pairing does not fit the registration: %v", p["problem"])
+	}
+	if again := get(t, ask(), "the pairing again"); again["token"] != secret || again["short"] != p["short"] {
+		t.Fatal("the code changed before a phone took it")
+	}
+	// A phone away from home gives the short code to the relay.
+	for _, want := range []bool{true, false} {
+		_ = c.Send(link.Message{Pair: &link.Pair{ID: "q", Code: p["short"].(string)}})
+		got := get(t, c.pairs, "the answer to the short code")
+		if got.ID != "q" || got.Link == nil || strings.Contains(*got.Link, "&token="+secret) != want {
+			t.Fatal("wrong answer to the short code")
+		}
+	}
+	d := c.open(1, "phone", "p")
+	d.ask(map[string]any{"paired": phone.Token})
+	reply = ask()
+	if take().Token == phone.Token || get(t, reply, "the next pairing")["token"] == secret {
+		t.Fatal("the next phone gets the same token")
+	}
+	if strings.Contains(n.log.String(), secret) {
+		t.Fatal("the token is in the log")
+	}
+}
+
 func TestPhoneWatchesTasks(t *testing.T) {
 	n, _, c := paired(t, nil)
 	n.start("pc")

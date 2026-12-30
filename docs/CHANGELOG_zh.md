@@ -14,6 +14,8 @@
 
 - 在同一局域网内，用 `n2n-nexus-host pair` 显示手机配对二维码和可复制的链接。其他程序可通过 `control pair` 获取同一链接。两条命令也给出 6 位短码，10 分钟后、兑换一次或输错 5 次即失效。
 - 局域网查找结果和 `/health` 现在带有电脑名和 Host 编号。用同一份数据目录重启 Host，编号保持不变。
+- 配了中枢以后，手机的配对码出门也能用：Host 在中枢登记这台手机，把中枢地址和令牌写进配对码。短码也可以经中枢兑换。
+- 其他程序可以用 `control relay-pair` 和 `control relay-off` 管理中枢，`control status` 列出中枢和 Host 编号。
 - Host 会连接已配对的中枢。用 `n2n-nexus-host relay pair|status|off` 管理配对，通过 `/api/link` 的 `relays` 请求按配对先后查询中枢地址。
 - 客户端可以在连接上用 `watchTurns` 订阅 Claude Code、Codex、pi 和 Antigravity 的会话停下时说的话。Host 为每个会话保留最近一段，直到用户在那里说了新的话。
 - 客户端可以在连接上用 `watchApprovals` 显示 Claude Code 正在问用户的事，用 `approve` 答复，包括要批准的操作、计划和选项框提问。电脑上的框照样能用，先答的算数。Codex 的提问也会列出，用 `send` 回答。需要更新 npm 客户端，或重新运行 `n2n-nexus install claude` 和 `install codex`，登记改过的 hooks。

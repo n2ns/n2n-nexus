@@ -15,8 +15,12 @@ import (
 )
 
 const (
-	LANDisabled  = "Enable LAN access with n2n-nexus-host control lan on before pairing."
+	LANDisabled  = "Enable LAN access with n2n-nexus-host control lan on, or pair a relay with n2n-nexus-host relay pair, before pairing."
 	NoLANAddress = "Connect the computer to a local network before pairing."
+	// NoRelay: the code, if there is one, works only in the local network.
+	NoRelay = "The relay cannot be reached, so this phone could not be registered there."
+
+	registerTime = 5 * time.Second
 )
 
 // DevicePairing is the running Host's reply to POST /api/pairing.
@@ -34,13 +38,16 @@ type DevicePairing struct {
 
 // Code is the same link for the QR code, clipboard and short-code exchange.
 func (p DevicePairing) Code() string {
-	if len(p.Addresses) == 0 {
+	if len(p.Addresses) == 0 && p.URL == "" {
 		return ""
 	}
 	escape := func(s string) string { return strings.ReplaceAll(url.QueryEscape(s), "+", "%20") }
 	code := "nexus://pair?id=" + escape(p.ID) + "&name=" + escape(p.Name)
 	for _, addr := range p.Addresses {
 		code += "&address=" + escape(addr)
+	}
+	if p.URL != "" {
+		code += "&url=" + escape(p.URL) + "&token=" + escape(p.Token)
 	}
 	return code
 }
@@ -70,6 +77,13 @@ func (c *shortCodes) issue(p *DevicePairing, now time.Time) error {
 	p.Short = c.code
 	p.ShortExpiresAt = c.expires.Format(time.RFC3339)
 	return nil
+}
+
+// drop ends the present code.
+func (c *shortCodes) drop() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.code, c.link = "", ""
 }
 
 func (c *shortCodes) redeem(code string, now time.Time) (int, any) {

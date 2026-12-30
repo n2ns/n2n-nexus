@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -67,6 +68,15 @@ type controlStatus struct {
 	Computer     string           `json:"computer"`
 	LANAddresses []string         `json:"lanAddresses"`
 	Sessions     []controlSession `json:"sessions"`
+	HostID       string           `json:"hostId,omitempty"`
+	Relays       []controlRelay   `json:"relays"`
+}
+
+// controlRelay is how the host stands with one relay. Neither Connected nor Problem: it is connecting.
+type controlRelay struct {
+	Address   string `json:"address"`
+	Connected bool   `json:"connected"`
+	Problem   string `json:"problem"`
 }
 
 // controlUpdate answers update-check and update-install.
@@ -105,7 +115,7 @@ func extractRootFlag(args []string) (pos []string, root string, err error) {
 }
 
 // controlCmd implements `n2n-nexus-host control <command> [--root <dir>]` (contract/control.json).
-func controlCmd(args []string, out, errOut io.Writer) int {
+func controlCmd(args []string, in *os.File, out, errOut io.Writer) int {
 	pos, rootFlag, err := extractRootFlag(args)
 	if err != nil || len(pos) == 0 {
 		if err != nil {
@@ -117,7 +127,7 @@ func controlCmd(args []string, out, errOut io.Writer) int {
 	}
 	cmd, rest := pos[0], pos[1:]
 	switch cmd {
-	case "pair", "status", "update-check", "update-install":
+	case "pair", "status", "relay-pair", "update-check", "update-install":
 		if len(rest) != 0 {
 			fmt.Fprintf(errOut, "control %s: unexpected argument\n", cmd)
 			return 2
@@ -125,6 +135,11 @@ func controlCmd(args []string, out, errOut io.Writer) int {
 	case "lan", "autostart":
 		if len(rest) != 1 || (rest[0] != "on" && rest[0] != "off") {
 			fmt.Fprintf(errOut, "control %s: expected on or off\n", cmd)
+			return 2
+		}
+	case "relay-off":
+		if len(rest) != 1 {
+			fmt.Fprintf(errOut, "control %s: expected the address of the relay\n", cmd)
 			return 2
 		}
 	default:
@@ -162,6 +177,20 @@ func controlCmd(args []string, out, errOut io.Writer) int {
 		if err := controlSetLAN(root, rest[0] == "on", zh); err != nil {
 			return writeControlErr(out, err)
 		}
+	case "relay-pair":
+		p, err := pairRelay(root, in, errOut, false)
+		if err != nil {
+			return writeControlErr(out, relayError(err, zh))
+		}
+		awaitRelay(root, p.URL)
+	case "relay-off":
+		had, err := removeRelay(root, rest[0])
+		if err == nil && !had {
+			err = errNotPaired
+		}
+		if err != nil {
+			return writeControlErr(out, relayError(err, zh))
+		}
 	case "autostart":
 		on := rest[0] == "on"
 		if _, err := service.SetAutostartChoice(trayExecutable(executable()), explicitRoot, on); err != nil {
@@ -190,7 +219,7 @@ func controlCmd(args []string, out, errOut io.Writer) int {
 		return writeControlJSON(out, 0, controlUpdate{OK: true, Version: installed.Version})
 	}
 
-	st, err := buildControlStatus(root)
+	st, err := buildControlStatus(root, zh)
 	if err != nil {
 		return writeControlErr(out, err)
 	}
@@ -267,7 +296,7 @@ func awaitControlRestart(root string, s config.Settings, wantLAN bool, wait time
 	return false
 }
 
-func buildControlStatus(root string) (controlStatus, error) {
+func buildControlStatus(root string, zh bool) (controlStatus, error) {
 	s, err := config.LoadSettings(root)
 	if err != nil {
 		return controlStatus{}, err
@@ -317,6 +346,11 @@ func buildControlStatus(root string) (controlStatus, error) {
 	computer, _ := os.Hostname()
 	computer = strings.TrimSuffix(computer, ".local")
 
+	relays, err := relayStates(root, running, zh)
+	if err != nil {
+		return controlStatus{}, err
+	}
+
 	return controlStatus{
 		OK:           true,
 		Version:      ver,
@@ -328,7 +362,88 @@ func buildControlStatus(root string) (controlStatus, error) {
 		Computer:     computer,
 		LANAddresses: lanAddrs,
 		Sessions:     sessions,
+		HostID:       host.ReadID(root),
+		Relays:       relays,
 	}, nil
+}
+
+// controlRelayWait bounds how long relay-pair waits for the running host to reach the relay.
+var controlRelayWait = 10 * time.Second
+
+// awaitRelay waits until the running host has tried the new pairing, so that the answer tells how it went.
+func awaitRelay(root, address string) {
+	for deadline := time.Now().Add(controlRelayWait); time.Now().Before(deadline); time.Sleep(150 * time.Millisecond) {
+		if lock, err := host.ReadLock(root); err != nil || !lock.Held {
+			return
+		}
+		all, err := relay.Load(root)
+		if err != nil {
+			return
+		}
+		for _, p := range all {
+			if !relay.SameRelay(p.URL, address) {
+				continue
+			}
+			if state, err := relay.LoadState(root, p); err != nil || state != nil {
+				return
+			}
+		}
+	}
+}
+
+func relayStates(root string, running, zh bool) ([]controlRelay, error) {
+	all, err := relay.Load(root)
+	if err != nil {
+		return nil, err
+	}
+	states := []controlRelay{}
+	for _, p := range all {
+		r := controlRelay{Address: p.URL}
+		if running {
+			state, err := relay.LoadState(root, p)
+			if err != nil {
+				return nil, err
+			}
+			if state != nil {
+				r.Connected = state.State == relay.Connected
+				r.Problem = relayProblem(state, zh)
+			}
+		}
+		states = append(states, r)
+	}
+	return states, nil
+}
+
+func relayProblem(state *relay.State, zh bool) string {
+	switch {
+	case state.State == relay.Connected:
+		return ""
+	case state.State == relay.Rejected && zh:
+		return "中枢不认这台电脑的令牌，请在中枢管理页重新出一个配对码再配。"
+	case state.State == relay.Rejected:
+		return "The relay does not accept the token of this computer. Get a new pairing code on its admin page and pair again."
+	case zh:
+		return "连不上中枢，会自动再试。" + state.Detail
+	default:
+		return "Cannot reach the relay, trying again. " + state.Detail
+	}
+}
+
+var errNotPaired = errors.New("this host is not paired with a relay at that address")
+
+func relayError(err error, zh bool) error {
+	if !zh {
+		return err
+	}
+	switch {
+	case errors.Is(err, relay.ErrCode):
+		return errors.New("这不是中枢的配对码。请在中枢管理页复制电脑的配对码，以 nexus://relay? 开头。")
+	case errors.Is(err, relay.ErrAddress):
+		return errors.New("中枢的地址要以 wss:// 开头（在本机测试时可以用 ws://127.0.0.1）。")
+	case errors.Is(err, errNotPaired):
+		return errors.New("这台电脑没有和这个中枢配对。")
+	}
+	return err
 }
 
 func controlRuns(role string) string {

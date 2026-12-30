@@ -14,6 +14,8 @@ Upgrade the standalone Host manually; it does not upgrade to this release by its
 
 - Use `n2n-nexus-host pair` to display a QR code and a link for a phone on the same LAN. `control pair` returns the same link for other programs. Both commands also show a six-digit code that expires after ten minutes, one use or five wrong attempts.
 - LAN discovery and `/health` now include the computer name and a stable Host ID. The ID stays the same when the Host restarts with the same data directory.
+- With a paired relay, the pairing code of a phone also works away from home: the Host registers the phone at the relay and puts its address and token into the code. The short code works through the relay, too.
+- `control relay-pair` and `control relay-off` manage the relays for other programs, and `control status` lists them with the Host ID.
 - The Host connects to paired relays. Use `n2n-nexus-host relay pair|status|off` to manage them. The `relays` request on `/api/link` lists their addresses in pairing order.
 - Clients can subscribe on a link with `watchTurns` to what Claude Code, Codex, pi and Antigravity conversations say when they stop. The Host keeps the last text of each until its user prompts it again.
 - Clients can show on a link what Claude Code asks its user, with `watchApprovals`, and answer it with `approve`: permission requests, plans and questions. The dialog at the computer stays usable, and the first answer counts. The questions of Codex are listed, too, and answered with `send`. Update the npm client or run `n2n-nexus install claude` and `install codex` again to register the changed hooks.

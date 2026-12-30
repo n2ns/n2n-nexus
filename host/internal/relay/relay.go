@@ -53,6 +53,8 @@ type Options struct {
 
 // relays keeps the host connected to all relays it is paired with.
 type relays struct {
+	// redeem exchanges a short code for the link of the pairing.
+	redeem  func(code string) (int, any)
 	o       Options
 	mu      sync.Mutex
 	states  map[string]State // by the address of the relay
@@ -74,17 +76,23 @@ func New(o Options, opts *api.Options) *relays {
 	var codes shortCodes
 	opts.Pairing = func(ctx context.Context) (int, any) {
 		p := DevicePairing{OK: true, ID: r.o.HostID, Name: r.o.Name, Addresses: []string{}}
-		if !lan {
+		if addr := r.o.Addr; !lan {
 			p.Problem = LANDisabled
-			return http.StatusOK, p
-		}
-		if addr := r.o.Addr; addr.IP.IsUnspecified() {
+		} else if addr.IP.IsUnspecified() {
 			p.Addresses = LANAddresses(addr.Port)
 		} else {
 			p.Addresses = []string{addr.String()}
 		}
-		if len(p.Addresses) == 0 {
+		if lan && len(p.Addresses) == 0 {
 			p.Problem = NoLANAddress
+		}
+		if relays := Addresses(r.o.DataDir); len(relays) > 0 {
+			p.Problem = ""
+			if p.URL, p.Token = r.devices.register(ctx, relays, clk.Now()); p.URL == "" {
+				p.Problem = NoRelay
+			}
+		}
+		if p.Code() == "" {
 			return http.StatusOK, p
 		}
 		if err := codes.issue(&p, clk.Now()); err != nil {
@@ -93,6 +101,12 @@ func New(o Options, opts *api.Options) *relays {
 		return http.StatusOK, p
 	}
 	opts.Redeem = func(code string) (int, any) { return codes.redeem(code, clk.Now()) }
+	r.redeem = opts.Redeem
+	opts.Paired = func(tokenHash string) {
+		if r.devices.paired(tokenHash) {
+			codes.drop() // it leads to the same token
+		}
+	}
 	opts.Relays = func() []string { return Addresses(r.o.DataDir) }
 	return r
 }
@@ -319,7 +333,16 @@ func (s *session) receive(raw []byte) error {
 	case m.Later != nil:
 		s.later(*m.Later)
 	case m.Devices != nil:
-		s.devices.heard(s.conn, m.Devices)
+		s.devices.heard(s.p.URL, s.conn, m.Devices)
+	case m.Pair != nil:
+		// A short code that a phone gave to the relay.
+		found := ""
+		if _, answer := s.redeem(m.Pair.Code); answer != nil {
+			if it, ok := answer.(map[string]string); ok {
+				found = it["link"]
+			}
+		}
+		return s.conn.Send(link.Message{Pair: &link.Pair{ID: m.Pair.ID, Link: &found}})
 	}
 	return nil
 }

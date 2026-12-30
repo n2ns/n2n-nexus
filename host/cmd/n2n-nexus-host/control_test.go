@@ -18,8 +18,24 @@ import (
 
 func runControl(t *testing.T, args []string) (int, map[string]any, string, string) {
 	t.Helper()
+	return runControlWith(t, "", args)
+}
+
+func runControlWith(t *testing.T, input string, args []string) (int, map[string]any, string, string) {
+	t.Helper()
+	in, err := os.Create(filepath.Join(t.TempDir(), "in"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	if _, err := in.WriteString(input); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := in.Seek(0, 0); err != nil {
+		t.Fatal(err)
+	}
 	var out, errOut bytes.Buffer
-	code := controlCmd(args, &out, &errOut)
+	code := controlCmd(args, in, &out, &errOut)
 	var decoded map[string]any
 	if strings.TrimSpace(out.String()) != "" {
 		_ = json.Unmarshal(out.Bytes(), &decoded)
@@ -31,7 +47,10 @@ func assertStatusShape(t *testing.T, obj map[string]any) {
 	t.Helper()
 	required := []string{
 		"ok", "version", "running", "runs", "address", "lan",
-		"autostart", "computer", "lanAddresses", "sessions",
+		"autostart", "computer", "lanAddresses", "sessions", "relays",
+	}
+	if _, started := obj["hostId"]; started {
+		required = append(required, "hostId")
 	}
 	if len(obj) != len(required) {
 		t.Fatalf("unexpected keys in status: %v", obj)
@@ -221,6 +240,41 @@ func TestControlLiveSessionsAndLANRestart(t *testing.T) {
 	lock, err = host.ReadLock(root)
 	if err != nil || !lock.Held || !strings.HasPrefix(lock.Address, "127.0.0.1:") {
 		t.Fatalf("lock after lan off = %+v, err=%v", lock, err)
+	}
+}
+
+func TestControlRelays(t *testing.T) {
+	saved := controlChinese
+	controlChinese = func() bool { return true }
+	defer func() { controlChinese = saved }()
+	root := filepath.Join(t.TempDir(), "host-data")
+	pair := func(code string) (int, map[string]any, string) {
+		t.Helper()
+		exit, st, raw, errOut := runControlWith(t, code+"\n", []string{"relay-pair", "--root", root})
+		if strings.Contains(raw+errOut, "s3cret") {
+			t.Fatalf("the token is shown: %s%s", raw, errOut)
+		}
+		return exit, st, raw
+	}
+	if code, _, raw := pair("nexus://pair?url=wss://relay.example&token=s3cret"); code != 1 || !strings.Contains(raw, "这不是中枢的配对码") {
+		t.Fatalf("the code of a phone: exit %d: %s", code, raw)
+	}
+	for _, address := range []string{"wss://a.example", "wss://b.example"} {
+		if code, st, raw := pair("nexus://relay?url=" + address + "&token=s3cret&name=pc"); code != 0 {
+			t.Fatalf("relay-pair exit %d: %s", code, raw)
+		} else {
+			assertStatusShape(t, st)
+		}
+	}
+	code, st, raw, _ := runControl(t, []string{"relay-off", "wss://a.example/", "--root", root})
+	if code != 0 || len(st["relays"].([]any)) != 1 || st["relays"].([]any)[0].(map[string]any)["address"] != "wss://b.example" {
+		t.Fatalf("relay-off exit %d: %s", code, raw)
+	}
+	if code, _, raw, _ = runControl(t, []string{"relay-off", "wss://a.example", "--root", root}); code != 1 {
+		t.Fatalf("relay-off again exit %d: %s", code, raw)
+	}
+	if code, _, _, _ = runControl(t, []string{"relay-off", "--root", root}); code != 2 {
+		t.Fatalf("relay-off without an address: exit %d", code)
 	}
 }
 

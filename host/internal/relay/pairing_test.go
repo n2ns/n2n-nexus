@@ -10,20 +10,20 @@ import (
 
 func TestPairingCodes(t *testing.T) {
 	for code, want := range map[string]Pairing{
-		"nexus://pair?url=wss%3A%2F%2Frelay.example&token=s3cret-_&name=home%20pc\n":  {"wss://relay.example", "s3cret-_", "home pc", ""},
-		"nexus://pair?url=wss://relay.example/n/&token=s3cret&name=家":                 {"wss://relay.example/n/", "s3cret", "家", ""},
-		"  nexus://pair?url=ws%3A%2F%2F127.0.0.1%3A5801&token=s3cret&name=test  \r\n": {"ws://127.0.0.1:5801", "s3cret", "test", ""},
+		"nexus://relay?url=wss%3A%2F%2Frelay.example&token=s3cret-_&name=home%20pc\n":  {"wss://relay.example", "s3cret-_", "home pc", ""},
+		"nexus://relay?url=wss://relay.example/n/&token=s3cret&name=家":                 {"wss://relay.example/n/", "s3cret", "家", ""},
+		"  nexus://relay?url=ws%3A%2F%2F127.0.0.1%3A5801&token=s3cret&name=test  \r\n": {"ws://127.0.0.1:5801", "s3cret", "test", ""},
 	} {
 		if got, err := ParseCode(code); err != nil || got != want {
 			t.Errorf("%q: %+v, %v", code, got, err)
 		}
 	}
 	for _, code := range []string{
-		"", "s3cret", "mrsix://pair?url=wss://relay.example&token=s3cret", "nexus://other?url=wss://relay.example&token=s3cret",
-		"nexus://pair?url=wss://relay.example", "nexus://pair?token=s3cret", "nexus://pair?url=wss://relay.example&token=s3cret%0Ax",
-		"nexus://pair?url=ws://relay.example&token=s3cret", "nexus://pair?url=ws://localhost&token=s3cret",
-		"nexus://pair?url=https://relay.example&token=s3cret", "nexus://pair?url=ws://127.0.0.1.example&token=s3cret",
-		"nexus://pair?url=wss://a:s3cret@relay.example&token=s3cret", "nexus://pair?url=wss://relay.example?x=1&token=s3cret%",
+		"", "s3cret", "nexus://pair?url=wss://relay.example&token=s3cret", "nexus://other?url=wss://relay.example&token=s3cret",
+		"nexus://relay?url=wss://relay.example", "nexus://relay?token=s3cret", "nexus://relay?url=wss://relay.example&token=s3cret%0Ax",
+		"nexus://relay?url=ws://relay.example&token=s3cret", "nexus://relay?url=ws://localhost&token=s3cret",
+		"nexus://relay?url=https://relay.example&token=s3cret", "nexus://relay?url=ws://127.0.0.1.example&token=s3cret",
+		"nexus://relay?url=wss://a:s3cret@relay.example&token=s3cret", "nexus://relay?url=wss://relay.example?x=1&token=s3cret%",
 	} {
 		_, err := ParseCode(code)
 		if err == nil {

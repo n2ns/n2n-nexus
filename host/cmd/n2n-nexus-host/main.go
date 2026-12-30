@@ -35,7 +35,7 @@ const usage = `usage:
   n2n-nexus-host relay pair|status [--root <dir>]   pair reads the pairing code of one relay from standard input
   n2n-nexus-host relay off [--root <dir>] [<address of the relay>]   without the address: all relays
   n2n-nexus-host pair [--root <dir>]
-  n2n-nexus-host control status|lan|autostart|update-check|update-install [--root <dir>]
+  n2n-nexus-host control status|pair|lan|autostart|relay-pair|relay-off|update-check|update-install [--root <dir>]
   n2n-nexus-host auto-update check|off|status
   n2n-nexus-host auto-update run|on [--root <dir>]
   n2n-nexus-host version
@@ -75,7 +75,7 @@ func main() {
 	case "pair":
 		os.Exit(pairCmd(args, os.Stdout, os.Stderr))
 	case "control":
-		os.Exit(controlCmd(args, os.Stdout, os.Stderr))
+		os.Exit(controlCmd(args, os.Stdin, os.Stdout, os.Stderr))
 	case "version":
 		fmt.Println(version)
 	case "help", "-h", "--help":

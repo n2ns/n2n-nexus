@@ -32,19 +32,19 @@ const (
 
 // The errors of a pairing never quote it: it holds the token.
 var (
-	errCode    = errors.New("this is not a pairing code: expected nexus://pair?url=...&token=...&name=...")
-	errAddress = errors.New("the relay's address must begin with wss:// (or ws://127.0.0.1 for a test on this computer)")
+	ErrCode    = errors.New("this is not the pairing code of a relay: expected nexus://relay?url=...&token=...&name=...")
+	ErrAddress = errors.New("the relay's address must begin with wss:// (or ws://127.0.0.1 for a test on this computer)")
 )
 
-// ParseCode reads a pairing code, nexus://pair?url=<address>&token=<token>&name=<name>.
+// ParseCode reads the pairing code of a relay, nexus://relay?url=<address>&token=<token>&name=<name>.
 func ParseCode(code string) (Pairing, error) {
 	u, err := url.Parse(strings.TrimSpace(code))
-	if err != nil || u.Scheme != "nexus" || u.Host != "pair" {
-		return Pairing{}, errCode
+	if err != nil || u.Scheme != "nexus" || u.Host != "relay" {
+		return Pairing{}, ErrCode
 	}
 	q, err := url.ParseQuery(u.RawQuery)
 	if err != nil {
-		return Pairing{}, errCode
+		return Pairing{}, ErrCode
 	}
 	p := Pairing{URL: q.Get("url"), Token: q.Get("token"), Name: q.Get("name")}
 	return p, p.validate()
@@ -52,7 +52,7 @@ func ParseCode(code string) (Pairing, error) {
 
 func (p Pairing) validate() error {
 	if p.Token == "" || strings.ContainsFunc(p.Token, func(r rune) bool { return r <= ' ' || r > '~' }) {
-		return errCode
+		return ErrCode
 	}
 	_, err := p.hostURL()
 	return err
@@ -63,7 +63,7 @@ func (p Pairing) hostURL() (string, error) {
 	u, err := url.Parse(p.URL)
 	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
 		(u.Scheme != "wss" && (u.Scheme != "ws" || u.Hostname() != "127.0.0.1")) {
-		return "", errAddress
+		return "", ErrAddress
 	}
 	return u.JoinPath("api", "host").String(), nil
 }

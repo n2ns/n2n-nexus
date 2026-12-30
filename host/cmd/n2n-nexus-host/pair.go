@@ -52,12 +52,14 @@ func requestPairing(root string, zh bool) (controlPair, error) {
 	if zh {
 		switch p.Problem {
 		case relay.LANDisabled:
-			p.Problem = "请先运行 n2n-nexus-host control lan on 打开局域网访问。"
+			p.Problem = "请先运行 n2n-nexus-host control lan on 打开局域网访问，或者用 n2n-nexus-host relay pair 配一个中枢。"
 		case relay.NoLANAddress:
 			p.Problem = "请先让电脑连上局域网。"
+		case relay.NoRelay:
+			p.Problem = "连不上中枢，没能在那里登记手机。"
 		}
 	}
-	return controlPair{OK: true, Name: p.Name, Addresses: p.Addresses, Code: p.Code(), Short: p.Short, ShortExpiresAt: p.ShortExpiresAt, Problem: p.Problem}, nil
+	return controlPair{OK: true, Name: p.Name, Addresses: p.Addresses, Code: p.Code(), Away: p.URL != "", Short: p.Short, ShortExpiresAt: p.ShortExpiresAt, Problem: p.Problem}, nil
 }
 
 func pairCmd(args []string, out, errOut io.Writer) int {

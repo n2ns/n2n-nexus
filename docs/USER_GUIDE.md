@@ -109,6 +109,9 @@ n2n-nexus-host install --if-absent [--dir <dir>]
 n2n-nexus-host control status [--root <dir>]
 n2n-nexus-host control lan on|off [--root <dir>]
 n2n-nexus-host control autostart on|off [--root <dir>]
+n2n-nexus-host control pair [--root <dir>]             # the code for a phone and its six-digit short code
+n2n-nexus-host control relay-pair [--root <dir>]       # reads the pairing code of the relay from standard input
+n2n-nexus-host control relay-off <address> [--root <dir>]
 n2n-nexus-host control update-check [--root <dir>]     # the newer release, if any
 n2n-nexus-host control update-install [--root <dir>]   # upgrade as auto-update run does, answer in JSON
 

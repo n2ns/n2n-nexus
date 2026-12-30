@@ -109,6 +109,9 @@ n2n-nexus-host install --if-absent [--dir <dir>]
 n2n-nexus-host control status [--root <dir>]
 n2n-nexus-host control lan on|off [--root <dir>]
 n2n-nexus-host control autostart on|off [--root <dir>]
+n2n-nexus-host control pair [--root <dir>]             # 给手机的配对码和 6 位短码
+n2n-nexus-host control relay-pair [--root <dir>]       # 从标准输入读中枢的配对码
+n2n-nexus-host control relay-off <地址> [--root <dir>]
 n2n-nexus-host control update-check [--root <dir>]     # 有没有新版本
 n2n-nexus-host control update-install [--root <dir>]   # 和 auto-update run 一样升级，用 JSON 回答
 
