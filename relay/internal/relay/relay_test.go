@@ -667,6 +667,8 @@ func TestALongTimeAway(t *testing.T) {
 	for i := range count {
 		p.want(result(fmt.Sprint(i)))
 		p.send(fmt.Sprintf(`{"seen":"%d"}`, i))
+		// On a slow computer this loop takes longer than link.Silence.
+		h.send(`{"beat":true}`)
 	}
 	p.beats()
 	if w.waiting() != 0 {
