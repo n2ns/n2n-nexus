@@ -15,11 +15,11 @@ type Question = { question: string; header: string; options: Array<{ label: stri
 const isFields = (value: unknown): value is Fields => typeof value === "object" && value !== null && !Array.isArray(value);
 const text = (value: unknown): string => typeof value === "string" ? value : "";
 
-/** The questions of a tool call; an option of Codex is only its label. */
+/** The questions of a tool call. Codex has the question in `title`, and only labels as options. */
 function questionsOf(input: Fields): Question[] {
     if (!Array.isArray(input.questions)) return [];
     return input.questions.filter(isFields).map((q) => ({
-        question: text(q.question),
+        question: text(q.question) || text(q.title),
         header: text(q.header),
         options: (Array.isArray(q.options) ? q.options as unknown[] : []).map((option) => isFields(option)
             ? { label: text(option.label), description: text(option.description) }
@@ -44,8 +44,10 @@ export function claudeApproval(stdin: Fields): Fields | undefined {
 /** What the PermissionRequest hook prints for the answer the host gave; "" leaves it to the dialog. */
 export function claudeDecision(answer: unknown, stdin: Fields): string {
     if (!isFields(answer) || typeof answer.allow !== "boolean") return "";
+    // Claude Code keeps the dialog of a plan or a question open unless the decision has its input.
+    const asks = stdin.tool_name === "ExitPlanMode" || stdin.tool_name === "AskUserQuestion";
     const decision = !answer.allow ? { behavior: "deny", message: text(answer.message) }
-        : isFields(answer.answers) ? { behavior: "allow", updatedInput: { ...(isFields(stdin.tool_input) ? stdin.tool_input : {}), answers: answer.answers } }
+        : asks ? { behavior: "allow", updatedInput: { ...(isFields(stdin.tool_input) ? stdin.tool_input : {}), ...(isFields(answer.answers) ? { answers: answer.answers } : {}) } }
             : { behavior: "allow" };
     return JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision } }) + "\n";
 }

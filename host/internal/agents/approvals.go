@@ -323,9 +323,19 @@ func (a *Agents) ask(id string, input map[string]any) error {
 }
 
 // answeredAtComputer takes back the questions that a Codex prompt answers: input.answered_questions
-// has the tool call and the number of each (mu held).
-func (a *Agents) answeredAtComputer(id string, input map[string]any) {
+// has the tool call and the number of each. Codex shows them only until the turn ends. After that
+// the user answers with an ordinary prompt (mu held).
+func (a *Agents) answeredAtComputer(id string, woken bool, input map[string]any) error {
 	answered, _ := input["answered_questions"].([]any)
+	if len(answered) == 0 && !woken {
+		s, err := getSession(a.storage.db(), id)
+		if err != nil {
+			return err
+		}
+		if s != nil && s.Status != "working" {
+			a.closeApprovals(goneComputer, func(p *approval) bool { return p.Session == id && p.hook == nil })
+		}
+	}
 	for _, raw := range answered {
 		q, _ := raw.(map[string]any)
 		callID, _ := q["tool_use_id"].(string)
@@ -343,6 +353,7 @@ func (a *Agents) answeredAtComputer(id string, input map[string]any) {
 			a.publishApproval(p, "")
 		}
 	}
+	return nil
 }
 
 // saidTo: the user's program sent the session a message, which answers what it asked that way (mu held).

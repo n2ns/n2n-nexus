@@ -509,12 +509,14 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		text, err := a.introduce(id)
 		return contextOutput(client, "SessionStart", text), nil, err
 	case "UserPromptSubmit":
-		a.answeredAtComputer(id, input)
 		a.setHeldStop(id, false)
 		delete(a.goingOffline, id)
 		delete(a.toolAnnounced, id)
 		delete(a.toolMeetings, id)
 		woken, wake := a.userPrompted(id, now)
+		if err := a.answeredAtComputer(id, woken, input); err != nil {
+			return nil, nil, err
+		}
 		if err := a.beginTurn(client, id, woken, now); err != nil {
 			return nil, nil, err
 		}
