@@ -4,28 +4,21 @@
     "claude",
     "codex",
     "pi",
-    "antigravity",
-    "sixer"
-  ],
-  "directClients": [
-    "sixer",
-    "web"
+    "antigravity"
   ],
   "webExtensionId": "lodgpdhlnhpagfkklnijiahndmfbmaki",
   "clientInfoNames": {
     "claude": "claude-code",
     "codex": "codex-mcp-client",
     "pi": "pi",
-    "antigravity": "antigravity-client",
-    "sixer": "sixer"
+    "antigravity": "antigravity-client"
   },
   "meta": {
     "claudeToolUseKey": "claudecode/toolUseId",
     "codexSessionKey": "sessionId",
     "codexThreadKey": "threadId",
     "antigravityConversationKey": "antigravity.google/conversation_id",
-    "antigravityRootConversationKey": "antigravity.google/root_conversation_id",
-    "sixerSessionKey": "sessionId"
+    "antigravityRootConversationKey": "antigravity.google/root_conversation_id"
   },
   "mcpServerName": "n2n-nexus",
   "discoveryQuery": "n2n-nexus/discover",
@@ -136,24 +129,21 @@
     "proposedEnd": "Proposed end of the meeting (only the user's seat ends it): %s",
     "stanceReminder": "Meeting \"%s\" (%s) waits for your stance on draft #%d: call stance with meetingId and messageId %d, endorse or object (with a reason). No other reply needed.",
     "stanceWaiting": "Meeting \"%s\" (%s): draft #%d still waits for the stance of %s. No reply needed.",
-    "noAgentSessionError": "This call carries no agent session, so direct messaging cannot tell who you are. It needs the n2n-nexus hooks (n2n-nexus install <claude|codex|pi|antigravity|sixer>, then a new conversation) and the MCP server registered as 'n2n-nexus'. If both are in place, call the tool again: the identity from the hook may have expired.",
+    "noAgentSessionError": "This call carries no agent session, so direct messaging cannot tell who you are. It needs the n2n-nexus hooks (n2n-nexus install <claude|codex|pi|antigravity>, then a new conversation) and the MCP server registered as 'n2n-nexus'. If both are in place, call the tool again: the identity from the hook may have expired.",
     "subagentError": "This call comes from a sub-agent. Direct messages are addressed to the conversation that started you: a sub-agent cannot read or answer them. Leave them to that conversation and go on with your task.",
     "waiterReminder": "[n2n-nexus] The n2n-nexus message waiter of this conversation is not running. Start it as described in the n2n-nexus rule."
   },
   "schemas": {
+    "clientName": {
+      "description": "One of clients, or the name of a direct client: any other program that calls the host itself, under a name of its own",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,31}$"
+    },
     "hookRequest": {
       "type": "object",
       "properties": {
         "client": {
-          "type": "string",
-          "enum": [
-            "claude",
-            "codex",
-            "pi",
-            "antigravity",
-            "sixer",
-            "web"
-          ]
+          "$ref": "#/schemas/clientName"
         },
         "input": {
           "type": "object"
@@ -176,6 +166,299 @@
       },
       "required": [
         "output"
+      ]
+    },
+    "wakeOutput": {
+      "description": "output of a BackgroundWait of a direct client that has news. A message, notice or meeting message is in it once, until WakeResult says that the wake was not delivered. The Host marks a message read only when wake shows it whole; read returns the others",
+      "type": "object",
+      "properties": {
+        "wake": {
+          "description": "The news as text for a model. Its wording can change: a program reads the fields below",
+          "type": "string"
+        },
+        "dispatchId": {
+          "description": "What WakeResult confirms",
+          "type": "string",
+          "minLength": 1
+        },
+        "messageIds": {
+          "description": "The ids of messages and of the messages in meetings: a program that stores a wake before it confirms it knows by them what it already has",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "noticeIds": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "messages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "from": {
+                "description": "The session of the sender",
+                "type": "string",
+                "minLength": 1
+              },
+              "name": {
+                "description": "The name of that session",
+                "type": "string"
+              },
+              "title": {
+                "description": "Its title, \"\" for none",
+                "type": "string"
+              },
+              "machine": {
+                "description": "Where it runs, for people",
+                "type": "string"
+              },
+              "text": {
+                "description": "The whole message, also where wake cuts it or leaves it out. That of a report or an assignment is written for a model: use report or assignment",
+                "type": "string"
+              },
+              "answers": {
+                "description": "The message or broadcast of this session that it answers, \"\" for none",
+                "type": "string"
+              },
+              "expectsReply": {
+                "type": "boolean"
+              },
+              "broadcast": {
+                "type": "boolean"
+              },
+              "report": {
+                "description": "With the report of a task that this session assigned, as report_task got it",
+                "type": "object",
+                "properties": {
+                  "taskId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "dispatchId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "blocked",
+                      "completed",
+                      "failed"
+                    ]
+                  },
+                  "text": {
+                    "description": "The report itself",
+                    "type": "string"
+                  },
+                  "resultUri": {
+                    "description": "The result_uri of the report, \"\" for none",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "taskId",
+                  "dispatchId",
+                  "status",
+                  "text",
+                  "resultUri"
+                ]
+              },
+              "assignment": {
+                "description": "With a task assigned to this session",
+                "type": "object",
+                "properties": {
+                  "taskId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "dispatchId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "revision": {
+                    "description": "The expectedRevision of the first report_task",
+                    "type": "integer"
+                  },
+                  "brief": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "taskId",
+                  "dispatchId",
+                  "revision",
+                  "brief"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "from",
+              "name",
+              "title",
+              "machine",
+              "text",
+              "answers",
+              "expectsReply",
+              "broadcast"
+            ]
+          }
+        },
+        "notices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "text": {
+                "description": "The notice as text for a model",
+                "type": "string"
+              },
+              "type": {
+                "description": "sessionDone: the session finished its turn, or went offline (notifyWhenIdle). taskNotAccepted: the session has not accepted the task in time. taskCancelled: the session, which assigned the task, cancelled it. messageExpired: the session did not read the message in time. meetingEnded. stanceNeeded: the draft waits for the stance of this session. stanceMissing: others have not endorsed this session's draft yet. stanceTaken: the session took the stance on this session's draft. \"\": a notice from a host before version 7 of the contract, only its text is known",
+                "type": "string",
+                "enum": [
+                  "sessionDone",
+                  "taskNotAccepted",
+                  "taskCancelled",
+                  "messageExpired",
+                  "meetingEnded",
+                  "stanceNeeded",
+                  "stanceMissing",
+                  "stanceTaken",
+                  ""
+                ]
+              },
+              "taskId": {
+                "type": "string"
+              },
+              "dispatchId": {
+                "type": "string"
+              },
+              "messageId": {
+                "type": "string"
+              },
+              "meetingId": {
+                "type": "string"
+              },
+              "draft": {
+                "description": "The number of the draft in the meeting: the messageId of the tool stance",
+                "type": "integer"
+              },
+              "stance": {
+                "type": "string",
+                "enum": [
+                  "endorse",
+                  "object",
+                  "withdraw"
+                ]
+              },
+              "session": {
+                "description": "The session that the notice is about",
+                "type": "string"
+              },
+              "name": {
+                "description": "The name of that session",
+                "type": "string"
+              },
+              "offline": {
+                "description": "That session was offline",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "text",
+              "type",
+              "offline"
+            ]
+          }
+        },
+        "meetings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "meetingId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "topic": {
+                "type": "string"
+              },
+              "messages": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "description": "<meetingId>/<number>",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "number": {
+                      "description": "Its number in the meeting",
+                      "type": "integer"
+                    },
+                    "from": {
+                      "description": "The sender",
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "machine": {
+                      "type": "string"
+                    },
+                    "category": {
+                      "description": "PROPOSAL, DECISION, UPDATE, CHAT or \"\"",
+                      "type": "string"
+                    },
+                    "text": {
+                      "description": "The whole message",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "number",
+                    "from",
+                    "name",
+                    "machine",
+                    "category",
+                    "text"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "meetingId",
+              "topic",
+              "messages"
+            ]
+          }
+        }
+      },
+      "required": [
+        "wake",
+        "dispatchId",
+        "messageIds",
+        "noticeIds",
+        "messages",
+        "notices",
+        "meetings"
       ]
     },
     "caller": {
@@ -238,28 +521,25 @@
           ]
         },
         {
-          "description": "Sixer names the session_id of its hook events: the adapter reads it from _meta.sessionId, and its own program, which calls the host without the adapter, sends it itself",
+          "description": "A direct client names the session_id of its hook events. The Chrome extension is the direct client web; its session_id is <site>/<conversation id>",
           "type": "object",
           "properties": {
             "client": {
-              "const": "sixer"
-            },
-            "sessionId": {
-              "type": "string",
-              "minLength": 1
-            }
-          },
-          "required": [
-            "client",
-            "sessionId"
-          ]
-        },
-        {
-          "description": "A conversation on an AI web site: the Chrome extension names it <site>/<conversation id>, as in its hook events",
-          "type": "object",
-          "properties": {
-            "client": {
-              "const": "web"
+              "allOf": [
+                {
+                  "$ref": "#/schemas/clientName"
+                },
+                {
+                  "not": {
+                    "enum": [
+                      "claude",
+                      "codex",
+                      "pi",
+                      "antigravity"
+                    ]
+                  }
+                }
+              ]
             },
             "sessionId": {
               "type": "string",

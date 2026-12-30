@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"nexus/host/internal/api"
 	"nexus/host/internal/store"
 )
 
@@ -38,8 +39,9 @@ func (a *conversationStore) fireIdleThrough(targetID, event string, now, through
 		if event == "offline" {
 			text = fmt.Sprintf("%s (%s) went offline.", target.Name, target.ID)
 		}
+		data := api.NoticeData{Type: api.NoticeSessionDone, Session: target.ID, Name: target.Name, Offline: event == "offline"}
 		for _, s := range subscribers {
-			if err := a.addNotice(tx, s, text, "", now); err != nil {
+			if err := a.addNotice(tx, s, text, data, now); err != nil {
 				return err
 			}
 		}

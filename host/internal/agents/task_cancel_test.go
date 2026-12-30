@@ -3,6 +3,8 @@ package agents
 import (
 	"testing"
 	"time"
+
+	"nexus/host/internal/api"
 )
 
 // An assignee that knows of its task hears that it was cancelled, and is woken
@@ -56,6 +58,21 @@ func TestCancelledTaskWakesItsAssignee(t *testing.T) {
 		contains(t, hookOutput(out).str("wake"), "cancelled task "+sent.result["taskId"].(string))
 	case <-time.After(2 * time.Second):
 		t.Fatal("the cancellation did not wake the assignee")
+	}
+}
+
+func TestDirectClientGetsACancelledTaskAsData(t *testing.T) {
+	h := startMeetingDelivery(t)
+	h.hook(direct, "SessionStart", "app")
+	sent := h.codex("a", "assign_task", map[string]any{"to": direct + ":app", "brief": "Check the form"})
+	eq(t, len(h.wokenItems("app").Messages), 1)
+	taskID, dispatchID := sent.result["taskId"].(string), sent.result["dispatchId"].(string)
+	eq(t, h.codex("a", "cancel_task", map[string]any{"taskId": taskID}).status, 200)
+	items := h.wokenItems("app")
+	eq(t, len(items.Notices), 1)
+	want := api.NoticeData{Type: api.NoticeTaskCancelled, TaskID: taskID, DispatchID: dispatchID, Session: "codex:a", Name: h.session("codex:a").Name}
+	if got := items.Notices[0].NoticeData; got != want {
+		t.Fatalf("got %+v, want %+v", got, want)
 	}
 }
 

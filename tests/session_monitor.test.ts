@@ -31,9 +31,7 @@ const parent = `
     setTimeout(() => {}, 20000);
 `;
 
-// Not Sixer: a task of its worker has no process monitor (the host takes a pulse of that client for its
-// program, which listens), so a task whose Sixer was killed expires like any session without one.
-it.each(HOOK_CLIENTS.filter((client) => client !== "sixer"))("reclaims a killed %s process during a turn", async client => {
+it.each(HOOK_CLIENTS)("reclaims a killed %s process during a turn", async client => {
     const session = "monitor-" + client;
     const id = client + ":" + session;
     const child = spawn(process.execPath, ["-e", parent, ENTRY, client, "http://127.0.0.1:" + host.port, session], {

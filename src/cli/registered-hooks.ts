@@ -7,7 +7,7 @@ import { configFile, readConfig, readJsonObject } from "./hook-config.js";
 import { PI_EXTENSION_MARK, readPiExtension, readPiExtensionFile, type PiExtensionCommand } from "./pi.js";
 
 /** Whether the text of a file that cannot be parsed names n2n-nexus: only then it may hold hooks of ours. */
-export function mentionsUs(file: string): boolean {
+function mentionsUs(file: string): boolean {
     try {
         return fs.readFileSync(file, "utf8").includes("n2n-nexus");
     } catch {
@@ -40,14 +40,7 @@ function commands(client: HookClient): PiExtensionCommand[] {
             return parsed;
         });
     }
-    let config: ReturnType<typeof readConfig>;
-    try {
-        config = readConfig(file);
-    } catch (error) {
-        // Sixer carries on without a hooks.json it cannot read, so the user may not know of one: skip it unless it mentions n2n-nexus.
-        if (client === "sixer" && !mentionsUs(file)) return [];
-        throw error;
-    }
+    const config = readConfig(file);
     return [...ourCommands(config, client)].map((command) => {
         const parsed = parseHookCommand(command);
         if (!parsed) throw new Error(`Cannot read the installed ${client} hook in ${file}`);

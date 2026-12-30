@@ -327,7 +327,15 @@ func (a *Agents) toolReportTask(c api.Call, args reportTaskArgs) (any, error) {
 		if args.ResultURI != "" {
 			text += "\n\nEvidence: " + args.ResultURI
 		}
-		if _, err := a.storage.insertMessage(tx, self.ID, owner, text, "", nil, false, true, now, a.storage.messageDeadline(now)); err != nil {
+		id, err := a.storage.insertMessage(tx, self.ID, owner, text, "", nil, false, true, now, a.storage.messageDeadline(now))
+		if err != nil {
+			return err
+		}
+		raw, err := json.Marshal(taskReport{args.TaskID, args.DispatchID, args.Status, args.Report, args.ResultURI})
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(bg, "UPDATE agent_messages SET report = ? WHERE id = ?", string(raw), id); err != nil {
 			return err
 		}
 		notify = owner
@@ -369,7 +377,8 @@ func (a *Agents) remindUnaccepted(now time.Time) error {
 				return err
 			}
 			text := fmt.Sprintf(a.o.Contract.Hook.Texts.AssignmentNotAccepted, r.name, r.assignee, r.task, r.dispatch, a.acceptMinutes(), r.status)
-			if err := a.storage.addNotice(tx, r.owner, text, "", now); err != nil {
+			data := api.NoticeData{Type: api.NoticeTaskNotAccepted, TaskID: r.task, DispatchID: r.dispatch, Session: r.assignee, Name: r.name, Offline: r.status == "offline"}
+			if err := a.storage.addNotice(tx, r.owner, text, data, now); err != nil {
 				return err
 			}
 			if !seen[r.owner] {
@@ -387,7 +396,7 @@ func (a *Agents) remindUnaccepted(now time.Time) error {
 }
 
 // SessionNotice (api.SessionNotifier) gives the session a notice and wakes it with it.
-func (a *Agents) SessionNotice(sessionID, text string) {
+func (a *Agents) SessionNotice(sessionID, text string, data api.NoticeData) {
 	a.mu.Lock()
 	defer a.unlockAndNotifyPeers()
 	s, err := getSession(a.storage.db(), sessionID)
@@ -398,7 +407,7 @@ func (a *Agents) SessionNotice(sessionID, text string) {
 	if s == nil {
 		return
 	}
-	if err := a.storage.addNotice(a.storage.db(), sessionID, text, "", a.o.Clock.Now()); err != nil {
+	if err := a.storage.addNotice(a.storage.db(), sessionID, text, data, a.o.Clock.Now()); err != nil {
 		a.logErr("session notice", err)
 		return
 	}

@@ -24,24 +24,19 @@ func autostartFileIn(goos, home, exe, root string) (path, content string, err er
 	case "windows":
 		return "", "", nil
 	case "darwin":
-		return filepath.Join(home, "Library", "LaunchAgents", TrayLabel+".plist"), TrayLaunchAgentPlistWithRoot(exe, root), nil
+		return filepath.Join(home, "Library", "LaunchAgents", TrayLabel+".plist"), TrayLaunchAgentPlist(exe, root), nil
 	default:
 		dir := os.Getenv("XDG_CONFIG_HOME")
 		if dir == "" {
 			dir = filepath.Join(home, ".config")
 		}
-		return filepath.Join(dir, "autostart", DesktopEntryName), DesktopEntryWithRoot(exe, root), nil
+		return filepath.Join(dir, "autostart", DesktopEntryName), DesktopEntry(exe, root), nil
 	}
 }
 
-// SetAutostart registers (on) or removes the tray's start at login; it returns where.
-func SetAutostart(exe string, on bool) (string, error) {
-	return SetAutostartWithRoot(exe, "", on)
-}
-
-// SetAutostartWithRoot registers (on) or removes the tray's start at login,
+// SetAutostart registers (on) or removes the tray's start at login,
 // passing --root when root is non-empty; it returns where.
-func SetAutostartWithRoot(exe, root string, on bool) (string, error) {
+func SetAutostart(exe, root string, on bool) (string, error) {
 	if goos == "windows" {
 		return setRunValue(exe, root, on)
 	}
@@ -96,15 +91,9 @@ func writeAutostartMarker(note string) error {
 	return os.WriteFile(marker, []byte(note+"\n"), 0o600)
 }
 
-// EnsureAutostartDefault turns the tray's start at login on the first time the
-// tray runs for this user; later runs leave the setting as the user left it.
-func EnsureAutostartDefault(exe string) error {
-	return EnsureAutostartDefaultWithRoot(exe, "")
-}
-
-// EnsureAutostartDefaultWithRoot turns the tray's start at login on the first
+// EnsureAutostartDefault turns the tray's start at login on the first
 // time the tray runs for this user, carrying --root when root is non-empty.
-func EnsureAutostartDefaultWithRoot(exe, root string) error {
+func EnsureAutostartDefault(exe, root string) error {
 	marker, err := autostartMarker()
 	if err != nil {
 		return err
@@ -112,22 +101,16 @@ func EnsureAutostartDefaultWithRoot(exe, root string) error {
 	if _, err := os.Stat(marker); err == nil {
 		return nil
 	}
-	if _, err := SetAutostartWithRoot(exe, root, true); err != nil {
+	if _, err := SetAutostart(exe, root, true); err != nil {
 		return err
 	}
 	return writeAutostartMarker("start at login turned on by the first tray run")
 }
 
-// SetAutostartChoice is an explicit `autostart on|off`: it sets the tray's
-// start at login and records the choice, so a later first tray run keeps it.
-func SetAutostartChoice(exe string, on bool) (string, error) {
-	return SetAutostartChoiceWithRoot(exe, "", on)
-}
-
-// SetAutostartChoiceWithRoot is an explicit `autostart on|off [--root <dir>]`:
+// SetAutostartChoice is an explicit `autostart on|off [--root <dir>]`:
 // it sets the tray's start at login and records the choice.
-func SetAutostartChoiceWithRoot(exe, root string, on bool) (string, error) {
-	where, err := SetAutostartWithRoot(exe, root, on)
+func SetAutostartChoice(exe, root string, on bool) (string, error) {
+	where, err := SetAutostart(exe, root, on)
 	if err != nil {
 		return where, err
 	}

@@ -101,14 +101,19 @@ describe("task tools", () => {
             for (const receipt of together) expect(receipt).toEqual(together[0]);
             await host.restart();
             expect(await assign("request-sender")).toMatchObject({ taskId: together[0].taskId, dispatchId: together[0].dispatchId, messageId: together[0].messageId });
-            const link = await openLink(host);
-            const linked = await link.ask<{ result: Assignment }>({ call: { tool: "assign_task", args, caller: { client: "codex", sessionId: "request-sender" } } });
-            expect(linked.body.result.taskId).toBe(together[0].taskId);
             expect((await codexTool("request-sender", "list_tasks", { project: "requests" })).payload.result).toMatchObject({ count: 1 });
 
             const others = [await assign("request-sender", { requestId: "4f7d" }), await assign("request-other")];
             expect(new Set([together[0], ...others].map((r) => r.taskId)).size).toBe(3);
             expect((await codexTool("request-sender", "assign_task", { ...args, taskId: together[0].taskId })).status).toBe(400);
+
+            // A direct client sends it over HTTP or its link.
+            await hook("acme-bot", "SessionStart", "request-bot");
+            const caller = { client: "acme-bot", sessionId: "request-bot" } as const;
+            const posted = await host.callTool<Assignment>("assign_task", args, "bot", caller);
+            const link = await openLink(host);
+            const linked = await link.ask<{ result: Assignment }>({ call: { tool: "assign_task", args, caller } });
+            expect(linked.body.result.taskId).toBe(posted.payload.result!.taskId);
         } finally {
             closeLinks();
             await endSessions();

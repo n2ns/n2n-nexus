@@ -31,7 +31,7 @@ Codex 的回复会直接送到 Claude Code 的会话里。两边各自使用本�
 客户端需要 Node.js 22.14 及以上的 22.x 版本，或 23.6 及以上版本。
 
 1. 安装并启动 host `n2n-nexus-host`：用 Scoop、Homebrew 或 [Releases](https://github.com/n2ns/n2n-nexus/releases) 里的压缩包，见[安装手册第 1–2 步](INSTALL_zh.md#1-安装-host)。
-2. 在 Linux、WSL 和 macOS 上以普通用户运行 `npm install -g --prefix "$HOME/.local" n2n-nexus@latest`，将 `~/.local/bin` 放在 `PATH` 首位。Windows 上运行 `npm i -g n2n-nexus@latest`。按[第 3 步](INSTALL_zh.md#3-为-claude-codecodexpi-和-antigravity-安装客户端)逐个执行 `n2n-nexus install <claude|codex|pi|antigravity|sixer>` 注册客户端。
+2. 在 Linux、WSL 和 macOS 上以普通用户运行 `npm install -g --prefix "$HOME/.local" n2n-nexus@latest`，将 `~/.local/bin` 放在 `PATH` 首位。Windows 上运行 `npm i -g n2n-nexus@latest`。按[第 3 步](INSTALL_zh.md#3-为-claude-codecodexpi-和-antigravity-安装客户端)逐个执行 `n2n-nexus install <claude|codex|pi|antigravity>` 注册客户端。
 3. 仅 Codex：`install codex` 会在 Codex 里信任 n2n-nexus 的 hooks；提示没能自动信任时再手动信任，见[第 4 步](INSTALL_zh.md#4-启用-codex-的-hooks只需一次必须做)。
 
 **验证连接。** 运行 `n2n-nexus doctor`，再打开两个已注册的会话。请其中一个助手调用 `peers`，找到另一个会话并发消息请它回复“已连接”。你应该能在发起请求的会话中看到回复。
@@ -44,11 +44,11 @@ Codex 的回复会直接送到 Claude Code 的会话里。两边各自使用本�
 
 n2n-nexus 为 AI 助手提供共享协作空间。一个长期运行的本地 host（`n2n-nexus-host`）保存项目状态、会议、消息、任务和共享文档；每个 IDE 或 AI 助手通过 npm 包 `n2n-nexus` 里的轻量 MCP 适配器连接到同一个 host。
 
-Host 可以独立运行。你可以用 Chrome 扩展接入 ChatGPT 或 DeepSeek 网页对话，用老六（Sixer）语音派工，或把任务交给 AI Worker。这些客户端按需单独安装。人在外面时，配对设备可以通过[自建中枢](ARCHITECTURE_zh.md#中枢)连回 host。
+Host 可以独立运行。你可以用 Chrome 扩展接入 ChatGPT 或 DeepSeek 网页对话，用老六（Sixer）语音派工，或把任务交给 AI Worker。这些客户端按需单独安装。
 
 **概要**
 
-- **安装**：host 用 Scoop / Homebrew / Release 压缩包安装 `n2n-nexus-host`；客户端用 npm 安装，再执行 `n2n-nexus install <claude|codex|pi|antigravity|sixer>`
+- **安装**：host 用 Scoop / Homebrew / Release 压缩包安装 `n2n-nexus-host`；客户端用 npm 安装，再执行 `n2n-nexus install <claude|codex|pi|antigravity>`
 - host 每次启动、已接入客户端每次开始会话时，默认在后台检查并升级。运行 `n2n-nexus update` 可立即检查并升级本机安装。[启动更新及兼容性说明](INSTALL_zh.md#8-升级)
 - **协议**：Model Context Protocol (MCP)，npm 适配器通过 HTTP 连接 host，常驻客户端可用 WebSocket（`/api/link`）
 - **存储**：host 数据目录下的一个 SQLite 数据库

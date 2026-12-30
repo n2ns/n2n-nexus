@@ -4,46 +4,53 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
-	"nexus/host/internal/config"
 )
 
 // DefaultInstallDir is where `install` puts the programs: %LOCALAPPDATA%\Programs\N2N Nexus.
 func DefaultInstallDir() string {
-	if config.Bundled() {
-		return filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs", "Nexus Next")
-	}
 	return filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs", "N2N Nexus")
 }
 
+func installPlaces() []string {
+	scoop := os.Getenv("SCOOP")
+	if scoop == "" {
+		home, _ := os.UserHomeDir()
+		scoop = filepath.Join(home, "scoop")
+	}
+	dir := DefaultInstallDir()
+	return []string{
+		filepath.Join(dir, installedPrograms[0]),
+		filepath.Join(legacyInstallDir(dir), installedPrograms[0]),
+		filepath.Join(scoop, "apps", "n2n-nexus-host", "current", installedPrograms[0]),
+	}
+}
+
+// autostartProgram is the program that the Run value starts and its --root, "" when there is none.
+func autostartProgram() (program, root string) { return splitRunValue(runValue()) }
+
 // Only the standard destination takes over registrations from the old default.
 func legacyInstallDir(dir string) string {
-	if config.Bundled() || !strings.EqualFold(filepath.Clean(dir), DefaultInstallDir()) {
+	if !strings.EqualFold(filepath.Clean(dir), DefaultInstallDir()) {
 		return ""
 	}
 	return filepath.Join(filepath.Dir(dir), "n2n-nexus-host")
 }
 
 func legacyProgram(path, legacy, name string) bool {
-	return legacy != "" && strings.EqualFold(filepath.Clean(strings.Trim(path, `"`)), filepath.Join(legacy, name))
+	return legacy != "" && strings.EqualFold(filepath.Clean(path), filepath.Join(legacy, name))
 }
 
 // SelfInstall copies an extracted release and switches registered service
 // and tray paths. Only a default install takes over the previous default.
 func SelfInstall(o SelfInstallOptions) error {
 	srcDir := filepath.Dir(o.Exe)
-	dir := o.Dir
-	if dir == "" {
-		dir = DefaultInstallDir()
-	}
-	dir, err := filepath.Abs(dir)
+	dir, err := installDir(o.Dir)
 	if err != nil {
 		return err
 	}
@@ -78,6 +85,8 @@ func SelfInstall(o SelfInstallOptions) error {
 	}
 	if !same {
 		trays = append(trays, processesRunning(tray)...)
+		// Tried from the extracted release first: that tray would keep running the host.
+		trays = append(trays, processesRunning(filepath.Join(srcDir, installedPrograms[1]))...)
 	}
 	migrationRoot := ""
 	if migrateService {
@@ -107,37 +116,14 @@ func SelfInstall(o SelfInstallOptions) error {
 		}
 	}
 
-	// Start at login: on for a first install, kept as the user left it, refreshed when it runs this folder's tray.
-	current := runValue()
-	state := autostartState(current, dir)
-	if legacyProgram(current, legacy, installedPrograms[1]) {
-		state = autostartHere
+	trayRoot, err := refreshAutostart(tray, o.Out, dir, srcDir, legacy)
+	if err != nil {
+		return err
 	}
-	switch state {
-	case autostartUnset:
-		if err := EnsureAutostartDefault(tray); err != nil {
-			return err
-		}
-		if runValue() != "" {
-			fmt.Fprintln(o.Out, "The tray starts at login (tray menu: Start at login).")
-		}
-	case autostartHere:
-		if _, err := SetAutostart(tray, true); err != nil {
-			return err
-		}
-		fmt.Fprintln(o.Out, "The tray starts at login (tray menu: Start at login).")
-	default:
-		fmt.Fprintf(o.Out, "Start at login runs %s, not this installation; turn it off there and on in this tray's menu to switch.\n", strings.Trim(current, `"`))
-	}
-
 	if len(processesRunning(tray)) == 0 && !anyRunning(trays) {
-		cmd := exec.Command(tray)
-		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.DETACHED_PROCESS | windows.CREATE_NEW_PROCESS_GROUP}
-		if err := cmd.Start(); err != nil {
-			return fmt.Errorf("start the tray: %w", err)
+		if err := startTray(tray, trayRoot, o.Out); err != nil {
+			return err
 		}
-		_ = cmd.Process.Release()
-		fmt.Fprintln(o.Out, "Started the n2n-nexus-host tray.")
 	}
 	removeLeftovers(dir)
 	fmt.Fprintf(o.Out, "Commands: \"%s\" (or add %s to PATH). To upgrade, run install again from a newer release.\n", program, dir)

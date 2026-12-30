@@ -18,11 +18,6 @@ type texts struct {
 	OpenData         string
 	LAN              string
 	Autostart        string
-	CheckUpdates     string
-	UpdateTo         string // %s: version
-	UpdateAvailable  string // %s: version
-	UpdateUpToDate   string // %s: version
-	UpdateFailed     string // %s: error
 	Restart          string
 	Quit             string
 	FirewallNotice   string // %d TCP port, %d UDP discovery port
@@ -43,11 +38,6 @@ var english = texts{
 	OpenData:         "Open data folder",
 	LAN:              "Allow LAN access",
 	Autostart:        "Start at login",
-	CheckUpdates:     "Check for updates",
-	UpdateTo:         "Update to %s",
-	UpdateAvailable:  "Version %s is available. Update from the tray menu.",
-	UpdateUpToDate:   "You are already on the latest version (%s).",
-	UpdateFailed:     "Update failed: %s",
 	Restart:          "Restart",
 	Quit:             "Quit",
 	FirewallNotice:   "LAN access is on. Allow TCP port %d and UDP port %d (discovery) in your firewall so other machines can reach this host.",
@@ -68,11 +58,6 @@ var chinese = texts{
 	OpenData:         "打开数据目录",
 	LAN:              "允许局域网访问",
 	Autostart:        "登录后自启",
-	CheckUpdates:     "检查更新",
-	UpdateTo:         "更新到 %s",
-	UpdateAvailable:  "发现新版本 %s，可在托盘菜单中更新。",
-	UpdateUpToDate:   "当前已是最新版本（%s）。",
-	UpdateFailed:     "更新失败：%s",
 	Restart:          "重启",
 	Quit:             "退出",
 	FirewallNotice:   "已开启局域网访问。请在防火墙中放行 TCP 端口 %d 和 UDP 端口 %d（发现），其他机器才能连接本机。",

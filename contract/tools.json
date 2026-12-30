@@ -901,14 +901,7 @@
               },
               "client": {
                 "type": "string",
-                "enum": [
-                  "claude",
-                  "codex",
-                  "pi",
-                  "antigravity",
-                  "sixer",
-                  "web"
-                ]
+                "description": "claude, codex, pi, antigravity, web (a conversation on an AI web site) or the name of a program that connects to the host itself"
               },
               "cwd": {
                 "type": "string"
@@ -1020,14 +1013,7 @@
                 },
                 "client": {
                   "type": "string",
-                  "enum": [
-                    "claude",
-                    "codex",
-                    "pi",
-                    "antigravity",
-                    "sixer",
-                    "web"
-                  ]
+                  "description": "claude, codex, pi, antigravity, web (a conversation on an AI web site) or the name of a program that connects to the host itself"
                 },
                 "cwd": {
                   "type": "string"
@@ -1140,14 +1126,7 @@
                 },
                 "client": {
                   "type": "string",
-                  "enum": [
-                    "claude",
-                    "codex",
-                    "pi",
-                    "antigravity",
-                    "sixer",
-                    "web"
-                  ]
+                  "description": "claude, codex, pi, antigravity, web (a conversation on an AI web site) or the name of a program that connects to the host itself"
                 },
                 "cwd": {
                   "type": "string"
@@ -1645,14 +1624,7 @@
               },
               "client": {
                 "type": "string",
-                "enum": [
-                  "claude",
-                  "codex",
-                  "pi",
-                  "antigravity",
-                  "sixer",
-                  "web"
-                ]
+                "description": "claude, codex, pi, antigravity, web (a conversation on an AI web site) or the name of a program that connects to the host itself"
               },
               "cwd": {
                 "type": "string"

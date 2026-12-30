@@ -46,10 +46,10 @@ func (instances) Identity(c api.Call) (api.Identity, error) {
 // noAgents is the conversations' side of a host without any: nobody to tell, nothing to clean up.
 type noAgents struct{}
 
-func (noAgents) MeetingUpdated(string)                  {}
-func (noAgents) MeetingClosed(_, _ string)              {}
-func (noAgents) MeetingNotice(string, []string, string) {}
-func (noAgents) SessionNotice(_, _ string)              {}
+func (noAgents) MeetingUpdated(string)                                  {}
+func (noAgents) MeetingClosed(_, _ string)                              {}
+func (noAgents) MeetingNotice(string, []string, string, api.NoticeData) {}
+func (noAgents) SessionNotice(string, string, api.NoticeData)           {}
 func (noAgents) Cleanup(context.Context, bool) (api.Cleanup, error) {
 	return api.Cleanup{}, nil
 }

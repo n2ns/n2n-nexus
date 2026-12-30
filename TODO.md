@@ -24,8 +24,6 @@
   - At the end of a meeting, a markdown document of the topics, positions, decisions and open questions for the user, merged with the manual meeting export.
   - Show what a meeting cost, so the user can tell what is worth a meeting: `list_meetings` already shows the messages (`messageCount`), the wakes (per meeting and per member) and `startTime` / `endTime`; the reads and the duration as one figure are still missing.
 
-- [ ] The Go module is named `github.com/n2ns/n2n-nexus` (`go.mod`, about 170 import lines, the Architecture document). A module that nothing outside imports should have a plain name without a host. Before renaming, check that nothing outside imports it and what the Homebrew formula and `go install` users need.
-
 ### Future
 - [ ] Code signing for the Go host binaries — the first releases ship unsigned (Windows SmartScreen / Defender warnings; macOS avoided with a Homebrew formula built from source). Windows: apply for free open-source signing at SignPath.io (n2n-nexus is Apache-2.0), or buy a Certum open-source code signing certificate; macOS notarization needs the Apple Developer Program ($99/year). Signing adds one release step and changes nothing else
 - [ ] Authentication layer — API key for host access (production deployments)

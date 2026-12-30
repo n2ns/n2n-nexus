@@ -28,7 +28,7 @@ func TestDeviceSessionGoesOfflineAMinuteAfterItsLink(t *testing.T) {
 			answers <- frame
 			return nil
 		})
-		raw, _ := json.Marshal(map[string]any{"id": 1, "hook": map[string]any{"client": "web", "input": map[string]any{
+		raw, _ := json.Marshal(map[string]any{"id": 1, "hook": map[string]any{"client": direct, "input": map[string]any{
 			"hook_event_name": "SessionStart", "session_id": "p", "cwd": "/x", "machine": map[string]any{"hostname": "phone", "platform": "linux", "environment": "", "utcOffset": 0}}}})
 		if err := l.Receive(raw); err != nil {
 			t.Fatal(err)
@@ -41,10 +41,11 @@ func TestDeviceSessionGoesOfflineAMinuteAfterItsLink(t *testing.T) {
 		t.Helper()
 		h.clk.Set(h.t0.Add(after))
 		eq(t, h.codex("pc", "peers", map[string]any{}).status, 200)
-		return h.session("web:p").Status
+		return h.session(direct + ":p").Status
 	}
 	first := open()
-	second := open() // the device moved to a new link before the old one ended
+	second := open()                        // the device moved to a new link before the old one ended
+	h.hook(direct, "UserPromptSubmit", "p") // also in the middle of a turn
 	first.Close()
 	if got := status(2 * time.Minute); got == "offline" {
 		t.Fatal("the session on a newer link went offline with the old one")
@@ -54,16 +55,9 @@ func TestDeviceSessionGoesOfflineAMinuteAfterItsLink(t *testing.T) {
 		t.Fatal("offline within the minute")
 	}
 	eq(t, status(3*time.Minute+10*time.Second), "offline")
-
-	left := json.RawMessage(`{"tool":"assign_task","args":{"to":"codex:pc","brief":"Work","requestId":"r"},"caller":{"client":"web","sessionId":"p"}}`)
-	code, body := srv.CallLater(t.Context(), "device:phone", left)
-	if code != 200 {
-		t.Fatalf("%d %v", code, body)
-	}
-	eq(t, status(4*time.Minute+20*time.Second), "offline")
 }
 
-// device is one link of the session sixer:p, as a phone has it.
+// device is one link of the session acme:p, as a phone has it.
 type device struct {
 	t       *testing.T
 	link    *api.Link
@@ -78,7 +72,7 @@ func (d *device) ask(event string, extra map[string]any) int64 {
 	for k, v := range extra {
 		input[k] = v
 	}
-	raw, _ := json.Marshal(map[string]any{"id": d.last, "hook": map[string]any{"client": "sixer", "input": input}})
+	raw, _ := json.Marshal(map[string]any{"id": d.last, "hook": map[string]any{"client": direct, "input": input}})
 	if err := d.link.Receive(raw); err != nil {
 		d.t.Fatal(err)
 	}
@@ -130,7 +124,7 @@ func TestWakeIntoADeadLinkIsDeliveredOnTheNextOne(t *testing.T) {
 	}
 	send := func(text string) string {
 		t.Helper()
-		return h.codex("pc", "send", map[string]any{"to": "sixer:p", "text": text}).result["messageId"].(string)
+		return h.codex("pc", "send", map[string]any{"to": direct + ":p", "text": text}).result["messageId"].(string)
 	}
 	has := func(wake hookOutput, ids ...string) {
 		t.Helper()

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HOOK, Host, useHost } from "./harness.js";
+import { HOOK, useHost } from "./harness.js";
 import { agentKit, ids } from "./agents.js";
 
 describe("GET /health and routing", () => {
@@ -16,21 +16,7 @@ describe("GET /health and routing", () => {
 
     it("names the service and the contract version in health", async () => {
         const res = await host.request<Record<string, unknown>>("GET", "/health");
-        expect(res.payload).toEqual({ ok: true, service: "n2n-nexus", version: expect.any(String), contractVersion: HOOK.contractVersion, hostId: expect.stringMatching(/^[0-9a-f-]{36}$/), sessions: { online: expect.any(Number) } });
-    });
-
-    it("keeps its hostId across restarts, and no two hosts share one", async () => {
-        const idOf = async (h: Host) => (await h.request<{ hostId: string }>("GET", "/health")).payload.hostId;
-        const first = await idOf(host);
-        await host.restart();
-        expect(await idOf(host)).toBe(first);
-        const other = new Host();
-        try {
-            await other.start();
-            expect(await idOf(other)).not.toBe(first);
-        } finally {
-            await other.dispose();
-        }
+        expect(res.payload).toEqual({ ok: true, service: "n2n-nexus", version: expect.any(String), contractVersion: HOOK.contractVersion, sessions: { online: expect.any(Number) } });
     });
 
     it("counts the agent sessions that are not offline in health", async () => {
