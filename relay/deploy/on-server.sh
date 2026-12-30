@@ -250,7 +250,8 @@ publish() {
         systemctl reload nginx
         # The hooks are for the renewal of all domains.
         # With several accounts it wants to be told which: the one that most certificates here have.
-        account=$(sed -n 's/^account = //p' /etc/letsencrypt/renewal/*.conf 2>/dev/null |
+        # A new server has no certificate yet, so sed finds no file.
+        account=$({ sed -n 's/^account = //p' /etc/letsencrypt/renewal/*.conf 2>/dev/null || true; } |
             sort | uniq -c | sort -rn | awk 'NR == 1 { print $2 }')
         certbot certonly --non-interactive --no-directory-hooks ${account:+--account "$account"} \
             --webroot --webroot-path /var/lib/letsencrypt -d "$domain"
