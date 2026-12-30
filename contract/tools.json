@@ -1818,7 +1818,7 @@
     {
       "name": "send_image",
       "title": "Send Image to User",
-      "description": "Send a PNG or JPEG (up to 8 MiB and 24 megapixels) to the user's devices on this Host. Include an optional caption. Returns the stored image metadata. It does not confirm that a device has downloaded or displayed the image.",
+      "description": "Send a PNG or JPEG (up to 128 MiB and 24 megapixels) with an optional caption to the user's devices on this Host. Returns stored metadata, including dimensions. Delivery to a device is not confirmed.",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": false,
@@ -1828,28 +1828,32 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "data": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 11184812,
-            "description": "Standard base64 of the original file bytes."
-          },
           "text": {
             "type": "string",
             "maxLength": 2000,
             "description": "Optional caption."
+          },
+          "attachmentId": {
+            "type": "string",
+            "minLength": 36,
+            "maxLength": 36,
+            "description": "ID returned by POST /api/attachments."
+          },
+          "filename": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "description": "Original file name without directories."
           }
         },
         "required": [
-          "data"
+          "attachmentId",
+          "filename"
         ]
       },
       "outputSchema": {
         "type": "object",
         "properties": {
-          "imageId": {
-            "type": "string"
-          },
           "session": {
             "type": "string"
           },
@@ -1866,11 +1870,7 @@
             "type": "string"
           },
           "mimeType": {
-            "type": "string",
-            "enum": [
-              "image/png",
-              "image/jpeg"
-            ]
+            "type": "string"
           },
           "size": {
             "type": "integer",
@@ -1883,10 +1883,19 @@
           "height": {
             "type": "integer",
             "minimum": 1
+          },
+          "attachmentId": {
+            "type": "string"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "chunkSize": {
+            "type": "integer",
+            "minimum": 1
           }
         },
         "required": [
-          "imageId",
           "session",
           "name",
           "text",
@@ -1894,8 +1903,104 @@
           "sha256",
           "mimeType",
           "size",
-          "width",
-          "height"
+          "attachmentId",
+          "filename",
+          "chunkSize"
+        ]
+      },
+      "publishOutputSchema": true
+    },
+    {
+      "name": "send_file",
+      "title": "Send File to User",
+      "description": "Send a file (up to 128 MiB) with an optional caption to the user's devices on this Host. Returns stored metadata. Delivery to a device is not confirmed.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 2000,
+            "description": "Optional caption."
+          },
+          "attachmentId": {
+            "type": "string",
+            "minLength": 36,
+            "maxLength": 36,
+            "description": "ID returned by POST /api/attachments."
+          },
+          "filename": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "description": "Original file name without directories."
+          }
+        },
+        "required": [
+          "attachmentId",
+          "filename"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "session": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "sentAt": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "mimeType": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "attachmentId": {
+            "type": "string"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "chunkSize": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "session",
+          "name",
+          "text",
+          "sentAt",
+          "sha256",
+          "mimeType",
+          "size",
+          "attachmentId",
+          "filename",
+          "chunkSize"
         ]
       },
       "publishOutputSchema": true

@@ -176,5 +176,62 @@
       "revision"
     ],
     "additionalProperties": false
+  },
+  "attachment": {
+    "type": "object",
+    "properties": {
+      "session": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "text": {
+        "type": "string"
+      },
+      "sentAt": {
+        "type": "string"
+      },
+      "sha256": {
+        "type": "string"
+      },
+      "mimeType": {
+        "type": "string"
+      },
+      "size": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "width": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "height": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "attachmentId": {
+        "type": "string"
+      },
+      "filename": {
+        "type": "string"
+      },
+      "chunkSize": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "required": [
+      "session",
+      "name",
+      "text",
+      "sentAt",
+      "sha256",
+      "mimeType",
+      "size",
+      "attachmentId",
+      "filename",
+      "chunkSize"
+    ]
   }
 }
