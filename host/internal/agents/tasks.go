@@ -395,6 +395,25 @@ func (a *Agents) remindUnaccepted(now time.Time) error {
 	return nil
 }
 
+// SessionNotice (api.SessionNotifier) gives the session a notice and wakes it with it.
+func (a *Agents) SessionNotice(sessionID, text string, data api.NoticeData) {
+	a.mu.Lock()
+	defer a.unlockAndNotifyPeers()
+	s, err := getSession(a.storage.db(), sessionID)
+	if err != nil {
+		a.logErr("session notice", err)
+		return
+	}
+	if s == nil {
+		return
+	}
+	if err := a.storage.addNotice(a.storage.db(), sessionID, text, data, a.o.Clock.Now()); err != nil {
+		a.logErr("session notice", err)
+		return
+	}
+	a.wake(sessionID)
+}
+
 // RemindAssignments runs remindUnaccepted for the host's periodic check; the
 // hook events and tool calls run it too.
 func (a *Agents) RemindAssignments(context.Context) (string, error) {

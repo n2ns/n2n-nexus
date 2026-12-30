@@ -20,29 +20,45 @@ type maintenanceArgs struct {
 func (c *Core) hostMaintenance(call api.Call, a maintenanceArgs) (any, error) {
 	switch a.Action {
 	case "cleanup":
-		r, err := c.Cleanup(call.Ctx, call.Actor(), a.DryRun)
-		if err != nil {
-			return nil, err
-		}
-		verb := "Removed or changed"
-		if a.DryRun {
-			verb = "Dry run, nothing changed; would remove or change"
-		}
-		return map[string]any{"ok": true, "message": verb + ": " + r.Counts.String() + ".", "cleanup": r}, nil
+		return c.cleanupNow(call, a.DryRun)
 	case "export":
-		if a.MeetingID == "" {
-			return nil, api.Errorf("host_maintenance export needs meetingId.")
-		}
-		var md string
-		err := c.tx(call, func(tx *sql.Tx) (err error) {
-			md, err = exportMeeting(tx, a.MeetingID)
-			return err
-		})
-		if err != nil {
-			return nil, err
-		}
-		return map[string]any{"ok": true, "message": fmt.Sprintf("Meeting %s as markdown.", a.MeetingID), "markdown": md}, nil
+		return c.exportMarkdown(call, a.MeetingID)
+	default: // prune, clear
+		return c.pruneGlobalChat(call, a)
 	}
+}
+
+// cleanupNow runs the hourly cleanup at once.
+func (c *Core) cleanupNow(call api.Call, dryRun bool) (any, error) {
+	r, err := c.Cleanup(call.Ctx, call.Actor(), dryRun)
+	if err != nil {
+		return nil, err
+	}
+	verb := "Removed or changed"
+	if dryRun {
+		verb = "Dry run, nothing changed; would remove or change"
+	}
+	return map[string]any{"ok": true, "message": verb + ": " + r.Counts.String() + ".", "cleanup": r}, nil
+}
+
+// exportMarkdown returns a meeting as markdown.
+func (c *Core) exportMarkdown(call api.Call, meetingID string) (any, error) {
+	if meetingID == "" {
+		return nil, api.Errorf("host_maintenance export needs meetingId.")
+	}
+	var md string
+	err := c.tx(call, func(tx *sql.Tx) (err error) {
+		md, err = exportMeeting(tx, meetingID)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"ok": true, "message": fmt.Sprintf("Meeting %s as markdown.", meetingID), "markdown": md}, nil
+}
+
+// pruneGlobalChat removes the oldest a.Count global messages (prune) or all of them (clear).
+func (c *Core) pruneGlobalChat(call api.Call, a maintenanceArgs) (any, error) {
 	if a.Action == "prune" && a.Count < 1 {
 		return nil, api.Errorf("host_maintenance prune needs count ≥ 1 (the number of oldest global messages to remove); use action \"clear\" to remove all.")
 	}

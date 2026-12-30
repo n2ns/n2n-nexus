@@ -31,6 +31,11 @@ Upgrade the standalone Host manually; it does not upgrade to this release by its
 
 ### Fixed
 
+- All sessions no longer go offline at once when a client disconnects in the middle of a request, such as `cancel_task`.
+- When a task is cancelled, the session that works on it is told and woken. Before, it went on working without knowing.
+- A session that takes part in an active meeting is no longer deleted after 7 days without activity, so it keeps what it has read of the meeting.
+- `get_global_topology` shows `lastActive` in local time, like every other time.
+- A task without an assignee expires at its deadline exactly, like an assigned one.
 - When a new version from a release archive does not start, the updater puts the previous version back and starts it again.
 - Windows: `install` takes over from a tray that was started in the extracted folder before, instead of leaving it running and starting at login.
 - Windows: `install` starts the new tray with the data directory given with `autostart on --root`, not with the default one.
@@ -45,6 +50,7 @@ Upgrade the standalone Host manually; it does not upgrade to this release by its
 
 ### Removed
 
+- `upload_project_asset`: files could be stored with it but never read back. The files are in the database `nexus.db` (table `project_assets`) and the upgrade deletes them. If you still need one, back up the data directory before you upgrade and take the file from the backup.
 - The tray no longer has **Settings…**, which opened a program that is not shipped any more.
 - The Host no longer connects phones and relays: `n2n-nexus-host relay`, `control relay-pair` and `relay-off`, the `relays` request of `/api/link` and `hostId` in `GET /health` are gone. **If your phone was connected through the Host, pair it with Sixer on the computer.** Existing `relay.json` and `host-id` files stay for Sixer to take over. Access from other computers in the local network is unchanged.
 - The relay server (`relay/`), the desktop updater `sixer-update` and the Host build for the Sixer desktop bundle moved to Sixer. There is one Host: port 5688 and the data directory `n2n-nexus`.

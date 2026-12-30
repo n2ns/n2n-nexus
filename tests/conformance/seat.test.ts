@@ -164,7 +164,7 @@ describe("meetings with the user's seat", () => {
         await kit.claudeTool(chair, "end_meeting", { meetingId, summary: "done" });
     });
 
-    it("keeps the seat's rules after the seat's session was cleaned up; another session takes it", async () => {
+    it("keeps the seat and its session while it is away for longer than retention; another session takes it", async () => {
         const s = ids();
         const t0 = Date.now() + 100 * DAY;
         await host.setClock(t0);
@@ -172,10 +172,9 @@ describe("meetings with the user's seat", () => {
         const draft = await draftOf(s("b"), meetingId, "Decision point 1/1: plan");
         await kit.hook("codex", "SessionEnd", s("a"));
         await host.setClock(t0 + DAY + 1);
-        await kit.hook("codex", "UserPromptSubmit", s("b"));                     // b is still in use: only the seat's session is old enough to go
+        await kit.hook("codex", "UserPromptSubmit", s("b"));
         const cleaned = await host.callTool<{ cleanup: { sessions: { id: string }[] } }>("host_maintenance", { action: "cleanup" }, "admin");
-        expect(cleaned.payload.result!.cleanup.sessions.map((x) => x.id)).toContain(`codex:${s("a")}`);
-        expect(cleaned.payload.result!.cleanup.sessions.map((x) => x.id)).not.toContain(`codex:${s("b")}`);
+        expect(cleaned.payload.result!.cleanup.sessions.map((x) => x.id)).not.toContain(`codex:${s("a")}`);
 
         expect((await listed(meetingId)).seat).toBe(`codex:${s("a")}`);
         const refused = await kit.codexTool<Result>(s("b"), "end_meeting", { meetingId, summary: "done" });

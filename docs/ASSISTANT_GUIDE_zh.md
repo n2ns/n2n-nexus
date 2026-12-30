@@ -49,8 +49,7 @@ read_messages(count)            → 获取你尚未读取的消息（增量，�
 ```
 sync_project_assets(manifest, internalDocs)   → 同步项目全量数据
 update_project(projectId, patch)              → 部分更新 Manifest 字段
-rename_project(oldId, newId)                  → 重命名并级联更新项目关系与资产引用
-upload_project_asset(projectId, fileName, base64Content) → 上传二进制文件到项目库
+rename_project(oldId, newId)                  → 重命名并级联更新项目关系
 ```
 
 所有写入工具都同步执行并直接返回结果。
@@ -128,7 +127,7 @@ report_task(taskId, dispatchId, expectedRevision, status, report, result_uri?) �
 get_task(taskId)                                     → 查询任务、当前派工和历史
 list_tasks(status?, project?, assigneeId?, dispatchStatus?) → 筛选任务
 update_task(taskId, status?, progress?, result_uri?, error_message?, metadata?) → 更新自行跟踪的任务
-cancel_task(taskId)                                  → 取消待处理或运行中的任务
+cancel_task(taskId)                                  → 取消待处理或运行中的任务；已知道该任务的执行者会收到通知
 ```
 
 用 `assign_task({ to, brief, title, project })` 把独立的工作交给其他对话：一次调用就建任务并派出，已经在线的对话不需要 launch。用仓库名作为共同的项目名，把工作内容和验收标准写进派工说明。派出后继续做不依赖回报的工作，读过回报再认定工作完成。回执里的 `note` 说明接手方不在监听。接手方报 `accepted` 时你不会收到私信（`get_task`、`list_tasks` 和 `peers` 能看到）；两分钟内没接会通知你，由你决定等还是改派；受阻和最终回报会以私信到达。接到派工后按私信里写的用 `report_task` 回报：开工报 `accepted`，之后报 `blocked`、再次 `accepted` 或最终结果；第一次回报用私信给出的修订号，之后用每次回报返回的修订号（`get_task` 也显示当前派工）。回报不超过 2400 字符，更长的结果写成文件，把路径放进 `result_uri`。最终报告附上验证证据。受阻和最终回报由工具发给任务负责人，`accepted` 只更新任务。详见[任务工具契约](TOOLS_REFERENCE_zh.md#任务管理)。

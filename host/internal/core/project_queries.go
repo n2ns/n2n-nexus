@@ -24,7 +24,7 @@ type searchResult struct {
 	Description string `json:"description"`
 }
 
-func (c projectTools) searchProjects(call api.Call, a searchArgs) (any, error) {
+func (c *Core) searchProjects(call api.Call, a searchArgs) (any, error) {
 	q := strings.ToLower(a.Query)
 	results := []searchResult{}
 	err := c.tx(call, func(tx *sql.Tx) error {
@@ -74,7 +74,7 @@ type topologyEdge struct {
 	Type string `json:"type"`
 }
 
-func (c projectTools) getGlobalTopology(call api.Call, a topologyArgs) (any, error) {
+func (c *Core) getGlobalTopology(call api.Call, a topologyArgs) (any, error) {
 	var nodes []topologyNode
 	var edges []topologyEdge
 	err := c.tx(call, func(tx *sql.Tx) error {
@@ -85,6 +85,7 @@ func (c projectTools) getGlobalTopology(call api.Call, a topologyArgs) (any, err
 			if n.Name == "" {
 				n.Name = n.ID
 			}
+			n.LastActive = store.Local(n.LastActive)
 			return n, err
 		})
 		if err != nil {
@@ -163,7 +164,7 @@ type getProjectArgs struct {
 	IncludeDocs bool   `json:"includeDocs"`
 }
 
-func (c projectTools) getProject(call api.Call, a getProjectArgs) (any, error) {
+func (c *Core) getProject(call api.Call, a getProjectArgs) (any, error) {
 	var m manifestOut
 	var docs string
 	err := c.tx(call, func(tx *sql.Tx) error {

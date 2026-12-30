@@ -21,7 +21,8 @@ func TestGuardAcceptsIPv6ZoneID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := New(Options{Version: "test", Contract: contract, Clock: clock.System{}, Logger: log.New(io.Discard, "", 0)})
+	srv := New(Options{Version: "test", Contract: contract, Clock: clock.System{}, Logger: log.New(io.Discard, "", 0),
+		Health: func() map[string]any { return nil }})
 	for _, hostHeader := range []string{"[fe80::1%25eth0]:5688", "[fe80::1%25en0]", "[fe80::abcd%eth0]:5688"} {
 		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/health", nil)
 		req.Host = hostHeader

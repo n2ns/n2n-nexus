@@ -15,6 +15,7 @@ import (
 
 	"nexus/host/internal/api"
 	"nexus/host/internal/clock"
+	"nexus/host/internal/modules"
 	"nexus/host/internal/protocol"
 	"nexus/host/internal/store"
 )
@@ -32,10 +33,27 @@ type harness struct {
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
-	return newHarnessWith(t, nil)
+	return newHarnessWith(t, instances{})
 }
 
-// newHarnessWith runs the core tools with an identity resolver (nil = every call acts as its instance).
+// instances: every call acts as its adapter instance.
+type instances struct{}
+
+func (instances) Identity(c api.Call) (api.Identity, error) {
+	return api.Identity{Kind: api.IdentityInstance, ID: c.Actor(), Instance: c.Actor()}, nil
+}
+
+// noAgents is the conversations' side of a host without any: nobody to tell, nothing to clean up.
+type noAgents struct{}
+
+func (noAgents) MeetingUpdated(string)                                  {}
+func (noAgents) MeetingClosed(_, _ string)                              {}
+func (noAgents) MeetingNotice(string, []string, string, api.NoticeData) {}
+func (noAgents) SessionNotice(string, string, api.NoticeData)           {}
+func (noAgents) Cleanup(context.Context, bool) (api.Cleanup, error) {
+	return api.Cleanup{}, nil
+}
+
 // newHarnessWith: a harness whose calls are resolved by ids and, when given, whose meeting changes go to meetings.
 func newHarnessWith(t *testing.T, ids api.IdentityResolver, meetings ...api.MeetingNotifier) *harness {
 	t.Helper()
@@ -50,8 +68,12 @@ func newHarnessWith(t *testing.T, ids api.IdentityResolver, meetings ...api.Meet
 	clk := &clock.Settable{}
 	clk.Set(start)
 	logger := log.New(io.Discard, "", 0)
-	srv := api.New(api.Options{Version: "test", Contract: contract, Clock: clk, Logger: logger})
-	d := Deps{Store: st, Clock: clk, Contract: contract, Logger: logger, Identities: ids, MeetingRetentionDays: 30, RetentionDays: 7}
+	srv := api.New(api.Options{Version: "test", Contract: contract, Clock: clk, Logger: logger,
+		SessionOf: func(*api.Caller) string { return "" }, Modules: modules.New(st, clk)})
+	d := Deps{Store: st, Clock: clk, Contract: contract, Logger: logger, Identities: ids, Meetings: noAgents{}, Sessions: noAgents{}, Cleaner: noAgents{},
+		SessionExpiry: func() store.SessionExpiry {
+			return store.SessionExpiry{StaleBefore: store.ISO(clk.Now().Add(-time.Duration(contract.Hook.Timing.StaleSessionMs) * time.Millisecond))}
+		}, MeetingRetentionDays: 30, RetentionDays: 7}
 	if len(meetings) > 0 {
 		d.Meetings = meetings[0]
 	}
@@ -201,18 +223,18 @@ func TestMaintainExpiresAndPurges(t *testing.T) {
 		t.Fatalf("nothing to do: %q %v", line, err)
 	}
 
-	// TTL boundary to the millisecond: created at .900, ttl 1000 expires only after +1001 ms.
+	// TTL boundary to the millisecond: created at .900, ttl 1000 expires at +1000 ms, as for an assigned task.
 	h.clock.Set(start.Add(900 * time.Millisecond))
 	overdue := h.ok("create_task", map[string]any{"ttl": 1000}, "")["task_id"].(string)
 	fresh := h.ok("create_task", map[string]any{"ttl": 30 * 24 * 3600_000}, "")["task_id"].(string)
 	noTTL := h.ok("create_task", map[string]any{}, "")["task_id"].(string)
-	for _, elapsed := range []time.Duration{200, 999, 1000} {
+	for _, elapsed := range []time.Duration{200, 999} {
 		h.clock.Set(start.Add(900*time.Millisecond + elapsed*time.Millisecond))
 		if line, err := h.core.Maintain(ctx); err != nil || line != "" {
 			t.Fatalf("expired at +%d ms: %q %v", elapsed, line, err)
 		}
 	}
-	h.clock.Set(start.Add(1901 * time.Millisecond))
+	h.clock.Set(start.Add(1900 * time.Millisecond))
 	line, err := h.core.Maintain(ctx)
 	if err != nil {
 		t.Fatalf("got %q %v", line, err)
@@ -234,11 +256,11 @@ func TestMaintainExpiresAndPurges(t *testing.T) {
 	// the cleanup that removed them is recorded.
 	h.clock.Set(start.Add(3 * 24 * time.Hour))
 	h.ok("sync_global_doc", map[string]any{"docId": "d", "title": "t", "content": "c"}, "a")
-	h.clock.Set(start.Add(7*24*time.Hour + 1901*time.Millisecond))
+	h.clock.Set(start.Add(7*24*time.Hour + 1900*time.Millisecond))
 	if line, err := h.core.Maintain(ctx); err != nil || line != "" {
 		t.Fatalf("at the boundary: %q %v", line, err)
 	}
-	h.clock.Set(start.Add(7*24*time.Hour + 1902*time.Millisecond))
+	h.clock.Set(start.Add(7*24*time.Hour + 1901*time.Millisecond))
 	// The event is the cleanup that expired the task.
 	if line, err := h.core.Maintain(ctx); err != nil || line != "cleanup: 1 tasks, 1 events" {
 		t.Fatalf("got %q %v", line, err)

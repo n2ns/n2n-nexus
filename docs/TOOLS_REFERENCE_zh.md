@@ -11,10 +11,10 @@
 - 每个成功的结果都返回两份：一份是 `structuredContent`（JSON 对象），另一份是放在文本块里的同一段 JSON，供只读取文本的客户端使用。返回数据的工具（`search_projects`、`get_global_topology`、`get_project`、`read_messages`、`list_events`、`get_global_strategy`、`list_global_docs`、`get_global_doc`、`list_meetings`、`stance`、`get_task`、`list_tasks`、`peers`、`read`、`set_profile`、`assign_task`、`report_task`）还会提供 `outputSchema`；只返回确认的工具不提供，以保持 `tools/list` 精简。结果的结构就是 `contract/tools.json` 里的 `outputSchema` 条目；host 用它们校验每一个结果。
 - 调用按对话限流，没装 hooks 时按实例（默认每秒 20 次，突发 60 次；对应 host `settings.json` 中的 `rateLimit` 和 `rateBurst`）。超出限制的调用会失败并返回 "Rate limit exceeded ... retry after Ns"；等待该时长后重试。
 - 每个工具都有供客户端界面显示的 `title`（例如 "Delete Project"）。
-- 每个工具都带有 MCP annotations：`readOnlyHint`、`destructiveHint`、`idempotentHint` 和 `openWorldHint: false`（所有工具都只作用于 host）。按照 MCP 的定义，只有更新完全是追加时，工具才算非破坏性。读取类工具标为只读。`start_meeting`、`join_meeting`、`create_task`、`send_message`、`send`、`reply` 和 `broadcast` 只追加数据，是非破坏性的（`join_meeting` 也是幂等的）；`update_task` 也标为非破坏性且幂等；`assign_task` 和 `report_task` 虽然会改变任务状态，也标为非破坏性，让交接工作和回报与发私信一样不需要额外确认。`set_profile`、`sync_project_assets`、`update_project`、`upload_project_asset`、`rename_project`、`sync_global_doc`、`update_global_strategy`、`end_meeting`、`archive_meeting`、`reopen_meeting`、`leave_meeting`、`stance`、`cancel_task`、`host_maintenance` 和 `host_delete_project` 会改写或删除已有状态，标为破坏性，以便客户端请求确认。`read_messages` 和 `read` 不是只读的，因为它们会推进调用方自己的未读状态；但它们是非破坏性的，因为不改变任何共享数据。
+- 每个工具都带有 MCP annotations：`readOnlyHint`、`destructiveHint`、`idempotentHint` 和 `openWorldHint: false`（所有工具都只作用于 host）。按照 MCP 的定义，只有更新完全是追加时，工具才算非破坏性。读取类工具标为只读。`start_meeting`、`join_meeting`、`create_task`、`send_message`、`send`、`reply` 和 `broadcast` 只追加数据，是非破坏性的（`join_meeting` 也是幂等的）；`update_task` 也标为非破坏性且幂等；`assign_task` 和 `report_task` 虽然会改变任务状态，也标为非破坏性，让交接工作和回报与发私信一样不需要额外确认。`set_profile`、`sync_project_assets`、`update_project`、`rename_project`、`sync_global_doc`、`update_global_strategy`、`end_meeting`、`archive_meeting`、`reopen_meeting`、`leave_meeting`、`stance`、`cancel_task`、`host_maintenance` 和 `host_delete_project` 会改写或删除已有状态，标为破坏性，以便客户端请求确认。`read_messages` 和 `read` 不是只读的，因为它们会推进调用方自己的未读状态；但它们是非破坏性的，因为不改变任何共享数据。
 - 每个适配器都有一个实例 ID（`NEXUS_INSTANCE_ID`、`--id`，默认是 `mcp-<hostname>-<工作目录的哈希>-<IDE 名>`，其中主机名与 `Profile` 里的相同（macOS 上是系统设置里的电脑名，其他系统是去掉 `.local` 的主机名），哈希也包含 WSL 发行版名，因为同一台 Windows 上的发行版共用它的主机名；IDE 名是 MCP 客户端名，取自请求的 `io.modelcontextprotocol/clientInfo`，2025 代的客户端则取自 `initialize`）。同一个 IDE 在同一个工作区里重启后它保持不变，而同一个工作区里的两个 IDE 仍然互相区分。适配器在每次调用中都以 `instanceId` 带上它。同一个 IDE 在同一个工作区里的多个对话共用它，所以装了 n2n-nexus hooks 时，聊天和会议工具改为识别对话本身（见下一条）；没装 hooks 的客户端按实例识别，这时没有 `instanceId` 的 `read_messages` 会失败。
 - 结果里会出现两种 ID：对话的会话 ID（`claude:<id>`、`codex:<id>`、`pi:<id>` 或 `antigravity:<id>`）和适配器实例 ID（`mcp-…`）。直接消息工具（`peers`、`send`、`read`、`reply`、`broadcast`、`set_profile`、`go_offline`）使用会话 ID。聊天和会议在装了 hooks 时使用调用方对话的会话 ID，否则使用实例 ID：`send_message` / `read_messages` 的发送方和 `from`、未读游标、会议的 `initiator` 和 `participants`、`meeting.*` 事件的 `actor`；结果里的 `identity`（`session` 或 `instance`）说明是哪一种。这里的会话 ID 可以用于 `send`，实例 ID 不能。某个实例在最近 30 分钟内识别出过对话、而这次调用识别不出时，调用会失败并提示重试，而不会改用该实例共用的游标。其他事件和全局文档的 `updatedBy` 仍是实例 ID。
-- 结果和通知文本里的所有时间（`lastActiveAt`、`createdAt`、`timestamp`、`lastUpdated`、`startTime`、`endTime`、`joinedAt`、`lastWokenAt`、`created_at`、`updated_at`，以及消息标题行和会议导出）都是 host 的本地时间，带 UTC 偏移，例如 `2026-12-20T01:51:12.829+07:00`；不使用 UTC。会议 ID 和任务 ID 里的时间也是 host 的本地时间。清单里不是时间戳的 `lastUpdated` 按写入时的原样返回。
+- 结果和通知文本里的所有时间（`lastActive`、`lastActiveAt`、`createdAt`、`timestamp`、`lastUpdated`、`startTime`、`endTime`、`joinedAt`、`lastWokenAt`、`created_at`、`updated_at`，以及消息标题行和会议导出）都是 host 的本地时间，带 UTC 偏移，例如 `2026-12-20T01:51:12.829+07:00`；不使用 UTC。会议 ID 和任务 ID 里的时间也是 host 的本地时间。清单里不是时间戳的 `lastUpdated` 按写入时的原样返回。
 - 项目 ID 约定采用 `[prefix]_[name]` 格式（schema 允许 `[a-zA-Z0-9._-]+`）；推荐前缀列在[助手指南](ASSISTANT_GUIDE_zh.md#2-项目-id)中。
 - 所有项目写入工具都同步执行并直接返回结果。任务工具（`create_task`、`get_task`、`list_tasks`、`update_task`、`cancel_task`）用于跟踪由助手自己管理的工作。已接入的会话用 `assign_task` 和 `report_task` 交接。
 - 项目工具显式接收 `projectId`。
@@ -44,7 +44,7 @@
 | `api_versions` | object | 否 | 可选，功能级 API 版本映射。 |
 | `feature_tier` | string | 否 | 可选，`standard`、`advanced` 或 `team`。 |
 
-## 项目资产管理
+## 项目管理
 
 ### `sync_project_assets`
 
@@ -59,21 +59,6 @@
 
 - 保存 manifest 和项目文档。
 - 返回 `{ ok: true, projectId }`。
-
-### `upload_project_asset`
-
-把二进制或文本资产上传到项目的资产库。
-
-| 参数 | 类型 | 必填 | 说明 |
-| --- | --- | --- | --- |
-| `projectId` | string | 是 | 目标项目。必须已存在。 |
-| `fileName` | string | 是 | 只能是文件名。不安全的路径字符会被替换；`.` 会被拒绝。 |
-| `base64Content` | string | 是 | Base64 编码的文件内容。 |
-
-行为：
-
-- 把文件随项目存进 host 数据库，替换同名资产。项目改名或删除时，其资产也随之改名或删除。
-- 返回 `{ ok: true, projectId, fileName }`，其中是清理后的文件名。
 
 ### `update_project`
 
@@ -233,7 +218,7 @@ HTTP 客户端：hooks 调用 `POST /api/hook`，请求体为 `{ client: "claude
 ```
 
 - `messages`：`answers` 是这条消息回答的、你发出的那条消息或广播。你派出的任务有汇报时带 `report`，派给你的任务带 `assignment`（`taskId`、`dispatchId`、`revision`、`brief`）；请用它们，不要用写给模型看的 `text`。
-- `notices`：`type` 有 `sessionDone`（会话做完了一轮，`offline` 为 true 时是离线了；用 `notifyWhenIdle` 要求的）、`taskNotAccepted`（没人接活）、`messageExpired`（带 `messageId`）、`meetingEnded`（带 `meetingId`）、`stanceNeeded`、`stanceMissing`、`stanceTaken`（带 `meetingId` 和 `draft`，最后一种还带 `stance`），旧版 host 留下的通知是 `""`。`session` 和 `name` 是通知所说的会话。
+- `notices`：`type` 有 `sessionDone`（会话做完了一轮，`offline` 为 true 时是离线了；用 `notifyWhenIdle` 要求的）、`taskNotAccepted`（没人接活）、`taskCancelled`（派活方取消了你在做的任务）、`messageExpired`（带 `messageId`）、`meetingEnded`（带 `meetingId`）、`stanceNeeded`、`stanceMissing`、`stanceTaken`（带 `meetingId` 和 `draft`，最后一种还带 `stance`），旧版 host 留下的通知是 `""`。`session` 和 `name` 是通知所说的会话。
 - 这里的正文从不截断。`wake` 最多列五条消息、5000 个字符，只有它完整显示的消息才会标为已读：它没有全部显示时请调用 `read`，否则 24 小时后发送方会收到“消息已过期”的通知。
 
 钩子客户端只得到 `wake` 和 `dispatchId`。host 不验证调用方身份：走 HTTP 时，它分不出适配器和冒用其名字的其他程序（见 [SECURITY_zh.md](SECURITY_zh.md) 的本机信任模型）。
@@ -292,7 +277,7 @@ HTTP 客户端：hooks 调用 `POST /api/hook`，请求体为 `{ client: "claude
 
 行为：
 
-- 通过 host 工具产生的每一次状态变更都会被记录：`project.sync`、`project.update`、`project.rename`、`project.delete`、`project.asset`、`doc.sync`、`strategy.update`、`meeting.start`、`meeting.end`、`meeting.archive`、`meeting.reopen`、`meeting.join`、`meeting.leave`、`meeting.seat`、`meeting.seat_endorse`、`meeting.seat_object`、`maintenance.prune`、`maintenance.clear`、`maintenance.cleanup`。
+- 通过 host 工具产生的每一次状态变更都会被记录：`project.sync`、`project.update`、`project.rename`、`project.delete`、`doc.sync`、`strategy.update`、`meeting.start`、`meeting.end`、`meeting.archive`、`meeting.reopen`、`meeting.join`、`meeting.leave`、`meeting.seat`、`meeting.seat_endorse`、`meeting.seat_object`、`maintenance.prune`、`maintenance.clear`、`maintenance.cleanup`。
 - 每个事件带有 `timestamp`、`actor`、`action`，以及可选的 `target` 和 `detail`。`meeting.*` 事件的 `actor` 是调用方对话的会话 ID（没装 hooks 时是适配器实例 ID）；其他事件记录适配器实例 ID。
 
 ### `update_global_strategy`
@@ -548,6 +533,8 @@ HTTP 客户端：hooks 调用 `POST /api/hook`，请求体为 `{ client: "claude
 | --- | --- | --- | --- |
 | `taskId` | string | 是 | 要取消的任务。 |
 
+- 执行者还没看到的派工消息会从它的收件箱撤掉。执行者已经看到或已接受任务时，会收到任务已取消的通知并被唤醒。
+
 ## 维护
 
 ### `host_maintenance`
@@ -569,7 +556,7 @@ HTTP 客户端：hooks 调用 `POST /api/hook`，请求体为 `{ client: "claude
 
 ### `host_delete_project`
 
-永久删除项目及其资产。
+永久删除项目。
 
 | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |

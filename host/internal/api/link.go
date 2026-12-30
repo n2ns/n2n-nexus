@@ -227,7 +227,7 @@ func (l *Link) Receive(raw []byte) error {
 	case req.WatchTasks != nil:
 		l.watchTasks(req.ID, req.WatchTasks)
 	case req.Data != nil:
-		s.opts.Modules.Do(l.ctx, l.watcher, req.Data, func(status int, body map[string]any) { l.push(linkAnswer{req.ID, status, body}) })
+		s.opts.Modules.Do(l.watcher, req.Data, func(status int, body map[string]any) { l.push(linkAnswer{req.ID, status, body}) })
 	default:
 		l.send(linkAnswer{req.ID, http.StatusBadRequest, errorBody("Expected one of hook, call, data, watchPeers, watchTasks, tools and beat")})
 	}
@@ -323,9 +323,7 @@ func (l *Link) Close() {
 		l.stopTasks()
 	}
 	l.requests.Wait()
-	if l.s.opts.Modules != nil {
-		l.s.opts.Modules.Leave(l.watcher)
-	}
+	l.s.opts.Modules.Leave(l.watcher)
 	// linkMu until they are told: an event of a session on its next link then comes after it.
 	l.s.linkMu.Lock()
 	defer l.s.linkMu.Unlock()
@@ -336,7 +334,7 @@ func (l *Link) Close() {
 			delete(l.s.linkOf, id)
 		}
 	}
-	if l.s.opts.LinkClosed != nil && len(ids) > 0 {
+	if len(ids) > 0 {
 		l.s.opts.LinkClosed(ids)
 	}
 }
