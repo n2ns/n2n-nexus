@@ -6,10 +6,12 @@ import path from "node:path";
 import { NexusClient } from "../client/nexus-client.js";
 import { HOOK_REQUEST_TIMEOUT_MS, SESSION_PULSE_MS, isHookClient, type HookClient } from "../contract.js";
 import { processAlive } from "./client-process.js";
+import { SUCCESSOR_MS, codexSuccessor } from "./codex-daemon.js";
 import { processStamps } from "./process-stamp.js";
 
-export type Watch = { client: HookClient; session: string; token: string; pid: number; stamp?: string };
-type Entry = Watch & { active: boolean; shared: boolean; next: number; pending: boolean };
+/** `daemon`: the file that names the Codex daemon, when the process is one (codex-daemon.ts). */
+export type Watch = { client: HookClient; session: string; token: string; pid: number; stamp?: string; daemon?: string };
+type Entry = Watch & { active: boolean; shared: boolean; next: number; pending: boolean; goneAt?: number; restarted?: boolean };
 
 // Each worker has one fixed destination. A local registration cannot redirect its requests.
 function address(endpoint: string): string {
@@ -76,7 +78,8 @@ export async function monitorSession(endpoint: string, first: Watch): Promise<vo
                 const w = JSON.parse(data);
                 if (!isHookClient(w.client) || typeof w.session !== "string" || typeof w.token !== "string"
                     || !Number.isSafeInteger(w.pid) || w.pid <= 0 || w.pid > 0x7fffffff
-                    || (w.stamp !== undefined && typeof w.stamp !== "string")) return socket.destroy();
+                    || (w.stamp !== undefined && typeof w.stamp !== "string")
+                    || (w.daemon !== undefined && typeof w.daemon !== "string")) return socket.destroy();
                 add(w);
                 socket.end("ok");
                 void tick();
@@ -105,8 +108,10 @@ export async function monitorSession(endpoint: string, first: Watch): Promise<vo
         w.pending = true;
         try {
             const input = { hook_event_name: "SessionPulse", session_id: w.session, monitor_id: w.token, exited,
-                ...(w.active ? { resume: true } : {}), ...(w.shared ? { shared: true } : {}) };
+                ...(w.active ? { resume: true } : {}), ...(w.shared ? { shared: true } : {}),
+                ...(w.restarted ? { restarted: true } : {}) };
             const { output } = await host.hook({ client: w.client, input }, HOOK_REQUEST_TIMEOUT_MS);
+            w.restarted = false;
             if (!entries.has(w.token)) return;
             if (output?.active === true) {
                 w.active = true;
@@ -137,6 +142,16 @@ export async function monitorSession(endpoint: string, first: Watch): Promise<vo
                 const stamp = stamps.get(w.pid);
                 const exited = stamp === "exited" || !processAlive(w.pid) || !!(stamp && w.stamp && w.stamp !== stamp);
                 w.stamp ??= stamp;
+                if (exited && w.daemon) {
+                    const successor = codexSuccessor(w.daemon, w.pid);
+                    if (successor !== undefined) {
+                        Object.assign(w, { pid: successor, stamp: undefined, goneAt: undefined, restarted: true });
+                        void report(w, false);
+                        continue;
+                    }
+                    w.goneAt ??= now;
+                    if (now - w.goneAt < SUCCESSOR_MS) continue;
+                }
                 if (exited || w.next <= now) void report(w, exited);
             }
         } finally {

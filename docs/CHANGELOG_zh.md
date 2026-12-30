@@ -58,6 +58,7 @@
 - macOS：发布的压缩包可以在 macOS 13.3 及以上运行，以前要 macOS 26。
 - macOS：`service install` 等 launchd 结束原来的服务后再注册新的。
 - 在 Codex 里按 Esc 停止一轮后，对话不再半小时一直显示为工作中。按 Esc 之后，Codex 自己可能会扣住由别人发起的轮次，直到你继续对话，这时新消息随你的下一条输入送达。hooks 会自动更新；缺少新的 hook 时 `n2n-nexus doctor` 会提示，运行 `n2n-nexus install codex` 即可补上。
+- Codex 的后台服务升级后会自己重启，终端里的对话现在不会因此断开。以前对话会变成离线，消息要等你在那里输入才送达；现在这期间发来的消息，等 Codex 恢复就自动开始一轮。npm 客户端和 Host 都要更新。
 - 刚新开、重开或 `/clear` 的 Claude Code 对话，你还没输入时也能被消息叫醒。
 - 上报一轮结束的 hook 太慢、被 Claude Code 结束后，对话不再半小时一直显示为工作中、消息也送不进去。需要新 Host。
 - n2n-nexus 的 hook 变慢时，Claude Code 不再因此拒绝工具调用（在 Code Mode 里会发生）。

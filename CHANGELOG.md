@@ -58,6 +58,7 @@ Upgrade the standalone Host manually; it does not upgrade to this release by its
 - macOS: the release archives run on macOS 13.3 and later. They needed macOS 26.
 - macOS: `service install` waits until launchd has ended the previous service before it registers the new one.
 - A Codex conversation whose turn you stop with Esc no longer shows as working for half an hour. Codex itself may hold back turns that others start after Esc until you go on; new messages then come with your next prompt. The hooks update themselves; `n2n-nexus doctor` tells when the new one is missing, and `n2n-nexus install codex` adds it.
+- A Codex conversation in the terminal stays reachable when the background server of Codex restarts, which it does by itself after an upgrade. The conversation went offline before, and messages waited until you typed there. Now a message sent meanwhile starts a turn as soon as Codex is back. Update both the npm client and the Host.
 - Messages wake a Claude Code conversation that you just opened, resumed or cleared, before you type anything.
 - When the hook that reports the end of a turn takes too long and Claude Code ends it, the conversation no longer shows as working for half an hour with messages waiting. This needs the new Host.
 - A slow n2n-nexus hook no longer makes Claude Code refuse a tool call, which happened in Code Mode.
