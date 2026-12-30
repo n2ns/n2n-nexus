@@ -26,23 +26,25 @@ up)
     mkdir -p "$cx"/{home/.codex,work,tmp,run,local/bin}
     [ -s "$HOME/.codex/auth.json" ] || { echo "Codex is not signed in on this Mac" >&2; exit 1; }
     ln -s "$HOME/.codex/auth.json" "$cx/home/.codex/auth.json"
+    # The first prompt would answer the question about an update, which replaces the user's Codex.
+    echo 'check_for_update_on_startup = false' >"$cx/home/.codex/config.toml"
     for p in codex node; do ln -s "$(readlink -f "$(command -v $p)")" "$cx/local/bin/$p"; done
-    # The installer runs npx for the MCP server; this one runs the client of this commit instead.
-    cat >"$cx/local/bin/npx" <<'JS'
-#!/usr/bin/env node
+    # The installer looks for npx next to node, a link to a script; this one runs the client of this commit.
+    cat >"$cx/local/bin/pin.js" <<'JS'
 const path = require('node:path');
 if (process.argv.slice(2).join(' ') !== '-y n2n-nexus@latest mcp') process.exit(2);
 const entry = path.resolve(__dirname, '../lib/node_modules/n2n-nexus/build/index.js');
 process.argv = [process.execPath, entry, 'mcp'];
 import(entry);
 JS
-    chmod +x "$cx/local/bin/npx"
+    ln -s pin.js "$cx/local/bin/npx"
     tmux -S "$lab/tmux.sock" -f /dev/null new-session -d -s host "cd $lab && exec ./host serve --host 0.0.0.0 --port 15940 --root $lab/data >host.log 2>&1"
     for _ in $(seq 100); do ! curl -fsS http://127.0.0.1:15940/health >/dev/null 2>&1 || break; sleep 0.1; done
     curl -fsS http://127.0.0.1:15940/health; echo
     clean "$(command -v npm)" install --global --no-audit --no-fund "$lab/client.tgz" >"$cx/npm.log" 2>&1
     clean n2n-nexus install codex --node "$cx/local/bin/node" --endpoint http://127.0.0.1:15940 >"$cx/install.log" 2>&1
-    clean tmux -S "$lab/tmux.sock" new-session -d -s cx -x 150 -y 45 "$cx/local/bin/codex"
+    # A tmux server of its own: a session on the one of the Host would get the environment of the user, and the user's Codex.
+    clean "$(command -v tmux)" -S "$cx/tmux.sock" -f /dev/null new-session -d -s cx -x 150 -y 45 "$cx/local/bin/codex"
     ;;
 down)
     [ -d "$lab" ] || { echo "There is no test Host on this Mac"; exit; }

@@ -120,6 +120,11 @@ session() {
         merge "$home/.claude/settings.json" '{"disableClaudeAiConnectors": true, "theme": "auto"}'
         args=(--name "$name")
         ;;
+    codex)
+        # The first prompt would answer the question about an update, which replaces the user's Codex.
+        printf 'check_for_update_on_startup = false\n%s\n' "$(cat "$home/.codex/config.toml")" >"$home/.codex/config.toml.new"
+        mv "$home/.codex/config.toml.new" "$home/.codex/config.toml"
+        ;;
     esac
     "$clean_lab" start "$lab" "$name" "${args[@]}"
     # Codex registers with its first prompt, Claude Code reports its title with it.
@@ -234,7 +239,7 @@ mac() {
         git -C "$repo" archive "$rev" | ssh "$host" 'umask 077; mkdir -p ~/nexus-lab/src && tar -x -C ~/nexus-lab/src'
         ssh "$host" 'bash -s up' <"$here/mac.sh"
         sleep 8
-        ssh "$host" 'PATH=/opt/homebrew/bin:$PATH; s=~/nexus-lab/tmux.sock; tmux -S $s send-keys -t cx -l 你好; sleep 0.5; tmux -S $s send-keys -t cx Enter; sleep 8; tmux -S $s capture-pane -p -t cx | grep -v "^ *$" | tail -8'
+        ssh "$host" 'PATH=/opt/homebrew/bin:$PATH; s=~/nexus-lab/cx/tmux.sock; tmux -S $s send-keys -t cx -l 你好; sleep 0.5; tmux -S $s send-keys -t cx Enter; sleep 8; tmux -S $s capture-pane -p -t cx | grep -v "^ *$" | tail -8'
         ;;
     pair)
         case ${3:?file for the pairing code} in "$repo"/*) die "Not into the repository" ;; esac
