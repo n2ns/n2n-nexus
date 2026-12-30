@@ -31,22 +31,24 @@ var migrations embed.FS
 var runtimeSchema string
 
 // Recreate the in-memory schema even when database/sql replaces a connection.
-// Each connection also reports the changes for OnTaskChange.
+// Each connection also reports the changes for OnTaskChange, and no cancelled
+// request interrupts it (uninterrupted).
 type runtimeConnector struct {
 	driver.Connector
 	store *Store
 }
 
 func (c runtimeConnector) Connect(ctx context.Context) (driver.Conn, error) {
-	conn, err := c.Connector.Connect(ctx)
+	base, err := c.Connector.Connect(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := conn.(driver.ExecerContext).ExecContext(ctx, runtimeSchema, nil); err != nil {
+	conn := uninterrupted{base.(sqliteConn)}
+	if _, err := conn.ExecContext(ctx, runtimeSchema, nil); err != nil {
 		conn.Close()
 		return nil, fmt.Errorf("initialize session runtime: %w", err)
 	}
-	conn.(sqlite.HookRegisterer).RegisterPreUpdateHook(func(d sqlite.SQLitePreUpdateData) {
+	conn.RegisterPreUpdateHook(func(d sqlite.SQLitePreUpdateData) {
 		if fn := c.store.taskChange.Load(); fn != nil && d.DatabaseName == "main" && taskTables[d.TableName] {
 			(*fn)()
 		}

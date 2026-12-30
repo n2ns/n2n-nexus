@@ -301,7 +301,7 @@ func (c *Core) updateTask(call api.Call, a updateTaskArgs) (any, error) {
 func (c *Core) cancelTask(call api.Call, a taskIDArgs) (any, error) {
 	const ownerQuery = `SELECT d.owner_id, d.message_id FROM tasks t JOIN task_dispatches d ON ` + taskdispatch.Current + ` WHERE t.id = ?`
 	var owner, messageID string
-	err := c.d.Store.DB.QueryRowContext(call.Ctx, ownerQuery, a.TaskID).Scan(&owner, &messageID)
+	err := c.d.Store.DB.QueryRow(ownerQuery, a.TaskID).Scan(&owner, &messageID)
 	if err != nil && err != sql.ErrNoRows {
 		return nil, err
 	}
