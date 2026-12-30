@@ -21,6 +21,9 @@ USAGE:
                      Google Antigravity (agy)
   n2n-nexus uninstall <claude|codex|pi|antigravity>
                      Remove the hooks and the MCP server installed by install
+  n2n-nexus discover [<host ID or name>]
+                     List the hosts that answer on the LAN and choose the one that
+                     "--endpoint discover" uses
   n2n-nexus update    Upgrade the installed client and host on this machine
   n2n-nexus auto-update check|run|on|off|status
                      Check for or install a global client update, or manage session-start updates (on by default)
@@ -47,7 +50,7 @@ The host is a separate program, n2n-nexus-host:
 OPTIONS:
   --id <id>          Instance ID for MCP proxy (default: mcp-<hostname>-<cwd hash>-<IDE name>)
   --endpoint <url>   Host URL for hook (default: NEXUS_ENDPOINT, then ${LOCAL_ENDPOINT}),
-                     or "discover" to find a host on the LAN;
+                     or "discover" for the host on the LAN chosen with n2n-nexus discover;
                      install writes it into the hook and MCP commands
   --node <path>      Node executable written into the hook and MCP commands by install
                      (default: the node on PATH when it is the running one, else its real path)
@@ -71,6 +74,11 @@ async function main() {
     if (command === "install" || command === "uninstall") {
         const { runInstallCommand } = await import("./cli/install.js");
         process.exit(await runInstallCommand(command, process.argv.slice(3)));
+    }
+
+    if (command === "discover") {
+        const { runDiscover } = await import("./cli/discover.js");
+        process.exit(await runDiscover(process.argv.slice(3)));
     }
 
     if (command === "update") {

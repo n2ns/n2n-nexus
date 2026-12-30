@@ -35,6 +35,7 @@ Upgrade the standalone Host manually; it does not upgrade to this release by its
 
 ### Changed
 
+- `--endpoint discover` uses the one Host that you choose, no longer the first that answers. Install lists the Hosts on the LAN and asks; `n2n-nexus discover` chooses another one. Clients find that Host again when its address changes. While it is off they report it and use no other, not even one on the same computer. If you installed with `discover` before, run `n2n-nexus discover` once on each of those computers after the update: until then their sessions are not connected. The Host needs this release, too.
 - The guides explain when new and resumed Codex CLI sessions can receive work automatically and how to check with `peers` before leaving the computer.
 - `n2n-nexus-host control` manages the Host for any program: `status`, `lan`, `autostart`, `update-check` and `update-install`. The two update commands now upgrade the Host itself, as `auto-update run` does, and answer `{ ok, version, available }`. `status` no longer has `update`, `hostId` and `relays`.
 - The client `mr-six` is called `sixer`, and AI Worker has a name of its own, `ai-worker` (session `ai-worker:worker`, before `mr-six:worker`). The Host renames the saved sessions, messages, tasks and meetings when it first starts.

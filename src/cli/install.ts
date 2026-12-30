@@ -33,8 +33,10 @@ import {
 import {
     ANTIGRAVITY_HOOK_NAME, RULE_MARK, antigravityGrantFiles, antigravityGrants, antigravityHook, antigravityHooksFile, antigravityRuleFile, renderRule, setAntigravityGrants, setAntigravityHook
 } from "./antigravity.js";
+import { DISCOVER_ENDPOINT } from "../client/discovery.js";
 import { spawnClientSync } from "./client-command.js";
 import { claudeConfigDir, codexHome, piAgentDir } from "./client-dirs.js";
+import { ensureChosen } from "./discover.js";
 import { entryScript } from "./entry.js";
 import { currentUpdatePermissionIssue, installHint, migrationHint } from "./update-permissions.js";
 import { CODEX_QUESTION_TOOL } from "./approval.js";
@@ -613,6 +615,7 @@ export async function runInstallCommand(action: "install" | "uninstall", argv: s
     if (endpoint === null) return 1;
     const node = option("--node", "a path");
     if (node === null) return 1;
+    if (endpoint === DISCOVER_ENDPOINT && !await ensureChosen()) return 1;
     if (action === "install") {
         const issue = process.getuid?.() === 0 && process.env.SUDO_USER
             ? `Run install as the user who runs your AI clients. ${migrationHint()}`

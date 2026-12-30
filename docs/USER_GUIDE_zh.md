@@ -131,6 +131,11 @@ NEXUS_ENDPOINT=http://127.0.0.1:5688 n2n-nexus mcp [--id <实例 ID>]
 # 为 Claude Code、Codex、pi 或 Antigravity 安装 / 删除 hooks 和 MCP 服务（Claude Code、Codex 和 pi 还有用户级指令文件里的标记段落；pi 的 hooks 是一个扩展文件；Antigravity 还有规则文件和等待器的权限授权）
 n2n-nexus install <claude|codex|pi|antigravity> [--endpoint <url>] [--node <path>]
 n2n-nexus uninstall <claude|codex|pi|antigravity>
+
+# 列出局域网里的 host，选定 "--endpoint discover" 要用的那一台
+n2n-nexus discover [<host 编号或名字>]
+
+# 升级这台机器；管理启动时的更新
 n2n-nexus update
 n2n-nexus auto-update check|run|on|off|status
 
@@ -154,7 +159,7 @@ n2n-nexus hook antigravity <Event>|--wait [--endpoint <url>]   # --wait：由模
 
 | 变量 | 说明 | 默认值 |
 | --- | --- | --- |
-| `NEXUS_ENDPOINT` | MCP 适配器、hooks 和 `doctor` 连接的 host 地址，设为 `discover` 时在局域网里查找 | `http://127.0.0.1:5688` |
+| `NEXUS_ENDPOINT` | MCP 适配器、hooks 和 `doctor` 连接的 host 地址，设为 `discover` 时用 `n2n-nexus discover` 在局域网里选定的那一台 | `http://127.0.0.1:5688` |
 | `NEXUS_DISCOVERY_PORT` | 客户端用 `discover` 查询时使用的 UDP 端口 | `5688` |
 | `NEXUS_INSTANCE_ID` | 覆盖 MCP 实例 ID（没装 hooks 的客户端调用聊天和会议工具时的身份） | `mcp-<主机名>-<工作目录哈希>-<IDE 名>`（macOS 上是电脑名，其他系统是去掉 `.local` 的主机名） |
 | `NEXUS_CODEX_COMMAND` | Codex 后台等待以 `<命令> queue ...` 方式运行的命令，`install codex` 和 `doctor` 也用它查询 hook 信任 | `codex`（Windows 上查询信任时默认用 Codex 桌面应用自带的那份） |
@@ -206,7 +211,7 @@ n2n-nexus 0.9.0 之前的数据（`~/.n2n-nexus`）不会导入：host 不读取
 
 | 路径 | 内容 |
 | --- | --- |
-| `~/.n2n-nexus/discovered-endpoint` | `discover` 的缓存结果 |
+| `~/.n2n-nexus/chosen-host.json` | 为 `discover` 选定的 host：编号、名字和最近的地址 |
 | `~/.n2n-nexus/unreachable-endpoint` | 最近一次没有回应的 host 地址，工具调用在一分钟内不再尝试它 |
 | `~/.n2n-nexus/launches/` | 用 `n2n-nexus launch` 启动的工作会话的记录 |
 | `~/.local/state/n2n-nexus/claude-wake/` | 把唤醒交给 Claude Code 对话的文件，消息正文被取走前存在这里 |

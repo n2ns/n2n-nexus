@@ -99,7 +99,7 @@ For pi, install writes to both `AGENTS.override.md` and `AGENTS.md` when both ar
 
 The MCP server updates itself: it runs `n2n-nexus@latest` through npm's npx, so every new conversation asks npm for the latest version and starts it (a new release is downloaded once, then started from npm's cache). The hooks run the globally installed package. It checks for updates at each hooked session start and can also be updated on demand (step 8).
 
-- Pass `--endpoint <url>` to each install command when the host is not at `http://127.0.0.1:5688`, or `--endpoint discover` to find a host on the LAN (step 6).
+- Pass `--endpoint <url>` to each install command when the host is not at `http://127.0.0.1:5688`, or `--endpoint discover` for a host on the LAN that you choose (step 6).
 - On Windows, run `npm i -g` and `install` from a regular terminal, not from the terminal of a packaged app such as Codex: that terminal installs into the app's private copy of `%APPDATA%`, which hides the global install from the app.
 - The hooks and the MCP server command use an absolute Node path, because GUI clients started from the Dock (such as Claude Desktop) do not read your shell's `PATH`. The MCP server command is `"<node>" "<npx>" -y n2n-nexus@latest mcp`, with npm's npx found next to that Node (or next to the Node a version manager's shim runs); it also sets `PATH` to a folder whose `node` is that Node, followed by the system folders (`/usr/bin` and `/bin`; on Windows `System32` and the Windows folder), so the package npx starts finds Node. By default `install` writes the `node` found on `PATH` when it is the same file as the Node running `install` (for example `/usr/local/bin/node`, `/opt/homebrew/bin/node`, `~/.local/bin/node` or a version manager's stable entry point), and otherwise the real path of the running Node. `install` prints the path it wrote as `Node: <path>`.
 - macOS with the Claude desktop app: `n2n-nexus install claude` is all the app's Code tab needs; it reads the same `~/.claude.json` and hooks as the `claude` CLI. Do not also add n2n-nexus to the app's `claude_desktop_config.json`: the app then bridges that server into every Code tab in place of the one Claude Code starts, and the bridge drops the conversation identity, so direct messages fail with "This call carries no agent session". If the entry is there, remove it, restart the desktop app and start a new Code tab conversation ([User guide, section 2](USER_GUIDE.md#2-claude-desktop-app)).
@@ -195,9 +195,9 @@ By default the host listens on `127.0.0.1` only. To make it the host for other m
 1. On the host machine, turn LAN access on:
    - Tray: check **Allow LAN access**. The tray writes `"host": "0.0.0.0"` to `settings.json` and restarts the host. On Windows it adds inbound firewall rules for the TCP port and the UDP discovery port (5688 and 5688 by default) on private and domain networks, not public ones, after a UAC prompt, and unchecking it removes them after another; on macOS and Linux it tells you which ports to allow in your firewall.
    - Service: `n2n-nexus-host service install --host 0.0.0.0` writes the address to `settings.json`; allow TCP 5688 and UDP 5688 in the firewall yourself.
-2. On the other machines, install the client with `--endpoint discover` (for example `n2n-nexus install claude --endpoint discover`), or with the host's address.
+2. On the other machines, install the client with `--endpoint discover` (for example `n2n-nexus install claude --endpoint discover`) and choose the host from the list, or install it with the host's address. These machines need no host of their own.
 
-With `discover`, the adapter and the hooks broadcast a query on UDP `NEXUS_DISCOVERY_PORT` and use the first host that answers; the result is cached in `~/.n2n-nexus/discovered-endpoint` and looked up again when that host cannot be reached. A host answers only when it listens on a non-loopback address (LAN access on), so allow UDP and TCP 5688 through its firewall for the trusted network. When none answers, the client uses `http://127.0.0.1:5688` (a host on this machine) and looks again after a minute.
+With `discover`, the first install lists the hosts that answer a broadcast on UDP `NEXUS_DISCOVERY_PORT` and asks which one to use. `n2n-nexus discover` lists them again to choose another one; without a terminal, choose with `n2n-nexus discover <host ID or name>` before you install. The adapter and the hooks use that host only. When its address changes, they find it again by its ID. While it is off, they report that and use no other host, not even one on this machine. A host answers only when it listens on a non-loopback address (LAN access on), so allow UDP and TCP 5688 through its firewall for the trusted network. The host must be of the version that added this choice or later: the list marks an older one as too old.
 
 | Scenario | `--endpoint` / `NEXUS_ENDPOINT` |
 | --- | --- |
@@ -205,7 +205,7 @@ With `discover`, the adapter and the hooks broadcast a query on UDP `NEXUS_DISCO
 | WSL to a host on Windows | `http://127.0.0.1:5688` when `wslinfo --networking-mode` prints `mirrored`; with `nat` see below |
 | Windows IDE to WSL host | `http://<WSL-IP>:5688` |
 | Remote machine | `http://<Server-IP>:5688` |
-| Find a host on the LAN | `discover` |
+| A host on the LAN that you choose | `discover` |
 
 In WSL's NAT mode `127.0.0.1` is the distribution itself. Turn on LAN access on the Windows host as above and use the address of Windows, which this prints in WSL: `ip route show default | awk '{print $3}'`. It can change when Windows restarts; run `install` again with the new address then, or use mirrored mode (`networkingMode=mirrored` under `[wsl2]` in `%UserProfile%\.wslconfig`, Windows 11 22H2 or later), where `127.0.0.1` always works.
 

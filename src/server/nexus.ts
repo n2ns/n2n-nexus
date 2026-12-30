@@ -9,9 +9,9 @@ import type { Tool, Transport } from "@modelcontextprotocol/server";
 import { serveStdio, StdioServerTransport, type StdioServerHandle } from "@modelcontextprotocol/server/stdio";
 
 import { NexusClient, NexusToolError, NexusTransportError, REQUEST_TIMEOUT_CODE } from "../client/nexus-client.js";
-import { DISCOVER_ENDPOINT, LOCAL_ENDPOINT, cachedEndpoint, configuredEndpoint, resolveEndpoint } from "../client/discovery.js";
+import { DISCOVER_ENDPOINT, LOCAL_ENDPOINT, NOT_CHOSEN, chosenHost, configuredEndpoint, resolveEndpoint, unavailableHint } from "../client/discovery.js";
 import { pkg } from "../config/index.js";
-import { ANTIGRAVITY_CONVERSATION_META_KEY, ANTIGRAVITY_ROOT_CONVERSATION_META_KEY, CLAUDE_TOOL_USE_META_KEY, CLIENT_INFO_NAMES, CODEX_SESSION_META_KEY, CODEX_THREAD_META_KEY, noDaemonHint, type Caller } from "../contract.js";
+import { ANTIGRAVITY_CONVERSATION_META_KEY, ANTIGRAVITY_ROOT_CONVERSATION_META_KEY, CLAUDE_TOOL_USE_META_KEY, CLIENT_INFO_NAMES, CODEX_SESSION_META_KEY, CODEX_THREAD_META_KEY, type Caller } from "../contract.js";
 import { loadClaudeToolUse, removeClaudeToolUse } from "../cli/claude-tool-use.js";
 import { ancestorPids } from "../cli/client-process.js";
 import { machineInfo } from "../cli/machine.js";
@@ -156,9 +156,11 @@ export class NexusServer {
             this.identifyClient(ctx.mcpReq.envelope, server);
             const name = request.params.name;
             const resendable = RESEND_TOOLS.has(name);
+            const chosen = this.discover ? chosenHost() : null;
+            if (this.discover && !chosen) return { content: [{ type: "text", text: NOT_CHOSEN }], isError: true };
             if (!this.connected && !resendable) {
                 return {
-                    content: [{ type: "text", text: `n2n-nexus-host is not available at ${this.endpoint}. ${noDaemonHint(this.endpoint)} Then retry.` }],
+                    content: [{ type: "text", text: `n2n-nexus-host is not available at ${this.endpoint}. ${unavailableHint(this.endpoint)} Then retry.` }],
                     isError: true
                 };
             }
@@ -173,10 +175,9 @@ export class NexusServer {
             try {
                 if (this.stopped) throw new NexusTransportError("MCP connection is closed");
                 callingTool = true;
-                // The hooks share the lookup cache; follow it so this conversation's hooks and
-                // tool calls reach the same daemon after either looked again.
-                const cached = this.discover ? cachedEndpoint() : null;
-                if (cached && cached.endpoint !== this.endpoint) this.useEndpoint(cached.endpoint);
+                // A hook may have found the chosen host at another address, or the user has chosen
+                // another one: this conversation's hooks and tool calls reach the same host.
+                if (chosen && chosen.endpoint !== this.endpoint) this.useEndpoint(await resolveEndpoint(DISCOVER_ENDPOINT));
                 const caller = this.callerOf(request.params._meta);
                 const ensureSchema = (): Tool => {
                     const current = definition();
@@ -243,7 +244,7 @@ export class NexusServer {
                 }
                 // Daemon went away — drop the tool list and start the retry loop
                 await this.daemonUnavailable();
-                const hint = e.code === "ECONNREFUSED" ? ` ${noDaemonHint(this.endpoint)}` : "";
+                const hint = e.code === "ECONNREFUSED" ? ` ${unavailableHint(this.endpoint)}` : "";
                 return {
                     content: [{ type: "text", text: `n2n-nexus-host unavailable: ${message}.${hint} Reconnecting...` }],
                     isError: true
@@ -475,7 +476,7 @@ export class NexusServer {
         }
         const waitedSec = Math.max(1, Math.round(this.resendTimeoutMs / 1000));
         const reqHint = lastUsedRequestId ? ` with requestId "${lastUsedRequestId}"` : "";
-        const hint = lastError?.code === "ECONNREFUSED" ? ` ${noDaemonHint(this.endpoint)}` : "";
+        const hint = lastError?.code === "ECONNREFUSED" ? ` ${unavailableHint(this.endpoint)}` : "";
         const text = everConnected
             ? `This ${name} was not confirmed: n2n-nexus-host at ${this.endpoint} accepted the connection but did not answer within ${waitedSec} s, so it may already have been delivered. Your content is still here — once n2n-nexus-host is responsive, call ${name} again${reqHint} so it is not sent twice.${hint}`
             : `This ${name} was not delivered: n2n-nexus-host at ${this.endpoint} could not be reached within ${waitedSec} s. Your content is still here — please send it again${reqHint} once n2n-nexus-host is back.${hint}`;
@@ -503,13 +504,14 @@ export class NexusServer {
     }
 
     /**
-     * Connect (with NEXUS_ENDPOINT=discover, to the daemon a lookup finds).
+     * Connect (with NEXUS_ENDPOINT=discover, to the chosen host).
      * `refused` skips the attempt when the caller has just seen ECONNREFUSED
      * from the same endpoint.
      */
     private async connect(refused = false, timeoutMs?: number): Promise<boolean> {
         if (this.discover) {
-            // First the cached daemon; on every later attempt (it failed) a new lookup.
+            if (!chosenHost()) return false;
+            // First where it was last; on every later attempt (that failed) a new lookup.
             const endpoint = await resolveEndpoint(DISCOVER_ENDPOINT, { fresh: this.looked });
             this.looked = true;
             if (this.stopped) return false;
@@ -621,7 +623,8 @@ export class NexusServer {
         this.initialFetch = this.connect();
         const ok = await this.initialFetch;
         if (!ok && !this.stopped) {
-            console.error(`[n2n-nexus] n2n-nexus-host not available at ${this.endpoint}. ${noDaemonHint(this.endpoint)} Retrying every ${this.retryIntervalMs / 1000}s...`);
+            const why = this.discover && !chosenHost() ? NOT_CHOSEN : `n2n-nexus-host not available at ${this.endpoint}. ${unavailableHint(this.endpoint)}`;
+            console.error(`[n2n-nexus] ${why} Retrying every ${this.retryIntervalMs / 1000}s...`);
             this.scheduleRetry();
         }
     }

@@ -16,9 +16,9 @@ import { entryScript } from "./entry.js";
 import { currentUpdatePermissionIssue, installHint, updatePermissionIssue } from "./update-permissions.js";
 import fs from "node:fs";
 
-import { CONTRACT_VERSION, HOOK_CLIENTS, HOOK_TIMEOUT_SEC, MCP_SERVER_NAME, WAIT_HOOK_TIMEOUT_SEC, isHookClient, noDaemonHint, type HookClient } from "../contract.js";
+import { CONTRACT_VERSION, HOOK_CLIENTS, HOOK_TIMEOUT_SEC, MCP_SERVER_NAME, WAIT_HOOK_TIMEOUT_SEC, isHookClient, type HookClient } from "../contract.js";
 import { NexusClient, NexusToolError } from "../client/nexus-client.js";
-import { DISCOVER_ENDPOINT, LOCAL_ENDPOINT, cachedEndpoint, configuredEndpoint, resolveEndpoint } from "../client/discovery.js";
+import { DISCOVER_ENDPOINT, LOCAL_ENDPOINT, NOT_CHOSEN, chosenHost, configuredEndpoint, resolveEndpoint, unavailableHint } from "../client/discovery.js";
 import { pkg } from "../config/index.js";
 import {
     ANTIGRAVITY_EVENTS, ANTIGRAVITY_HOOK_NAME, RULE_MARK, antigravityGrantFiles, antigravityGrants, antigravityHookCommands, antigravityHooksFile, antigravityRuleFile, grantsIn, waiterCommand
@@ -61,7 +61,7 @@ export async function checkHost(endpoint: string): Promise<Check> {
     } catch (error) {
         // It answered but refused (e.g. 403 for a Host name not in its allowedHosts): running, not missing.
         if (error instanceof NexusToolError) return bad(`answers with HTTP ${error.status}: ${error.message}`);
-        return { ...bad(`not reachable (${(error as Error).message}). ${noDaemonHint(endpoint)}`), unreachable: true };
+        return { ...bad(`not reachable (${(error as Error).message}). ${unavailableHint(endpoint)}`), unreachable: true };
     }
     if (health.service !== "n2n-nexus") return bad("answers, but is not an n2n-nexus host");
     const version = typeof health.version === "string" ? health.version : "unknown version";
@@ -117,10 +117,15 @@ function doctorInstructions(client: InstructionClient, report: (label: string, c
 async function doctorHosts(endpoints: Set<string>): Promise<boolean> {
     let passed = true;
     for (const configured of endpoints) {
-        const cached = configured === DISCOVER_ENDPOINT && cachedEndpoint();
+        const discover = configured === DISCOVER_ENDPOINT;
+        if (discover && !chosenHost()) {
+            passed = false;
+            process.stdout.write(`host (discover)\n  FAIL ${NOT_CHOSEN}\n`);
+            continue;
+        }
         let endpoint = await resolveEndpoint(configured);
         let check = await checkHost(endpoint);
-        if (check.unreachable && cached && cached.endpoint === endpoint) {
+        if (check.unreachable && discover) {
             const fresh = await resolveEndpoint(configured, { fresh: true });
             if (fresh !== endpoint) {
                 endpoint = fresh;
@@ -128,7 +133,8 @@ async function doctorHosts(endpoints: Set<string>): Promise<boolean> {
             }
         }
         if (!check.ok) passed = false;
-        const label = endpoint === configured ? endpoint : `${endpoint} (${configured})`;
+        const name = discover && chosenHost()?.name;
+        const label = endpoint === configured ? endpoint : `${endpoint} (${configured}${name ? `: ${name}` : ""})`;
         process.stdout.write(`host ${label}\n  ${check.ok ? "ok  " : "FAIL"} ${check.text}\n`);
     }
     return passed;

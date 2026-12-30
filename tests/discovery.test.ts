@@ -7,10 +7,9 @@ import net, { AddressInfo } from "node:net";
 import path from "node:path";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 
-// A lookup that finds nothing falls back to the default endpoint, where the developer's own host may
-// listen: it is closed to this file's tests and (NODE_OPTIONS in runHook) to the CLIs they run.
+// The developer's own host may listen at the default endpoint: it is closed to this file's tests and (NODE_OPTIONS in runHook) to the CLIs they run.
 import { DEFAULT_ENDPOINT_PORT, REFUSAL, importOption } from "./helpers/block-default-endpoint.mjs";
-import { DISCOVER_ENDPOINT, LOCAL_ENDPOINT, discoverEndpoint, resolveEndpoint } from "../src/client/discovery.js";
+import { DISCOVER_ENDPOINT, LOCAL_ENDPOINT, NOT_CHOSEN, chooseHost, chosenHost, findHosts, resolveEndpoint } from "../src/client/discovery.js";
 import { NexusServer } from "../src/server/nexus.js";
 import { HOOK, Host } from "./conformance/harness.js";
 import { NexusClient } from "../src/client/nexus-client.js";
@@ -21,8 +20,7 @@ import { listen } from "./helpers/http.js";
 // The hook cases run the built CLI (built by the globalSetup).
 const TMP = path.join(REPO, "tests", "tmp", "discovery");
 const HOME = path.join(TMP, "home");
-const CACHE = path.join(HOME, ".n2n-nexus", "discovered-endpoint");
-const ENDPOINT = /^http:\/\/\d+\.\d+\.\d+\.\d+:(\d+)$/;
+const CHOICE = path.join(HOME, ".n2n-nexus", "chosen-host.json");
 
 const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, NEXUS_DISCOVERY_PORT: process.env.NEXUS_DISCOVERY_PORT, NEXUS_ENDPOINT: process.env.NEXUS_ENDPOINT };
 let udpPort = 0;
@@ -44,9 +42,9 @@ const DATAGRAM = HOOK.discoveryQuery.padEnd(HOOK.discoveryQueryBytes, " ");
  * A stand-in for the discovery responder of n2n-nexus-host bound to `host`: answers
  * the contract's discovery datagram on the test's UDP port with the host's reply.
  */
-async function responder(httpPort: number, host = "0.0.0.0"): Promise<dgram.Socket> {
+async function responder(httpPort: number, host = "0.0.0.0", hostId = "a", name = `pc-${hostId}`): Promise<dgram.Socket> {
     const socket = dgram.createSocket({ type: "udp4", reuseAddr: true });
-    const reply = Buffer.from(JSON.stringify({ service: "n2n-nexus", version: "test", host, port: httpPort }));
+    const reply = Buffer.from(JSON.stringify({ service: "n2n-nexus", version: "test", host, port: httpPort, hostId, name }));
     socket.on("message", (msg, rinfo) => {
         if (msg.toString("utf8") === DATAGRAM) socket.send(reply, rinfo.port, rinfo.address, () => { });
     });
@@ -55,7 +53,11 @@ async function responder(httpPort: number, host = "0.0.0.0"): Promise<dgram.Sock
     return socket;
 }
 
-const portOf = (endpoint: string | null) => Number(ENDPOINT.exec(endpoint ?? "")?.[1]);
+/** The endpoint of the first host that answers, or null. */
+const discoverEndpoint = async (port: number, waitMs = 300) => (await findHosts(undefined, port, waitMs))[0]?.endpoint ?? null;
+
+/** The user chose host "a" when it was at `endpoint`. */
+const chosen = (endpoint: string) => chooseHost({ id: "a", name: "pc-a", endpoint });
 
 beforeEach(async () => {
     fs.rmSync(TMP, { recursive: true, force: true });
@@ -101,10 +103,20 @@ describe("the default endpoint", () => {
     });
 });
 
-describe("discoverEndpoint", () => {
+describe("findHosts", () => {
     it("finds a responder and builds the endpoint from its address and HTTP port", async () => {
         await responder(4321);
-        expect(portOf(await discoverEndpoint(udpPort))).toBe(4321);
+        expect(await findHosts(undefined, udpPort, 300)).toEqual([{ id: "a", name: "pc-a", endpoint: "http://127.0.0.1:4321", version: "test", local: true }]);
+    });
+
+    it("lists every host that answers, each once, and stops at the one it looks for", async () => {
+        await responder(4321);
+        await responder(4322, "0.0.0.0", "b");
+        await responder(4323, "0.0.0.0", "");
+        expect((await findHosts(undefined, udpPort, 300)).map((host) => host.id).sort()).toEqual(["", "a", "b"]);
+        const before = Date.now();
+        expect((await findHosts("b", udpPort, 5000)).map((host) => host.endpoint)).toEqual(["http://127.0.0.1:4322"]);
+        expect(Date.now() - before).toBeLessThan(2000);
     });
 
     it("uses the bound address of a daemon on this machine that listens on one interface only", async () => {
@@ -200,40 +212,40 @@ describe("discoverEndpoint", () => {
 });
 
 describe("resolveEndpoint", () => {
-    it("lets doctor recover from a stale cached address", async () => {
-        const daemon = new Host();
+    it("lets doctor find the chosen host at its new address, and says when none is chosen", async () => {
+        const daemon = new Host({ bindHost: "0.0.0.0", discoveryPort: udpPort });
         await daemon.start();
         try {
-            await responder(daemon.port);
-            fs.mkdirSync(path.dirname(CACHE), { recursive: true });
-            fs.writeFileSync(CACHE, "http://127.0.0.1:1");
-            const result = await runCli(["doctor"], {
-                env: { HOME, USERPROFILE: HOME, PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
-                    NEXUS_ENDPOINT: DISCOVER_ENDPOINT, NEXUS_DISCOVERY_PORT: String(udpPort), NODE_OPTIONS: guarded() }
-            });
-            expect(result.stdout).toContain(`host http://127.0.0.1:${daemon.port} (discover)`);
+            const env = { HOME, USERPROFILE: HOME, PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
+                NEXUS_ENDPOINT: DISCOVER_ENDPOINT, NEXUS_DISCOVERY_PORT: String(udpPort), NODE_OPTIONS: guarded() };
+            const none = await runCli(["doctor"], { env });
+            expect(none.stdout).toContain(NOT_CHOSEN);
+            expect(none.code).toBe(1);
+
+            const [found] = await findHosts();
+            chooseHost({ ...found, endpoint: "http://127.0.0.1:1" });
+            const result = await runCli(["doctor"], { env });
+            expect(result.stdout).toContain(`host http://127.0.0.1:${daemon.port} (discover: ${found.name})`);
             expect(result.code).toBe(0);
-            expect(portOf(fs.readFileSync(CACHE, "utf8").trim())).toBe(daemon.port);
+            expect(chosenHost()?.endpoint).toBe(`http://127.0.0.1:${daemon.port}`);
         } finally {
             await daemon.dispose();
         }
-    });
+    }, 30_000);
 
-    it("rediscovers the endpoint when a background wait loses its cached host", async () => {
+    it("finds the chosen host again when a background wait loses it", async () => {
         const server = await listen((req, res) => {
             req.resume();
             req.on("end", () => res.end(JSON.stringify({ output: { wake: "after restart", dispatchId: "new-host" } })));
         });
         try {
-            const port = server.port;
-            await responder(port);
-            fs.mkdirSync(path.dirname(CACHE), { recursive: true });
-            fs.writeFileSync(CACHE, "http://127.0.0.1:1\n");
+            await responder(server.port);
+            chosen("http://127.0.0.1:1");
             // A lookup gives up after a second and the pause doubles: 5 s had room for one late answer only.
             await expect(waitForWake("codex", "s", DISCOVER_ENDPOINT, 30_000)).resolves.toEqual({
-                text: "after restart", dispatchId: "new-host", endpoint: `http://127.0.0.1:${port}`
+                text: "after restart", dispatchId: "new-host", endpoint: server.endpoint
             });
-            expect(fs.readFileSync(CACHE, "utf8").trim()).toBe(`http://127.0.0.1:${port}`);
+            expect(chosenHost()?.endpoint).toBe(server.endpoint);
         } finally {
             await server.close();
         }
@@ -241,64 +253,81 @@ describe("resolveEndpoint", () => {
 
     it("passes any other endpoint through without a lookup", async () => {
         expect(await resolveEndpoint("http://10.0.0.5:5688")).toBe("http://10.0.0.5:5688");
-        expect(fs.existsSync(CACHE)).toBe(false);
+        expect(fs.existsSync(CHOICE)).toBe(false);
     });
 
-    it("caches a found daemon and keeps using it until a fresh lookup", async () => {
-        const socket = await responder(4321);
-        const found = await resolveEndpoint(DISCOVER_ENDPOINT);
-        expect(portOf(found)).toBe(4321);
-        expect(fs.readFileSync(CACHE, "utf8").trim()).toBe(found);
-
-        socket.close();
-        sockets.splice(sockets.indexOf(socket), 1);
-        expect(await resolveEndpoint(DISCOVER_ENDPOINT)).toBe(found);             // cached, no lookup
-        expect(await resolveEndpoint(DISCOVER_ENDPOINT, { fresh: true })).toBe(LOCAL_ENDPOINT);
-    });
-
-    it("writes the cache next to its file and renames it over, so a concurrent reader never sees a partial URL", async () => {
+    it("throws while no host is chosen, also when one answers", async () => {
         await responder(4321);
-        const writes = vi.spyOn(fs, "writeFileSync");
-        const found = await resolveEndpoint(DISCOVER_ENDPOINT);
-        expect(portOf(found)).toBe(4321);
-        // Never written in place: a reader sees either no file or the whole URL.
-        expect(writes.mock.calls.map((call) => String(call[0]))).not.toContain(CACHE);
-        expect(fs.readFileSync(CACHE, "utf8")).toBe(`${found}\n`);
-        expect(fs.readdirSync(path.dirname(CACHE))).toEqual(["discovered-endpoint"]);
+        await expect(resolveEndpoint(DISCOVER_ENDPOINT)).rejects.toThrow(NOT_CHOSEN);
+        await expect(resolveEndpoint(DISCOVER_ENDPOINT, { fresh: true })).rejects.toThrow(NOT_CHOSEN);
+        fs.mkdirSync(path.dirname(CHOICE), { recursive: true });
+        fs.writeFileSync(CHOICE, "{");
+        await expect(resolveEndpoint(DISCOVER_ENDPOINT)).rejects.toThrow(NOT_CHOSEN);
     });
 
-    it("leaves no temporary file behind when the cache cannot be renamed into place", async () => {
-        await responder(4321);
-        vi.spyOn(fs, "renameSync").mockImplementationOnce(() => { throw new Error("EPERM"); });
-        const found = await resolveEndpoint(DISCOVER_ENDPOINT);
-        expect(portOf(found)).toBe(4321);                                      // the lookup still answers
-        expect(fs.readdirSync(path.dirname(CACHE))).toEqual([]);
-    });
+    it("takes only the chosen host, follows it to a new address and stays with it while it is off", async () => {
+        chosen("http://127.0.0.1:4000");
+        await responder(4322, "0.0.0.0", "b");
+        const own = await responder(4321);
+        expect(await resolveEndpoint(DISCOVER_ENDPOINT)).toBe("http://127.0.0.1:4000");      // no lookup until it fails there
+        expect(await resolveEndpoint(DISCOVER_ENDPOINT, { fresh: true })).toBe("http://127.0.0.1:4321");
+        expect(await resolveEndpoint(DISCOVER_ENDPOINT)).toBe("http://127.0.0.1:4321");
+        expect(fs.readdirSync(path.dirname(CHOICE))).toEqual(["chosen-host.json"]);
 
-    it("caches 'none answered' only for a minute", async () => {
-        expect(await resolveEndpoint(DISCOVER_ENDPOINT)).toBe(LOCAL_ENDPOINT);
-        await responder(4321);
-        expect(await resolveEndpoint(DISCOVER_ENDPOINT)).toBe(LOCAL_ENDPOINT);    // still within the minute
-        const now = Date.now();
-        vi.spyOn(Date, "now").mockReturnValue(now + 61_000);
-        expect(portOf(await resolveEndpoint(DISCOVER_ENDPOINT))).toBe(4321);
+        own.close();
+        sockets.splice(sockets.indexOf(own), 1);
+        expect(await resolveEndpoint(DISCOVER_ENDPOINT, { fresh: true })).toBe("http://127.0.0.1:4321");
     });
+});
 
-    it("discards a corrupt cached endpoint URL and looks up again", async () => {
-        fs.mkdirSync(path.dirname(CACHE), { recursive: true });
-        fs.writeFileSync(CACHE, "http://127.0.0.1:70000\n");
+describe("n2n-nexus discover", () => {
+    const run = (args: string[]) => runCli(["discover", ...args], { env: cliEnv({ NODE_OPTIONS: guarded() }), stdin: "" });
+
+    it("lists the hosts and chooses the one named", async () => {
+        const empty = await run([]);
+        expect(empty.stdout).toContain("No n2n-nexus-host answers");
+        expect(empty.code).toBe(1);
+
         await responder(4321);
-        expect(portOf(await resolveEndpoint(DISCOVER_ENDPOINT))).toBe(4321);
-    });
+        await responder(4322, "0.0.0.0", "b");
+        await responder(4323, "0.0.0.0", "c", "pc-b");
+        const listed = await run([]);
+        expect(listed.code).toBe(0);
+        expect(listed.stdout).toMatch(/pc-a at http:\/\/127\.0\.0\.1:4321 \(test, this computer, ID a\)/);
+        expect(chosenHost()).toBeNull();
+
+        const twice = await run(["pc-b"]);
+        expect(twice.stderr).toContain("give the ID");
+        expect(twice.code).toBe(1);
+        expect((await run(["pc-a"])).code).toBe(0);
+        expect(chosenHost()).toEqual({ id: "a", name: "pc-a", endpoint: "http://127.0.0.1:4321" });
+        expect((await run(["c"])).code).toBe(0);
+        expect(chosenHost()?.id).toBe("c");
+    }, 30_000);
+
+    it("is needed before install --endpoint discover, which installs nothing without it", async () => {
+        await responder(4321);
+        const result = await runCli(["install", "claude", "--endpoint", DISCOVER_ENDPOINT], { env: cliEnv({ NODE_OPTIONS: guarded(), CLAUDE_CONFIG_DIR: path.join(HOME, ".claude") }), stdin: "" });
+        expect(result.stdout).toContain("n2n-nexus discover <ID or name>");
+        expect(result.stderr).toContain("Nothing was installed");
+        expect(result.code).toBe(1);
+        expect(fs.existsSync(path.join(HOME, ".claude"))).toBe(false);
+    }, 30_000);
 });
 
 describe("hook with --endpoint discover", () => {
     type Fake = { port: number; hits: number; close: () => Promise<void> };
-    async function fakeDaemon(): Promise<Fake> {
+    /** A host with this ID, which refuses what is meant for another one. */
+    async function fakeDaemon(id = "a"): Promise<Fake> {
         const fake = { hits: 0 } as Fake;
         const server = await listen((req, res) => {
             req.resume();
             req.on("end", () => {
+                if (req.headers["x-nexus-host"] !== id) {
+                    res.statusCode = 421;
+                    res.end(JSON.stringify({ ok: false, error: "This is another n2n-nexus-host." }));
+                    return;
+                }
                 fake.hits++;
                 res.setHeader("Content-Type", "application/json");
                 res.end(JSON.stringify({ output: { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: "hi" } } }));
@@ -317,39 +346,49 @@ describe("hook with --endpoint discover", () => {
         return result.stdout;
     }
 
-    it("sends to the discovered daemon, and looks again when the cached one is gone", async () => {
+    it("sends to the chosen host only, wherever it is, and to no other while it is off", async () => {
         const fake = await fakeDaemon();
+        const other = await fakeDaemon("b");
         try {
-            await responder(fake.port);
-            expect(await runHook()).toContain("hi");
-            expect(fake.hits).toBe(1);
-            expect(portOf(fs.readFileSync(CACHE, "utf8").trim())).toBe(fake.port);
+            await responder(other.port, "0.0.0.0", "b");
+            const own = await responder(fake.port);
+            expect(await runHook()).toBe("");                                      // none is chosen
+            expect(fake.hits + other.hits).toBe(0);
 
-            fs.writeFileSync(CACHE, "http://127.0.0.2:1\n");                       // a daemon that is gone
+            chosen(`http://127.0.0.1:${fake.port}`);
             expect(await runHook()).toContain("hi");
-            expect(fake.hits).toBe(2);
-            expect(portOf(fs.readFileSync(CACHE, "utf8").trim())).toBe(fake.port);
-        } finally {
+            chosen("http://127.0.0.2:1");                                          // it is gone from there
+            expect(await runHook()).toContain("hi");
+            chosen(`http://127.0.0.1:${other.port}`);                             // the other one has its old address
+            expect(await runHook()).toContain("hi");
+            expect(chosenHost()?.endpoint).toBe(`http://127.0.0.1:${fake.port}`);
+            expect(fake.hits).toBe(3);
+
+            own.close();
+            sockets.splice(sockets.indexOf(own), 1);
             await fake.close();
+            expect(await runHook("Stop")).toBe("");
+            chosen(`http://127.0.0.1:${other.port}`);
+            expect(await runHook("Stop")).toBe("");
+            expect(other.hits).toBe(0);
+        } finally {
+            await other.close();
         }
-    }, 20_000);
+    }, 30_000);
 
     it("does not look again after a SessionEnd times out, so it ends within Codex's 3 s limit", async () => {
         const fake = await fakeDaemon();
-        // A cached daemon that accepts the request and never answers.
+        // The address of the chosen host accepts the request and never answers.
         const hung = await listen(() => { /* never answers */ });
         try {
             await responder(fake.port);
-            fs.mkdirSync(path.dirname(CACHE), { recursive: true });
-            const cached = `${hung.endpoint}\n`;
-
-            fs.writeFileSync(CACHE, cached);
+            chosen(hung.endpoint);
             const started = Date.now();
             expect(await runHook("SessionEnd")).toBe("");
             expect(Date.now() - started).toBeLessThan(3000);
             expect(fake.hits).toBe(0);
 
-            fs.writeFileSync(CACHE, cached);                                       // other events still look again
+            chosen(hung.endpoint);                                                 // other events still look again
             expect(await runHook()).toContain("hi");
             expect(fake.hits).toBe(1);
         } finally {
@@ -361,20 +400,24 @@ describe("hook with --endpoint discover", () => {
 });
 
 describe("MCP adapter with NEXUS_ENDPOINT=discover", () => {
-    it("connects to the daemon a lookup finds", async () => {
+    it("connects to the chosen host once one is chosen, and follows the choice", async () => {
         const daemon = new Host();
         await daemon.start();
         try {
-            await responder(daemon.port);
             process.env.NEXUS_ENDPOINT = DISCOVER_ENDPOINT;
-            const adapter = new NexusServer();
+            const adapter = new NexusServer({ retryIntervalMs: 100 });
             const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
             await adapter.run({ transport: serverSide });
             const client = new Client({ name: "test-ide", version: "1.0" });
             await client.connect(clientSide);
-            expect((await client.listTools()).tools.some((t) => t.name === "peers")).toBe(true);
+            expect(JSON.stringify(await client.callTool({ name: "peers", arguments: {} }))).toContain("n2n-nexus discover");
 
-            // A hook found another daemon (the cache changed): the next tool call follows it,
+            const { hostId } = await new NexusClient({ endpoint: `http://127.0.0.1:${daemon.port}` }).health() as { hostId: string };
+            await responder(daemon.port, "0.0.0.0", hostId);
+            chooseHost({ id: hostId, name: "pc", endpoint: "http://127.0.0.1:1" });
+            await vi.waitFor(async () => expect((await client.listTools()).tools.some((t) => t.name === "peers")).toBe(true), 5000);
+
+            // The user chose another host: the next tool call follows,
             // so the conversation's hooks and tool calls reach the same daemon.
             let calls = 0;
             let revision: string | string[] | undefined;
@@ -390,8 +433,7 @@ describe("MCP adapter with NEXUS_ENDPOINT=discover", () => {
                 });
             });
             try {
-                fs.writeFileSync(CACHE, `${other.endpoint}
-`);
+                chosen(other.endpoint);
                 await client.callTool({ name: "send_message", arguments: { message: "hi" } });
                 expect(calls).toBe(1);
                 expect(revision).toBeTruthy();

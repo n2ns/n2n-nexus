@@ -99,7 +99,7 @@ Claude Code 使用 `CLAUDE.md`。对 Codex，如果 `AGENTS.override.md` 不存�
 
 MCP 服务器会自己更新：它通过 npm 的 npx 运行 `n2n-nexus@latest`，所以每次新开对话都会向 npm 查询最新版本并启动它（新版本只下载一次，之后从 npm 缓存启动）。hooks 使用全局安装的包，默认在每次已接入客户端开始会话时检查升级，也可立即升级（第 8 步）。
 
-- host 不在 `http://127.0.0.1:5688` 时，每条 install 命令都加上 `--endpoint <url>`；要在局域网里自动查找 host，就用 `--endpoint discover`（第 6 步）。
+- host 不在 `http://127.0.0.1:5688` 时，每条 install 命令都加上 `--endpoint <url>`；要用局域网里自己选定的 host，就用 `--endpoint discover`（第 6 步）。
 - 在 Windows 上，`npm i -g` 和 `install` 要在普通终端里执行，不要在 Codex 这类打包应用自带的终端里执行：那里会装进该应用私有的 `%APPDATA%` 副本，并让应用看不到全局安装。
 - hooks 和 MCP 服务的命令里写的是 Node 的绝对路径，因为从 Dock 启动的 GUI 客户端（如 Claude 桌面版）不读取 shell 的 `PATH`。MCP 服务的命令是 `"<node>" "<npx>" -y n2n-nexus@latest mcp`，npx 取这个 Node 旁边的 npm 自带的那个（版本管理工具的 shim 则取它实际运行的 Node 旁边的）；同时把 `PATH` 设为一个其中 `node` 就是这个 Node 的目录，后面跟系统目录（`/usr/bin` 和 `/bin`；Windows 上是 `System32` 和 Windows 目录），让 npx 启动的包能找到 Node。默认情况下，`PATH` 上的 `node` 与运行 `install` 的 Node 是同一个文件时，`install` 写入 `PATH` 上的路径（例如 `/usr/local/bin/node`、`/opt/homebrew/bin/node`、`~/.local/bin/node` 或版本管理工具的稳定入口），否则写入当前运行的 Node 的真实路径。`install` 会打印一行 `Node: <path>` 显示实际写入的路径。
 - macOS 上用 Claude 桌面版：Code 标签页只需要 `n2n-nexus install claude`，它和 `claude` 命令行读同一份 `~/.claude.json` 和 hooks。不要再把 n2n-nexus 加进桌面版的 `claude_desktop_config.json`：桌面版会把那个服务器桥接进每个 Code 标签页、顶替 Claude Code 自己启动的那份，桥接会丢掉对话身份，直接消息全部报 "This call carries no agent session"。如果已经加了，删掉这一项、重启桌面版、再新开 Code 标签页对话（[用户手册第 2 节](USER_GUIDE_zh.md#2-claude-桌面版)）。
@@ -195,9 +195,9 @@ host 默认只监听 `127.0.0.1`。要让它成为可信网络里其他机器的
 1. 在 host 所在的机器上打开局域网访问：
    - 托盘：勾选 **允许局域网访问**。托盘把 `"host": "0.0.0.0"` 写进 `settings.json` 并重启 host。Windows 上会在 UAC 确认后添加 TCP 端口和 UDP 发现端口（默认都是 5688）的入站防火墙规则，只对专用和域网络生效，不含公用网络；取消勾选时再经 UAC 确认删除这些规则；macOS 和 Linux 上会提示需要在防火墙放行的端口。
    - 服务：`n2n-nexus-host service install --host 0.0.0.0` 把地址写进 `settings.json`；防火墙里的 TCP 5688 和 UDP 5688 需要自己放行。
-2. 在其他机器上用 `--endpoint discover` 安装客户端（例如 `n2n-nexus install claude --endpoint discover`），或者直接写 host 的地址。
+2. 在其他机器上用 `--endpoint discover` 安装客户端（例如 `n2n-nexus install claude --endpoint discover`），从列表里选定 host；或者直接写 host 的地址。这些机器不用自己装 host。
 
-设为 `discover` 时，适配器和 hooks 在 UDP `NEXUS_DISCOVERY_PORT` 上广播查询，使用第一个应答的 host；结果缓存在 `~/.n2n-nexus/discovered-endpoint`，连不上该 host 时重新查找。只有监听非回环地址（开启了局域网访问）的 host 才应答，所以要在它的防火墙上对可信网络放行 UDP 和 TCP 5688。没有应答时，客户端使用 `http://127.0.0.1:5688`（本机的 host），一分钟后再查找。
+设为 `discover` 时，第一次安装会在 UDP `NEXUS_DISCOVERY_PORT` 上广播查询，列出应答的 host 让你选。以后用 `n2n-nexus discover` 重新列出并改选；没有终端时，先用 `n2n-nexus discover <host 编号或名字>` 选好再安装。适配器和 hooks 只用选定的那一台。它换了地址，客户端按编号重新找到它；它关机时直接报错，不连别的 host，也不连本机的。只有监听非回环地址（开启了局域网访问）的 host 才应答，所以要在它的防火墙上对可信网络放行 UDP 和 TCP 5688。host 的版本要支持这项选择，更旧的会在列表里标明太旧。
 
 | 场景 | `--endpoint` / `NEXUS_ENDPOINT` |
 | --- | --- |
@@ -205,7 +205,7 @@ host 默认只监听 `127.0.0.1`。要让它成为可信网络里其他机器的
 | WSL 连接 Windows 上的 host | `wslinfo --networking-mode` 显示 `mirrored` 时用 `http://127.0.0.1:5688`；显示 `nat` 时见下文 |
 | Windows IDE 连接 WSL host | `http://<WSL-IP>:5688` |
 | 远程机器 | `http://<Server-IP>:5688` |
-| 在局域网里自动查找 host | `discover` |
+| 用局域网里选定的 host | `discover` |
 
 WSL 的 NAT 模式下，`127.0.0.1` 指的是发行版自己。先按上文在 Windows 的 host 上开启局域网访问，再使用 Windows 的地址，在 WSL 里运行 `ip route show default | awk '{print $3}'` 就能看到。Windows 重启后这个地址可能会变，变了就用新地址重新运行 `install`；也可以改用镜像模式（在 `%UserProfile%\.wslconfig` 的 `[wsl2]` 下写 `networkingMode=mirrored`，需要 Windows 11 22H2 或更高版本），这时 `127.0.0.1` 一直可用。
 

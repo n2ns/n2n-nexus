@@ -35,6 +35,7 @@
 
 ### 变更
 
+- `--endpoint discover` 只用你选定的那一台 Host，不再用第一个应答的。安装时列出局域网里的 Host 让你选，以后用 `n2n-nexus discover` 改选。那台 Host 换了地址，客户端能重新找到它；它关机时直接报错，不连别的，也不连本机的。以前用 `discover` 安装过的电脑，更新后要各运行一次 `n2n-nexus discover`，选定之前那里的会话连不上。Host 也要升到这一版。
 - 文档说明了新开或恢复的 Codex 命令行会话何时能自动接任务，以及离开电脑前如何用 `peers` 确认。
 - `n2n-nexus-host control` 供任何程序管理 Host，命令有 `status`、`lan`、`autostart`、`update-check` 和 `update-install`。后两条现在升级 Host 自己，做法和 `auto-update run` 相同，回答 `{ ok, version, available }`。`status` 不再包含 `update`、`hostId` 和 `relays`。
 - 客户端 `mr-six` 改名为 `sixer`；AI Worker 用自己的名字 `ai-worker`（会话 `ai-worker:worker`，原来是 `mr-six:worker`）。Host 首次启动时会把已保存的会话、消息、任务和会议里的旧名一起改过来。
