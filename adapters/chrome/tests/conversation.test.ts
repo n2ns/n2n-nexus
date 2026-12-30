@@ -423,6 +423,45 @@ describe("a connected conversation", () => {
         expect(page.prompts.slice(1)).toEqual(["message"]);
     });
 
+    /** A wake that shows the message `m1` cut; the host gives the whole text as data. */
+    const cut = (dispatchId: string) => ({ wake: "beginning [cut]", dispatchId, messageIds: ["m1"], messages: [{ id: "m1", text: "beginning and end" }] });
+    const whole = (dispatchId: string) => ({ wake: "beginning and end", dispatchId, messageIds: ["m1"], messages: [{ id: "m1", text: "beginning and end" }] });
+
+    it("types a message whole that a wake showed cut, when the link ends while the model reads it", async () => {
+        await connected();
+        wake!(cut("d1"));
+        await pass();
+        calls = () => ({ status: 0, body: { error: "The link to the Nexus host ended." } });
+        page.answer(nexus({ tool: "read" }));
+        await pass();
+        await conversation.linkChanged(false);
+        void conversation.linkChanged(true);
+        await pass();
+        page.answer("<p>I will wait.</p>");
+        await pass();
+        wake!(whole("d2"));
+        await pass();
+        expect(page.prompts.at(-1)).toBe("beginning and end");
+        page.answer("<p>ok</p>");
+        await pass();
+        // Now it has been typed whole: neither form comes again.
+        wake!(cut("d3"));
+        await pass();
+        expect(page.prompts.at(-1)).toBe("beginning and end");
+        expect(reports).toEqual({ d1: true, d2: true, d3: true });
+    });
+
+    it("does not type a cut message twice either when the host did not hear that it arrived", async () => {
+        await connected();
+        wake!(cut("d1"));
+        await pass();
+        page.answer("<p>ok</p>");
+        await pass();
+        wake!(cut("d2"));
+        await pass();
+        expect(page.prompts.filter((p) => p === "beginning [cut]")).toHaveLength(1);
+    });
+
     it("does not lose a message that arrives as the user sends", async () => {
         await connected();
         const deliver = wake!;
