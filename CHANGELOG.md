@@ -4,7 +4,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [Host 0.24.0 / Client 0.24.0] - 2026-12-30
 
 Upgrade the Host, the npm client, the Chrome extension, Sixer and AI Worker together, the Host first: this release does not work with components of an earlier one. The contract version is now 7, so the npm client does not update itself to this release: run `npm i -g n2n-nexus@latest`.
 
@@ -14,7 +14,6 @@ Upgrade the standalone Host manually; it does not upgrade to this release by its
 
 - `peers` and `watchPeers` take `clients`: `known` then has all sessions of these programs, offline ones included. AI Workers on several computers can share one Host: each is a session of its own, `ai-worker:worker-<id>`.
 - `broadcast` returns each recipient’s ID and name. It skips sessions marked `tasksOnly` in `peers`, which can still receive tasks through `assign_task`.
-
 - Use `n2n-nexus-host pair` to display a QR code and a link for a phone on the same LAN. `control pair` returns the same link for other programs. Both commands also show a six-digit code that expires after ten minutes, one use or five wrong attempts.
 - LAN discovery and `/health` now include the computer name and a stable Host ID. The ID stays the same when the Host restarts with the same data directory. On a Mac the name is the one from System Settings, as for its conversations.
 - With a paired relay, the pairing code of a phone also works away from home: the Host registers the phone at the relay and puts its address and token into the code. The short code works through the relay, too.

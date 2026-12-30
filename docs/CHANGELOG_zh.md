@@ -4,7 +4,7 @@
 
 本项目的所有重大变更都将记录在此文件中。
 
-## [未发布]
+## [Host 0.24.0 / 客户端 0.24.0] - 2026-12-30
 
 Host、npm 客户端、Chrome 扩展、老六和 AI Worker 要一起升级，先升 Host：本版不兼容旧版的任何一端。协议版本改为 7，npm 客户端因此不会自动升到这一版，请运行 `npm i -g n2n-nexus@latest`。
 
@@ -14,7 +14,6 @@ Host、npm 客户端、Chrome 扩展、老六和 AI Worker 要一起升级，先
 
 - `peers` 和 `watchPeers` 可以带 `clients`：`known` 里列出这些程序的全部会话，离线的也有。几台电脑的 AI Worker 可以连同一台 Host，各是一个会话，ID 是 `ai-worker:worker-<编号>`。
 - `broadcast` 返回每位收件人的 ID 和名称。群发跳过 `peers` 中标有 `tasksOnly` 的会话，仍可用 `assign_task` 给它们派活。
-
 - 在同一局域网内，用 `n2n-nexus-host pair` 显示手机配对二维码和可复制的链接。其他程序可通过 `control pair` 获取同一链接。两条命令也给出 6 位短码，10 分钟后、兑换一次或输错 5 次即失效。
 - 局域网查找结果和 `/health` 现在带有电脑名和 Host 编号。用同一份数据目录重启 Host，编号保持不变。Mac 上用系统设置里的名字，和会话显示的一致。
 - 配了中枢以后，手机的配对码出门也能用：Host 在中枢登记这台手机，把中枢地址和令牌写进配对码。短码也可以经中枢兑换。
