@@ -379,8 +379,8 @@ func (c *Core) cancelTask(call api.Call, a taskIDArgs) (any, error) {
 		if d, err = load(tx.QueryRow(query, a.TaskID)); err != nil {
 			return err
 		}
-		if d.owner != "" && (caller.Kind != api.IdentitySession || caller.Subagent || caller.ID != d.owner) {
-			return api.Errorf("Only the conversation that assigned this task can cancel it.")
+		if d.owner != "" && (caller.Kind != api.IdentitySession || caller.Subagent || (caller.ID != d.owner && !caller.UserClient)) {
+			return api.Errorf("Only the assigning conversation or the user can cancel this task.")
 		}
 		now := c.d.Clock.Now()
 		current, err := loadTask(tx, a.TaskID, now)
@@ -400,7 +400,7 @@ func (c *Core) cancelTask(call api.Call, a taskIDArgs) (any, error) {
 	}
 	if d.known {
 		c.d.Sessions.SessionNotice(d.assignee, fmt.Sprintf(c.d.Contract.Hook.Texts.TaskCancelled, caller.Name, a.TaskID, d.id),
-			api.NoticeData{Type: api.NoticeTaskCancelled, TaskID: a.TaskID, DispatchID: d.id, Session: d.owner, Name: caller.Name})
+			api.NoticeData{Type: api.NoticeTaskCancelled, TaskID: a.TaskID, DispatchID: d.id, Session: caller.ID, Name: caller.Name})
 	}
 	return map[string]any{"ok": true, "taskId": a.TaskID, "message": "Task cancelled."}, nil
 }

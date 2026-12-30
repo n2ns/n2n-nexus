@@ -168,3 +168,18 @@ func TestCleanupKeepsMembersOfActiveMeetings(t *testing.T) {
 		t.Fatalf("cleaned %v, %v, want both members", r.Sessions, err)
 	}
 }
+
+func TestUserCancelsWorkFromAnotherDevice(t *testing.T) {
+	h := startMeetingDelivery(t)
+	h.hook(direct, "SessionStart", "desktop")
+	h.hook(direct, "SessionStart", "phone")
+	sent := h.direct("desktop", "assign_task", map[string]any{"to": "codex:b", "brief": "Check the form"})
+	eq(t, sent.status, 200)
+	contains(t, h.hook("codex", "UserPromptSubmit", "b").context(), "Check the form")
+	reportByB(h, sent, "accepted")
+	args := map[string]any{"taskId": sent.result["taskId"]}
+	eq(t, h.codex("a", "cancel_task", args).status, 400)
+	eq(t, h.direct("phone", "cancel_task", args).status, 200)
+	contains(t, h.hook("codex", "UserPromptSubmit", "b").context(), "Stop working on it")
+	eq(t, h.direct("desktop", "get_task", args).result["status"], any("cancelled"))
+}

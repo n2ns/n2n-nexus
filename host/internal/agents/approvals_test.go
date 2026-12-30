@@ -3,6 +3,7 @@ package agents
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -124,6 +125,19 @@ func working(t *testing.T, opts ...hostOption) (*harness, *approvalLink) {
 	l := watchApprovals(t, h)
 	eq(t, len(l.next().Body.Approvals), 0)
 	return h, l
+}
+
+func TestLongRequestOnThePhone(t *testing.T) {
+	h, l := working(t, listenWait(5*time.Second))
+	request := asks("permission", "Write", "a")
+	content := strings.Repeat("界", 30_000) + "end"
+	request["approval"].(map[string]any)["input"] = map[string]any{"content": content}
+	hook := h.openHook("claude", "PermissionRequest", "s", request)
+	p := l.opened()
+	eq(t, p.Truncated, false)
+	eq(t, p.Input.(map[string]any)["content"] == content, true)
+	eq(t, l.approve(p.ID, `"allow":true`), 200)
+	eq(t, hook.wait(t)["approval"].(map[string]any)["allow"], any(true))
 }
 
 func TestApproveOnThePhone(t *testing.T) {

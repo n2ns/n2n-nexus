@@ -4,7 +4,6 @@
  * the questions of Codex, which are answered with a message. The fields are
  * those of `schemas.approval` in contract/hook.json.
  */
-import { MAX_APPROVAL_INPUT_BYTES } from "../contract.js";
 
 /** The Codex tool that asks and goes on without the answer. */
 export const CODEX_QUESTION_TOOL = "request_user_input_async";
@@ -29,8 +28,7 @@ function questionsOf(input: Fields): Question[] {
 }
 
 function approvalOf(kind: "permission" | "plan" | "question", via: "approve" | "say", tool: string, input: Fields): Fields {
-    const truncated = Buffer.byteLength(JSON.stringify(input)) > MAX_APPROVAL_INPUT_BYTES;
-    return { kind, via, tool, ...(truncated ? {} : { input }), truncated, ...(kind === "question" ? { questions: questionsOf(input) } : {}) };
+    return { kind, via, tool, input, truncated: false, ...(kind === "question" ? { questions: questionsOf(input) } : {}) };
 }
 
 /** What a PermissionRequest of Claude Code asks; undefined where nobody is there to be asked (claude -p). */

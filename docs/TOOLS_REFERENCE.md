@@ -226,7 +226,7 @@ A wake holds the news twice: `wake` is text for a model, whose wording can chang
 ```
 
 - `messages`: `answers` is the message or broadcast of yours that this one answers. `report` comes with the report of a task you assigned, `assignment` (`taskId`, `dispatchId`, `revision`, `brief`) with a task for you; use them instead of `text`, which is written for a model.
-- `notices`: `type` is `sessionDone` (the session finished its turn, or went offline when `offline` is true; asked for with `notifyWhenIdle`), `taskNotAccepted`, `taskCancelled`, `taskReassigned` or `taskExpired` (your assignment `dispatchId` ended: its owner cancelled the task or gave it to another session, or the task passed its deadline), `messageExpired` (`messageId`), `meetingEnded` (`meetingId`), `stanceNeeded`, `stanceMissing` or `stanceTaken` (`meetingId`, `draft`, and `stance` for the last), or `""` for a notice that an older host left. `session` and `name` are the session it is about.
+- `notices`: `type` is `sessionDone` (the session finished its turn, or went offline when `offline` is true; asked for with `notifyWhenIdle`), `taskNotAccepted`, `taskCancelled`, `taskReassigned` or `taskExpired` (your assignment `dispatchId` ended: the user or its owner cancelled the task, its owner gave it to another session, or the task passed its deadline), `messageExpired` (`messageId`), `meetingEnded` (`meetingId`), `stanceNeeded`, `stanceMissing` or `stanceTaken` (`meetingId`, `draft`, and `stance` for the last), or `""` for a notice that an older host left. `session` and `name` are the session it is about.
 - Texts are never cut here; `cut` says that `wake` does not show this one whole. `wake` lists five messages and 5000 characters at most, and only what it shows whole is marked read: call `read` when it did not show everything, or the sender is told after 24 hours that the message expired.
 
 Hook clients get `wake` and `dispatchId` only. The host does not authenticate callers: over HTTP it cannot tell an adapter from another program that uses its name (see the local trust model in [SECURITY.md](../SECURITY.md)).
@@ -542,7 +542,7 @@ Behavior:
 
 ### `cancel_task`
 
-Cancel a pending or running task. For assigned work, the conversation that assigned the task calls this tool.
+Cancel a pending or running task. The assigning conversation or the user on a connected device can cancel assigned work.
 
 | Parameter | Type | Required | Notes |
 | --- | --- | --- | --- |

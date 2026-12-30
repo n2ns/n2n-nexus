@@ -6,6 +6,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- Read and approve long Claude Code requests on the phone. You can also stop tasks assigned on the computer from another device on the same Host.
+
 ### Changed
 
 - The Host and npm client use contract version 8. Update the Chrome extension, Sixer and AI Worker to match. Older clients that end a meeting in a single call leave it open.
