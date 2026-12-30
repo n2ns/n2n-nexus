@@ -19,7 +19,7 @@
 - 配了中枢以后，手机的配对码出门也能用：Host 在中枢登记这台手机，把中枢地址和令牌写进配对码。短码也可以经中枢兑换。
 - 其他程序可以用 `control relay-pair` 和 `control relay-off` 管理中枢，`control status` 列出中枢和 Host 编号。
 - Host 会连接已配对的中枢。用 `n2n-nexus-host relay pair|status|off` 管理配对，通过 `/api/link` 的 `relays` 请求按配对先后查询中枢地址。
-- 中枢和部署脚本归本仓库 `relay/` 维护。一个中枢能接多台 Host，按编号转发和暂存派活。管理页登记 Host，手机由 Host 登记。
+- 中枢和部署脚本归本仓库 `relay/` 维护。一个中枢能接多台 Host，按编号转发和暂存派活。管理页登记 Host，手机由 Host 登记。`deploy.sh` 的命令加上 `main` 或 `backup` 就只动那一台，`rollback` 会把旧中枢能读的数据库一起换回来。
 - 客户端可以在连接上用 `watchTurns` 订阅 Claude Code、Codex、pi 和 Antigravity 的会话停下时说的话。Host 为每个会话保留最近一段，直到用户在那里说了新的话。
 - 客户端可以在连接上用 `watchApprovals` 显示 Claude Code 正在问用户的事，用 `approve` 答复，包括要批准的操作、计划和选项框提问。电脑上的框照样能用，先答的算数。Codex 的提问也会列出，Host 重启后仍在，用 `send` 回答。需要更新 npm 客户端，或重新运行 `n2n-nexus install claude` 和 `install codex`，登记改过的 hooks。
 - 客户端可以在连接上用 `watchTasks` 订阅任务列表。Host 先发送一次全部列表，之后只推送变化，客户端不必再反复调用 `list_tasks`。变化不会唤醒模型。

@@ -5,9 +5,9 @@
 #   publish   get the certificate and open the relay to the public through Nginx. Puts the files of Nginx
 #             back if it does not work
 #   rollback  switch to the release before, or to a named one that is still there. Goes back if that does not work
-# A release that cannot read the database of now gets the last one saved in its own format. Every switch saves the
-# database first.
 #   remove    stop the service and take it out of Nginx. The database and the releases stay
+# Every switch saves the database first. A release that uses another format of it than the one before gets the last
+# database saved in its own format.
 # Only touches what belongs to the relay: the user nexus-relay, /opt/nexus-relay, /var/lib/nexus-relay, the service
 # nexus-relay, and the files of its own domain for Nginx and Certbot.
 set -euo pipefail
