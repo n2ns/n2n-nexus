@@ -68,7 +68,8 @@ func TestUpgradeRunningHostAndRollBack(t *testing.T) {
 		{name: "service stopped during the download", release: next, want: "1.2.10", stop: true, service: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
+			root, tmp := t.TempDir(), t.TempDir()
+			t.Setenv("TMPDIR", tmp)
 			exe := filepath.Join(t.TempDir(), "n2n-nexus-host")
 			if err := os.WriteFile(exe, old, 0700); err != nil {
 				t.Fatal(err)
@@ -85,13 +86,21 @@ func TestUpgradeRunningHostAndRollBack(t *testing.T) {
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
 			}
-			go func() { _ = cmd.Wait() }()
+			ended := make(chan struct{})
+			go func() { _ = cmd.Wait(); close(ended) }()
 			t.Cleanup(func() {
+				// Kill supervisor before its child so it cannot respawn, then wait for every process using exe to exit.
+				if info, err := host.ReadLock(root); err == nil && info.Supervisor > 0 {
+					_ = syscall.Kill(info.Supervisor, syscall.SIGKILL)
+				}
 				_ = cmd.Process.Kill()
-				if info, err := host.ReadLock(root); err == nil && info.Held {
-					if p, err := os.FindProcess(info.PID); err == nil {
-						_ = p.Kill()
-					}
+				if info, err := host.ReadLock(root); err == nil && info.Held && info.PID > 0 {
+					_ = syscall.Kill(info.PID, syscall.SIGKILL)
+				}
+				killExeDir(exe)
+				select {
+				case <-ended:
+				case <-time.After(2 * time.Second):
 				}
 			})
 			var before host.LockInfo
@@ -139,6 +148,9 @@ func TestUpgradeRunningHostAndRollBack(t *testing.T) {
 
 			var out bytes.Buffer
 			err = run(t.Context(), exe, "1.2.9", root, false, &out)
+			if left, _ := filepath.Glob(filepath.Join(tmp, "n2n-nexus-host-update-*")); len(left) > 0 {
+				t.Fatalf("run left stage directory behind: %v", left)
+			}
 			if works := tc.want == "1.2.10"; (err == nil) != works || (!works && !strings.Contains(err.Error(), "host 1.2.9 was restored")) {
 				t.Fatalf("run: %v", err)
 			}

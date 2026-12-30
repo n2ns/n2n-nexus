@@ -141,9 +141,9 @@ func TestReleaseThatDoesNotStartIsNotInstalledAgain(t *testing.T) {
 	for _, role := range []string{host.RoleSupervised, host.RoleTray} {
 		t.Run(role, func(t *testing.T) {
 			t.Parallel()
-			home, root, bin := t.TempDir(), t.TempDir(), t.TempDir()
+			home, root, bin, tmp := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
 			g := newFakeGitHub(t, "1.2.10", map[string][]byte{"1.2.10": tarProgram(t, string(broken)), "1.2.11": tarProgram(t, string(fixed))})
-			env := append(os.Environ(), "HOME="+home, "XDG_DATA_HOME="+home, "XDG_STATE_HOME="+home, "XDG_CONFIG_HOME="+home, "NEXUS_ROOT=",
+			env := append(os.Environ(), "HOME="+home, "XDG_DATA_HOME="+home, "XDG_STATE_HOME="+home, "XDG_CONFIG_HOME="+home, "TMPDIR="+tmp, "NEXUS_ROOT=",
 				"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "SSL_CERT_FILE="+g.cert,
 				"HTTPS_PROXY="+g.proxy, "https_proxy="+g.proxy, "NO_PROXY=127.0.0.1", "no_proxy=127.0.0.1")
 			for _, name := range []string{"gh", "notify-send"} {
@@ -237,6 +237,19 @@ func TestReleaseThatDoesNotStartIsNotInstalledAgain(t *testing.T) {
 				go func() { _ = again.Wait() }()
 			}
 			await("the next release was not installed", 60*time.Second, func() bool { return serves("1.2.11") })
+			// Let the detached updater finish run() and execute defer os.RemoveAll(stage) before SIGKILL.
+			lock := installationLock(exe, "archive")
+			await("the updater did not release its installation lock", 20*time.Second, func() bool {
+				ok, err := lock.TryLock()
+				if err == nil && ok {
+					_ = lock.Unlock()
+					return true
+				}
+				return false
+			})
+			if left, _ := filepath.Glob(filepath.Join(tmp, "n2n-nexus-host-update-*")); len(left) > 0 {
+				t.Fatalf("updater left stage directory behind: %v", left)
+			}
 		})
 	}
 }
@@ -244,7 +257,8 @@ func TestReleaseThatDoesNotStartIsNotInstalledAgain(t *testing.T) {
 // sessionBus starts a D-Bus daemon for a tray and returns its address.
 func sessionBus(t *testing.T) string {
 	t.Helper()
-	cmd := exec.Command("dbus-daemon", "--session", "--nofork", "--print-address")
+	sock := filepath.Join(t.TempDir(), "bus")
+	cmd := exec.Command("dbus-daemon", "--session", "--nofork", "--address=unix:path="+sock, "--print-address")
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -252,7 +266,18 @@ func sessionBus(t *testing.T) string {
 	if err := cmd.Start(); err != nil {
 		t.Skipf("the tray needs a D-Bus daemon: %v", err)
 	}
-	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	t.Cleanup(func() {
+		_ = cmd.Process.Signal(syscall.SIGTERM)
+		done := make(chan struct{})
+		go func() { _ = cmd.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			_ = cmd.Process.Kill()
+			<-done
+		}
+		_ = os.Remove(sock)
+	})
 	buf := make([]byte, 512)
 	n, err := out.Read(buf)
 	if err != nil {
@@ -261,20 +286,33 @@ func sessionBus(t *testing.T) string {
 	return strings.TrimSpace(string(buf[:n]))
 }
 
-// killAll ends every process that runs exe, also when the file was replaced since.
+// killAll ends every process that runs exe (including replaced binaries) and waits until none remain.
 func killAll(exe string) {
-	for range 3 { // a supervisor may start another one meanwhile
+	dir := filepath.Dir(exe)
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 		links, _ := filepath.Glob("/proc/[0-9]*/exe")
+		alive := false
 		for _, link := range links {
 			target, err := os.Readlink(link)
-			if err != nil || filepath.Dir(target) != filepath.Dir(exe) {
+			if err != nil {
+				continue
+			}
+			clean := strings.TrimSuffix(target, " (deleted)")
+			if filepath.Dir(clean) != dir {
 				continue
 			}
 			var pid int
 			if _, err := fmt.Sscanf(link, "/proc/%d/exe", &pid); err == nil {
+				alive = true
 				_ = syscall.Kill(pid, syscall.SIGKILL)
 			}
 		}
-		time.Sleep(100 * time.Millisecond)
+		if !alive {
+			return
+		}
 	}
+}
+
+func killExeDir(exe string) {
+	killAll(exe)
 }

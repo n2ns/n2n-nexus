@@ -42,11 +42,13 @@ export function npmTestEnv(): NodeJS.ProcessEnv {
 
 /** The CLIs runCli started that have not exited. */
 const running = new Set<ChildProcess>();
-// A test that failed or timed out no longer waits for its CLI, and a background wait asks for up to a day: end it.
-afterEach(() => {
+// A test that failed, timed out or was interrupted no longer waits for its CLI, and a background wait asks for up to a day: end it.
+const killRunning = () => {
     for (const child of running) child.kill("SIGKILL");
     running.clear();
-});
+};
+afterEach(killRunning);
+process.once("exit", killRunning);
 
 /** `<node> <entry> <args>` with process.execPath as node; resolves when it exits. */
 export function runCli(args: string[], { env, stdin, cwd, entry = ENTRY, timeoutMs = RUN_TIMEOUT_MS }: CliOptions): Promise<CliResult> {

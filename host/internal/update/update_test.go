@@ -76,6 +76,7 @@ func TestArchiveUpdate(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root, bin := t.TempDir(), t.TempDir()
 			t.Setenv("XDG_CACHE_HOME", t.TempDir())
+			t.Setenv("TMPDIR", t.TempDir())
 			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 			exe := filepath.Join(bin, "n2n-nexus-host")
 			script := infoScript(t, old)
