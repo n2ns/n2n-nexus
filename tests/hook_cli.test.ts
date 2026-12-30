@@ -792,6 +792,24 @@ describe("n2n-nexus hook --wait", () => {
         expect(fake.requests[0].body).toEqual({ client: "codex", input: { hook_event_name: "BackgroundWait", session_id: "c1", prompt_id: "turn" } });
     });
 
+    it("claude: the wait of a SessionStart is asked again until the host knows the session, and wakes the conversation", async () => {
+        const answers = [{ retry: true }, { timeout: true }, { wake: "[n2n-nexus] hello", dispatchId: "d1" }];
+        fake.respond = () => ({ raw: JSON.stringify({ output: answers.shift() }) });
+        const result = await runHook(["claude", "--wait", "--endpoint", fake.endpoint], JSON.stringify({ hook_event_name: "SessionStart", source: "startup", session_id: "n1" }));
+        expect(result).toMatchObject({ code: 2, stdout: "", stderr: "[n2n-nexus] hello\n" });
+        const input = { hook_event_name: "BackgroundWait", session_id: "n1" };
+        expect(fake.requests.map(r => (r.body as { input: unknown }).input)).toEqual([{ ...input, session_start: true }, { ...input, session_start: true }, input]);
+    }, 15000);
+
+    it("claude: a compaction starts no wait, and the wait of a Stop says whether the turn had been continued", async () => {
+        fake.respond = () => ({ raw: JSON.stringify({ output: null }) });
+        const wait = (stdin: object) => runHook(["claude", "--wait", "--endpoint", fake.endpoint], JSON.stringify({ session_id: "n2", ...stdin }));
+        expect(await wait({ hook_event_name: "SessionStart", source: "compact" })).toMatchObject({ code: 0, stdout: "", stderr: "" });
+        expect(fake.requests).toHaveLength(0);
+        await wait({ hook_event_name: "Stop", prompt_id: "p1", stop_hook_active: true });
+        expect((fake.requests[0].body as { input: unknown }).input).toEqual({ hook_event_name: "BackgroundWait", session_id: "n2", prompt_id: "p1", stop_hook_active: true });
+    }, 15000);
+
     it("claude: the prompt hook returns at once and leaves a detached standby wait, marked as one across retries", async () => {
         let n = 0;
         fake.respond = () => ({ delayMs: 1500, raw: JSON.stringify({ output: ++n === 1 ? { timeout: true } : null }) });

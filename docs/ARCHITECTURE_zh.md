@@ -105,6 +105,12 @@ Stop                           ◀── decision: block   ◀─┘  每次结�
                                     └─ 时间到或 host 关闭 ─▶ { timeout: true }（再次请求）
 ```
 
+Claude Code 在 `SessionStart` 上也启动同样的等待，所以新开、重开或 `/clear` 之后的对话，用户还没输入时就能被叫醒。这个等待与上报事件的 hook 同时运行，可能先到 host，因此带上 `session_start: true`：host 处理完该事件之前一律回答 `{ retry: true }`，客户端 1 秒后再问，间隔逐次加倍，最长 30 秒。上下文压缩不启动等待。这个 `asyncRewake` hook 不会拖住第一条输入，重开记录里有语音通话的对话也一样（2026-12-30 用 Claude Code 2.1.358 实测）。
+
+Stop hook 到了时限（`hookTimeoutSec`）被 Claude Code 结束时什么也不会上报，但和它一起启动的等待会到。从等待到达算起，过了这个时限再加 5 秒，Claude Code 会话仍是 `working`，host 就按收到 Stop 的方式结束这一轮，由等待送达未读内容。随被留住的 Stop 一起来的等待不算，因为那一轮还要继续；客户端带上 `stop_hook_active`，以区分它和下一个 Stop 的等待。host 处理 Stop 时 hook 已经不在了，就不留住这一轮，改由等待送达。
+
+`install` 在 `PreToolUse` 和 `PermissionRequest` 这两个 hook 上设置 `onFailure: "continue"`。没有它，在已经运行过代码的 Code Mode 对话里，`PreToolUse` hook 到了时限，Claude Code 就拒绝那次工具调用；Windows 上没有 Git Bash 时，这两个 hook 失败也会拦下调用。有了它，调用照常进行。n2n-nexus 自己的工具调用如果 hook 没跑完，host 不知道是谁调用的，会拒绝并提示再调用一次。
+
 Claude Code 的 `PermissionRequest` 不含调用 ID。客户端在 `PreToolUse` 和 `PermissionRequest` 中递归排序参数对象的键，在本地计算 SHA-256 摘要，随工具名发送 `tool_input_digest`。原始参数和批次内容保留在本地。只有 Nexus 工具可以绑定调用方身份。host 在当前会话和批次内将审批请求关联到唯一调用，根据 `PostToolUse` 或 `PostToolUseFailure` 的调用 ID 解除等待。信息不足或匹配不唯一时保留等待，直到 `PostToolBatch` 或本轮结束。审批信息仅保存在内存中。
 
 Claude Code 在 `Interrupt` 上忽略 `asyncRewake`，因此由 `UserPromptSubmit` 提前启动带 `turn_wait: true` 的备用 `BackgroundWait`。它在独立进程里运行，hook 本身立即返回：恢复用过语音通话的对话后，Claude Code 2.1.358 要等 `UserPromptSubmit` 上的 `asyncRewake` hook 结束才回答第一条提示。独立等待通过 `~/.local/state/n2n-nexus/claude-wake` 下以会话命名的两个文件交出唤醒：先写正文，再写唤醒文件。对话监视着唤醒文件，因为 `SessionStart` 和 `CwdChanged` 都在 `watchPaths` 里返回它（切换目录会清掉监视列表）。文件一变，`FileChanged` hook `n2n-nexus hook claude --wake`（`asyncRewake`）就取走正文，以退出码 2 结束。等待进程随后回报 `WakeResult`；10 秒内没有 hook 取走正文时，它收回正文、回报 `ok: false`，并按 Codex 等待的间隔再次等待。hooks 更新之前就已打开的对话没有监视这个文件，它的备用唤醒会这样失败，消息留到用户下次输入时送达。`Interrupt` 或 `StopFailure` 结束工作状态，允许新消息唤醒会话。当事件和当前轮都有 `prompt_id` 时，只有两者一致才处理。提交时缺少 ID 会清除旧值。上下文压缩保留当前轮 ID 和待审批状态。一轮静默超过空闲期限时，备用等待仍保持打开。中断时积压的消息继续保留为未读，等用户主动输入时再交给模型。正常结束仍使用 Stop 的后台等待。
@@ -121,7 +127,7 @@ Codex 或 Antigravity 的最后一个后台请求意外断开后，若会话一�
 
 - Codex 只会为运行中的 Codex 应用里已加载的对话启动排队的一轮。Codex 重启后，用户点开对话才会加载。
 - Codex 的后台等待会随 Codex 应用退出而结束，要等该对话再结束一轮才会重新启动。这期间发来的消息留在 host 里为未读（不进入 Codex 自己的队列），直到用户下次在该对话里发消息。
-- 对话在最后一轮结束后一天内可被叫醒（`waitHookTimeoutSec`：Claude Code 的 hook 超时时间，也是 Codex 后台等待的期限）；超过后，消息要等用户下次输入。
+- 对话在最后一轮结束后一天内可被叫醒，Claude Code 的对话从新开、重开或 `/clear` 起也有一天（`waitHookTimeoutSec`：Claude Code 的 hook 超时时间，也是 Codex 后台等待的期限）；超过后，消息要等用户下次输入。
 - 后台 hook 接连很快以退出码 2 结束时（默认连续 8 次，由 `CLAUDE_CODE_STOP_HOOK_BLOCK_CAP` 设置），Claude Code 不再叫醒对话，并显示 "background hooks hit their wake limit"，这条消息等用户下次输入时才送达。2026-12-27 在 Claude Code 2.1.358 上实测：一条紧接一条发给不调用工具的轮次时，第 10 条没有叫醒；发给调用工具的轮次连续 12 条、间隔 12 秒发送 11 条，都能叫醒。
 - 每次 AI 回复都会再次叫醒对方，所以会话之间不用有人输入就能一轮轮处理对方的请求。要设上限，就在 `settings.json` 里设置 `maxAutoTurns`（默认 0，不限制）：host 会统计从用户上次输入以来的自动轮次（被叫醒、因消息被拦下不结束），达到这个数后不再自动继续；叫醒后一分钟内的那次用户提交视为被叫醒的那一轮开始，不清零计数。超过上限的消息会等用户下次输入时再提醒。会议新消息不计数，也不受上限限制：会议一直进行到被结束为止。
 - 自动轮次的计数只按时间区分"被叫醒的那一轮"和"用户输入"。如果一次唤醒没有真正开始新的一轮（例如 Codex 对话没加载），而用户在那一分钟内亲自输入，这次输入不清零计数，用户下一次输入才会清零。如果被叫醒的那一轮晚于一分钟才开始（例如用户之后才点开的 Codex 对话），它的提交会清零计数。两种情况都不会丢消息，也不会让会话在无人参与时无限循环。

@@ -7,7 +7,7 @@ import { cleanupExecutables, executablePath, writeExecutable } from "./helpers/e
 import { closedPort, listen } from "./helpers/http.js";
 import { HOOK, Host } from "./conformance/harness.js";
 
-import { CLAUDE_EVENTS, CODEX_EVENTS } from "../src/cli/hook-command.js";
+import { CLAUDE_CALL_EVENTS, CLAUDE_EVENTS, CODEX_EVENTS } from "../src/cli/hook-command.js";
 import { DIRECT_MESSAGE_RULE, instructionsFor } from "../src/cli/install.js";
 import { npxFor } from "../src/cli/node-runtime.js";
 import { antigravityHook, renderRule, waiterGrant } from "../src/cli/antigravity.js";
@@ -61,8 +61,9 @@ function writeClaude(command: string, mcp?: { command: string; args: string[]; e
     fs.mkdirSync(claudeDir, { recursive: true });
     const wait = waitTimeout === null ? [] : [{ hooks: [{ type: "command", command: `${command} --wait`, asyncRewake: true, timeout: waitTimeout }] }];
     const hooks: Record<string, unknown[]> = Object.fromEntries(CLAUDE_EVENTS.map(event => [
-        event, [{ hooks: [{ type: "command", command, timeout: 10 }] }]
+        event, [{ hooks: [{ type: "command", command, timeout: 10, ...(CLAUDE_CALL_EVENTS.includes(event) ? { onFailure: "continue" } : {}) }] }]
     ]));
+    hooks.SessionStart.push({ hooks: [{ type: "command", command: `${command} --wait`, asyncRewake: true, timeout: HOOK.timing.waitHookTimeoutSec }] });
     hooks.Stop.unshift({ hooks: [{ type: "command", command: "notify-send done" }] });
     hooks.Stop.push(...wait);
     hooks.UserPromptSubmit.push({ hooks: [{ type: "command", command: `${command} --wait`, async: true, timeout: 10 }] });
@@ -297,7 +298,20 @@ describe("doctor", () => {
         expect(result.stdout).toContain('fix: run "n2n-nexus install claude" again');
     });
 
+    it("detects hooks of older releases that can have a tool call refused", async () => {
+        writeClaude(hookCommand("claude"), { command: NODE, args: MCP_ARGS });
+        const file = path.join(claudeDir, "settings.json");
+        const config = JSON.parse(fs.readFileSync(file, "utf8"));
+        delete config.hooks.PreToolUse[0].hooks[0].onFailure;
+        fs.writeFileSync(file, JSON.stringify(config));
+        const result = await run(["claude"]);
+        expect(result.code).toBe(1);
+        expect(result.stdout).toContain(`FAIL tool calls when a hook fails or is slow in ${file}: can be refused: PreToolUse without "onFailure": "continue"`);
+    });
+
     it.each([
+        ["SessionStart background wait hook", "missing"],
+        ["SessionStart background wait hook", "not an asyncRewake hook"],
         ["UserPromptSubmit background wait hook", "missing"],
         ["UserPromptSubmit background wait hook", "an asyncRewake hook, which can hold up the prompt"],
         ["FileChanged wake hook", "missing"],

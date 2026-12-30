@@ -273,34 +273,47 @@ export const OFFLINE_RECHECK_MS = 60_000;
  * Ask the daemon until something arrives for the session (the wake), the
  * session becomes active again, the deadline passes or, checked before each
  * request, `stop` says the client is gone (null), or the host says the
- * session has ended (OFFLINE).
+ * session has ended (OFFLINE). `about` goes with each request: what the wait
+ * belongs to. The wait of a SessionStart (`session_start`) runs beside the hook
+ * that reports the event, and the host has it asked again until it knows the
+ * session; once it has held the wait, it is one like any other.
  */
-export async function waitForWake(client: HookClient, sessionId: string, configured: string, deadlineMs = WAIT_DEADLINE_MS, stop: () => boolean = () => false, turnWait = false, promptId?: string): Promise<Wake | typeof OFFLINE | null> {
+export async function waitForWake(client: HookClient, sessionId: string, configured: string, deadlineMs = WAIT_DEADLINE_MS, stop: () => boolean = () => false, about: Record<string, unknown> = {}): Promise<Wake | typeof OFFLINE | null> {
     const deadline = Date.now() + deadlineMs;
     let endpoint = await resolveEndpoint(configured);
     let delay = WAKE_RETRY_FIRST_DELAY_MS;
     let fresh = false;
+    const pause = async () => {
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        delay = Math.min(delay * 2, RECONNECT_MAX_DELAY_MS);
+    };
     while (Date.now() < deadline) {
         if (fresh) endpoint = await resolveEndpoint(configured, { fresh: true });
         const remaining = deadline - Date.now();
         if (remaining <= 0 || stop()) return null;
         let response: HookResponse;
         try {
-            response = await new NexusClient({ endpoint }).hook({ client, input: { hook_event_name: BACKGROUND_WAIT_EVENT, session_id: sessionId, ...(promptId ? { prompt_id: promptId } : {}), ...(turnWait ? { turn_wait: true } : {}) } }, Math.min(WAIT_REQUEST_TIMEOUT_MS, remaining), Math.min(HOOK_REQUEST_TIMEOUT_MS, remaining));
+            response = await new NexusClient({ endpoint }).hook({ client, input: { hook_event_name: BACKGROUND_WAIT_EVENT, session_id: sessionId, ...about } }, Math.min(WAIT_REQUEST_TIMEOUT_MS, remaining), Math.min(HOOK_REQUEST_TIMEOUT_MS, remaining));
         } catch (error) {
             if (!(error instanceof NexusTransportError) || !WAIT_RETRY_CODES.has(error.code ?? "")) throw error;
             if (Date.now() + delay >= deadline) return null;
-            await new Promise((resolve) => setTimeout(resolve, delay));
-            delay = Math.min(delay * 2, RECONNECT_MAX_DELAY_MS);
+            await pause();
             fresh = true;
             continue;
         }
         fresh = false;
-        delay = WAKE_RETRY_FIRST_DELAY_MS;
         const output = isPlainObject(response) ? response.output : null;
+        if (isPlainObject(output) && output.retry === true) {
+            if (Date.now() + delay >= deadline) return null;
+            await pause();
+            continue;
+        }
+        delay = WAKE_RETRY_FIRST_DELAY_MS;
         if (isPlainObject(output) && typeof output.wake === "string" && typeof output.dispatchId === "string") return { text: output.wake, dispatchId: output.dispatchId, endpoint };
         if (isPlainObject(output) && output.offline === true) return OFFLINE;
         if (!(isPlainObject(output) && output.timeout === true)) return null;
+        const { session_start: _, ...rest } = about;
+        about = rest;
     }
     return null;
 }
@@ -321,7 +334,8 @@ export function nextQueueRetry(delay: number): number | null {
 /**
  * `--wait`, started by a Stop hook when a turn ends. Claude runs it as an
  * asyncRewake hook: exit code 2 with the notification on stderr wakes the
- * conversation. Codex has no such hook, so its Stop hook, and its Interrupt hook for a turn that the user stopped, starts a detached copy
+ * conversation. Its SessionStart hook runs it too: a conversation that was
+ * opened, resumed or cleared has no Stop until its first prompt. Codex has no such hook, so its Stop hook, and its Interrupt hook for a turn that the user stopped, starts a detached copy
  * (`--session <id>`) and returns at once; the copy hands the notification (one
  * line; the started turn's UserPromptSubmit hook brings the texts) to
  * `codex queue` (NEXUS_CODEX_COMMAND, default `codex`), which starts a turn,
@@ -350,6 +364,7 @@ async function runWait(argv: string[]): Promise<number> {
     if (client === "claude" && process.env.CLAUDE_CODE_SESSION_ATTENDED === "0") return 0;
     let turnWait = argv.includes("--turn-wait");
     let promptId = argValue(argv, "--prompt-id");
+    const about: Record<string, unknown> = {};
     let sessionId = argValue(argv, "--session");
     if (!sessionId) {
         const stdin: unknown = JSON.parse(await readStdin());
@@ -357,6 +372,12 @@ async function runWait(argv: string[]): Promise<number> {
         sessionId = stdin.session_id;
         if (typeof stdin.prompt_id === "string") promptId = stdin.prompt_id;
         turnWait = client === "claude" && stdin.hook_event_name === "UserPromptSubmit";
+        if (client === "claude" && stdin.hook_event_name === "SessionStart") {
+            // A compaction goes on in the conversation: whatever waits for it still does.
+            if (stdin.source === "compact") return 0;
+            about.session_start = true;
+        }
+        if (client === "claude" && typeof stdin.stop_hook_active === "boolean") about.stop_hook_active = stdin.stop_hook_active;
         if (client === "codex" || turnWait) {
             const args = [entryScript(), "hook", client, "--wait", "--session", sessionId, ...(turnWait ? ["--turn-wait"] : []), ...(promptId ? ["--prompt-id", promptId] : []), ...(argValue(argv, "--endpoint") ? ["--endpoint", configured] : [])];
             // A Claude copy reads CLAUDE_PID from the environment it inherits.
@@ -364,6 +385,8 @@ async function runWait(argv: string[]): Promise<number> {
             return 0;
         }
     }
+    if (promptId) about.prompt_id = promptId;
+    if (turnWait) about.turn_wait = true;
     const clientPid = parsePid(client === "claude" ? process.env.CLAUDE_PID : argValue(argv, "--client-pid"));
     const clientGone = () => clientPid !== undefined && !processAlive(clientPid);
     // Load what a wake needs before waiting: the wait lasts up to a day, and an
@@ -374,7 +397,7 @@ async function runWait(argv: string[]): Promise<number> {
         .then(() => true, () => false);
     const deadline = Date.now() + WAIT_DEADLINE_MS;
     for (let delay: number | null = WAKE_RETRY_FIRST_DELAY_MS; ; delay = nextQueueRetry(delay)) {
-        const wake = await waitForWake(client, sessionId, configured, deadline - Date.now(), clientGone, turnWait, promptId);
+        const wake = await waitForWake(client, sessionId, configured, deadline - Date.now(), clientGone, about);
         if (wake === null || wake === OFFLINE) return 0;
         if (clientGone()) {
             await report(wake, false);

@@ -37,7 +37,7 @@ import { spawnClientSync } from "./client-command.js";
 import { claudeConfigDir, codexHome, piAgentDir } from "./client-dirs.js";
 import { entryScript } from "./entry.js";
 import { currentUpdatePermissionIssue, installHint, migrationHint } from "./update-permissions.js";
-import { CLAUDE_EVENTS, CODEX_EVENTS, hookCommand, isOurs, windowsHookCommand } from "./hook-command.js";
+import { CLAUDE_CALL_EVENTS, CLAUDE_EVENTS, CODEX_EVENTS, hookCommand, isOurs, windowsHookCommand } from "./hook-command.js";
 import { mcpConfigFile, readMcpCommand } from "./mcp-config.js";
 import { PI_EXTENSION_MARK, type PiExtensionCommand, piExtensionFile, readPiExtensionFile, renderPiExtension, writePiExtension } from "./pi.js";
 import { MCP_PACKAGE, VERSIONED_NODE_DIR, checkNodePath, npxFor, stableNodePath } from "./node-runtime.js";
@@ -46,7 +46,7 @@ import { InstallError } from "./install-error.js";
 import { isLegacySixer, uninstallLegacySixer } from "./legacy-sixer.js";
 import { installSkills, uninstallSkills } from "./skills.js";
 
-type HookEntry = { type: "command"; command: string; commandWindows?: string; async?: boolean; asyncRewake?: boolean; timeout: number };
+type HookEntry = { type: "command"; command: string; commandWindows?: string; async?: boolean; asyncRewake?: boolean; onFailure?: "continue"; timeout: number };
 type HookGroup = { matcher?: string; hooks?: unknown[] } & Record<string, unknown>;
 
 const EVENTS: Record<HookClient, string[]> = {
@@ -101,6 +101,7 @@ function addOurEntries(config: HooksFile, client: HookClient, command: string, c
         const timeout = client === "codex" && (event === "SessionEnd" || event === "Interrupt") ? CODEX_SHORT_HOOK_TIMEOUT_SEC : HOOK_TIMEOUT_SEC;
         const entry: HookEntry = { type: "command", command, timeout };
         if (commandWindows) entry.commandWindows = commandWindows;
+        if (client === "claude" && CLAUDE_CALL_EVENTS.includes(event)) entry.onFailure = "continue";
         const group: HookGroup = { hooks: [entry] };
         const groups = hooks[event];
         if (Array.isArray(groups)) groups.push(group);
@@ -112,6 +113,8 @@ function addOurEntries(config: HooksFile, client: HookClient, command: string, c
         ? { type: "command", command: `${command} --wait`, asyncRewake: true, timeout: WAIT_HOOK_TIMEOUT_SEC }
         : { type: "command", command: `${command} --wait`, ...(commandWindows ? { commandWindows: `${commandWindows} '--wait'` } : {}), timeout: HOOK_TIMEOUT_SEC };
     (hooks.Stop as unknown[]).push({ hooks: [wait] });
+    // A conversation that was opened, resumed or cleared has no Stop before its first prompt.
+    if (client === "claude") (hooks.SessionStart as unknown[]).push({ hooks: [wait] });
     // An interrupted Codex turn has no Stop. Codex shows the turn as running until the hooks of
     // Interrupt end, and the start of the wait takes over a second on Windows, so it is async.
     if (client === "codex") (hooks.Interrupt as unknown[]).push({ hooks: [{ ...wait, async: true, timeout: CODEX_SHORT_HOOK_TIMEOUT_SEC }] });

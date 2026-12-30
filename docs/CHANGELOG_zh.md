@@ -44,6 +44,9 @@
 - Windows：用 `autostart on --root` 指定了数据目录时，`install` 启动的新托盘仍用这个目录，不再打开默认目录。
 - macOS：`service install` 等 launchd 结束原来的服务后再注册新的。
 - 在 Codex 里按 Esc 停止一轮后，对话不再半小时一直显示为工作中。按 Esc 之后，Codex 自己可能会扣住由别人发起的轮次，直到你继续对话，这时新消息随你的下一条输入送达。hooks 会自动更新；缺少新的 hook 时 `n2n-nexus doctor` 会提示，运行 `n2n-nexus install codex` 即可补上。
+- 刚新开、重开或 `/clear` 的 Claude Code 对话，你还没输入时也能被消息叫醒。
+- 上报一轮结束的 hook 太慢、被 Claude Code 结束后，对话不再半小时一直显示为工作中、消息也送不进去。需要新 Host。
+- n2n-nexus 的 hook 变慢时，Claude Code 不再因此拒绝工具调用（在 Code Mode 里会发生）。
 - pi 在按 Esc、`/reload` 之后，以及第一次输入之前，都能被消息叫醒。按 Esc 时正在等待的消息留到你下次输入时送达。
 - 网页对话在约 25 条消息都用到工具调用之后，仍能继续接收消息。
 - Host 重启、页面刷新或页面没有接受输入时，Chrome 扩展会保留正在等待送入的消息，之后只送入一次。
