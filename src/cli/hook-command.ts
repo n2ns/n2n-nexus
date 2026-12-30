@@ -5,9 +5,7 @@
  * Windows also a PowerShell form (`commandWindows`) of the same arguments.
  * Antigravity's commands name their event (`hook antigravity <Event>`); on
  * Windows, where Antigravity runs a hook through `cmd /c`, it is the PowerShell
- * form passed as `-EncodedCommand`, which cmd.exe does not parse. Sixer runs
- * a hook through `sh -c`, and on Windows through `cmd /D /S /C "<command>"`,
- * which takes the command as written (cmdHookProblem).
+ * form passed as `-EncodedCommand`, which cmd.exe does not parse.
  */
 import { entryScript } from "./entry.js";
 import type { HookClient } from "../contract.js";
@@ -28,23 +26,6 @@ const parseShEndpoint = (raw: string | undefined): string | undefined => {
 /** The hook command: `"<node>" "<entry>" hook <client>[ --endpoint <url>]`. */
 export function hookCommand(node: string, entry: string, client: HookClient, endpoint?: string): string {
     return `"${escapeShDouble(node)}" "${escapeShDouble(entry)}" hook ${client}${endpoint ? ` --endpoint ${formatShEndpoint(endpoint)}` : ""}`;
-}
-
-/**
- * Why cmd.exe would not run our hook command as written, or undefined when it does. Sixer on Windows
- * hands the command to `cmd /D /S /C "<command>"`, which knows none of sh's escapes: it expands
- * `%NAME%` inside the quotes too, and only an endpoint written without quotes passes it unchanged.
- */
-export function cmdHookProblem(node: string, entry: string, endpoint?: string): string | undefined {
-    for (const [what, value] of [["Node path", node], ["path of n2n-nexus", entry]]) {
-        if (/["%]/.test(value) || escapeShDouble(value) !== value) {
-            return `The ${what} ${value} holds characters that cmd.exe, which runs the hooks of Sixer, does not pass on as they are ("%$\` or a doubled or trailing backslash); use one without them${what === "Node path" ? " (--node <path>)" : ""}.`;
-        }
-    }
-    if (endpoint !== undefined && !SAFE_BARE_ENDPOINT.test(endpoint)) {
-        return `The endpoint ${endpoint} holds characters that cmd.exe, which runs the hooks of Sixer, does not pass on as they are; use one of letters, digits and ._:/@+- only.`;
-    }
-    return undefined;
 }
 
 /** The PowerShell form Codex runs on Windows (`commandWindows`): `& '<node>' '<entry>' 'hook' '<client>' ...`. */
@@ -89,7 +70,7 @@ export function parseAntigravityHookCommand(command: string): { node: string; en
 }
 
 /** Whether a hook entry from the client configuration is one of ours for `client`. */
-export function isOurs(entry: unknown, client: HookClient): boolean {
+export function isOurs(entry: unknown, client: string): boolean {
     if (typeof entry !== "object" || entry === null) return false;
     const command = (entry as { command?: unknown }).command;
     return typeof command === "string" && command.includes(` hook ${client}`) &&

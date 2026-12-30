@@ -6,7 +6,6 @@
 package tray
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -19,16 +18,11 @@ import (
 
 	"nexus/host/internal/config"
 	"nexus/host/internal/host"
-	"nexus/host/internal/program"
 	"nexus/host/internal/service"
-	"nexus/host/internal/update"
 )
 
 // refreshInterval is how often the menu re-reads the session count and whether the service answers.
 const refreshInterval = 5 * time.Second
-
-// updateCheckInterval is how often the tray checks release.json in the background.
-var updateCheckInterval = 24 * time.Hour
 
 // restartWait bounds how long a restart in controller mode waits for the service to answer again.
 var restartWait = 20 * time.Second
@@ -39,7 +33,6 @@ var notify = notice
 type app struct {
 	o      Options
 	t      texts
-	zh     bool
 	logger *log.Logger // tray.log
 
 	mu               sync.Mutex
@@ -52,10 +45,8 @@ type app struct {
 	stopRestartWatch chan struct{}
 	checkUpdate      func(string, *log.Logger)
 	onUpdate         func()
-	stopUpdateLoop   chan struct{}
-	updateStatus     update.Status
 
-	status, address, sessions, lan, autostart, checkUpdateItem, installUpdateItem, restart *systray.MenuItem
+	status, address, sessions, lan, autostart, restart *systray.MenuItem
 }
 
 // Run shows the tray until Quit; it blocks. The tray logs to tray.log; only
@@ -69,9 +60,6 @@ func Run(o Options, checkUpdate func(string, *log.Logger)) error {
 	systray.Run(a.ready, a.exit)
 	select {
 	case <-relaunch:
-		if config.Bundled() {
-			return service.Relaunch(program.Console(o.Exe))
-		}
 		return service.Relaunch(o.Exe)
 	default:
 		return nil
@@ -81,13 +69,12 @@ func Run(o Options, checkUpdate func(string, *log.Logger)) error {
 // newApp is the tray's state, logging to tray.log.
 func newApp(o Options) (*app, io.Closer) {
 	logs := host.TrayLogWriter(o.LogDir)
-	zh := systemChinese()
-	return &app{o: o, t: textsFor(zh), zh: zh, logger: host.NewLogger(logs)}, logs
+	return &app{o: o, t: textsFor(systemChinese()), logger: host.NewLogger(logs)}, logs
 }
 
 func (a *app) ready() {
 	// The tray starts at login by default (first run only; the menu toggle changes it).
-	if err := service.EnsureAutostartDefaultWithRoot(a.o.Exe, a.o.AutostartRoot); err != nil {
+	if err := service.EnsureAutostartDefault(a.o.Exe, a.o.AutostartRoot); err != nil {
 		a.logger.Printf("start at login: %v", err)
 	}
 	systray.SetTemplateIcon(templatePNG(32), trayIcon())
@@ -104,15 +91,6 @@ func (a *app) ready() {
 	systray.AddSeparator()
 	a.lan = systray.AddMenuItemCheckbox(a.t.LAN, "", false)
 	a.autostart = systray.AddMenuItemCheckbox(a.t.Autostart, "", service.AutostartEnabled(a.o.Exe))
-	var checkUpdateCh, installUpdateCh <-chan struct{}
-	if update.Enabled() {
-		systray.AddSeparator()
-		a.checkUpdateItem = systray.AddMenuItem(a.t.CheckUpdates, "")
-		checkUpdateCh = a.checkUpdateItem.ClickedCh
-		a.installUpdateItem = systray.AddMenuItem(fmt.Sprintf(a.t.UpdateTo, ""), "")
-		a.installUpdateItem.Hide()
-		installUpdateCh = a.installUpdateItem.ClickedCh
-	}
 	systray.AddSeparator()
 	a.restart = systray.AddMenuItem(a.t.Restart, "")
 	quit := systray.AddMenuItem(a.t.Quit, "")
@@ -121,10 +99,6 @@ func (a *app) ready() {
 	a.start()
 	a.poll()
 	a.refresh()
-	if update.Enabled() {
-		a.stopUpdateLoop = make(chan struct{})
-		go a.updateLoop(a.stopUpdateLoop)
-	}
 	a.mu.Unlock()
 
 	go func() {
@@ -147,10 +121,6 @@ func (a *app) ready() {
 				a.toggleLAN()
 			case <-a.autostart.ClickedCh:
 				a.toggleAutostart()
-			case <-checkUpdateCh:
-				go a.checkForUpdate(true)
-			case <-installUpdateCh:
-				go a.installUpdate()
 			case <-a.restart.ClickedCh:
 				a.doRestart()
 			case <-quit.ClickedCh:
@@ -164,10 +134,6 @@ func (a *app) ready() {
 func (a *app) exit() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.stopUpdateLoop != nil {
-		close(a.stopUpdateLoop)
-		a.stopUpdateLoop = nil
-	}
 	a.stopHost()
 }
 
@@ -213,14 +179,13 @@ func (a *app) start() {
 		return
 	}
 	a.h, a.hostLogs = h, logs
-	if !config.Bundled() && a.checkUpdate != nil {
+	if a.checkUpdate != nil {
 		a.checkUpdate(a.o.DataDir, a.logger)
 	}
 	// Watch for restart requests (e.g. `n2n-nexus-host control lan on|off`) so the in-process host reloads settings.json.
 	a.stopRestartWatch = make(chan struct{})
 	if a.onUpdate != nil {
 		h.WatchUpgrade(a.o.DataDir, a.stopRestartWatch, a.onUpdate)
-		update.WatchHost(a.o.Exe, a.o.DataDir, a.stopRestartWatch, a.logger)
 	}
 	host.WatchRestart(a.o.DataDir, started, time.Second, a.stopRestartWatch, func() {
 		go func() {
@@ -240,11 +205,8 @@ func (a *app) start() {
 
 // poll (a.mu held) reads the session count, and in controller mode whether the service answers.
 func (a *app) poll() {
-	if !config.Bundled() && a.o.ServiceUpdateRequested != nil {
+	if a.o.ServiceUpdateRequested != nil {
 		a.o.ServiceUpdateRequested(a.logger)
-	}
-	if update.Enabled() {
-		a.loadUpdateStatus()
 	}
 	switch {
 	case a.h != nil:
@@ -271,16 +233,6 @@ func (a *app) poll() {
 			}
 		}
 		a.lastErr = errors.New(a.t.ServiceDown)
-	}
-}
-
-// loadUpdateStatus (a.mu held) reads the update state, and tells the user once when an installation did not finish.
-func (a *app) loadUpdateStatus() {
-	before := a.updateStatus
-	a.updateStatus = update.LoadStatus(a.o.DataDir, a.bundle(), a.zh)
-	if a.updateStatus.InstallFailed() && !before.InstallFailed() {
-		a.logger.Printf("update install: %s", a.updateStatus.Error)
-		go notify(a.t.Tooltip, fmt.Sprintf(a.t.UpdateFailed, a.updateStatus.Error))
 	}
 }
 
@@ -346,99 +298,6 @@ func (a *app) refresh() {
 		a.autostart.Check()
 	} else {
 		a.autostart.Uncheck()
-	}
-	a.refreshUpdateMenu()
-}
-
-// refreshUpdateMenu (a.mu held) updates the "Update to x.y.z" menu item from a.updateStatus.
-func (a *app) refreshUpdateMenu() {
-	if a.installUpdateItem == nil {
-		return
-	}
-	if a.updateStatus.State == update.StateAvailable && a.updateStatus.Version != "" {
-		a.installUpdateItem.SetTitle(fmt.Sprintf(a.t.UpdateTo, a.updateStatus.Version))
-		a.installUpdateItem.Enable()
-		a.installUpdateItem.Show()
-	} else {
-		a.installUpdateItem.Hide()
-	}
-}
-
-func (a *app) updateLoop(stop <-chan struct{}) {
-	a.checkForUpdate(false)
-	ticker := time.NewTicker(updateCheckInterval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-stop:
-			return
-		case <-ticker.C:
-			a.checkForUpdate(false)
-		}
-	}
-}
-
-// checkForUpdate checks release.json, updates menu state, and notifies the user
-// at most once per version for background checks (always on manual checks).
-func (a *app) checkForUpdate(manual bool) {
-	if !update.Enabled() {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	st, err := update.CheckAndSave(ctx, a.o.DataDir, a.bundle(), a.zh)
-
-	a.mu.Lock()
-	a.updateStatus = st
-	if a.status != nil {
-		a.refreshUpdateMenu()
-	}
-	a.mu.Unlock()
-
-	if err != nil {
-		a.logger.Printf("update check: %v", err)
-		if manual {
-			go notify(a.t.Tooltip, fmt.Sprintf(a.t.UpdateFailed, st.Error))
-		}
-		return
-	}
-	if st.State == update.StateDownloading || st.State == update.StateInstalling {
-		if manual {
-			go notify(a.t.Tooltip, fmt.Sprintf(a.t.UpdateFailed, update.LocalizeError(update.ErrInstallBusy, a.zh)))
-		}
-		return
-	}
-	if st.State == update.StateAvailable && st.Version != "" {
-		shouldNotify := manual || st.NotifiedVersion != st.Version
-		if st.NotifiedVersion != st.Version {
-			_ = update.MarkNotified(a.o.DataDir, a.bundle(), st.Version, a.zh)
-		}
-		if shouldNotify {
-			go notify(a.t.Tooltip, fmt.Sprintf(a.t.UpdateAvailable, st.Version))
-		}
-		return
-	}
-	if manual {
-		go notify(a.t.Tooltip, fmt.Sprintf(a.t.UpdateUpToDate, a.bundle()))
-	}
-}
-
-func (a *app) installUpdate() {
-	if !update.Enabled() {
-		return
-	}
-	st, err := update.Install(context.Background(), a.o.DataDir, a.bundle(), a.zh)
-
-	a.mu.Lock()
-	a.updateStatus = st
-	if a.status != nil {
-		a.refreshUpdateMenu()
-	}
-	a.mu.Unlock()
-
-	if err != nil {
-		a.logger.Printf("update install: %v", err)
-		go notify(a.t.Tooltip, fmt.Sprintf(a.t.UpdateFailed, update.LocalizeError(err, a.zh)))
 	}
 }
 
@@ -541,17 +400,10 @@ func (a *app) toggleAutostart() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	on := !service.AutostartEnabled(a.o.Exe)
-	where, err := service.SetAutostartWithRoot(a.o.Exe, a.o.AutostartRoot, on)
+	where, err := service.SetAutostart(a.o.Exe, a.o.AutostartRoot, on)
 	if err != nil {
 		a.logger.Printf("autostart %s: %v", where, err)
 		go notify(a.t.Tooltip, fmt.Sprintf(a.t.Error, err))
 	}
 	a.refresh()
-}
-
-func (a *app) bundle() string {
-	if a.o.BundleVersion != "" {
-		return a.o.BundleVersion
-	}
-	return a.o.Version
 }

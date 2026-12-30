@@ -8,8 +8,11 @@ import (
 	"os"
 )
 
-func registeredServe() ([]string, error) {
-	f, err := os.Open(DaemonPlistPath)
+func registeredServe() ([]string, error) { return plistArguments(DaemonPlistPath) }
+
+// plistArguments reads the ProgramArguments of a launchd job, nil when there is no such file.
+func plistArguments(path string) ([]string, error) {
+	f, err := os.Open(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -21,7 +24,7 @@ func registeredServe() ([]string, error) {
 	for {
 		token, err := d.Token()
 		if err != nil {
-			return nil, fmt.Errorf("read service ProgramArguments: %w", err)
+			return nil, fmt.Errorf("read ProgramArguments of %s: %w", path, err)
 		}
 		start, ok := token.(xml.StartElement)
 		if !ok || start.Name.Local != "key" {

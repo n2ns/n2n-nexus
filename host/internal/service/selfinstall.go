@@ -146,13 +146,22 @@ func rootArg(dir string) string {
 // Start at login, as `install` finds it.
 const (
 	autostartUnset     = iota // not set: on for a first install, else left off
-	autostartHere             // runs this installation's tray: refreshed
+	autostartHere             // runs this installation's tray, or a program that is gone: refreshed
 	autostartElsewhere        // runs another copy: left alone
 )
 
-// autostartState classifies the Run value current (a quoted program path) for an installation in dir.
-func autostartState(current, dir string) int {
-	program := strings.Trim(current, `"`)
+// splitRunValue takes a Run value (WindowsRunValue) apart: the program and its --root.
+func splitRunValue(value string) (program, root string) {
+	program, args := value, ""
+	if rest, ok := strings.CutPrefix(value, `"`); ok {
+		program, args, _ = strings.Cut(rest, `"`)
+	}
+	return program, taskRoot(args)
+}
+
+// autostartState classifies the program that starts at login for an installation in dirs:
+// where it is now, and the folders it takes over.
+func autostartState(program string, dirs ...string) int {
 	if program == "" {
 		return autostartUnset
 	}
@@ -160,8 +169,10 @@ func autostartState(current, dir string) int {
 	if i := strings.LastIndexAny(program, `\/`); i >= 0 {
 		parent = program[:i]
 	}
-	if strings.EqualFold(strings.TrimRight(parent, `\/`), strings.TrimRight(dir, `\/`)) {
-		return autostartHere
+	for _, dir := range dirs {
+		if dir != "" && strings.EqualFold(strings.TrimRight(parent, `\/`), strings.TrimRight(dir, `\/`)) {
+			return autostartHere
+		}
 	}
 	return autostartElsewhere
 }

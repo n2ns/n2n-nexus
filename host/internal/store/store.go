@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math/rand/v2"
 	"net/url"
 	"path/filepath"
 	"sort"
@@ -31,22 +32,24 @@ var migrations embed.FS
 var runtimeSchema string
 
 // Recreate the in-memory schema even when database/sql replaces a connection.
-// Each connection also reports the changes for OnTaskChange.
+// Each connection also reports the changes for OnTaskChange, and no cancelled
+// request interrupts it (uninterrupted).
 type runtimeConnector struct {
 	driver.Connector
 	store *Store
 }
 
 func (c runtimeConnector) Connect(ctx context.Context) (driver.Conn, error) {
-	conn, err := c.Connector.Connect(ctx)
+	base, err := c.Connector.Connect(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := conn.(driver.ExecerContext).ExecContext(ctx, runtimeSchema, nil); err != nil {
+	conn := uninterrupted{base.(sqliteConn)}
+	if _, err := conn.ExecContext(ctx, runtimeSchema, nil); err != nil {
 		conn.Close()
 		return nil, fmt.Errorf("initialize session runtime: %w", err)
 	}
-	conn.(sqlite.HookRegisterer).RegisterPreUpdateHook(func(d sqlite.SQLitePreUpdateData) {
+	conn.RegisterPreUpdateHook(func(d sqlite.SQLitePreUpdateData) {
 		if fn := c.store.taskChange.Load(); fn != nil && d.DatabaseName == "main" && taskTables[d.TableName] {
 			(*fn)()
 		}
@@ -173,6 +176,20 @@ func Local(iso string) string {
 		return iso
 	}
 	return t.In(time.Local).Format("2006-01-02T15:04:05.000-07:00")
+}
+
+// CompactTime is t in the host's local time without separators, to the second
+// (20261023123456), as meeting and task IDs hold it.
+func CompactTime(t time.Time) string { return t.In(time.Local).Format("20060102150405") }
+
+// RandomSuffix is the end of a meeting or task ID: four characters of 0-9 and a-z.
+func RandomSuffix() string {
+	const digits = "0123456789abcdefghijklmnopqrstuvwxyz"
+	b := make([]byte, 4)
+	for i := range b {
+		b[i] = digits[rand.IntN(len(digits))]
+	}
+	return string(b)
 }
 
 // MigrationDigest identifies the complete migration series, including a reset or rewrite

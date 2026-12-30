@@ -2,6 +2,7 @@ package agents
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"nexus/host/internal/api"
 	"nexus/host/internal/protocol"
 	"nexus/host/internal/store"
 	"nexus/host/internal/taskdispatch"
@@ -34,6 +36,8 @@ type message struct {
 	ExpectsReply, Wake bool
 	// Assignment: the message is a task assignment, reported with report_task.
 	Assignment bool
+	// Report is the taskReport of a report from the assignee of a task, as JSON, nil for none.
+	Report *string
 }
 
 type notice struct {
@@ -41,6 +45,7 @@ type notice struct {
 	Text string
 	// MeetingID is the meeting the notice comes from, "" for none.
 	MeetingID string
+	Data      api.NoticeData
 	// Wakes: the notice may wake the session (not from a meeting it left or takes part in asynchronously).
 	Wakes bool
 }
@@ -120,7 +125,7 @@ func (a *conversationStore) addBroadcast(fromID string, to []*session, text stri
 const messageSelect = `
     SELECT m.kind, m.id, m.from_id, s.name AS from_name, s.title AS from_title, s.hostname, s.platform, s.environment, s.label, m.to_id, m.text,
            m.reply_to, m.reply_kind, m.scope, m.status, m.created_at, m.expires_at, m.notified_at, m.read_at, m.expects_reply, m.wake,
-           EXISTS (SELECT 1 FROM task_dispatches d WHERE d.message_id = m.id) AS assignment
+           EXISTS (SELECT 1 FROM task_dispatches d WHERE d.message_id = m.id) AS assignment, m.report
     FROM agent_inbox m JOIN agent_sessions s ON s.id = m.from_id`
 
 func queryMessages(q querier, query string, args ...any) ([]*message, error) {
@@ -129,7 +134,7 @@ func queryMessages(q querier, query string, args ...any) ([]*message, error) {
 		var m message
 		var from session
 		err := rows.Scan(&m.Kind, &m.ID, &m.FromID, &m.FromName, &m.FromTitle, &from.Hostname, &from.Platform, &from.Environment, &from.Label, &m.ToID, &m.Text,
-			&m.ReplyTo, &m.ReplyKind, &m.Scope, &m.Status, &m.CreatedAt, &m.ExpiresAt, &m.NotifiedAt, &m.ReadAt, &m.ExpectsReply, &m.Wake, &m.Assignment)
+			&m.ReplyTo, &m.ReplyKind, &m.Scope, &m.Status, &m.CreatedAt, &m.ExpiresAt, &m.NotifiedAt, &m.ReadAt, &m.ExpectsReply, &m.Wake, &m.Assignment, &m.Report)
 		m.FromMachine = from.machineName()
 		return &m, err
 	})
@@ -151,19 +156,31 @@ func unread(q querier, toID string) ([]*message, error) {
 
 // pendingNotices: notices not delivered by a hook yet, oldest first.
 func (a *conversationStore) pendingNotices(sessionID string) ([]notice, error) {
-	rows, err := a.db().QueryContext(bg, `SELECT n.id, n.text, COALESCE(n.meeting_id, ''), COALESCE(mm.mode, 'active') = 'active' AND mm.left_at IS NULL
+	rows, err := a.db().QueryContext(bg, `SELECT n.id, n.text, COALESCE(n.meeting_id, ''), n.data, COALESCE(mm.mode, 'active') = 'active' AND mm.left_at IS NULL
 		FROM agent_notices n LEFT JOIN meeting_members mm ON mm.meeting_id = n.meeting_id AND mm.member_id = n.session_id
 		WHERE n.session_id = ? AND n.notified_at IS NULL ORDER BY n.id`, sessionID)
 	return store.Append(nil, rows, err, func(rows *sql.Rows) (notice, error) {
 		var n notice
-		return n, rows.Scan(&n.ID, &n.Text, &n.MeetingID, &n.Wakes)
+		var data sql.NullString
+		if err := rows.Scan(&n.ID, &n.Text, &n.MeetingID, &data, &n.Wakes); err != nil {
+			return n, err
+		}
+		n.Data.MeetingID = n.MeetingID
+		if !data.Valid {
+			return n, nil
+		}
+		return n, json.Unmarshal([]byte(data.String), &n.Data)
 	})
 }
 
-// addNotice adds a notice for a session; meetingID is the meeting it comes from, "" for none.
-func (a *conversationStore) addNotice(q querier, sessionID, text, meetingID string, now time.Time) error {
-	_, err := q.ExecContext(bg, "INSERT INTO agent_notices (session_id, text, created_at, meeting_id) VALUES (?, ?, ?, ?)",
-		sessionID, text, store.ISO(now), sql.NullString{String: meetingID, Valid: meetingID != ""})
+// addNotice adds a notice for a session; data says what text is about, with the meeting it comes from, "" for none.
+func (a *conversationStore) addNotice(q querier, sessionID, text string, data api.NoticeData, now time.Time) error {
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return err
+	}
+	_, err = q.ExecContext(bg, "INSERT INTO agent_notices (session_id, text, created_at, meeting_id, data) VALUES (?, ?, ?, ?, ?)",
+		sessionID, text, store.ISO(now), sql.NullString{String: data.MeetingID, Valid: data.MeetingID != ""}, string(raw))
 	return err
 }
 
@@ -269,7 +286,8 @@ func (a *conversationStore) expireMessages(now time.Time) ([]string, int, error)
 				continue
 			}
 			text := fmt.Sprintf("Your message to %s (%s) expired unread: \"%s\"", r.toName, r.to, a.preview(r.text))
-			if err := a.addNotice(tx, r.from, text, "", now); err != nil {
+			data := api.NoticeData{Type: api.NoticeMessageExpired, MessageID: r.id, Session: r.to, Name: r.toName}
+			if err := a.addNotice(tx, r.from, text, data, now); err != nil {
 				return err
 			}
 			if !seen[r.from] {

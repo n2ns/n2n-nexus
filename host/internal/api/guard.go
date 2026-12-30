@@ -1,7 +1,6 @@
 package api
 
 import (
-	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -79,8 +78,6 @@ func (s *Server) fromExtension(r *http.Request) bool {
 	origins := r.Header["Origin"]
 	return len(origins) == 1 && origins[0] == "chrome-extension://"+s.opts.Contract.Hook.WebExtensionID
 }
-
-func readAll(r io.Reader) ([]byte, error) { return io.ReadAll(r) }
 
 // validTarget reports whether the request target and the Host header form a valid URL with a port in range.
 func validTarget(r *http.Request) bool {

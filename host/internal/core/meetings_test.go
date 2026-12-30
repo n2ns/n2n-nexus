@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"nexus/host/internal/api"
 	"nexus/host/internal/store"
 )
 
@@ -283,7 +284,7 @@ func (n *notes) record(kind, meetingID string) {
 }
 func (n *notes) MeetingUpdated(meetingID string)   { n.record("updated", meetingID) }
 func (n *notes) MeetingClosed(meetingID, _ string) { n.record("closed", meetingID) }
-func (n *notes) MeetingNotice(meetingID string, to []string, text string) {
+func (n *notes) MeetingNotice(meetingID string, to []string, text string, _ api.NoticeData) {
 	n.calls = append(n.calls, fmt.Sprintf("notice %s %v %s", meetingID, to, text))
 }
 

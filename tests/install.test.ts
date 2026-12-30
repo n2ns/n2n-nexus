@@ -11,7 +11,6 @@ import { antigravityHookCommand, isOurCodexHook, parseAntigravityHookCommand } f
 import { RULE_MARK } from "../src/cli/antigravity.js";
 import { SKILLS } from "../src/cli/skills.js";
 import { PI_EXTENSION_MARK, readPiExtension, writePiExtension } from "../src/cli/pi.js";
-import { readMcpCommand } from "../src/cli/mcp-config.js";
 
 // Runs the built CLI (built by the globalSetup).
 const TMP = path.join(REPO, "tests", "tmp", "install");
@@ -869,122 +868,59 @@ describe("install antigravity", () => {
     });
 });
 
-describe("install sixer", () => {
-    let config: string;
-    let hooksFile: string;
-    let mcpFile: string;
-    const six = (action: string, ...args: string[]) => run([action, "sixer", ...args], { NEXUS_CONFIG: config });
-    const mcpEntry = (endpoint?: string) => ({
-        command: NODE, args: [npxFor(NODE).npx, "-y", "n2n-nexus@latest", "mcp"],
-        env: { ...(endpoint ? { NEXUS_ENDPOINT: endpoint } : {}), PATH: mcpAdd("pi").find((arg) => arg.startsWith("PATH="))!.slice("PATH=".length) }
-    });
-    const ourHooks = (endpoint?: string) => {
-        const entry = { type: "command", command: command("sixer", endpoint), timeout: 10 };
-        const wait = { type: "command", command: `${command("sixer", endpoint)} --wait`, asyncRewake: true, timeout: 86400 };
-        return { SessionStart: [{ hooks: [entry] }], SessionEnd: [{ hooks: [entry] }], UserPromptSubmit: [{ hooks: [entry] }], PostToolUse: [{ hooks: [entry] }], Stop: [{ hooks: [entry] }, { hooks: [wait] }] };
-    };
+describe("uninstall sixer", () => {
+    const hook = (client: string, flag = "") => ({ type: "command", command: `${command(client)}${flag}`, timeout: 10 });
 
-    beforeEach(() => {
-        config = path.join(dir, "six", "config.json");
-        hooksFile = path.join(dir, "six", "hooks.json");
-        mcpFile = path.join(dir, "six", "mcp.json");
-    });
+    it.each(["sixer", "mr-six"])("removes what older releases wrote for %s and keeps the rest", (name) => {
+        const folder = path.join(dir, "six");
+        const env = { NEXUS_CONFIG: path.join(folder, "config.json") };
+        const [hooksFile, mcpFile] = ["hooks.json", "mcp.json"].map((file) => path.join(folder, file));
+        const server = { command: NODE, args: ["npx", "-y", "n2n-nexus@latest", "mcp"] };
+        const ours = { SessionStart: [{ hooks: [hook(name)] }], Stop: [{ hooks: [hook(name)] }, { hooks: [hook(name, " --wait")] }] };
+        const mine = { hooks: [{ type: "command", command: "say done" }] };
+        fs.mkdirSync(folder, { recursive: true });
 
-    it("writes the hooks and the MCP server beside the settings file without running a command, and uninstall removes the files it holds alone", () => {
-        const result = six("install");
-        expect(result.code, result.stderr).toBe(0);
-        expect(result.stdout).toContain(`Wrote hooks to ${hooksFile}\n`);
-        expect(result.stdout).toContain(`Wrote the MCP server n2n-nexus to ${mcpFile}\n`);
-        expect(readJson(hooksFile)).toEqual({ hooks: ourHooks() });
-        expect(readJson(mcpFile)).toEqual({ mcpServers: { "n2n-nexus": mcpEntry() } });
-        // No command of Sixer to ask, no instructions file and no skills.
-        expect(calls()).toEqual([]);
-        expect(fs.readdirSync(path.join(dir, "six")).sort()).toEqual(["hooks.json", "mcp.json"]);
-        expect(fs.existsSync(path.join(dir, ".agents"))).toBe(false);
+        // Files that held nothing else go; the settings beside them stay.
+        fs.writeFileSync(env.NEXUS_CONFIG, "{}");
+        fs.writeFileSync(hooksFile, JSON.stringify({ hooks: ours }));
+        fs.writeFileSync(mcpFile, JSON.stringify({ mcpServers: { "n2n-nexus": server } }));
+        const removed = run(["uninstall", name], env);
+        expect(removed).toMatchObject({ code: 0, stdout: `Removed hooks from ${hooksFile}\nRemoved the MCP server n2n-nexus from ${mcpFile}\n` });
+        expect(fs.readdirSync(folder)).toEqual(["config.json"]);
+        expect(run(["uninstall", name], env)).toMatchObject({ code: 0, stdout: "" });
 
-        const removed = six("uninstall");
-        expect(removed.code, removed.stderr).toBe(0);
-        expect(removed.stdout).toBe(`Removed hooks from ${hooksFile}\nRemoved the MCP server n2n-nexus from ${mcpFile}\n`);
-        expect(fs.readdirSync(path.join(dir, "six"))).toEqual([]);
-        expect(six("uninstall")).toMatchObject({ code: 0, stdout: "" });
-        expect(calls()).toEqual([]);
-    });
-
-    it("keeps the user's hooks, the other servers and every other field, is stable on reinstall and uninstalls to the same files", () => {
-        const hooks = {
-            note: "mine",
-            hooks: {
-                Stop: [{ hooks: [{ type: "command", command: "say done", timeout: 5 }] }],
-                PreToolUse: [{ matcher: "mcp__mail__.*", hooks: [{ type: "command", command: "guard" }] }]
-            }
-        };
-        const mcp = {
-            $schema: "https://example.test/mcp.json",
-            mcpServers: { mail: { command: "npx", args: ["-y", "mail"], env: { TOKEN: "" }, enabled: false }, web: { url: "https://example.test/mcp" } }
-        };
-        fs.mkdirSync(path.dirname(config), { recursive: true });
-        // A byte order mark, as an editor on Windows writes it: Sixer reads past it.
-        fs.writeFileSync(hooksFile, "\uFEFF" + JSON.stringify(hooks, null, 2) + "\n");
-        fs.writeFileSync(mcpFile, "\uFEFF" + JSON.stringify(mcp, null, 2) + "\n");
-
-        expect(six("install", "--endpoint", "http://10.0.0.5:5688").code).toBe(0);
-        const ours = ourHooks("http://10.0.0.5:5688");
-        expect(readJson(hooksFile)).toEqual({ note: "mine", hooks: { ...ours, Stop: [hooks.hooks.Stop[0], ...ours.Stop], PreToolUse: hooks.hooks.PreToolUse } });
-        expect(readJson(mcpFile)).toEqual({ ...mcp, mcpServers: { ...mcp.mcpServers, "n2n-nexus": mcpEntry("http://10.0.0.5:5688") } });
-
-        const once = [fs.readFileSync(hooksFile, "utf8"), fs.readFileSync(mcpFile, "utf8")];
-        expect(six("install", "--endpoint", "http://10.0.0.5:5688").code).toBe(0);
-        expect([fs.readFileSync(hooksFile, "utf8"), fs.readFileSync(mcpFile, "utf8")]).toEqual(once);
-        // Another endpoint replaces the entries; none are added.
-        expect(six("install").code).toBe(0);
-        expect(ourCommands(hooksFile, "sixer")).toEqual(Array(6).fill(command("sixer")));
-        expect((readJson(mcpFile).mcpServers as Record<string, unknown>)["n2n-nexus"]).toEqual(mcpEntry());
-
-        expect(six("uninstall").code).toBe(0);
-        expect(readJson(hooksFile)).toEqual(hooks);
-        expect(readJson(mcpFile)).toEqual(mcp);
-    });
-
-    it.each([
-        ["under \"servers\"", { inputs: [], servers: { mail: { command: "npx" } } }, (entry: unknown) => ({ inputs: [], servers: { mail: { command: "npx" }, "n2n-nexus": entry } })],
-        ["at the top level", { mail: { command: "npx" } }, (entry: unknown) => ({ mail: { command: "npx" }, "n2n-nexus": entry })]
-    ])("puts the server where an mcp.json that holds its servers %s keeps them", (_layout, mcp, expected) => {
-        fs.mkdirSync(path.dirname(config), { recursive: true });
-        fs.writeFileSync(mcpFile, JSON.stringify(mcp));
-        expect(six("install").code).toBe(0);
-        expect(readJson(mcpFile)).toEqual(expected(mcpEntry()));
-        expect(readMcpCommand("sixer", mcpFile)).toEqual({ command: NODE, args: mcpEntry().args });
-        expect(six("uninstall").code).toBe(0);
-        expect(readJson(mcpFile)).toEqual(mcp);
-    });
-
-    it("refuses a broken hooks.json or mcp.json, writes nothing and prints none of the file", () => {
-        fs.mkdirSync(path.dirname(config), { recursive: true });
-        const hooks = JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: "command", command: "say done" }] }] } });
-        for (const [broken, intact] of [[mcpFile, hooksFile], [hooksFile, mcpFile]]) {
-            fs.writeFileSync(intact, intact === hooksFile ? hooks : JSON.stringify({ mcpServers: {} }));
-            // A value in single quotes: the parser's own message would quote the text around it.
-            fs.writeFileSync(broken, `{"env": {"TOKEN": 'sk-secret-value'}}`);
-            const before = [fs.readFileSync(broken, "utf8"), fs.readFileSync(intact, "utf8")];
-            for (const action of ["install", "uninstall"]) {
-                const result = six(action);
-                expect(result.code).toBe(1);
-                expect(result.stderr).toContain(`${broken} is not valid JSON`);
-                expect(result.stdout + result.stderr).not.toContain("sk-s");
-                expect([fs.readFileSync(broken, "utf8"), fs.readFileSync(intact, "utf8")]).toEqual(before);
-            }
+        // A byte order mark, as an editor on Windows writes it; the servers at the top level or under a key.
+        fs.writeFileSync(hooksFile, "\uFEFF" + JSON.stringify({ note: "mine", hooks: { ...ours, Stop: [mine, ...ours.Stop] } }));
+        for (const layout of [(servers: object) => ({ ...servers }), (servers: object) => ({ inputs: [], servers })]) {
+            fs.writeFileSync(mcpFile, JSON.stringify(layout({ mail: { command: "mail" }, "n2n-nexus": server })));
+            expect(run(["uninstall", name], env).code).toBe(0);
+            expect(readJson(mcpFile)).toEqual(layout({ mail: { command: "mail" } }));
         }
-        fs.writeFileSync(hooksFile, hooks);
-        fs.writeFileSync(mcpFile, JSON.stringify({ mcpServers: ["n2n-nexus"] }));
-        expect(six("install")).toMatchObject({ code: 1, stderr: `[n2n-nexus] install failed: "mcpServers" in ${mcpFile} is not an object; fix it and run again.\n` });
-        expect(fs.readFileSync(hooksFile, "utf8")).toBe(hooks);
+        expect(readJson(hooksFile)).toEqual({ note: "mine", hooks: { Stop: [mine] } });
+        expect(calls()).toEqual([]);
     });
 
-    it.runIf(process.platform === "linux")("uses nexus in the configuration directory without NEXUS_CONFIG", () => {
-        expect(run(["install", "sixer"]).code).toBe(0);
-        expect(readJson(path.join(dir, ".config", "nexus", "hooks.json"))).toEqual({ hooks: ourHooks() });
-        expect(run(["install", "sixer"], { XDG_CONFIG_HOME: path.join(dir, "xdg") }).code).toBe(0);
-        expect(readJson(path.join(dir, "xdg", "nexus", "mcp.json"))).toEqual({ mcpServers: { "n2n-nexus": mcpEntry() } });
+    it("refuses a broken mcp.json, changes nothing and prints none of it", () => {
+        const folder = path.join(dir, "six");
+        const hooks = JSON.stringify({ hooks: { Stop: [{ hooks: [hook("sixer")] }] } });
+        fs.mkdirSync(folder, { recursive: true });
+        fs.writeFileSync(path.join(folder, "hooks.json"), hooks);
+        // A value in single quotes: the parser's own message would quote the text around it.
+        fs.writeFileSync(path.join(folder, "mcp.json"), `{"env": {"TOKEN": 'sk-secret-value'}}`);
+        const result = run(["uninstall", "sixer"], { NEXUS_CONFIG: path.join(folder, "config.json") });
+        expect(result.code).toBe(1);
+        expect(result.stderr).toContain("mcp.json is not valid JSON");
+        expect(result.stdout + result.stderr).not.toContain("sk-s");
+        expect(fs.readFileSync(path.join(folder, "hooks.json"), "utf8")).toBe(hooks);
+    });
+
+    it.runIf(process.platform === "linux")("looks in both folders without NEXUS_CONFIG", () => {
+        for (const [folder, name] of [["nexus", "sixer"], ["mr-six", "mr-six"]]) {
+            fs.mkdirSync(path.join(dir, ".config", folder), { recursive: true });
+            fs.writeFileSync(path.join(dir, ".config", folder, "hooks.json"), JSON.stringify({ hooks: { Stop: [{ hooks: [hook(name)] }] } }));
+        }
+        expect(run(["uninstall", "sixer"]).code).toBe(0);
+        for (const folder of ["nexus", "mr-six"]) expect(fs.readdirSync(path.join(dir, ".config", folder))).toEqual([]);
     });
 });
 

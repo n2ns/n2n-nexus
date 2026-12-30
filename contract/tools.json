@@ -211,68 +211,6 @@
       "publishOutputSchema": false
     },
     {
-      "name": "upload_project_asset",
-      "title": "Upload Project Asset",
-      "description": "Upload a binary file (base64) to a project's asset folder.",
-      "annotations": {
-        "readOnlyHint": false,
-        "destructiveHint": true,
-        "idempotentHint": true,
-        "openWorldHint": false
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "projectId": {
-            "type": "string",
-            "minLength": 1,
-            "pattern": "^[a-zA-Z0-9._-]+$",
-            "description": "Project ID with prefix, e.g. 'web_example.com' or 'mcp_nexus'"
-          },
-          "fileName": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Filename only; unsafe characters are replaced"
-          },
-          "base64Content": {
-            "type": "string",
-            "minLength": 1
-          }
-        },
-        "required": [
-          "projectId",
-          "fileName",
-          "base64Content"
-        ]
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "ok": {
-            "type": "boolean",
-            "const": true
-          },
-          "message": {
-            "type": "string"
-          },
-          "projectId": {
-            "type": "string"
-          },
-          "fileName": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "ok",
-          "message",
-          "projectId",
-          "fileName"
-        ],
-        "additionalProperties": false
-      },
-      "publishOutputSchema": false
-    },
-    {
       "name": "update_project",
       "title": "Update Project",
       "description": "Patch project manifest fields (partial update).",
@@ -963,14 +901,7 @@
               },
               "client": {
                 "type": "string",
-                "enum": [
-                  "claude",
-                  "codex",
-                  "pi",
-                  "antigravity",
-                  "sixer",
-                  "web"
-                ]
+                "description": "claude, codex, pi, antigravity, web (a conversation on an AI web site) or the name of a program that connects to the host itself"
               },
               "cwd": {
                 "type": "string"
@@ -1082,14 +1013,7 @@
                 },
                 "client": {
                   "type": "string",
-                  "enum": [
-                    "claude",
-                    "codex",
-                    "pi",
-                    "antigravity",
-                    "sixer",
-                    "web"
-                  ]
+                  "description": "claude, codex, pi, antigravity, web (a conversation on an AI web site) or the name of a program that connects to the host itself"
                 },
                 "cwd": {
                   "type": "string"
@@ -1202,14 +1126,7 @@
                 },
                 "client": {
                   "type": "string",
-                  "enum": [
-                    "claude",
-                    "codex",
-                    "pi",
-                    "antigravity",
-                    "sixer",
-                    "web"
-                  ]
+                  "description": "claude, codex, pi, antigravity, web (a conversation on an AI web site) or the name of a program that connects to the host itself"
                 },
                 "cwd": {
                   "type": "string"
@@ -1707,14 +1624,7 @@
               },
               "client": {
                 "type": "string",
-                "enum": [
-                  "claude",
-                  "codex",
-                  "pi",
-                  "antigravity",
-                  "sixer",
-                  "web"
-                ]
+                "description": "claude, codex, pi, antigravity, web (a conversation on an AI web site) or the name of a program that connects to the host itself"
               },
               "cwd": {
                 "type": "string"

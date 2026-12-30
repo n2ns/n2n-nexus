@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"nexus/host/internal/api"
 	"nexus/host/internal/store"
 )
 
@@ -117,14 +118,13 @@ func (c *Core) RemindStances(ctx context.Context, after time.Duration) (string, 
 		if r.author != "" {
 			authors++
 		}
-		if c.d.Meetings == nil {
-			continue
-		}
 		if len(r.to) > 0 {
-			c.d.Meetings.MeetingNotice(r.meetingID, r.to, fmt.Sprintf(texts.StanceReminder, r.topic, r.meetingID, r.seq, r.seq))
+			c.d.Meetings.MeetingNotice(r.meetingID, r.to, fmt.Sprintf(texts.StanceReminder, r.topic, r.meetingID, r.seq, r.seq),
+				api.NoticeData{Type: api.NoticeStanceNeeded, Draft: r.seq})
 		}
 		if r.author != "" {
-			c.d.Meetings.MeetingNotice(r.meetingID, []string{r.author}, fmt.Sprintf(texts.StanceWaiting, r.topic, r.meetingID, r.seq, r.waiting))
+			c.d.Meetings.MeetingNotice(r.meetingID, []string{r.author}, fmt.Sprintf(texts.StanceWaiting, r.topic, r.meetingID, r.seq, r.waiting),
+				api.NoticeData{Type: api.NoticeStanceMissing, Draft: r.seq})
 		}
 	}
 	return fmt.Sprintf("stance reminders: %d approvers and %d draft authors in %d meetings", approvers, authors, len(reminders)), nil
@@ -132,10 +132,6 @@ func (c *Core) RemindStances(ctx context.Context, after time.Duration) (string, 
 
 // isSession: whether a sender is a conversation session (<client>:<id>), not an adapter instance.
 func (c *Core) isSession(id string) bool {
-	for _, client := range c.d.Contract.Hook.Clients {
-		if strings.HasPrefix(id, client+":") {
-			return true
-		}
-	}
-	return false
+	client, _, found := strings.Cut(id, ":")
+	return found && c.d.Contract.Hook.ClientName(client)
 }

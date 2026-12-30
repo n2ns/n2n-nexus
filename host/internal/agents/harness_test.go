@@ -17,6 +17,7 @@ import (
 
 	"nexus/host/internal/api"
 	"nexus/host/internal/clock"
+	"nexus/host/internal/modules"
 	"nexus/host/internal/protocol"
 	"nexus/host/internal/store"
 )
@@ -86,7 +87,7 @@ func (h *harness) open() {
 	o.Store = st
 	ag := New(o)
 	h.ag = ag
-	srv := api.New(api.Options{Version: "test", Contract: testContract, Clock: h.clk, RateLimit: 10000, RateBurst: 10000, Logger: o.Logger})
+	srv := api.New(api.Options{Version: "test", Contract: testContract, Clock: h.clk, RateLimit: 10000, RateBurst: 10000, Logger: o.Logger, SessionOf: ag.SessionOf, LinkClosed: ag.LinkClosed, Modules: modules.New(st, h.clk)})
 	ag.Register(srv)
 	srv.SetHook(func(ctx context.Context, client string, input map[string]any) (map[string]any, error) {
 		watch := h.watch.Load()

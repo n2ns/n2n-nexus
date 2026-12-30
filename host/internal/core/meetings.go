@@ -64,7 +64,7 @@ func meetingID(topic string, now time.Time) string {
 	if slug == "" {
 		slug = "meeting"
 	}
-	return compactTime(now) + "-" + slug + "-" + randomSuffix()
+	return store.CompactTime(now) + "-" + slug + "-" + store.RandomSuffix()
 }
 
 type meetingRow struct {
@@ -202,9 +202,7 @@ func (c *Core) endMeeting(call api.Call, a endMeetingArgs) (any, error) {
 		return map[string]any{"ok": false, "refused": true, "meetingId": id, "status": "active", "messageId": proposal,
 			"message": fmt.Sprintf("Only the user's seat ends meeting %s; your end_meeting was posted as message #%d proposing it.", id, proposal)}, nil
 	}
-	if c.d.Meetings != nil {
-		c.d.Meetings.MeetingClosed(id, who.ID)
-	}
+	c.d.Meetings.MeetingClosed(id, who.ID)
 	result := map[string]any{"ok": true, "meetingId": id, "status": "closed"}
 	if summary != "" {
 		result["summary"] = summary
@@ -355,12 +353,7 @@ func loadMembers(tx *sql.Tx, meetingID string, expiry store.SessionExpiry) ([]me
 }
 
 func (c *Core) listMeetings(call api.Call, a listMeetingsArgs) (any, error) {
-	var expiry store.SessionExpiry
-	if c.d.SessionExpiry != nil {
-		expiry = c.d.SessionExpiry()
-	} else {
-		expiry.StaleBefore = store.ISO(c.d.Clock.Now().Add(-time.Duration(c.d.Contract.Hook.Timing.StaleSessionMs) * time.Millisecond))
-	}
+	expiry := c.d.SessionExpiry()
 	meetings := []meetingSummary{}
 	var active string
 	err := c.tx(call, func(tx *sql.Tx) error {
@@ -450,54 +443,22 @@ func (c *Core) joinMeeting(call api.Call, a joinMeetingArgs) (any, error) {
 		if err != nil {
 			return err
 		}
-		var eligible bool
-		var leftAt sql.NullString
-		err = tx.QueryRow(`SELECT draft_eligible, left_at FROM meeting_members WHERE meeting_id = ? AND member_id = ?`,
-			a.MeetingID, who.ID).Scan(&eligible, &leftAt)
-		first := err == sql.ErrNoRows
-		if err != nil && !first {
+		// member: it takes part already, that is it joined before and has not left.
+		var eligible, member bool
+		err = tx.QueryRow(`SELECT draft_eligible, left_at IS NULL FROM meeting_members WHERE meeting_id = ? AND member_id = ?`,
+			a.MeetingID, who.ID).Scan(&eligible, &member)
+		if err != nil && err != sql.ErrNoRows {
 			return err
 		}
-		// Only a member that has not left can change its place in the current draft's approver list.
-		member := !first && !leftAt.Valid
-		since := a.Since
-		if since == nil && (first || leftAt.Valid) {
-			since = json.RawMessage(`"latest"`)
+		if a.Since == nil && !member {
+			a.Since = json.RawMessage(`"latest"`)
 		}
-		if since != nil {
-			// An explicit starting point replaces all previous read positions.
-			for _, table := range []string{"interrupted_reads", "meeting_read_ranges"} {
-				if _, err := tx.Exec("DELETE FROM "+table+" WHERE instance_id = ? AND context_id = ?", who.ID, a.MeetingID); err != nil {
-					return err
-				}
-			}
-			cursor, err := sinceCursor(tx, a.MeetingID, since, newest)
-			if err != nil {
-				return err
-			}
-			if _, err := tx.Exec(`
-				INSERT INTO read_cursors (instance_id, context_type, context_id, last_read_id, updated_at) VALUES (?, 'meeting', ?, ?, ?)
-				ON CONFLICT (instance_id, context_type, context_id) DO UPDATE SET last_read_id = excluded.last_read_id, updated_at = excluded.updated_at`,
-				who.ID, a.MeetingID, cursor, c.now()); err != nil {
+		if a.Since != nil {
+			if err := c.readFrom(tx, a.MeetingID, who.ID, a.Since, newest); err != nil {
 				return err
 			}
 		}
-		// Messages from before the join are not announced to the member; a member
-		// that only changes how it takes part keeps what it was told, when it
-		// joined and how it was then, while one that comes back after leaving joins anew.
-		if _, err := tx.Exec(`
-			INSERT INTO meeting_members (meeting_id, member_id, identity_kind, mode, approver, joined_at, notified_id, name, title, machine)
-			VALUES (?, ?, ?, ?, ?, ?, ?, `+snapshotName+`, `+snapshotTitle+`, `+snapshotMachine+`)
-			ON CONFLICT (meeting_id, member_id) DO UPDATE SET mode = excluded.mode, approver = excluded.approver,
-				identity_kind = excluded.identity_kind,
-				name = CASE WHEN left_at IS NULL THEN name ELSE excluded.name END,
-				title = CASE WHEN left_at IS NULL THEN title ELSE excluded.title END,
-				machine = CASE WHEN left_at IS NULL THEN machine ELSE excluded.machine END,
-				snapshot_backfilled = CASE WHEN left_at IS NULL THEN snapshot_backfilled ELSE 0 END,
-				draft_eligible = CASE WHEN left_at IS NULL THEN draft_eligible ELSE 0 END,
-				notified_id = CASE WHEN left_at IS NULL THEN notified_id ELSE excluded.notified_id END,
-				joined_at = CASE WHEN left_at IS NULL THEN joined_at ELSE excluded.joined_at END, left_at = NULL`,
-			a.MeetingID, who.ID, who.Kind, a.Mode, a.Approver, c.now(), newest, who.ID, who.ID, who.ID); err != nil {
+		if err := c.saveMember(tx, a, who, newest); err != nil {
 			return err
 		}
 		if err := c.recordEvent(tx, who.ID, "meeting.join", a.MeetingID, map[string]any{"mode": a.Mode, "approver": a.Approver}); err != nil {
@@ -511,27 +472,8 @@ func (c *Core) joinMeeting(call api.Call, a joinMeetingArgs) (any, error) {
 		if !member {
 			return nil // a new member is not an approver of a draft published before it joined
 		}
-		d, ok, err := currentDraft(tx, a.MeetingID)
-		if err != nil || !ok {
-			return err
-		}
-		listed, err := isApprover(tx, a.MeetingID, who.ID)
-		if err != nil {
-			return err
-		}
-		switch {
-		case listed && (a.Approver == "optional" || who.Kind != api.IdentitySession):
-			_, err = tx.Exec(`DELETE FROM meeting_approvers WHERE meeting_id = ? AND member_id = ?`, a.MeetingID, who.ID)
-		case a.Approver == "required" && !listed && who.Kind == api.IdentitySession && eligible:
-			_, err = tx.Exec(`INSERT INTO meeting_approvers (meeting_id, member_id) VALUES (?, ?)`, a.MeetingID, who.ID)
-		default:
-			return nil
-		}
-		if err != nil {
-			return err
-		}
 		var told bool
-		told, decided, err = c.approversChanged(tx, a.MeetingID, who.ID, d)
+		told, decided, err = c.changeApprover(tx, a, who, eligible)
 		posted = posted || told
 		return err
 	})
@@ -546,6 +488,72 @@ func (c *Core) joinMeeting(call api.Call, a joinMeetingArgs) (any, error) {
 	}
 	return map[string]any{"ok": true, "meetingId": a.MeetingID, "mode": a.Mode, "approver": a.Approver,
 		"identity": who.Kind, "delivery": delivery}, nil
+}
+
+// readFrom sets the point from which reader's messages of the meeting are unread
+// (sinceCursor). It replaces all previous read positions.
+func (c *Core) readFrom(tx *sql.Tx, meetingID, reader string, since json.RawMessage, newest int64) error {
+	for _, table := range []string{"interrupted_reads", "meeting_read_ranges"} {
+		if _, err := tx.Exec("DELETE FROM "+table+" WHERE instance_id = ? AND context_id = ?", reader, meetingID); err != nil {
+			return err
+		}
+	}
+	cursor, err := sinceCursor(tx, meetingID, since, newest)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(`
+		INSERT INTO read_cursors (instance_id, context_type, context_id, last_read_id, updated_at) VALUES (?, 'meeting', ?, ?, ?)
+		ON CONFLICT (instance_id, context_type, context_id) DO UPDATE SET last_read_id = excluded.last_read_id, updated_at = excluded.updated_at`,
+		reader, meetingID, cursor, c.now())
+	return err
+}
+
+// saveMember writes who as a member of the meeting, with newest its newest message.
+func (c *Core) saveMember(tx *sql.Tx, a joinMeetingArgs, who api.Identity, newest int64) error {
+	// Messages from before the join are not announced to the member; a member
+	// that only changes how it takes part keeps what it was told, when it
+	// joined and how it was then, while one that comes back after leaving joins anew.
+	_, err := tx.Exec(`
+		INSERT INTO meeting_members (meeting_id, member_id, identity_kind, mode, approver, joined_at, notified_id, name, title, machine)
+		VALUES (?, ?, ?, ?, ?, ?, ?, `+snapshotName+`, `+snapshotTitle+`, `+snapshotMachine+`)
+		ON CONFLICT (meeting_id, member_id) DO UPDATE SET mode = excluded.mode, approver = excluded.approver,
+			identity_kind = excluded.identity_kind,
+			name = CASE WHEN left_at IS NULL THEN name ELSE excluded.name END,
+			title = CASE WHEN left_at IS NULL THEN title ELSE excluded.title END,
+			machine = CASE WHEN left_at IS NULL THEN machine ELSE excluded.machine END,
+			snapshot_backfilled = CASE WHEN left_at IS NULL THEN snapshot_backfilled ELSE 0 END,
+			draft_eligible = CASE WHEN left_at IS NULL THEN draft_eligible ELSE 0 END,
+			notified_id = CASE WHEN left_at IS NULL THEN notified_id ELSE excluded.notified_id END,
+			joined_at = CASE WHEN left_at IS NULL THEN joined_at ELSE excluded.joined_at END, left_at = NULL`,
+		a.MeetingID, who.ID, who.Kind, a.Mode, a.Approver, c.now(), newest, who.ID, who.ID, who.ID)
+	return err
+}
+
+// changeApprover puts a member on the current draft's approver list or takes it
+// off, as its new approver setting says. eligible: it was there when the draft
+// was published. It reports what approversChanged does.
+func (c *Core) changeApprover(tx *sql.Tx, a joinMeetingArgs, who api.Identity, eligible bool) (posted, decided bool, err error) {
+	d, ok, err := currentDraft(tx, a.MeetingID)
+	if err != nil || !ok {
+		return false, false, err
+	}
+	listed, err := isApprover(tx, a.MeetingID, who.ID)
+	if err != nil {
+		return false, false, err
+	}
+	switch {
+	case listed && (a.Approver == "optional" || who.Kind != api.IdentitySession):
+		_, err = tx.Exec(`DELETE FROM meeting_approvers WHERE meeting_id = ? AND member_id = ?`, a.MeetingID, who.ID)
+	case a.Approver == "required" && !listed && who.Kind == api.IdentitySession && eligible:
+		_, err = tx.Exec(`INSERT INTO meeting_approvers (meeting_id, member_id) VALUES (?, ?)`, a.MeetingID, who.ID)
+	default:
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, err
+	}
+	return c.approversChanged(tx, a.MeetingID, who.ID, d)
 }
 
 // sinceCursor is the read cursor (a table id) for since: 0 for "beginning",

@@ -179,7 +179,7 @@ func TestLaunchDaemonPlist(t *testing.T) {
 }
 
 func TestTrayLaunchAgentPlist(t *testing.T) {
-	s := TrayLaunchAgentPlist("/Applications/n2n/n2n-nexus-host")
+	s := TrayLaunchAgentPlist("/Applications/n2n/n2n-nexus-host", "")
 	mustContain(t, s, "<key>RunAtLoad</key>\n\t<true/>")
 	if got := plistStrings(t, s); strings.Join(got, "|") != "io.n2ns.n2n-nexus-host.tray|/Applications/n2n/n2n-nexus-host|Aqua" {
 		t.Fatal(got)
@@ -187,7 +187,7 @@ func TestTrayLaunchAgentPlist(t *testing.T) {
 	if strings.Contains(s, "KeepAlive") {
 		t.Error("the tray must stay quit when the user quits it")
 	}
-	withRoot := TrayLaunchAgentPlistWithRoot("/Applications/n2n/n2n-nexus-host", "/Users/ann/nexus/host")
+	withRoot := TrayLaunchAgentPlist("/Applications/n2n/n2n-nexus-host", "/Users/ann/nexus/host")
 	if got := plistStrings(t, withRoot); strings.Join(got, "|") != "io.n2ns.n2n-nexus-host.tray|/Applications/n2n/n2n-nexus-host|--root|/Users/ann/nexus/host|Aqua" {
 		t.Fatal(got)
 	}
@@ -206,21 +206,21 @@ func TestSystemdUnit(t *testing.T) {
 }
 
 func TestDesktopEntry(t *testing.T) {
-	s := DesktopEntry(`/home/ann/my apps/n2n-nexus-host`)
+	s := DesktopEntry(`/home/ann/my apps/n2n-nexus-host`, "")
 	mustContain(t, s, "[Desktop Entry]\n", "Type=Application\n", `Exec="/home/ann/my apps/n2n-nexus-host"`+"\n", "X-GNOME-Autostart-enabled=true\n")
-	withRoot := DesktopEntryWithRoot(`/home/ann/my apps/n2n-nexus-host`, `/home/ann/nexus/host`)
+	withRoot := DesktopEntry(`/home/ann/my apps/n2n-nexus-host`, `/home/ann/nexus/host`)
 	mustContain(t, withRoot, `Exec="/home/ann/my apps/n2n-nexus-host" "--root" "/home/ann/nexus/host"`+"\n")
 	// A backslash is escaped for the Exec quoting, then again for the string value.
 	if q := desktopExecQuote(`a\b$c%d`); q != `"a\\\\b\\$c%%d"` {
 		t.Fatal(q)
 	}
-	if WindowsRunValue(`C:\Program Files\n2n\n2n-nexus-host.exe`) != `"C:\Program Files\n2n\n2n-nexus-host.exe"` {
+	if WindowsRunValue(`C:\Program Files\n2n\n2n-nexus-host.exe`, "") != `"C:\Program Files\n2n\n2n-nexus-host.exe"` {
 		t.Fatal("run value must be quoted")
 	}
-	if got := WindowsRunValueWithRoot(`C:\Nexus\n2n-nexus-host-tray.exe`, `C:\Users\ann\AppData\Roaming\nexus\host`); got != `"C:\Nexus\n2n-nexus-host-tray.exe" --root "C:\Users\ann\AppData\Roaming\nexus\host"` {
+	if got := WindowsRunValue(`C:\Nexus\n2n-nexus-host-tray.exe`, `C:\Users\ann\AppData\Roaming\nexus\host`); got != `"C:\Nexus\n2n-nexus-host-tray.exe" --root "C:\Users\ann\AppData\Roaming\nexus\host"` {
 		t.Fatal(got)
 	}
-	if got := WindowsRunValueWithRoot(`C:\Nexus\n2n-nexus-host-tray.exe`, `D:\`); got != `"C:\Nexus\n2n-nexus-host-tray.exe" --root "D:\."` {
+	if got := WindowsRunValue(`C:\Nexus\n2n-nexus-host-tray.exe`, `D:\`); got != `"C:\Nexus\n2n-nexus-host-tray.exe" --root "D:\."` {
 		t.Fatal(got)
 	}
 }

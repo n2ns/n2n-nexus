@@ -32,9 +32,10 @@ func currentDraft(tx *sql.Tx, meetingID string) (d draftRow, ok bool, err error)
 	return d, err == nil, err
 }
 
-// approverIDs lists the required approvers of the meeting's current draft, in the order they were added.
-func approverIDs(tx *sql.Tx, meetingID string) ([]string, error) {
-	rows, err := tx.Query(`SELECT member_id FROM meeting_approvers WHERE meeting_id = ? ORDER BY rowid`, meetingID)
+// requiredApprovers lists the required approvers of the meeting's current draft
+// besides exclude (the seat, or ""), in the order they were added.
+func requiredApprovers(tx *sql.Tx, meetingID, exclude string) ([]string, error) {
+	rows, err := tx.Query(`SELECT member_id FROM meeting_approvers WHERE meeting_id = ? AND member_id != ? ORDER BY rowid`, meetingID, exclude)
 	return store.Append([]string{}, rows, err, store.ScanString)
 }
 
@@ -96,14 +97,8 @@ func loadApprovals(tx *sql.Tx, meetingID string, row int64, current bool) (appro
 		a.Seat = &seatStance{ID: seat}
 	}
 	if current {
-		ids, err := approverIDs(tx, meetingID)
-		if err != nil {
+		if a.Required, err = requiredApprovers(tx, meetingID, seat); err != nil {
 			return a, err
-		}
-		for _, id := range ids {
-			if id != seat {
-				a.Required = append(a.Required, id)
-			}
 		}
 	}
 	rows, err := tx.Query(`SELECT member_id, stance, COALESCE(note, '') FROM meeting_stances
@@ -163,17 +158,8 @@ func consensusOn(tx *sql.Tx, meetingID, exclude string) (d draftRow, ok bool, re
 	if d, ok, err = currentDraft(tx, meetingID); err != nil || !ok {
 		return d, ok, nil, false, err
 	}
-	ids, err := approverIDs(tx, meetingID)
-	if err != nil {
-		return d, ok, nil, false, err
-	}
-	for _, id := range ids {
-		if id != exclude {
-			required = append(required, id)
-		}
-	}
-	if len(required) < 2 {
-		return d, ok, required, false, nil
+	if required, err = requiredApprovers(tx, meetingID, exclude); err != nil || len(required) < 2 {
+		return d, ok, required, false, err
 	}
 	rows, err := tx.Query(`SELECT member_id, stance, identity_kind FROM meeting_stances WHERE meeting_id = ? AND message_id = ? AND withdrawn = 0`, meetingID, d.row)
 	if err != nil {
@@ -297,7 +283,7 @@ func (c *Core) approversChanged(tx *sql.Tx, meetingID, byID string, d draftRow) 
 	if err != nil {
 		return false, false, err
 	}
-	_, _, required, _, err := consensusOn(tx, meetingID, seat)
+	required, err := requiredApprovers(tx, meetingID, seat)
 	if err != nil {
 		return false, false, err
 	}
@@ -315,9 +301,6 @@ func (c *Core) approversChanged(tx *sql.Tx, meetingID, byID string, d draftRow) 
 
 // afterMeetingChange tells the notifier, after the commit, about a new message and a close.
 func (c *Core) afterMeetingChange(meetingID, byID string, posted, closed bool) {
-	if c.d.Meetings == nil {
-		return
-	}
 	if posted {
 		c.d.Meetings.MeetingUpdated(meetingID)
 	}

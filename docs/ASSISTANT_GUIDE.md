@@ -49,8 +49,7 @@ Project IDs should follow the `[prefix]_[name]` convention (the schema accepts `
 ```
 sync_project_assets(manifest, internalDocs)   → sync full project data
 update_project(projectId, patch)              → partial update of manifest fields
-rename_project(oldId, newId)                  → rename and cascade-update project relations and assets
-upload_project_asset(projectId, fileName, base64Content) → upload a binary file to the project store
+rename_project(oldId, newId)                  → rename and cascade-update project relations
 ```
 
 All write tools run synchronously and return their result directly.
@@ -59,7 +58,7 @@ All write tools run synchronously and return their result directly.
 
 In Claude Code, Codex, pi and Google Antigravity with the n2n-nexus hooks installed, every conversation is a session you can hand work to or message directly. `assign_task` hands independent work to a conversation as a task (section 6); `send`, `read` and `reply` are direct messages between conversations; global chat and meetings use `send_message` and `read_messages` (section 4). Sessions are identified by their name or session id, `claude:<id>`, `codex:<id>`, `pi:<id>`, `antigravity:<id>`, `sixer:<id>` or `web:<site>/<id>`. In Antigravity, when a `[n2n-nexus]` notice says the message waiter of your conversation is not running, start `n2n-nexus hook antigravity --wait` (as the n2n-nexus rule writes it) as a background command once, and never wait for it or stop it: it wakes your conversation when a message arrives.
 
-AI Worker uses `sixer:worker`. Check a saved ID with `peers({ ids: [id] })`. A session in `known` can be offline and still receive messages when it resumes. An unknown or uninstalled ID gives HTTP 410 on `send` or `assign_task`. Find the current recipient before retrying.
+AI Worker uses `ai-worker:worker`. Check a saved ID with `peers({ ids: [id] })`. A session in `known` can be offline and still receive messages when it resumes. An unknown or uninstalled ID gives HTTP 410 on `send` or `assign_task`. Find the current recipient before retrying.
 
 If you need to retry `send` or a new `assign_task` after losing a response, use the same `requestId` as in the first call from the same session. Choose a fresh ID for each new request. Omit `requestId` when assigning an existing `taskId`.
 
@@ -129,7 +128,7 @@ report_task(taskId, dispatchId, expectedRevision, status, report, result_uri?) �
 get_task(taskId)                                     → query the task, current dispatch and history
 list_tasks(status?, project?, assigneeId?, dispatchStatus?) → filter the task list
 update_task(taskId, status?, progress?, result_uri?, error_message?, metadata?) → update a self-managed task
-cancel_task(taskId)                                  → cancel a pending or running task
+cancel_task(taskId)                                  → cancel a pending or running task; an assignee that knows of it is told
 ```
 
 Hand independent work to another conversation with `assign_task({ to, brief, title, project })`: it creates the task and assigns it in one call, and a conversation that is already online needs no launch. Use the repository name as the shared project key and put the work and acceptance criteria in the brief. After assigning, go on with the work that does not depend on the report, and read the report before you treat the work as done. The receipt's `note` says when the recipient is not listening. You get no message when it accepts (`get_task`, `list_tasks` and `peers` show that); you are told if it has not accepted within two minutes, so you can wait or reassign, and its blocked and final reports reach you as messages. When receiving an assignment, report it with `report_task` as its message says: `accepted` when you start, then `blocked`, `accepted` again or the outcome, with the revision the message gives for the first report and then the revision each report returns (`get_task` shows the current dispatch too). Keep a report within 2400 characters and put a longer result into a file whose path goes into `result_uri`, and attach verification evidence to the final report. The report tool sends a blocked or final report to the owner; `accepted` only updates the task. See the [task contract](TOOLS_REFERENCE.md#task-management).

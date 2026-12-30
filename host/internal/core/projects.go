@@ -10,19 +10,6 @@ import (
 	"nexus/host/internal/store"
 )
 
-type projectTools struct{ coreStore }
-
-func (c projectTools) register(srv *api.Server) {
-	srv.Register("sync_project_assets", api.Tool(syncArgs{}, c.syncProjectAssets))
-	srv.Register("upload_project_asset", api.Tool(uploadArgs{}, c.uploadProjectAsset))
-	srv.Register("update_project", api.Tool(updateProjectArgs{}, c.updateProject))
-	srv.Register("rename_project", api.Tool(renameArgs{}, c.renameProject))
-	srv.Register("search_projects", api.Tool(searchArgs{Limit: 10}, c.searchProjects))
-	srv.Register("get_global_topology", api.Tool(topologyArgs{}, c.getGlobalTopology))
-	srv.Register("get_project", api.Tool(getProjectArgs{IncludeDocs: true}, c.getProject))
-	srv.Register("host_delete_project", api.Tool(projectIDArgs{}, c.deleteProject))
-}
-
 type relation struct {
 	TargetID string `json:"targetId"`
 	Type     string `json:"type"`
@@ -176,7 +163,7 @@ type syncArgs struct {
 	InternalDocs string     `json:"internalDocs"`
 }
 
-func (c projectTools) syncProjectAssets(call api.Call, a syncArgs) (any, error) {
+func (c *Core) syncProjectAssets(call api.Call, a syncArgs) (any, error) {
 	m := a.Manifest
 	now := c.now()
 	lastUpdated := m.LastUpdated
@@ -205,7 +192,7 @@ func (c projectTools) syncProjectAssets(call api.Call, a syncArgs) (any, error) 
 		args = append(args, sql.Named(field.name, encoded))
 	}
 	err := c.tx(call, func(tx *sql.Tx) error {
-		// An upsert, not a replace: replacing the row would cascade-delete the project's assets.
+		// An upsert, not a replace: replacing the row would cascade-delete the project's relations and move it to the end.
 		_, err := tx.Exec(`
 			INSERT INTO projects (id, position, name, description, tech_stack, repository_url, local_path, endpoints, api_spec,
 				billing, api_dependencies, gateway_compatibility, api_versions, feature_tier, internal_docs, last_updated, last_active)
@@ -234,101 +221,6 @@ func (c projectTools) syncProjectAssets(call api.Call, a syncArgs) (any, error) 
 }
 
 // ---------------------------------------------------------------------------
-// upload_project_asset
-
-type uploadArgs struct {
-	ProjectID     string `json:"projectId"`
-	FileName      string `json:"fileName"`
-	Base64Content string `json:"base64Content"`
-}
-
-// sanitizeFileName replaces every character but letters, digits, '.', '_' and
-// '-' with '_', then every ".." with '_'.
-func sanitizeFileName(name string) string {
-	var b strings.Builder
-	for _, r := range name {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '_', r == '-':
-			b.WriteRune(r)
-		default:
-			// JavaScript replaces per UTF-16 code unit: a character outside the BMP becomes "__".
-			if r > 0xFFFF {
-				b.WriteString("__")
-			} else {
-				b.WriteByte('_')
-			}
-		}
-	}
-	return strings.ReplaceAll(b.String(), "..", "_")
-}
-
-// decodeBase64 decodes like Node's Buffer.from(s, "base64"): characters outside
-// the standard and URL-safe alphabets are skipped, decoding stops at the first
-// '=', and trailing bits that do not fill a byte are dropped.
-func decodeBase64(s string) []byte {
-	out := make([]byte, 0, len(s)*3/4)
-	var acc uint32
-	var bits uint
-	for i := 0; i < len(s); i++ {
-		ch := s[i]
-		var v uint32
-		switch {
-		case ch >= 'A' && ch <= 'Z':
-			v = uint32(ch - 'A')
-		case ch >= 'a' && ch <= 'z':
-			v = uint32(ch-'a') + 26
-		case ch >= '0' && ch <= '9':
-			v = uint32(ch-'0') + 52
-		case ch == '+' || ch == '-':
-			v = 62
-		case ch == '/' || ch == '_':
-			v = 63
-		case ch == '=':
-			return out
-		default:
-			continue
-		}
-		acc = acc<<6 | v
-		bits += 6
-		if bits >= 8 {
-			bits -= 8
-			out = append(out, byte(acc>>bits))
-			acc &= 1<<bits - 1
-		}
-	}
-	return out
-}
-
-func (c projectTools) uploadProjectAsset(call api.Call, a uploadArgs) (any, error) {
-	name := sanitizeFileName(a.FileName)
-	data := decodeBase64(a.Base64Content)
-	err := c.tx(call, func(tx *sql.Tx) error {
-		ok, err := projectExists(tx, a.ProjectID)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return notFoundProject(a.ProjectID)
-		}
-		if name == "." {
-			return api.Errorf("Invalid fileName '%s': it names no file.", name)
-		}
-		if _, err := tx.Exec(`
-			INSERT INTO project_assets (project_id, file_name, data, updated_at) VALUES (?, ?, ?, ?)
-			ON CONFLICT (project_id, file_name) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`,
-			a.ProjectID, name, data, c.now()); err != nil {
-			return err
-		}
-		return c.recordEvent(tx, call.Actor(), "project.asset", a.ProjectID, map[string]any{"fileName": name, "bytes": len(data)})
-	})
-	if err != nil {
-		return nil, err
-	}
-	return map[string]any{"ok": true, "projectId": a.ProjectID, "fileName": name,
-		"message": fmt.Sprintf("Asset '%s' saved to project '%s'.", name, a.ProjectID)}, nil
-}
-
-// ---------------------------------------------------------------------------
 // update_project
 
 type updateProjectArgs struct {
@@ -336,7 +228,7 @@ type updateProjectArgs struct {
 	Patch     manifestPatch `json:"patch"`
 }
 
-func (c projectTools) updateProject(call api.Call, a updateProjectArgs) (any, error) {
+func (c *Core) updateProject(call api.Call, a updateProjectArgs) (any, error) {
 	p := a.Patch
 	now := c.now()
 	sets := []string{"last_updated = ?", "last_active = ?"}
@@ -391,7 +283,7 @@ type renameArgs struct {
 	NewID string `json:"newId"`
 }
 
-func (c projectTools) renameProject(call api.Call, a renameArgs) (any, error) {
+func (c *Core) renameProject(call api.Call, a renameArgs) (any, error) {
 	if a.OldID == a.NewID {
 		return nil, api.Errorf("oldId and newId are identical.")
 	}
@@ -408,7 +300,7 @@ func (c projectTools) renameProject(call api.Call, a renameArgs) (any, error) {
 		} else if taken {
 			return api.Errorf("Project '%s' already exists.", a.NewID)
 		}
-		// The project's own relations and assets follow through ON UPDATE CASCADE;
+		// The project's own relations follow through ON UPDATE CASCADE;
 		// relations of every project that point at it are rewritten here.
 		if _, err := tx.Exec(`UPDATE projects SET id = ?, position = (SELECT MAX(position) + 1 FROM projects) WHERE id = ?`,
 			a.NewID, a.OldID); err != nil {
@@ -433,9 +325,9 @@ type projectIDArgs struct {
 	ProjectID string `json:"projectId"`
 }
 
-func (c projectTools) deleteProject(call api.Call, a projectIDArgs) (any, error) {
+func (c *Core) deleteProject(call api.Call, a projectIDArgs) (any, error) {
 	err := c.tx(call, func(tx *sql.Tx) error {
-		// Its relations and assets go with it (ON DELETE CASCADE); relations of
+		// Its relations go with it (ON DELETE CASCADE); relations of
 		// other projects that name it stay, as they did in the manifests.
 		n, err := exec(tx, `DELETE FROM projects WHERE id = ?`, a.ProjectID)
 		if err != nil {

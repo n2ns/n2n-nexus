@@ -21,7 +21,7 @@ import { ANTIGRAVITY_WAIT_ENV } from "./hook.js";
 import { machineInfo } from "./machine.js";
 import { hookEndpoint, isOurs, parseAntigravityHookCommand } from "./hook-command.js";
 import { configFile, linkTarget, readConfig, readJsonObject, replaceFile } from "./hook-config.js";
-import { CLIENT_COMMANDS, type CommandClient } from "./install.js";
+import { CLIENT_COMMANDS } from "./install.js";
 import { type LaunchRecord, readReceipt, readRecord, receiptFile, recordFile, writeJsonAtomic } from "./launch-files.js";
 import { localTimestamp } from "./local-time.js";
 import { piExtensionFile, readPiExtension, readPiExtensionFile } from "./pi.js";
@@ -182,7 +182,7 @@ export function trustClaude(worktree: string): void {
 }
 
 /** The client's command line in the pane: its widest permissions, trust for this run where it keeps no record, the prompt last. */
-function clientArgv(client: CommandClient, prompt: string, worktree: string, repo: string): string[] {
+function clientArgv(client: HookClient, prompt: string, worktree: string, repo: string): string[] {
     switch (client) {
         case "claude": return ["claude", "--permission-mode", "bypassPermissions", "--allowedTools", "mcp__n2n-nexus__*", "--", prompt];
         case "codex": return ["codex", "--dangerously-bypass-approvals-and-sandbox", "--", prompt];
@@ -220,7 +220,7 @@ export async function runLaunch(argv: string[]): Promise<number> {
             throw new LaunchError(`${(error as Error).message}\n${LAUNCH_USAGE}`);
         }
         const { repo: repoArg, base, client, task: taskId, prompt } = options;
-        if (typeof repoArg !== "string" || typeof base !== "string" || typeof taskId !== "string" || typeof prompt !== "string" || !isHookClient(client) || client === "sixer") throw new LaunchError(LAUNCH_USAGE);
+        if (typeof repoArg !== "string" || typeof base !== "string" || typeof taskId !== "string" || typeof prompt !== "string" || !isHookClient(client)) throw new LaunchError(LAUNCH_USAGE);
 
         // 1. Checks.
         if (process.platform === "win32") throw new LaunchError("launch needs tmux, which native Windows does not have: run it in WSL");

@@ -11,7 +11,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"strconv"
@@ -41,7 +43,7 @@ const AddressLimitFactor = 5
 const UnknownInstance = "unknown"
 
 // Caller is who calls a tool, as the MCP adapter read it from the request _meta;
-// Sixer, which calls the host itself, names its own session.
+// a direct client, which calls the host itself, names its own session.
 type Caller struct {
 	Client    string `json:"client"`
 	ToolUseID string `json:"toolUseId,omitempty"`
@@ -144,8 +146,52 @@ type MeetingNotifier interface {
 	MeetingClosed(meetingID, byID string)
 	// MeetingNotice gives each of the sessions to one notice from the meeting;
 	// active members are woken with it, others see it at their next hook.
-	MeetingNotice(meetingID string, to []string, text string)
+	// data says what text is about; its MeetingID is filled in.
+	MeetingNotice(meetingID string, to []string, text string, data NoticeData)
 }
+
+// SessionNotifier tells a conversation something from the host that needs no
+// reply and wakes it. Call it after the change is committed, outside any store
+// transaction. A conversation that is not known any more is left out.
+type SessionNotifier interface {
+	SessionNotice(sessionID, text string, data NoticeData)
+}
+
+// NoticeData is what a notice is about, as data beside its text for a model
+// (contract/hook.json, schemas.wakeOutput). What does not apply is empty.
+type NoticeData struct {
+	// Type is one of the Notice constants, "" for a notice from before the data was kept.
+	Type       string `json:"type"`
+	TaskID     string `json:"taskId,omitempty"`
+	DispatchID string `json:"dispatchId,omitempty"`
+	MessageID  string `json:"messageId,omitempty"`
+	MeetingID  string `json:"meetingId,omitempty"`
+	// Draft is the number of the draft in the meeting, which the tool stance takes as messageId.
+	Draft  int64  `json:"draft,omitempty"`
+	Stance string `json:"stance,omitempty"`
+	// Session is the session the notice is about, Name its name then; Offline: it was offline then.
+	Session string `json:"session,omitempty"`
+	Name    string `json:"name,omitempty"`
+	Offline bool   `json:"offline"`
+}
+
+const (
+	// NoticeSessionDone: a session finished its turn, or went offline (Offline), as asked for with notifyWhenIdle.
+	NoticeSessionDone = "sessionDone"
+	// NoticeTaskNotAccepted: a session has not accepted a task in time.
+	NoticeTaskNotAccepted = "taskNotAccepted"
+	// NoticeMessageExpired: a message expired before its recipient, the session, read it.
+	NoticeMessageExpired = "messageExpired"
+	// NoticeTaskCancelled: the session, which assigned the task to the recipient, cancelled it.
+	NoticeTaskCancelled = "taskCancelled"
+	NoticeMeetingEnded  = "meetingEnded"
+	// NoticeStanceNeeded: a draft waits for the stance of the recipient.
+	NoticeStanceNeeded = "stanceNeeded"
+	// NoticeStanceMissing: a draft of the recipient still waits for the stances of others.
+	NoticeStanceMissing = "stanceMissing"
+	// NoticeStanceTaken: the session took a stance on a draft of the recipient.
+	NoticeStanceTaken = "stanceTaken"
+)
 
 // Cleaner removes the old rows of the conversations (internal/agents) for
 // the host's cleanup; with dryRun it only reports what it would remove.
@@ -196,7 +242,7 @@ func Errorf(format string, args ...any) error {
 	return &ToolError{Message: fmt.Sprintf(format, args...)}
 }
 
-// Options configure a Server.
+// Options configure a Server; every function and Modules are required.
 type Options struct {
 	Version      string
 	Contract     *protocol.Contract
@@ -205,21 +251,18 @@ type Options struct {
 	RateLimit    float64
 	RateBurst    float64
 	Logger       *log.Logger
-	// Health adds fields to GET /health (the agents' session count), nil for none.
+	// Health adds fields to GET /health (the agents' session count).
 	Health func() map[string]any
-	// Sessions lists the online sessions for GET /api/sessions (read-only), nil for none.
+	// Sessions lists the online sessions for GET /api/sessions (read-only).
 	Sessions func() ([]OnlineSession, error)
 	// SessionOf names the conversation a caller belongs to, "" when it cannot be
-	// identified; tool calls are then limited per conversation instead of per
-	// instance. Nil limits every call per instance.
+	// identified; tool calls are then limited per conversation instead of per instance.
 	SessionOf func(c *Caller) string
 	// LinkClosed is told which sessions sent hook events on a link that ended.
 	// Not those that have since moved to another link.
 	LinkClosed func(ids []string)
 	// Modules keeps the data of modules, reached on a link.
 	Modules *modules.Data
-	// Relays are the addresses of the relays the host is paired with, nil for none.
-	Relays func() []string
 }
 
 // Server routes requests to the registered tools and hook handler.
@@ -363,40 +406,23 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// A GET with a body: nobody reads it, so the connection cannot be used again.
+	if r.Method == http.MethodGet && path != linkPath && (r.ContentLength != 0 || len(r.TransferEncoding) > 0) {
+		w.Header().Set("Connection", "close")
+	}
 	switch {
 	case r.Method == http.MethodGet && path == "/health":
-		if r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
-			w.Header().Set("Connection", "close")
-		}
 		body := map[string]any{}
-		if s.opts.Health != nil {
-			for k, v := range s.opts.Health() {
-				body[k] = v
-			}
-		}
-		for k, v := range map[string]any{"ok": true, "service": "n2n-nexus", "version": s.opts.Version, "contractVersion": s.opts.Contract.Version} {
-			body[k] = v
-		}
+		maps.Copy(body, s.opts.Health())
+		maps.Copy(body, map[string]any{"ok": true, "service": "n2n-nexus", "version": s.opts.Version, "contractVersion": s.opts.Contract.Version})
 		writeJSON(w, 200, body, nil)
 	case r.Method == http.MethodGet && path == "/api/tools":
-		if r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
-			w.Header().Set("Connection", "close")
-		}
 		writeJSON(w, 200, s.toolList(), map[string]string{"X-Nexus-Tools": toolsRevision})
 	case r.Method == http.MethodGet && path == "/api/sessions":
-		if r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
-			w.Header().Set("Connection", "close")
-		}
-		list := []OnlineSession{}
-		if s.opts.Sessions != nil {
-			got, err := s.opts.Sessions()
-			if err != nil {
-				writeCloseError(w, &httpError{status: http.StatusInternalServerError, message: err.Error()})
-				return
-			}
-			if got != nil {
-				list = got
-			}
+		list, err := s.opts.Sessions()
+		if err != nil {
+			writeCloseError(w, &httpError{status: http.StatusInternalServerError, message: err.Error()})
+			return
 		}
 		writeJSON(w, 200, map[string]any{"sessions": list}, nil)
 	case r.Method == http.MethodPost && path == "/api/tools/call":
@@ -456,9 +482,9 @@ func (s *Server) toolCall(ctx context.Context, body []byte) (map[string]any, *ht
 		return nil, &httpError{status: 404, message: fmt.Sprintf("Unknown tool: '%s'", req.Tool)}
 	}
 	instance, _ := req.InstanceID.(string)
-	caller := parseCaller(req.Caller)
+	caller := s.parseCaller(req.Caller)
 	session := ""
-	if caller != nil && s.opts.SessionOf != nil {
+	if caller != nil {
 		session = s.opts.SessionOf(caller)
 	}
 	switch {
@@ -508,7 +534,7 @@ func (s *Server) toolCall(ctx context.Context, body []byte) (map[string]any, *ht
 	return map[string]any{"ok": true, "result": json.RawMessage(raw)}, nil
 }
 
-func parseCaller(raw json.RawMessage) *Caller {
+func (s *Server) parseCaller(raw json.RawMessage) *Caller {
 	if len(raw) == 0 {
 		return nil
 	}
@@ -523,10 +549,6 @@ func parseCaller(raw json.RawMessage) *Caller {
 		return &Caller{Client: "codex", SessionID: c.SessionID, ThreadID: c.ThreadID}
 	case c.Client == "antigravity" && c.SessionID != "":
 		return &Caller{Client: "antigravity", SessionID: c.SessionID, RootSessionID: c.RootSessionID}
-	case c.Client == "sixer" && c.SessionID != "":
-		return &Caller{Client: "sixer", SessionID: c.SessionID}
-	case c.Client == "web" && c.SessionID != "":
-		return &Caller{Client: "web", SessionID: c.SessionID}
 	case c.Client == "pi" && len(c.ClientPIDs) > 0 && len(c.ClientPIDs) <= maxCallerPIDs && c.Machine != nil && c.Machine.Hostname != "":
 		for _, pid := range c.ClientPIDs {
 			if pid <= 0 {
@@ -534,6 +556,8 @@ func parseCaller(raw json.RawMessage) *Caller {
 			}
 		}
 		return &Caller{Client: "pi", ClientPIDs: c.ClientPIDs, Machine: c.Machine}
+	case c.SessionID != "" && s.opts.Contract.Hook.DirectClient(c.Client):
+		return &Caller{Client: c.Client, SessionID: c.SessionID}
 	}
 	// A malformed caller names no session: direct-message tools then refuse, every other tool ignores it.
 	return nil
@@ -564,8 +588,8 @@ func (s *Server) hookCall(ctx context.Context, body []byte) (map[string]any, *ht
 		Client string         `json:"client"`
 		Input  map[string]any `json:"input"`
 	}
-	if err := json.Unmarshal(body, &req); err != nil || req.Input == nil || (req.Client != "claude" && req.Client != "codex" && req.Client != "pi" && req.Client != "antigravity" && req.Client != "sixer" && req.Client != "web") {
-		return nil, &httpError{status: 400, message: "Invalid hook request: expected {client: \"claude\" | \"codex\" | \"pi\" | \"antigravity\" | \"sixer\" | \"web\", input: object}"}
+	if err := json.Unmarshal(body, &req); err != nil || req.Input == nil || !s.opts.Contract.Hook.ClientName(req.Client) {
+		return nil, &httpError{status: 400, message: "Invalid hook request: expected {client: string, input: object}, the client starting with a lowercase letter, followed by up to 31 lowercase letters, digits and hyphens"}
 	}
 	if session, _ := req.Input["session_id"].(string); session != "" {
 		if wait := s.hooks.Take("session:" + req.Client + ":" + session); wait > 0 {
@@ -605,7 +629,7 @@ func readBody(w http.ResponseWriter, r *http.Request) ([]byte, *httpError) {
 	}
 	rc := http.NewResponseController(w)
 	_ = rc.SetReadDeadline(time.Now().Add(bodyReadTimeout))
-	body, err := readAll(http.MaxBytesReader(nil, r.Body, MaxBodyBytes))
+	body, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, MaxBodyBytes))
 	if err != nil {
 		var mbe *http.MaxBytesError
 		if errors.As(err, &mbe) {

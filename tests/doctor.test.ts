@@ -37,7 +37,7 @@ let codexCommand: string;
 
 async function run(args: string[], endpoint = hostEndpoint, PATH = process.env.PATH): Promise<{ code: number | null; stdout: string; stderr: string }> {
     const { code, stdout, stderr } = await runCli(["doctor", ...args], {
-        env: { SystemRoot: process.env.SystemRoot, PATH, HOME: dir, USERPROFILE: dir, CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: codexHome, PI_CODING_AGENT_DIR: piAgentDir, NEXUS_CONFIG: path.join(dir, "six", "config.json"), NEXUS_ENDPOINT: endpoint, NEXUS_CODEX_COMMAND: codexCommand }
+        env: { SystemRoot: process.env.SystemRoot, PATH, HOME: dir, USERPROFILE: dir, CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: codexHome, PI_CODING_AGENT_DIR: piAgentDir, NEXUS_ENDPOINT: endpoint, NEXUS_CODEX_COMMAND: codexCommand }
     });
     return { code, stdout, stderr };
 }
@@ -468,88 +468,8 @@ describe("doctor", () => {
         }
     });
 
-    it("checks the hooks of Sixer, the hook that wakes a waiting task and the MCP server beside its settings file", async () => {
-        const sixDir = path.join(dir, "six");
-        const command = `${hookCommand("sixer")} --endpoint ${hostEndpoint}`;
-        const write = (wait: Record<string, unknown>, env: Record<string, string>) => {
-            fs.mkdirSync(sixDir, { recursive: true });
-            const entry = { type: "command", command, timeout: 10 };
-            fs.writeFileSync(path.join(sixDir, "hooks.json"), JSON.stringify({ hooks: { SessionStart: [{ hooks: [entry] }], Stop: [{ hooks: [entry] }, { hooks: [{ type: "command", command: `${command} --wait`, ...wait }] }] } }));
-            fs.writeFileSync(path.join(sixDir, "mcp.json"), JSON.stringify({ mcpServers: { other: { command: "x" }, "n2n-nexus": { command: NODE, args: MCP_ARGS, env } } }));
-        };
-        const wait = { asyncRewake: true, timeout: HOOK.timing.waitHookTimeoutSec };
-        // Sixer has taken the values of the server's environment out of the file: the endpoint is the hooks' one,
-        // and no other host is asked (NEXUS_ENDPOINT names one that does not answer).
-        write(wait, { NEXUS_ENDPOINT: "", PATH: "" });
-        const closed = `http://127.0.0.1:${await closedPort()}`;
-        let result = await run(["sixer"], closed);
-        expect(result).toMatchObject({ code: 0, stderr: "" });
-        expect(result.stdout).toContain(`sixer\n  ok   hook Node ${NODE}: v${process.versions.node}`);
-        expect(result.stdout).toContain(`ok   hook entry ${ENTRY}: ok`);
-        expect(result.stdout).toContain(`ok   Stop background wait hook in ${path.join(sixDir, "hooks.json")}: timeout ${HOOK.timing.waitHookTimeoutSec} s`);
-        expect(result.stdout).toContain(`ok   MCP npx ${NPX}: ok`);
-        expect(result.stdout).not.toContain("instructions");
-        expect(result.stdout.endsWith(hostOk())).toBe(true);
-        expect(result.stdout).not.toContain(closed);
-
-        // As install wrote it, before Sixer has read the file: the endpoint is there.
-        write(wait, { NEXUS_ENDPOINT: hostEndpoint, PATH: "/bin" });
-        expect(await run(["sixer"], closed)).toMatchObject({ code: 0 });
-
-        write({ timeout: 10 }, {});
-        result = await run(["sixer"]);
-        expect(result.code).toBe(1);
-        expect(result.stdout).toContain(`FAIL Stop background wait hook in ${path.join(sixDir, "hooks.json")}: not an asyncRewake hook`);
-        expect(result.stdout).toContain('fix: run "n2n-nexus install sixer" again');
-    });
-
-    it("notes a file of Sixer it cannot parse without failing a check of every client or printing any of it, and fails a check of Sixer", async () => {
-        const sixDir = path.join(dir, "six");
-        fs.mkdirSync(sixDir, { recursive: true });
-        // Sixer carries on without a hooks.json it cannot read, so the user may not know of it.
-        for (const [name, other] of [["hooks.json", "mcp.json"], ["mcp.json", "hooks.json"]]) {
-            fs.rmSync(path.join(sixDir, other), { force: true });
-            fs.writeFileSync(path.join(sixDir, name), `{"hooks": {}, "env": {"TOKEN": 'sk-secret-value'}}`);
-            const all = await run([]);
-            expect(all.code, all.stdout + all.stderr).toBe(0);
-            expect(all.stdout).toContain(`sixer\n  note: not checked: ${path.join(sixDir, name)} is not valid JSON`);
-            expect(all.stdout.endsWith(hostOk())).toBe(true);
-            const named = await run(["sixer"]);
-            expect(named.code).toBe(1);
-            expect(named.stderr).toContain("doctor failed");
-            for (const result of [all, named]) expect(result.stdout + result.stderr).not.toContain("sk-s");
-        }
-
-        // A broken file that names n2n-nexus was installed and no longer works: that fails every check.
-        fs.writeFileSync(path.join(sixDir, "mcp.json"), `{"mcpServers": {"n2n-nexus": {"command": 'node'}}}`);
-        const broken = await run([]);
-        expect(broken.code).toBe(1);
-        expect(broken.stderr).toContain(`doctor failed: ${path.join(sixDir, "mcp.json")} is not valid JSON`);
-        fs.rmSync(path.join(sixDir, "mcp.json"));
-
-        // The updater reads every client's hooks: a broken hooks.json of Sixer that holds none of ours is not in its way.
-        const { registeredHooks } = await import("../src/cli/registered-hooks.js");
-        vi.stubEnv("HOME", dir);
-        vi.stubEnv("USERPROFILE", dir);
-        vi.stubEnv("CLAUDE_CONFIG_DIR", claudeDir);
-        vi.stubEnv("CODEX_HOME", codexHome);
-        vi.stubEnv("PI_CODING_AGENT_DIR", path.join(dir, ".pi", "agent"));
-        vi.stubEnv("NEXUS_CONFIG", path.join(sixDir, "config.json"));
-        try {
-            writeClaude(hookCommand("claude"));
-            for (const text of ["", "{ // not JSON", '{"hooks": []}']) {
-                fs.writeFileSync(path.join(sixDir, "hooks.json"), text);
-                expect([...registeredHooks(ENTRY).keys()], text).toEqual(["claude"]);
-            }
-            fs.writeFileSync(path.join(sixDir, "hooks.json"), `{ // not JSON "${hookCommand("sixer")}"`);
-            expect(() => registeredHooks(ENTRY)).toThrow("not valid JSON");
-        } finally {
-            vi.unstubAllEnvs();
-        }
-    });
-
     it("reports what is not installed: only for a named client, and the missing half of a partial install", async () => {
-        expect(await run([])).toEqual({ code: 0, stdout: `claude\n  not installed\ncodex\n  not installed\npi\n  not installed\nantigravity\n  not installed\nsixer\n  not installed\n${hostOk()}`, stderr: "" });
+        expect(await run([])).toEqual({ code: 0, stdout: `claude\n  not installed\ncodex\n  not installed\npi\n  not installed\nantigravity\n  not installed\n${hostOk()}`, stderr: "" });
         const named = await run(["codex"]);
         expect(named.code).toBe(1);
         expect(named.stdout).toContain('FAIL nothing installed: run "n2n-nexus install codex".');
@@ -571,7 +491,7 @@ describe("doctor", () => {
     it("rejects an unknown client and a broken settings file", async () => {
         const usage = await run(["cursor"]);
         expect(usage.code).toBe(1);
-        expect(usage.stderr).toContain("Usage: n2n-nexus doctor [claude|codex|pi|antigravity|sixer]");
+        expect(usage.stderr).toContain("Usage: n2n-nexus doctor [claude|codex|pi|antigravity]");
 
         fs.mkdirSync(claudeDir, { recursive: true });
         fs.writeFileSync(path.join(claudeDir, "settings.json"), "{ broken");

@@ -353,7 +353,7 @@ func (a *Agents) sessionExpiry(now time.Time) store.SessionExpiry {
 	e := store.SessionExpiry{StaleBefore: store.ISO(now.Add(-ms(a.o.Contract.Hook.Timing.StaleSessionMs)))}
 	for id, deadline := range a.disconnected {
 		if !now.Before(deadline) {
-			if strings.HasPrefix(id, web+":") {
+			if client, _, _ := strings.Cut(id, ":"); a.isDirect(client) {
 				e.Expired = append(e.Expired, id) // its link carried every event: it is gone in a turn too
 			} else {
 				e.Disconnected = append(e.Disconnected, id)

@@ -44,7 +44,7 @@ func historicalDatabase(t *testing.T, version int, rows ...string) string {
 
 func assertLatestVersion(t *testing.T, s *Store) {
 	t.Helper()
-	const latest = 26
+	const latest = 28
 	var got int
 	if err := s.DB.QueryRow("PRAGMA user_version").Scan(&got); err != nil || got != latest {
 		t.Fatalf("user_version %d, want %d: %v", got, latest, err)
@@ -242,18 +242,6 @@ func TestMigrationPiClientKeepsSessions(t *testing.T) {
 	if _, err := s.DB.Exec(`INSERT INTO agent_messages (id, from_id, to_id, text, status, created_at, expires_at, expects_reply) VALUES ('m2', 'claude:1', 'nobody', 'x', 'unread', 't', 't', 0)`); err == nil {
 		t.Fatal("a message to an unknown session was stored")
 	}
-	if !strings.Contains(sessionsSQL(t, s), "'pi'") {
-		t.Fatal("client check does not allow pi")
-	}
-}
-
-func sessionsSQL(t *testing.T, s *Store) string {
-	t.Helper()
-	var text string
-	if err := s.DB.QueryRow(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'agent_sessions'`).Scan(&text); err != nil {
-		t.Fatal(err)
-	}
-	return text
 }
 
 func TestMigrationSessionExpiryKeepsActivityAndReferences(t *testing.T) {
@@ -287,7 +275,7 @@ func TestMigrationSessionExpiryKeepsActivityAndReferences(t *testing.T) {
 
 // 0011 rebuilds agent_sessions for the Antigravity client without losing a
 // session column or a row that refers to a session, and Antigravity sessions
-// can then be stored; an unknown client is still refused.
+// can then be stored.
 func TestMigrationAntigravityClientKeepsSessions(t *testing.T) {
 	dir := historicalDatabase(t, 10,
 		`INSERT INTO agent_sessions (id, client, name, note, cwd, status, listening, created_at, last_active_at, title, title_source, hostname, platform, utc_offset, label, environment, stale_from)
@@ -324,10 +312,6 @@ func TestMigrationAntigravityClientKeepsSessions(t *testing.T) {
 	if _, err := s.DB.Exec(`INSERT INTO agent_sessions (id, client, name, cwd, created_at, retained_at, hostname, platform, utc_offset)
 		VALUES ('antigravity:4', 'antigravity', 'antigravity@p#4', '/p', 't', 't', 'box', 'linux', 0)`); err != nil {
 		t.Fatal(err)
-	}
-	if _, err := s.DB.Exec(`INSERT INTO agent_sessions (id, client, name, cwd, created_at, retained_at, hostname, platform, utc_offset)
-		VALUES ('other:5', 'other', 'other@p#5', '/p', 't', 't', 'box', 'linux', 0)`); err == nil {
-		t.Fatal("a session of an unknown client was stored")
 	}
 	// Foreign keys hold against the rebuilt table.
 	if _, err := s.DB.Exec(`INSERT INTO agent_messages (id, from_id, to_id, text, status, created_at, expires_at, expects_reply) VALUES ('m2', 'antigravity:4', 'nobody', 'x', 'unread', 't', 't', 0)`); err == nil {
@@ -498,8 +482,8 @@ func TestMigrationDropsListening(t *testing.T) {
 	}
 }
 
-// 0019 lets agent_sessions hold Sixer and keeps the sessions and what refers to them.
-func TestMigrationAddsSixer(t *testing.T) {
+// Since 0026 agent_sessions holds any client. The rebuilds of the table since 0019 keep the sessions and what refers to them.
+func TestMigrationOpensTheClients(t *testing.T) {
 	dir := historicalDatabase(t, 18,
 		`INSERT INTO agent_sessions (id, client, name, note, cwd, created_at, retained_at, title, title_source, hostname, platform, utc_offset, label, environment)
 			VALUES ('claude:1', 'claude', 'lead', 'n', '/p', 'created', 'recent', 'Work', 'self', 'box', 'wsl', 420, 'lab', 'Ubuntu'),
@@ -514,7 +498,7 @@ func TestMigrationAddsSixer(t *testing.T) {
 	defer s.Close()
 	assertLatestVersion(t, s)
 	if _, err := s.DB.Exec(`INSERT INTO agent_sessions (id, client, name, cwd, created_at, retained_at, hostname, platform, utc_offset)
-		VALUES ('sixer:1', 'sixer', 'sixer@session#1', '', 't', 't', 'box', 'win32', 0)`); err != nil {
+		VALUES ('acme-bot:1', 'acme-bot', 'acme-bot@session#1', '', 't', 't', 'box', 'win32', 0)`); err != nil {
 		t.Fatal(err)
 	}
 	for q, want := range map[string]int{
@@ -530,19 +514,20 @@ func TestMigrationAddsSixer(t *testing.T) {
 	}
 }
 
-// 0026 calls the client 'mr-six' 'sixer' and keeps its sessions and what refers to them.
-func TestMigrationRenamesSixer(t *testing.T) {
+// 0026 gives the sessions of 'mr-six' to 'ai-worker' and 'sixer' and keeps them and what refers to them.
+func TestMigrationRenamesMrSix(t *testing.T) {
 	dir := historicalDatabase(t, 25,
 		`INSERT INTO agent_sessions (id, client, name, cwd, created_at, retained_at, title, hostname, platform, utc_offset, gone)
 			VALUES ('mr-six:worker', 'mr-six', 'mr-six@work#1', '/p', 't', 't', 'about mr-six', 'box', 'win32', 0, 1),
+			       ('mr-six:phone-a', 'mr-six', 'mr-six@phone#2', '/p', 't', 't', '', 'phone', 'linux', 0, 0),
 			       ('claude:1', 'claude', 'claude@mr-six#1', '/p', 't', 't', '', 'box', 'wsl', 0, 0)`,
 		`INSERT INTO agent_messages (id, from_id, to_id, text, status, created_at, expires_at, expects_reply)
 			VALUES ('m', 'mr-six:worker', 'claude:1', 'mr-six:worker did it', 'unread', 't', 't', 1)`,
 		`INSERT INTO tasks (id, status, created_at, updated_at, creator_id) VALUES ('t', 'pending', 't', 't', 'mr-six:phone-a')`,
 		`INSERT INTO task_dispatches (id, task_id, owner_id, assignee_id, assignee_name, owner_name, brief, message_id, status, updated_at)
-			VALUES ('d', 't', 'mr-six:phone-a', 'mr-six:worker', 'mr-six@work#1', 'Phone', 'b', 'm', 'assigned', 't')`,
+			VALUES ('d', 't', 'mr-six:phone-a', 'mr-six:worker', 'mr-six@work#1', 'mr-six@phone#2', 'b', 'm', 'assigned', 't')`,
 		`INSERT INTO meetings (id, topic, status, is_default, active_order, initiator, participants, created_at) VALUES ('g', 'x', 'active', 0, 1, 'mr-six:worker', '["claude:1","mr-six:worker"]', 't')`,
-		`INSERT INTO module_data (module, key, value, updated_at) VALUES ('a', 'k', '{"owner":"mr-six:phone-a"}', 't')`,
+		`INSERT INTO module_data (module, key, value, updated_at) VALUES ('a', 'k', '{"owner":"mr-six:phone-a","by":"mr-six:worker"}', 't')`,
 	)
 	s, err := Open(dir)
 	if err != nil {
@@ -551,19 +536,47 @@ func TestMigrationRenamesSixer(t *testing.T) {
 	defer s.Close()
 	assertLatestVersion(t, s)
 	for q, want := range map[string]int{
-		`SELECT COUNT(*) FROM agent_sessions WHERE id = 'sixer:worker' AND client = 'sixer' AND name = 'sixer@work#1' AND title = 'about mr-six' AND gone = 1`: 1,
-		`SELECT COUNT(*) FROM agent_sessions WHERE id = 'claude:1' AND name = 'claude@mr-six#1'`:                                                               1,
-		`SELECT COUNT(*) FROM agent_messages WHERE from_id = 'sixer:worker' AND text = 'mr-six:worker did it'`:                                                 1,
-		`SELECT COUNT(*) FROM tasks WHERE creator_id = 'sixer:phone-a'`:                                                                                        1,
-		`SELECT COUNT(*) FROM task_dispatches WHERE owner_id = 'sixer:phone-a' AND assignee_id = 'sixer:worker' AND assignee_name = 'sixer@work#1'`:            1,
-		`SELECT COUNT(*) FROM meetings WHERE initiator = 'sixer:worker' AND participants = '["claude:1","sixer:worker"]'`:                                      1,
-		`SELECT COUNT(*) FROM module_data WHERE value = '{"owner":"sixer:phone-a"}'`:                                                                           1,
-		`SELECT COUNT(*) FROM pragma_foreign_key_check`:                                                                                                        0,
+		`SELECT COUNT(*) FROM agent_sessions WHERE id = 'ai-worker:worker' AND client = 'ai-worker' AND name = 'ai-worker@work#1' AND title = 'about mr-six' AND gone = 1`:                   1,
+		`SELECT COUNT(*) FROM agent_sessions WHERE id = 'sixer:phone-a' AND client = 'sixer' AND name = 'sixer@phone#2'`:                                                                     1,
+		`SELECT COUNT(*) FROM agent_sessions WHERE id = 'claude:1' AND name = 'claude@mr-six#1'`:                                                                                             1,
+		`SELECT COUNT(*) FROM agent_messages WHERE from_id = 'ai-worker:worker' AND text = 'mr-six:worker did it'`:                                                                           1,
+		`SELECT COUNT(*) FROM tasks WHERE creator_id = 'sixer:phone-a'`:                                                                                                                      1,
+		`SELECT COUNT(*) FROM task_dispatches WHERE owner_id = 'sixer:phone-a' AND owner_name = 'sixer@phone#2' AND assignee_id = 'ai-worker:worker' AND assignee_name = 'ai-worker@work#1'`: 1,
+		`SELECT COUNT(*) FROM meetings WHERE initiator = 'ai-worker:worker' AND participants = '["claude:1","ai-worker:worker"]'`:                                                            1,
+		`SELECT COUNT(*) FROM module_data WHERE value = '{"owner":"sixer:phone-a","by":"ai-worker:worker"}'`:                                                                                 1,
+		`SELECT COUNT(*) FROM pragma_foreign_key_check`:                                                                                                                                      0,
 	} {
 		var got int
 		if err := s.DB.QueryRow(q).Scan(&got); err != nil || got != want {
 			t.Fatalf("%s = %d, want %d: %v", q, got, want, err)
 		}
+	}
+}
+
+// 0027 keeps what a report message says as data, also for the reports that wait during the upgrade.
+func TestMigrationKeepsWaitingReportsAsData(t *testing.T) {
+	dir := historicalDatabase(t, 26,
+		`INSERT INTO agent_sessions (id, client, name, cwd, created_at, retained_at, hostname, platform, utc_offset)
+			VALUES ('sixer:a', 'sixer', 'a', '', 't', 't', 'box', 'linux', 0), ('ai-worker:worker', 'ai-worker', 'w', '', 't', 't', 'box', 'linux', 0)`,
+		`INSERT INTO tasks (id, status, created_at, updated_at) VALUES ('t', 'completed', 't', 't')`,
+		`INSERT INTO task_dispatches (id, task_id, owner_id, assignee_id, assignee_name, brief, message_id, status, report, result_uri, updated_at)
+			VALUES ('d', 't', 'sixer:a', 'ai-worker:worker', 'w', 'b', 'x', 'completed', 'It''s "done".', '/r', 't')`,
+		`INSERT INTO agent_messages (id, from_id, to_id, text, status, created_at, expires_at, expects_reply) VALUES
+			('last', 'ai-worker:worker', 'sixer:a', 'Task t, dispatch d: completed.'||char(10, 10)||'It''s "done".'||char(10, 10)||'Evidence: /r', 'unread', 't', 't', 0),
+			('before', 'ai-worker:worker', 'sixer:a', 'Task t, dispatch d: blocked.'||char(10, 10)||'Which one?', 'unread', 't', 't', 0)`,
+	)
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	assertLatestVersion(t, s)
+	var report string
+	if err := s.DB.QueryRow(`SELECT report FROM agent_inbox WHERE id = 'last' AND (SELECT report FROM agent_inbox WHERE id = 'before') IS NULL`).Scan(&report); err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"taskId":"t","dispatchId":"d","status":"completed","text":"It's \"done\".","resultUri":"/r"}`; report != want {
+		t.Fatalf("report %s, want %s", report, want)
 	}
 }
 
@@ -620,5 +633,30 @@ func TestMigrationAddsMessageRequests(t *testing.T) {
 	}
 	if insert("m5", "codex:1", "codex:2") == nil {
 		t.Fatal("two messages of one conversation share a requestId")
+	}
+}
+
+// 0028 drops the files of upload_project_asset and two indexes that no query used, and keeps the projects.
+func TestMigrationDropsUnused(t *testing.T) {
+	dir := historicalDatabase(t, 26,
+		`INSERT INTO projects (id, position, name, description, tech_stack, repository_url, local_path, endpoints, api_spec, last_updated, last_active)
+			VALUES ('web_a', 1, 'A', '', '[]', '', '', '[]', '[]', 't', 't')`,
+		`INSERT INTO project_relations (project_id, position, target_id, type) VALUES ('web_a', 0, 'web_b', 'related')`,
+		`INSERT INTO project_assets (project_id, file_name, data, updated_at) VALUES ('web_a', 'a.txt', x'00', 't')`)
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	assertLatestVersion(t, s)
+	for q, want := range map[string]int{
+		`SELECT COUNT(*) FROM sqlite_schema WHERE name IN ('project_assets', 'idx_events_action', 'idx_tasks_project')`: 0,
+		`SELECT COUNT(*) FROM projects`:          1,
+		`SELECT COUNT(*) FROM project_relations`: 1,
+	} {
+		var got int
+		if err := s.DB.QueryRow(q).Scan(&got); err != nil || got != want {
+			t.Fatalf("%s = %d, want %d: %v", q, got, want, err)
+		}
 	}
 }

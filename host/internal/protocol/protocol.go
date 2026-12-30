@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -94,10 +96,20 @@ func (h Hook) DiscoveryDatagram() string {
 	return h.DiscoveryQuery + strings.Repeat(" ", max(0, h.DiscoveryQueryBytes-len(h.DiscoveryQuery)))
 }
 
+// ClientName: name has the form of a client name (schemas.clientName).
+func (h *Hook) ClientName(name string) bool { return h.clientName.MatchString(name) }
+
+// DirectClient: name is that of a direct client, a program that calls the host
+// itself: any client name but those of the hook clients.
+func (h *Hook) DirectClient(name string) bool {
+	return h.ClientName(name) && !slices.Contains(h.Clients, name)
+}
+
 // Hook mirrors contract/hook.json.
 type Hook struct {
-	ContractVersion int      `json:"contractVersion"`
-	Clients         []string `json:"clients"`
+	ContractVersion int `json:"contractVersion"`
+	// Clients are the hook clients: other programs, connected through their hooks and the npm adapter.
+	Clients []string `json:"clients"`
 	// WebExtensionID is the Chrome extension that may open /api/link from a browser.
 	WebExtensionID      string `json:"webExtensionId"`
 	MCPServerName       string `json:"mcpServerName"`
@@ -138,6 +150,7 @@ type Hook struct {
 		PeersHint               string `json:"peersHint"`
 		AssignedNotListening    string `json:"assignedNotListening"`
 		AssignmentNotAccepted   string `json:"assignmentNotAccepted"`
+		TaskCancelled           string `json:"taskCancelled"`
 		MessageHeader           string `json:"messageHeader"`
 		MessageEnd              string `json:"messageEnd"`
 		MessageReplyTo          string `json:"messageReplyTo"`
@@ -183,6 +196,12 @@ type Hook struct {
 		SubagentError           string `json:"subagentError"`
 		WaiterReminder          string `json:"waiterReminder"`
 	} `json:"texts"`
+	Schemas struct {
+		ClientName struct {
+			Pattern string `json:"pattern"`
+		} `json:"clientName"`
+	} `json:"schemas"`
+	clientName *regexp.Regexp
 }
 
 // Load parses and compiles the embedded contract.
@@ -211,6 +230,10 @@ func Load() (*Contract, error) {
 			return nil, err
 		}
 		c.byName[t.Name] = t
+	}
+	var err error
+	if c.Hook.clientName, err = regexp.Compile(c.Hook.Schemas.ClientName.Pattern); err != nil {
+		return nil, fmt.Errorf("contract/hook.json: %w", err)
 	}
 	return c, nil
 }

@@ -4,10 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
-	"strconv"
+	"slices"
 	"sync"
 	"time"
 
@@ -30,7 +31,7 @@ var linkSilence = 45 * time.Second
 // program. One that falls further behind loses its link and watches again.
 const linkBacklog = 1024
 
-// linkRequest is one frame to the host. Exactly one of Hook, Call, Data, WatchPeers, WatchTasks, Tools, Relays and Beat is set.
+// linkRequest is one frame to the host. Exactly one of Hook, Call, Data, WatchPeers, WatchTasks, Tools and Beat is set.
 type linkRequest struct {
 	ID   int64           `json:"id"`
 	Hook json.RawMessage `json:"hook"`
@@ -41,9 +42,7 @@ type linkRequest struct {
 	WatchTasks json.RawMessage `json:"watchTasks"`
 	// Tools asks for the body of GET /api/tools.
 	Tools bool `json:"tools"`
-	// Relays asks for the addresses of the relays the host is paired with.
-	Relays bool `json:"relays"`
-	Beat   bool `json:"beat"`
+	Beat  bool `json:"beat"`
 }
 
 // linkAnswer is one frame to the program: the status and the body the HTTP endpoint would answer.
@@ -91,9 +90,8 @@ func (s *Server) SetTaskWatch(fn TaskWatchFunc) {
 	s.watchTasks = fn
 }
 
-// Link is what the host does for one link, whatever carries its frames: a
-// WebSocket of its own (serveLink) or a channel of the relay's connection
-// (internal/relay).
+// Link is what the host does for one link, apart from the WebSocket that
+// carries its frames (serveLink).
 type Link struct {
 	s       *Server
 	ctx     context.Context
@@ -131,9 +129,6 @@ func (s *Server) OpenLink(address string, write func(ctx context.Context, frame 
 	}()
 	return l
 }
-
-// Done is closed when the link has ended; Close is still to be called.
-func (l *Link) Done() <-chan struct{} { return l.ctx.Done() }
 
 // End ends the link without waiting for its requests.
 func (l *Link) End() { l.cancel() }
@@ -189,14 +184,6 @@ func (l *Link) Receive(raw []byte) error {
 		l.send(map[string]any{"beat": true})
 	case req.Tools:
 		l.run(req.ID, func() (map[string]any, *httpError) { return s.toolList(), nil })
-	case req.Relays:
-		l.run(req.ID, func() (map[string]any, *httpError) {
-			addresses := []string{}
-			if s.opts.Relays != nil {
-				addresses = append(addresses, s.opts.Relays()...)
-			}
-			return map[string]any{"relays": addresses}, nil
-		})
 	case req.Hook != nil:
 		var hook struct {
 			Client string `json:"client"`
@@ -204,7 +191,11 @@ func (l *Link) Receive(raw []byte) error {
 				Session string `json:"session_id"`
 			} `json:"input"`
 		}
-		if json.Unmarshal(req.Hook, &hook) == nil && hook.Input.Session != "" {
+		parsed := json.Unmarshal(req.Hook, &hook) == nil
+		if l.refuse(req.ID, hook.Client) {
+			return nil
+		}
+		if parsed && hook.Input.Session != "" {
 			s.linkMu.Lock()
 			s.linkOf[hook.Client+":"+hook.Input.Session] = l
 			s.linkMu.Unlock()
@@ -216,6 +207,15 @@ func (l *Link) Receive(raw []byte) error {
 			return s.hookCall(l.ctx, req.Hook)
 		})
 	case req.Call != nil:
+		var call struct {
+			Caller struct {
+				Client string `json:"client"`
+			} `json:"caller"`
+		}
+		_ = json.Unmarshal(req.Call, &call)
+		if l.refuse(req.ID, call.Caller.Client) {
+			return nil
+		}
 		l.run(req.ID, func() (map[string]any, *httpError) {
 			if wait := s.addresses.Take(l.address); wait > 0 {
 				return nil, rateLimited(wait, "this client address")
@@ -227,11 +227,22 @@ func (l *Link) Receive(raw []byte) error {
 	case req.WatchTasks != nil:
 		l.watchTasks(req.ID, req.WatchTasks)
 	case req.Data != nil:
-		s.opts.Modules.Do(l.ctx, l.watcher, req.Data, func(status int, body map[string]any) { l.push(linkAnswer{req.ID, status, body}) })
+		s.opts.Modules.Do(l.watcher, req.Data, func(status int, body map[string]any) { l.push(linkAnswer{req.ID, status, body}) })
 	default:
-		l.send(linkAnswer{req.ID, http.StatusBadRequest, errorBody("Expected one of hook, call, data, watchPeers, watchTasks, tools, relays and beat")})
+		l.send(linkAnswer{req.ID, http.StatusBadRequest, errorBody("Expected one of hook, call, data, watchPeers, watchTasks, tools and beat")})
 	}
 	return nil
+}
+
+// refuse answers a frame that speaks for a session of a hook client: those
+// come from its hooks and the npm adapter, which use the HTTP endpoints. A
+// program with a link is a direct client and has a name of its own.
+func (l *Link) refuse(id int64, client string) bool {
+	if !slices.Contains(l.s.opts.Contract.Hook.Clients, client) {
+		return false
+	}
+	l.push(linkAnswer{id, http.StatusBadRequest, errorBody(fmt.Sprintf("%q is connected by its hooks; a program on a link uses a client name of its own", client))})
+	return true
 }
 
 func (l *Link) watchPeers(id int64, raw json.RawMessage) {
@@ -312,9 +323,7 @@ func (l *Link) Close() {
 		l.stopTasks()
 	}
 	l.requests.Wait()
-	if l.s.opts.Modules != nil {
-		l.s.opts.Modules.Leave(l.watcher)
-	}
+	l.s.opts.Modules.Leave(l.watcher)
 	// linkMu until they are told: an event of a session on its next link then comes after it.
 	l.s.linkMu.Lock()
 	defer l.s.linkMu.Unlock()
@@ -325,59 +334,8 @@ func (l *Link) Close() {
 			delete(l.s.linkOf, id)
 		}
 	}
-	if l.s.opts.LinkClosed != nil && len(ids) > 0 {
+	if len(ids) > 0 {
 		l.s.opts.LinkClosed(ids)
-	}
-}
-
-// CallLater runs a tool call that a device left at the relay and returns the
-// status and body of its answer. Its answer is final, so it waits where the
-// rate limits would refuse it. When ctx ends first, the status is 0.
-func (s *Server) CallLater(ctx context.Context, address string, call json.RawMessage) (int, any) {
-	for {
-		var body map[string]any
-		var e *httpError
-		if wait := s.addresses.Take(address); wait > 0 {
-			e = rateLimited(wait, "this client address")
-		} else {
-			body, e = s.toolCall(ctx, call)
-		}
-		if e == nil {
-			s.leftBehind(call)
-			return http.StatusOK, body
-		}
-		if e.status != http.StatusTooManyRequests {
-			s.leftBehind(call)
-			return e.status, errorBody(e.message)
-		}
-		wait, _ := strconv.Atoi(e.headers["Retry-After"])
-		select {
-		case <-time.After(time.Duration(wait) * time.Second):
-		case <-ctx.Done():
-			return 0, nil
-		}
-	}
-}
-
-// leftBehind: a tool call brings its session back online. The device that left
-// this one may be gone, so without a link the session has the time that the end
-// of a link leaves it.
-func (s *Server) leftBehind(call json.RawMessage) {
-	var req struct {
-		Caller json.RawMessage `json:"caller"`
-	}
-	if s.opts.LinkClosed == nil || s.opts.SessionOf == nil || json.Unmarshal(call, &req) != nil {
-		return
-	}
-	caller := parseCaller(req.Caller)
-	if caller == nil {
-		return
-	}
-	session := s.opts.SessionOf(caller)
-	s.linkMu.Lock()
-	defer s.linkMu.Unlock()
-	if session != "" && s.linkOf[session] == nil {
-		s.opts.LinkClosed([]string{session})
 	}
 }
 

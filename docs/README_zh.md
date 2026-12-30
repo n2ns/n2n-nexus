@@ -31,7 +31,7 @@ Codex 的回复会直接送到 Claude Code 的会话里。两边各自使用本�
 客户端需要 Node.js 22.14 及以上的 22.x 版本，或 23.6 及以上版本。
 
 1. 安装并启动 host `n2n-nexus-host`：用 Scoop、Homebrew 或 [Releases](https://github.com/n2ns/n2n-nexus/releases) 里的压缩包，见[安装手册第 1–2 步](INSTALL_zh.md#1-安装-host)。
-2. 在 Linux、WSL 和 macOS 上以普通用户运行 `npm install -g --prefix "$HOME/.local" n2n-nexus@latest`，将 `~/.local/bin` 放在 `PATH` 首位。Windows 上运行 `npm i -g n2n-nexus@latest`。按[第 3 步](INSTALL_zh.md#3-为-claude-codecodexpi-和-antigravity-安装客户端)逐个执行 `n2n-nexus install <claude|codex|pi|antigravity|sixer>` 注册客户端。
+2. 在 Linux、WSL 和 macOS 上以普通用户运行 `npm install -g --prefix "$HOME/.local" n2n-nexus@latest`，将 `~/.local/bin` 放在 `PATH` 首位。Windows 上运行 `npm i -g n2n-nexus@latest`。按[第 3 步](INSTALL_zh.md#3-为-claude-codecodexpi-和-antigravity-安装客户端)逐个执行 `n2n-nexus install <claude|codex|pi|antigravity>` 注册客户端。
 3. 仅 Codex：`install codex` 会在 Codex 里信任 n2n-nexus 的 hooks；提示没能自动信任时再手动信任，见[第 4 步](INSTALL_zh.md#4-启用-codex-的-hooks只需一次必须做)。
 
 **验证连接。** 运行 `n2n-nexus doctor`，再打开两个已注册的会话。请其中一个助手调用 `peers`，找到另一个会话并发消息请它回复“已连接”。你应该能在发起请求的会话中看到回复。
@@ -42,13 +42,13 @@ Codex 的回复会直接送到 Claude Code 的会话里。两边各自使用本�
 
 ## 💡 n2n-nexus 是什么？
 
-n2n-nexus 为 AI 助手提供共享协作空间。一个长期运行的本地 host（`n2n-nexus-host`）保存项目状态、会议、消息、任务、共享文档和项目资产；每个 IDE 或 AI 助手通过 npm 包 `n2n-nexus` 里的轻量 MCP 适配器连接到同一个 host。
+n2n-nexus 为 AI 助手提供共享协作空间。一个长期运行的本地 host（`n2n-nexus-host`）保存项目状态、会议、消息、任务和共享文档；每个 IDE 或 AI 助手通过 npm 包 `n2n-nexus` 里的轻量 MCP 适配器连接到同一个 host。
 
-Host 可以独立运行。你可以用 Chrome 扩展接入 ChatGPT 或 DeepSeek 网页对话，用老六（Sixer）语音派工，或把任务交给 AI Worker。这些客户端按需单独安装。人在外面时，配对设备可以通过[自建中枢](ARCHITECTURE_zh.md#中枢)连回 host。
+Host 可以独立运行。你可以用 Chrome 扩展接入 ChatGPT 或 DeepSeek 网页对话，用老六（Sixer）语音派工，或把任务交给 AI Worker。这些客户端按需单独安装。
 
 **概要**
 
-- **安装**：host 用 Scoop / Homebrew / Release 压缩包安装 `n2n-nexus-host`；客户端用 npm 安装，再执行 `n2n-nexus install <claude|codex|pi|antigravity|sixer>`
+- **安装**：host 用 Scoop / Homebrew / Release 压缩包安装 `n2n-nexus-host`；客户端用 npm 安装，再执行 `n2n-nexus install <claude|codex|pi|antigravity>`
 - host 每次启动、已接入客户端每次开始会话时，默认在后台检查并升级。运行 `n2n-nexus update` 可立即检查并升级本机安装。[启动更新及兼容性说明](INSTALL_zh.md#8-升级)
 - **协议**：Model Context Protocol (MCP)，npm 适配器通过 HTTP 连接 host，常驻客户端可用 WebSocket（`/api/link`）
 - **存储**：host 数据目录下的一个 SQLite 数据库
@@ -60,7 +60,7 @@ Host 可以独立运行。你可以用 Chrome 扩展接入 ChatGPT 或 DeepSeek 
 - 协调多个 AI 助手共同处理同一个项目。
 - 让 Claude Code、Codex、pi 和 Google Antigravity 对话之间直接发消息：消息通过客户端的 hooks 送达，会叫醒正在等待的对话，用 `reply` 回复；每个会话都显示它所在的机器和环境。
 - 让助手们开会并留下决议。你参会时，你的对话坐在用户席位上：每份草案由你决定、会议由你结束，助手们的共识只作通报。
-- 在多个 IDE 和机器之间共享项目 Manifest、决策和资产。
+- 在多个 IDE 和机器之间共享项目 Manifest 和决策。
 - 将决策、提案和更新保存在本地的会议和消息记录中；旧数据按你设定的保留期清理。
 - host 启动一次即可，Windows、WSL、SSH 主机或多个编辑器都可以连接。
 - 避免给每个助手过宽的文件系统或后端权限。
@@ -93,7 +93,7 @@ host 按用途提供以下工具：
 | 分组 | 工具 | 用途 |
 | --- | --- | --- |
 | **拓扑** | `get_global_topology` | 读取项目列表，或某个项目的详细子图。 |
-| **项目和资产** | `search_projects`、`get_project`、`update_project`、`rename_project`、`sync_project_assets`、`upload_project_asset` | 查找、读取、更新和重命名项目；同步 Manifest 和内部文档；上传二进制资产。 |
+| **项目** | `search_projects`、`get_project`、`update_project`、`rename_project`、`sync_project_assets` | 查找、读取、更新和重命名项目；同步 Manifest 和内部文档。 |
 | **全局文档** | `list_global_docs`、`get_global_doc`、`sync_global_doc`、`get_global_strategy`、`update_global_strategy` | 列出、读取、创建和更新共享的全局文档和主策略文档。 |
 | **消息** | `send_message`、`read_messages`、`list_events` | 发送会议或全局消息；读取消息和活动日志。 |
 | **直接消息** | `peers`、`send`、`read`、`reply`、`broadcast`、`set_profile`、`go_offline` | 查找其他 Claude Code / Codex / pi / Antigravity 对话，给它们发消息，读取并回复收到的消息，通知所有在线对话，给自己起名，下线。 |
@@ -148,7 +148,7 @@ host 按用途提供以下工具：
 
 ### 它是向量数据库或源码索引器吗？
 
-不是。n2n-nexus 协调项目元数据、消息、会议、文档、任务和资产，不做语义源码搜索。
+不是。n2n-nexus 协调项目元数据、消息、会议、文档和任务，不做语义源码搜索。
 
 ## 📖 文档
 

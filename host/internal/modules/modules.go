@@ -1,11 +1,10 @@
 // Package modules keeps the data of modules: small programs such as a memory or
-// reminders, which Sixer's worker and client load. The host knows none of them;
+// reminders, which the programs that connect to the host load. The host knows none of them;
 // it stores JSON values under the module's keys and tells the links that watch
 // them about every change (GET /api/link, frame "data").
 package modules
 
 import (
-	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -68,10 +67,10 @@ const maxKeyBytes = 300
 // Do runs the request of a link and passes the status and body of its answer to
 // answer, which must not block. A watch answers with the present values; every
 // later change follows that answer.
-func (d *Data) Do(ctx context.Context, w *Watcher, raw []byte, answer func(status int, body map[string]any)) {
+func (d *Data) Do(w *Watcher, raw []byte, answer func(status int, body map[string]any)) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	body, err := d.do(ctx, w, raw)
+	body, err := d.do(w, raw)
 	var bad badRequest
 	switch {
 	case errors.As(err, &bad):
@@ -94,7 +93,7 @@ type badRequest string
 
 func (b badRequest) Error() string { return string(b) }
 
-func (d *Data) do(ctx context.Context, w *Watcher, raw []byte) (map[string]any, error) {
+func (d *Data) do(w *Watcher, raw []byte) (map[string]any, error) {
 	var r Request
 	if json.Unmarshal(raw, &r) != nil || !moduleName.MatchString(r.Module) {
 		return nil, badRequest("data: expected {module, op, key, value}; a module name has up to 48 lowercase letters, digits and hyphens")
@@ -112,7 +111,7 @@ func (d *Data) do(ctx context.Context, w *Watcher, raw []byte) (map[string]any, 
 	switch r.Op {
 	case "get":
 		var value string
-		err := d.store.DB.QueryRowContext(ctx, "SELECT value FROM module_data WHERE module = ? AND key = ?", r.Module, r.Key).Scan(&value)
+		err := d.store.DB.QueryRow("SELECT value FROM module_data WHERE module = ? AND key = ?", r.Module, r.Key).Scan(&value)
 		if errors.Is(err, sql.ErrNoRows) {
 			return map[string]any{"found": false}, nil
 		}
@@ -127,7 +126,7 @@ func (d *Data) do(ctx context.Context, w *Watcher, raw []byte) (map[string]any, 
 			d.tell(Change{Module: r.Module, Key: r.Key, Value: r.Value})
 			return map[string]any{}, nil
 		}
-		_, err := d.store.DB.ExecContext(ctx, `INSERT INTO module_data (module, key, value, updated_at) VALUES (?, ?, ?, ?)
+		_, err := d.store.DB.Exec(`INSERT INTO module_data (module, key, value, updated_at) VALUES (?, ?, ?, ?)
 			ON CONFLICT(module, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
 			r.Module, r.Key, string(r.Value), store.ISO(d.clock.Now()))
 		if err != nil {
@@ -136,7 +135,7 @@ func (d *Data) do(ctx context.Context, w *Watcher, raw []byte) (map[string]any, 
 		d.tell(Change{Module: r.Module, Key: r.Key, Value: r.Value})
 		return map[string]any{}, nil
 	case "delete":
-		res, err := d.store.DB.ExecContext(ctx, "DELETE FROM module_data WHERE module = ? AND key = ?", r.Module, r.Key)
+		res, err := d.store.DB.Exec("DELETE FROM module_data WHERE module = ? AND key = ?", r.Module, r.Key)
 		if err != nil {
 			return nil, err
 		}
@@ -145,7 +144,7 @@ func (d *Data) do(ctx context.Context, w *Watcher, raw []byte) (map[string]any, 
 		}
 		return map[string]any{}, nil
 	case "list", "watch":
-		items, err := d.list(ctx, r.Module, r.Key)
+		items, err := d.list(r.Module, r.Key)
 		if err != nil {
 			return nil, err
 		}
@@ -158,8 +157,8 @@ func (d *Data) do(ctx context.Context, w *Watcher, raw []byte) (map[string]any, 
 	return nil, badRequest("data: op is get, put, publish, delete, list or watch")
 }
 
-func (d *Data) list(ctx context.Context, module, prefix string) ([]Item, error) {
-	rows, err := d.store.DB.QueryContext(ctx, "SELECT key, value FROM module_data WHERE module = ? AND substr(key, 1, length(?)) = ? ORDER BY key", module, prefix, prefix)
+func (d *Data) list(module, prefix string) ([]Item, error) {
+	rows, err := d.store.DB.Query("SELECT key, value FROM module_data WHERE module = ? AND substr(key, 1, length(?)) = ? ORDER BY key", module, prefix, prefix)
 	return store.Append([]Item{}, rows, err, func(rows *sql.Rows) (Item, error) {
 		var key, value string
 		err := rows.Scan(&key, &value)

@@ -51,7 +51,7 @@ func (c *Core) stance(call api.Call, a stanceArgs) (any, error) {
 	if out.refused != nil {
 		return out.refused, nil
 	}
-	if c.d.Meetings != nil && c.isSession(out.author) && out.author != who.ID {
+	if c.isSession(out.author) && out.author != who.ID {
 		name := who.Name
 		if name == "" {
 			name = who.ID
@@ -61,7 +61,8 @@ func (c *Core) stance(call api.Call, a stanceArgs) (any, error) {
 			suffix = ": " + note
 		}
 		c.d.Meetings.MeetingNotice(a.MeetingID, []string{out.author},
-			fmt.Sprintf(c.d.Contract.Hook.Texts.StanceNotice, name, stanceVerbs[a.Stance], a.MessageID, out.topic, a.MeetingID, suffix))
+			fmt.Sprintf(c.d.Contract.Hook.Texts.StanceNotice, name, stanceVerbs[a.Stance], a.MessageID, out.topic, a.MeetingID, suffix),
+			api.NoticeData{Type: api.NoticeStanceTaken, Draft: a.MessageID, Stance: a.Stance, Session: who.ID, Name: who.Name})
 	}
 	c.afterMeetingChange(a.MeetingID, who.ID, out.posted || out.decided, out.decided)
 	result := map[string]any{"ok": true, "meetingId": a.MeetingID, "messageId": a.MessageID, "stance": a.Stance,

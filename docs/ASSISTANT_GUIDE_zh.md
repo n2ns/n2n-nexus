@@ -49,8 +49,7 @@ read_messages(count)            → 获取你尚未读取的消息（增量，�
 ```
 sync_project_assets(manifest, internalDocs)   → 同步项目全量数据
 update_project(projectId, patch)              → 部分更新 Manifest 字段
-rename_project(oldId, newId)                  → 重命名并级联更新项目关系与资产引用
-upload_project_asset(projectId, fileName, base64Content) → 上传二进制文件到项目库
+rename_project(oldId, newId)                  → 重命名并级联更新项目关系
 ```
 
 所有写入工具都同步执行并直接返回结果。
@@ -59,7 +58,7 @@ upload_project_asset(projectId, fileName, base64Content) → 上传二进制文�
 
 在装好 n2n-nexus hooks 的 Claude Code、Codex、pi 和 Google Antigravity 里，每个对话都是一个可以派工或直接发消息的会话。`assign_task` 把独立的工作作为任务交给一个对话（第 6 节）；`send`、`read`、`reply` 是对话之间的定向消息；全局聊天和会议用 `send_message`、`read_messages`（第 4 节）。会话用名字或会话 ID（`claude:<id>`、`codex:<id>`、`pi:<id>`、`antigravity:<id>`、`sixer:<id>`、`web:<site>/<id>`）标识。在 Antigravity 里，`[n2n-nexus]` 通知说你这个对话的消息等待器没有运行时，把 `n2n-nexus hook antigravity --wait`（按 n2n-nexus 规则里写的）作为后台命令启动一次，不要等它，也不要停止它：有消息到达时它会叫醒你的对话。
 
-AI Worker 的会话 ID 为 `sixer:worker`。用 `peers({ ids: [id] })` 核对保存的 ID。`known` 中的会话即使离线，也可以在恢复后收到消息。对不存在或已卸载的 ID 调用 `send` 或 `assign_task` 会返回 HTTP 410，先找到当前的收件会话再重试。
+AI Worker 的会话 ID 为 `ai-worker:worker`。用 `peers({ ids: [id] })` 核对保存的 ID。`known` 中的会话即使离线，也可以在恢复后收到消息。对不存在或已卸载的 ID 调用 `send` 或 `assign_task` 会返回 HTTP 410，先找到当前的收件会话再重试。
 
 发送 `send` 或新建派工 `assign_task` 时，若可能因没收到答复而重试，首次调用就带上唯一的 `requestId`。在同一会话重试时沿用它，每个新请求换新编号。派已有的 `taskId` 时不能带 `requestId`。
 
@@ -128,7 +127,7 @@ report_task(taskId, dispatchId, expectedRevision, status, report, result_uri?) �
 get_task(taskId)                                     → 查询任务、当前派工和历史
 list_tasks(status?, project?, assigneeId?, dispatchStatus?) → 筛选任务
 update_task(taskId, status?, progress?, result_uri?, error_message?, metadata?) → 更新自行跟踪的任务
-cancel_task(taskId)                                  → 取消待处理或运行中的任务
+cancel_task(taskId)                                  → 取消待处理或运行中的任务；已知道该任务的执行者会收到通知
 ```
 
 用 `assign_task({ to, brief, title, project })` 把独立的工作交给其他对话：一次调用就建任务并派出，已经在线的对话不需要 launch。用仓库名作为共同的项目名，把工作内容和验收标准写进派工说明。派出后继续做不依赖回报的工作，读过回报再认定工作完成。回执里的 `note` 说明接手方不在监听。接手方报 `accepted` 时你不会收到私信（`get_task`、`list_tasks` 和 `peers` 能看到）；两分钟内没接会通知你，由你决定等还是改派；受阻和最终回报会以私信到达。接到派工后按私信里写的用 `report_task` 回报：开工报 `accepted`，之后报 `blocked`、再次 `accepted` 或最终结果；第一次回报用私信给出的修订号，之后用每次回报返回的修订号（`get_task` 也显示当前派工）。回报不超过 2400 字符，更长的结果写成文件，把路径放进 `result_uri`。最终报告附上验证证据。受阻和最终回报由工具发给任务负责人，`accepted` 只更新任务。详见[任务工具契约](TOOLS_REFERENCE_zh.md#任务管理)。

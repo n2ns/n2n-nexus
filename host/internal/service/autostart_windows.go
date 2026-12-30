@@ -18,7 +18,7 @@ func setRunValue(exe, root string, on bool) (string, error) {
 	}
 	defer k.Close()
 	if on {
-		return runKeyPath, k.SetStringValue(RunValue, WindowsRunValueWithRoot(exe, root))
+		return runKeyPath, k.SetStringValue(RunValue, WindowsRunValue(exe, root))
 	}
 	if err := k.DeleteValue(RunValue); err != nil && !errors.Is(err, registry.ErrNotExist) {
 		return runKeyPath, err

@@ -206,23 +206,6 @@ describe("n2n-nexus hook, forwarding", () => {
         }]);
     });
 
-    it("forwards an event of Sixer with the task as the title and offers no process monitor", async () => {
-        // The host answers an offered monitor with nexusMonitor; none is offered, so nothing is started for it.
-        fake.respond = () => ({ raw: JSON.stringify({ output: { nexusMonitor: true } }) });
-        const base = { session_id: "0b1c7d0e-task", cwd: "/work" };
-        const prompt = { ...base, hook_event_name: "UserPromptSubmit", prompt: `  查一下明天的天气\n${"长".repeat(200)}` };
-        const tool = { ...base, hook_event_name: "PostToolUse", tool_name: "mcp__mail__send", tool_use_id: "1", tool_input: { to: "private" }, tool_response: "private", prompt: "not a title here" };
-        for (const stdin of [{ ...base, hook_event_name: "SessionStart", source: "startup" }, prompt, tool]) {
-            expect(await runHook(["sixer", "--endpoint", fake.endpoint], JSON.stringify(stdin), { WSL_DISTRO_NAME: "Test_Distro" })).toMatchObject({ code: 0, stderr: "" });
-        }
-        const machine = expectedMachine("Test_Distro");
-        expect(fake.requests.map((request) => request.body)).toEqual([
-            { client: "sixer", input: { ...base, hook_event_name: "SessionStart", source: "startup", machine } },
-            { client: "sixer", input: { ...base, hook_event_name: "UserPromptSubmit", title: "查一下明天的天气", machine } },
-            { client: "sixer", input: { ...base, hook_event_name: "PostToolUse", tool_name: "mcp__mail__send", tool_use_id: "1", machine } }
-        ]);
-    });
-
     it("names the prompt an interrupt belongs to", async () => {
         const input = { hook_event_name: "Interrupt", session_id: "s1", cwd: "/work", prompt_id: "p1", source: "user", reason: "stop" };
         await runHook(["claude", "--endpoint", fake.endpoint], JSON.stringify({ ...input, via: "terminal" }), { WSL_DISTRO_NAME: "Test_Distro" });

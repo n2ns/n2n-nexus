@@ -6,6 +6,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"time"
 )
 
 var launchdTarget = "system/" + DaemonLabel
@@ -23,6 +24,13 @@ func stopService(_ target, out io.Writer) error {
 	}
 	if _, err := run("launchctl", "bootout", launchdTarget); err != nil {
 		return err
+	}
+	// bootout returns before the job is gone, and bootstrap fails until then.
+	for i := 0; daemonLoaded(); i++ {
+		if i == 100 {
+			return fmt.Errorf("launchd did not end %s; try again", DaemonLabel)
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
 	fmt.Fprintf(out, "Stopped LaunchDaemon %s.\n", DaemonLabel)
 	return nil
