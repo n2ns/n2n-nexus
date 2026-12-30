@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { basename, isAbsolute } from "node:path";
 import {
     CLIENT_INFO_META_KEY,
     ProtocolError,
@@ -28,6 +29,24 @@ const RESEND_TIMEOUT_MS = 50_000;
 const RESEND_DELAY_MS = 500;
 const RESEND_MAX_DELAY_MS = 2000;
 const isPlainObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const isAttachment = (name: string) => name === "send_file" || name === "send_image";
+
+/** Only this adapter sees the local path. Direct clients upload bytes and pass an attachment ID. */
+function mcpTool(tool: Tool): Tool {
+    if (!isAttachment(tool.name)) return tool;
+    return {
+        ...tool,
+        inputSchema: {
+            type: "object",
+            properties: {
+                path: { type: "string", description: "Absolute path of the file on this computer." },
+                text: tool.inputSchema.properties!.text
+            },
+            required: ["path"]
+        }
+    };
+}
+
 const SERVICE_NAME = "n2n-nexus";
 /** Sent to the client on connect so the model knows it can talk to other AI sessions. */
 const INSTRUCTIONS =
@@ -149,7 +168,7 @@ export class NexusServer {
                 await this.refreshTools();
             }
             listedTools = this.cachedTools;
-            return { tools: listedTools };
+            return { tools: listedTools.map(mcpTool) };
         });
 
         server.setRequestHandler("tools/call", async (request, ctx) => {
@@ -193,9 +212,19 @@ export class NexusServer {
                     if (!outcome.ok) return outcome.errorResponse;
                     result = outcome.result;
                 } else {
-                    const call = () => {
+                    const args = request.params.arguments;
+                    let uploaded: Record<string, unknown> | undefined;
+                    const call = async () => {
                         ensureSchema();
-                        return this.client.callTool(name, request.params.arguments, this.instanceId, caller);
+                        if (isAttachment(name) && !uploaded) {
+                            if (typeof args?.path !== "string" || !isAbsolute(args.path)) throw new Error("Provide an absolute file path.");
+                            if (args.text !== undefined && (typeof args.text !== "string" || [...args.text].length > 2000)) {
+                                throw new Error("The caption must be a string of at most 2000 characters.");
+                            }
+                            const attachmentId = await this.client.uploadAttachment(args.path);
+                            uploaded = { attachmentId, filename: basename(args.path), text: args.text };
+                        }
+                        return this.client.callTool(name, uploaded ?? args, this.instanceId, caller);
                     };
                     let replayedBinding = false;
                     try {

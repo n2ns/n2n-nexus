@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { stat } from "node:fs/promises";
 import http from "node:http";
 import https from "node:https";
 import { URL } from "node:url";
@@ -45,6 +48,28 @@ function normalizeEndpoint(endpoint?: string): string {
     return withScheme(configuredEndpoint(endpoint));
 }
 
+/** Stream the file outside the JSON tool call and verify the host stored the same bytes. */
+class Upload {
+    readonly hash = createHash("sha256");
+
+    constructor(readonly path: string, readonly size: number) {}
+
+    pipe(req: http.ClientRequest, reject: (e: Error) => void): void {
+        const file = createReadStream(this.path, { end: this.size - 1 });
+        const fail = (e: Error) => {
+            reject(e);
+            req.destroy();
+        };
+        file.on("error", fail);
+        file.on("data", chunk => this.hash.update(chunk));
+        file.on("end", () => {
+            if (file.bytesRead !== this.size) fail(new Error("File changed during upload."));
+        });
+        req.on("close", () => file.destroy());
+        file.pipe(req);
+    }
+}
+
 export class NexusClient {
     private endpoint: string;
     private timeoutMs: number;
@@ -68,7 +93,7 @@ export class NexusClient {
 
     private request<T>(method: string, path: string, body?: unknown, timeoutMs = this.timeoutMs, connectTimeoutMs = timeoutMs): Promise<T> {
         const url = new URL(path, this.endpoint);
-        const payload = body !== undefined ? JSON.stringify(body) : undefined;
+        const payload = body instanceof Upload || body === undefined ? body : JSON.stringify(body);
         const hostId = expectedHost(this.endpoint);
         const transport = url.protocol === "https:" ? https : http;
 
@@ -78,10 +103,10 @@ export class NexusClient {
                 {
                     method,
                     headers: {
-                        "Content-Type": "application/json",
+                        "Content-Type": payload instanceof Upload ? "application/octet-stream" : "application/json",
                         ...(hostId ? { "X-Nexus-Host": hostId } : {}),
                         ...(path === "/api/tools/call" && this.toolsRevision ? { "X-Nexus-Tools": this.toolsRevision } : {}),
-                        ...(payload ? { "Content-Length": Buffer.byteLength(payload) } : {})
+                        ...(payload ? { "Content-Length": payload instanceof Upload ? payload.size : Buffer.byteLength(payload) } : {})
                     },
                     timeout: timeoutMs
                 },
@@ -132,8 +157,8 @@ export class NexusClient {
             req.on("close", () => clearTimeout(connecting));
             req.on("error", (e: NodeJS.ErrnoException) => reject(e instanceof NexusTransportError ? e : new NexusTransportError(e.message, e.code, !didConnect)));
             req.on("timeout", () => req.socket?.connecting ? silent() : req.destroy(new NexusTransportError(`Request to ${this.endpoint} timed out after ${timeoutMs} ms`, REQUEST_TIMEOUT_CODE)));
-            if (payload) req.write(payload);
-            req.end();
+            if (payload instanceof Upload) payload.pipe(req, reject);
+            else req.end(payload);
         });
     }
 
@@ -151,6 +176,20 @@ export class NexusClient {
     /** Forward a client hook event; `timeoutMs` overrides the client timeout (a background wait takes long), `connectTimeoutMs` limits the connection alone. */
     async hook(request: HookRequest, timeoutMs?: number, connectTimeoutMs?: number): Promise<HookResponse> {
         return this.request<HookResponse>("POST", "/api/hook", request, timeoutMs, connectTimeoutMs);
+    }
+
+    async uploadAttachment(path: string): Promise<string> {
+        const file = await stat(path);
+        if (!file.isFile() || !file.size || file.size > 128 * 1024 * 1024) {
+            throw new Error("Choose a regular file between 1 byte and 128 MiB.");
+        }
+        const upload = new Upload(path, file.size);
+        const receipt = await this.request<{ attachmentId: string; size: number; sha256: string }>("POST", "/api/attachments", upload);
+        if (typeof receipt?.attachmentId !== "string" || receipt.attachmentId.length !== 36 ||
+            receipt.size !== file.size || receipt.sha256 !== upload.hash.digest("hex")) {
+            throw new Error("Could not verify the uploaded attachment. Nothing was published.");
+        }
+        return receipt.attachmentId;
     }
 
     async callTool(name: string, args: unknown, instanceId?: string, caller?: Caller, timeoutMs?: number): Promise<unknown> {
