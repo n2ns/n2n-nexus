@@ -31,7 +31,7 @@ if [[ $action == host ]]; then
   echo "$$" > host.pid
   exec ./host serve --host 127.0.0.1 --port 0 --root "$root/data" > host.log 2>&1
 fi
-endpoint=$(sed -nE 's|.*listening on (http://127\.0\.0\.1:[0-9]+).*|\1|p' "$root/host.log" | head -1)
+endpoint=$(sed -nE 's#.*listening on http://(127\.0\.0\.1|0\.0\.0\.0):([0-9]+).*#http://127.0.0.1:\2#p' "$root/host.log" | head -1)
 [[ -n $endpoint && $endpoint != *:5688 ]] || die "Check the isolated host"
 name=${1:?session name}
 shift
