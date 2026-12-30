@@ -13,28 +13,33 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"nexus/host/internal/host"
 )
 
-// A real host serves while its installation is upgraded: to a release that
-// works, and to one that identifies itself correctly but does not start.
-func TestUpgradeRunningHostAndRollBack(t *testing.T) {
-	build := func(v string) []byte {
-		t.Helper()
-		file := filepath.Join(t.TempDir(), "host")
-		if out, err := exec.Command("go", "build", "-ldflags", "-X main.version="+v, "-o", file, "nexus/host/cmd/n2n-nexus-host").CombinedOutput(); err != nil {
-			t.Fatalf("%v: %s", err, out)
-		}
-		data, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return data
+// buildHost is the host program as release v, built with the given extra flags.
+func buildHost(t *testing.T, v string, flags ...string) []byte {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "host")
+	args := append([]string{"build", "-ldflags", "-X main.version=" + v, "-o", file}, flags...)
+	if out, err := exec.Command("go", append(args, "nexus/host/cmd/n2n-nexus-host")...).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
 	}
-	old, next := build("1.2.9"), build("1.2.10")
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// A real host serves while its installation is upgraded: to a release that
+// works, to one that identifies itself correctly but does not start, and to
+// one that works while the user stops the host during the download.
+func TestUpgradeRunningHostAndRollBack(t *testing.T) {
+	old, next := buildHost(t, "1.2.9"), buildHost(t, "1.2.10")
 	home := t.TempDir()
 	for _, k := range []string{"HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME"} {
 		t.Setenv(k, home)
@@ -53,8 +58,15 @@ func TestUpgradeRunningHostAndRollBack(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		release []byte
-		want    string // the version that serves afterwards
-	}{{"works", next, "1.2.10"}, {"does not start", broken, "1.2.9"}} {
+		want    string // the version installed afterwards, which serves unless stop is set
+		stop    bool   // the user stops the host during the download
+		service bool   // the host runs under a supervisor
+	}{
+		{name: "works", release: next, want: "1.2.10"},
+		{name: "does not start", release: broken, want: "1.2.9"},
+		{name: "stopped during the download", release: next, want: "1.2.10", stop: true},
+		{name: "service stopped during the download", release: next, want: "1.2.10", stop: true, service: true},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			exe := filepath.Join(t.TempDir(), "n2n-nexus-host")
@@ -65,12 +77,17 @@ func TestUpgradeRunningHostAndRollBack(t *testing.T) {
 			if out, err := exec.Command(exe, "auto-update", "off").CombinedOutput(); err != nil {
 				t.Fatalf("%v: %s", err, out)
 			}
-			cmd := exec.Command(exe, "serve", "--port", "0", "--root", root)
+			args := []string{"serve", "--port", "0", "--root", root}
+			if tc.service {
+				args = append(args, "--supervise", "--log-dir", t.TempDir())
+			}
+			cmd := exec.Command(exe, args...)
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
 			}
 			go func() { _ = cmd.Wait() }()
 			t.Cleanup(func() {
+				_ = cmd.Process.Kill()
 				if info, err := host.ReadLock(root); err == nil && info.Held {
 					if p, err := os.FindProcess(info.PID); err == nil {
 						_ = p.Kill()
@@ -108,11 +125,20 @@ func TestUpgradeRunningHostAndRollBack(t *testing.T) {
 				if !ok {
 					return nil, fmt.Errorf("unexpected download: %q", r.URL)
 				}
+				if tc.stop && strings.HasSuffix(r.URL.Path, name) {
+					if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+						return nil, err
+					}
+					for info, _ := host.ReadLock(root); info.Held; info, _ = host.ReadLock(root) {
+						time.Sleep(50 * time.Millisecond)
+					}
+				}
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(b)), Header: make(http.Header), Request: r}, nil
 			})
 			t.Cleanup(func() { http.DefaultTransport = real })
 
-			err = run(t.Context(), exe, "1.2.9", root, false, io.Discard)
+			var out bytes.Buffer
+			err = run(t.Context(), exe, "1.2.9", root, false, &out)
 			if works := tc.want == "1.2.10"; (err == nil) != works || (!works && !strings.Contains(err.Error(), "host 1.2.9 was restored")) {
 				t.Fatalf("run: %v", err)
 			}
@@ -120,6 +146,12 @@ func TestUpgradeRunningHostAndRollBack(t *testing.T) {
 				t.Fatalf("on disk: %+v %v", disk, err)
 			}
 			after, err := host.ReadLock(root)
+			if tc.stop {
+				if err != nil || after.Held || !strings.Contains(out.String(), "the host is stopped") {
+					t.Fatalf("the stopped host: %+v %v, reported %q", after, err, out.String())
+				}
+				return
+			}
 			if err != nil || !healthy(after, tc.want) {
 				t.Fatalf("serving: %+v %v", after, err)
 			}

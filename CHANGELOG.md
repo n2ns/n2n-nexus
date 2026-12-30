@@ -36,12 +36,13 @@ Upgrade the standalone Host manually; it does not upgrade to this release by its
 - A session that takes part in an active meeting is no longer deleted after 7 days without activity, so it keeps what it has read of the meeting.
 - `get_global_topology` shows `lastActive` in local time, like every other time.
 - A task without an assignee expires at its deadline exactly, like an assigned one.
-- When a new version from a release archive does not start, the updater puts the previous version back and starts it again.
+- When a new version from a release archive does not start, the updater puts the previous version back and starts it again. Automatic updates then skip that version; the tray and `auto-update status` say so, and `auto-update run` tries it again.
+- Quitting the Host while an update downloads no longer starts it again. The new version is installed and runs at the next start.
 - Windows: `install` takes over from a tray that was started in the extracted folder before, instead of leaving it running and starting at login.
 - Windows: `install` starts the new tray with the data directory given with `autostart on --root`, not with the default one.
 - macOS: `service install` waits until launchd has ended the previous service before it registers the new one.
 - The author of a meeting draft is told about the stances on it also when it is a session of a direct client, such as a web chat.
-- Starting a second tray shows a notice and ends, instead of leaving an icon that stays without a Host.
+- Starting a second tray shows a notice and ends, also while the background service runs the Host, instead of leaving an icon that stays without a Host.
 - The tray starts the Host again by itself once the port is free or `settings.json` is corrected, and says what is wrong until then.
 - The tray no longer treats a Host of another data directory as its own. It names the program that uses the port.
 - **Restart** with an error in `settings.json` no longer stops the running Host.

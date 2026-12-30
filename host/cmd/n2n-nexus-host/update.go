@@ -11,6 +11,8 @@ import (
 
 	"nexus/host/internal/config"
 	"nexus/host/internal/host"
+	"nexus/host/internal/program"
+	"nexus/host/internal/service"
 	"nexus/host/internal/update"
 )
 
@@ -102,6 +104,15 @@ func updateQuery(action string, out io.Writer) error {
 		}
 		stable := update.StableVersion(version)
 		fmt.Fprintf(out, "N2N Nexus Host %s; automatic updates: %t; channel configured: %t\n", version, stable && os.IsNotExist(err), stable)
+		root, err := updateRoot()
+		if err != nil {
+			return err
+		}
+		if m := update.ManualUpdate(root, version); m.Failed != "" {
+			fmt.Fprintf(out, "Host %s did not start and the previous version was restored: %s\nIt is not installed automatically again. To try it once more: n2n-nexus-host auto-update run\n", m.Version, m.Failed)
+		} else if m.Version != "" {
+			fmt.Fprintf(out, "Host %s needs a manual upgrade; see its release notes.\n", m.Version)
+		}
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -121,12 +132,23 @@ func updateQuery(action string, out io.Writer) error {
 // runUpdate upgrades this installation. Without a data directory from the
 // command line or NEXUS_ROOT it uses the one recorded for this installation.
 func runUpdate(ctx context.Context, root string, startup bool, out io.Writer) error {
-	if root == "" && os.Getenv("NEXUS_ROOT") == "" {
-		saved, err := savedUpdateRoot()
-		if err != nil {
+	if root == "" {
+		var err error
+		if root, err = updateRoot(); err != nil {
 			return err
 		}
-		root = saved
 	}
 	return update.Run(ctx, version, root, startup, out)
+}
+
+// updateRoot is the data directory of this installation's host: NEXUS_ROOT,
+// the recorded one, the installed service's or the platform default.
+func updateRoot() (string, error) {
+	if os.Getenv("NEXUS_ROOT") == "" {
+		if saved, err := savedUpdateRoot(); err != nil || saved != "" {
+			return saved, err
+		}
+	}
+	exe, _ := program.Stable(program.Console(executable()))
+	return service.UpdateRoot(exe)
 }

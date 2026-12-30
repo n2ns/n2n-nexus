@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -82,6 +83,15 @@ func lockAddr(lock host.LockInfo) string {
 		return ""
 	}
 	return service.HealthAddr(bind, n)
+}
+
+// relaunchRequested reports whether an updater asks this tray, by its PID, to
+// start again as the program on disk. A running host watches for that itself;
+// this is for a tray whose host does not start, such as after a failed upgrade.
+func (a *app) relaunchRequested() bool {
+	file := filepath.Join(a.o.DataDir, host.UpdateRestartFile)
+	data, err := os.ReadFile(file)
+	return err == nil && string(data) == strconv.Itoa(os.Getpid()) && os.Remove(file) == nil
 }
 
 // supervised (a.mu held) reports whether the controlled host is the background service's.
@@ -225,8 +235,12 @@ func (a *app) refreshManualUpdate() {
 	if a.external != "" && a.version != "" {
 		running = a.version
 	}
-	if v := update.ManualVersion(a.o.DataDir, running); v != "" {
-		a.manualUpdate.SetTitle(fmt.Sprintf(a.t.UpdateByHand, v))
+	if m := update.ManualUpdate(a.o.DataDir, running); m.Version != "" {
+		text := a.t.UpdateByHand
+		if m.Failed != "" {
+			text = a.t.UpdateFailed
+		}
+		a.manualUpdate.SetTitle(fmt.Sprintf(text, m.Version))
 		a.manualUpdate.Show()
 	} else {
 		a.manualUpdate.Hide()

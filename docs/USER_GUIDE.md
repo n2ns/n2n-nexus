@@ -11,8 +11,8 @@ The tray menu shows whether the host runs, where (in this tray, in the backgroun
 - **Allow LAN access** makes this host reachable from other machines: [Installation guide](INSTALL.md#6-several-machines-and-environments).
 - **Restart** applies an edited `settings.json`. While the background service runs the host, the tray only controls it: **Restart** restarts the service's host. When this tray runs the host, **Restart** starts the program on disk again, so it also finishes a Homebrew upgrade. If `settings.json` has an error, the tray says so and the running host goes on.
 - When the host cannot start, the menu shows why, for example which program uses the port. The tray tries again every 5 seconds.
-- **Version X is available; upgrade manually** appears when a release cannot be installed automatically: [Upgrading](INSTALL.md#8-upgrading).
-- Only one tray runs for a data directory. Starting a second one shows a notice and ends.
+- **Version X is available; upgrade manually** appears when a release cannot be installed automatically: [Upgrading](INSTALL.md#8-upgrading). **Version X did not start and was undone; upgrade manually to try again** appears after a failed upgrade; `n2n-nexus-host auto-update status` shows the reason.
+- Only one tray runs for a data directory, also while the background service runs the host. Starting a second one shows a notice and ends.
 
 ## 2. Claude desktop app
 
@@ -180,7 +180,8 @@ Override the data directory with `--root <path>` or `NEXUS_ROOT`.
 <data directory>/
 ├── nexus.db          # module data, projects, docs, meetings, global chat, events, tasks, read cursors, conversations, direct messages
 ├── settings.json     # host settings (see above)
-└── host.lock         # one host per data directory
+├── host.lock         # one host per data directory
+└── tray.lock         # one tray per data directory
 ```
 
 The background service, and the tray while it runs the host itself, log to `host.log` in the log directory (10 MB per file, 3 old files kept); the tray's own lines go to `tray.log` there; `n2n-nexus-host serve` logs to standard error. The background startup update check writes its result to `update.log` in the same log directory. What the host deletes and when: [Architecture](ARCHITECTURE.md#maintenance-and-retention).

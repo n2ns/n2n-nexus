@@ -128,7 +128,7 @@ func TestArchiveUpdate(t *testing.T) {
 			var out bytes.Buffer
 			if tc.wantError == "" {
 				// Left of an earlier release that this one replaces.
-				if err := noteManual(root, "1.2.11"); err != nil {
+				if err := noteManual(root, Manual{Version: "1.2.11"}); err != nil {
 					t.Fatal(err)
 				}
 				if next, err := Available(t.Context(), old.Version); err != nil || next != newer.Version {
@@ -136,6 +136,18 @@ func TestArchiveUpdate(t *testing.T) {
 				}
 				if disk, err := Inspect(t.Context(), exe); err != nil || disk != old {
 					t.Fatalf("check changed installation: %+v %v", disk, err)
+				}
+			}
+			if tc.wantError == "" {
+				// A release that did not start here is left to the user.
+				if err := noteManual(root, Manual{Version: newer.Version, Failed: "no answer"}); err != nil {
+					t.Fatal(err)
+				}
+				if err := run(t.Context(), exe, old.Version, root, true, &out); err != nil || !strings.Contains(out.String(), "no answer") {
+					t.Fatalf("automatic update: %v %s", err, out.String())
+				}
+				if disk, err := Inspect(t.Context(), exe); err != nil || disk != old {
+					t.Fatalf("the automatic update changed the installation: %+v %v", disk, err)
 				}
 			}
 			err = run(t.Context(), exe, old.Version, root, false, &out)
@@ -151,7 +163,7 @@ func TestArchiveUpdate(t *testing.T) {
 				if tc.wantError == "coordinated upgrade" {
 					byHand = newer.Version
 				}
-				if got := ManualVersion(root, old.Version); got != byHand || ManualVersion(root, newer.Version) != "" {
+				if got := ManualUpdate(root, old.Version).Version; got != byHand || ManualUpdate(root, newer.Version).Version != "" {
 					t.Fatalf("release to upgrade to by hand: %q, want %q", got, byHand)
 				}
 				return
@@ -162,7 +174,7 @@ func TestArchiveUpdate(t *testing.T) {
 			if disk, err := Inspect(t.Context(), exe); err != nil || disk != newer {
 				t.Fatalf("on disk: %+v %v", disk, err)
 			}
-			if got := ManualVersion(root, old.Version); got != "" {
+			if got := ManualUpdate(root, old.Version).Version; got != "" {
 				t.Fatalf("release to upgrade to by hand: %q", got)
 			}
 			if left, _ := filepath.Glob(filepath.Join(root, "updates", "*")); len(left) != 0 {
