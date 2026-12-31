@@ -484,7 +484,7 @@ func TestClaudeApprovalTurnBoundaries(t *testing.T) {
 		h.hook("claude", "PermissionRequest", "r")
 		eq(t, h.status("claude:r"), before)
 		h.ag.mu.Lock()
-		pending := len(h.ag.approvals["claude:r"])
+		pending := len(h.ag.approvals.batches["claude:r"])
 		h.ag.mu.Unlock()
 		if pending != 0 {
 			t.Fatalf("approval left after %s", event)

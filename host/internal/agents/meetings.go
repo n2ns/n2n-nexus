@@ -38,7 +38,7 @@ type newsMessage struct {
 func (n meetingNews) upTo() int64 { return n.messages[len(n.messages)-1].row }
 
 // news lists the meetings with news for a session: active meetings it takes part in, oldest membership first.
-func (a *Agents) news(sessionID string) ([]meetingNews, error) {
+func (a *deliveryState) news(sessionID string) ([]meetingNews, error) {
 	rows, err := a.storage.db().QueryContext(bg, `
 		SELECT mm.meeting_id, m.topic, mm.mode, mm.notified_id FROM meeting_members mm JOIN meetings m ON m.id = mm.meeting_id
 		WHERE mm.member_id = ? AND mm.left_at IS NULL AND m.status = 'active' ORDER BY mm.joined_at, mm.rowid`, sessionID)
@@ -86,7 +86,7 @@ type earlierMeeting struct {
 
 // earlierNews lists, per active meeting the session takes part in, the
 // messages of others up to its notified_id and after its read cursor.
-func (a *Agents) earlierNews(sessionID string) ([]earlierMeeting, error) {
+func (a *deliveryState) earlierNews(sessionID string) ([]earlierMeeting, error) {
 	rows, err := a.storage.db().QueryContext(bg, `
 		SELECT mm.meeting_id, m.topic, mm.mode, mm.notified_id, (SELECT COUNT(*) FROM meeting_messages m
 			WHERE m.meeting_id = mm.meeting_id AND m.sender != mm.member_id AND m.id <= mm.notified_id
@@ -122,7 +122,7 @@ type memberState struct {
 }
 
 // memberStates returns the states of the session in the meetings of news, before they are announced.
-func (a *Agents) memberStates(sessionID string, news []meetingNews) ([]memberState, error) {
+func (a *deliveryState) memberStates(sessionID string, news []meetingNews) ([]memberState, error) {
 	var states []memberState
 	return states, a.storage.tx(func(tx *sql.Tx) error {
 		for _, n := range news {
@@ -142,7 +142,7 @@ func (a *Agents) memberStates(sessionID string, news []meetingNews) ([]memberSta
 
 // countMeetingWakes counts active meeting wakes and returns every announced
 // meeting's state before, including async news carried with another wake (mu held).
-func (a *Agents) countMeetingWakes(sessionID string, news []meetingNews) ([]memberState, error) {
+func (a *deliveryState) countMeetingWakes(sessionID string, news []meetingNews) ([]memberState, error) {
 	before, err := a.memberStates(sessionID, news)
 	if err != nil {
 		return nil, err
@@ -162,7 +162,7 @@ func (a *Agents) countMeetingWakes(sessionID string, news []meetingNews) ([]memb
 // countEarlierWakes counts a held Stop as a wake of each active meeting whose
 // earlier unread messages it holds for and that has no news in it (news counts
 // in countMeetingWakes) (mu held).
-func (a *Agents) countEarlierWakes(sessionID string, b batch) error {
+func (a *deliveryState) countEarlierWakes(sessionID string, b batch) error {
 	now := store.ISO(a.o.Clock.Now())
 	for _, e := range b.earlierNews {
 		if !e.active || slices.ContainsFunc(b.news, func(n meetingNews) bool { return n.meetingID == e.meetingID }) {
@@ -179,7 +179,7 @@ func (a *Agents) countEarlierWakes(sessionID string, b batch) error {
 // markMeetingsNotified moves the session's watermarks past the news and, for
 // the meetings in read, its read cursor to the given message when no message
 // of others between the cursor and the news is left unread.
-func (a *Agents) markMeetingsNotified(tx *sql.Tx, sessionID string, news []meetingNews, read map[string]int64) error {
+func (a *deliveryState) markMeetingsNotified(tx *sql.Tx, sessionID string, news []meetingNews, read map[string]int64) error {
 	now := store.ISO(a.o.Clock.Now())
 	for _, n := range news {
 		if err := cursors.Announced(tx, n.meetingID, sessionID, n.upTo()); err != nil {
@@ -204,7 +204,7 @@ func (a *Agents) markMeetingsNotified(tx *sql.Tx, sessionID string, news []meeti
 }
 
 // restoreMembers puts members' notification and read states back (a wake whose delivery failed).
-func (a *Agents) restoreMembers(sessionID string, states []memberState) error {
+func (a *deliveryState) restoreMembers(sessionID string, states []memberState) error {
 	return a.storage.tx(func(tx *sql.Tx) error {
 		for _, s := range states {
 			if _, err := tx.ExecContext(bg, "UPDATE meeting_members SET wakes = ?, last_woken_at = ? WHERE meeting_id = ? AND member_id = ?",
@@ -237,7 +237,7 @@ func (a *Agents) MeetingUpdated(meetingID string) {
 	defer a.unlockAndNotifyPeers()
 	ids, err := a.members(meetingID, true)
 	a.logErr("meeting updated", err)
-	a.wake(ids...)
+	a.waiters.wake(ids...)
 }
 
 // MeetingClosed (api.MeetingNotifier): every member but byID, who ended it,
@@ -281,7 +281,7 @@ func (a *Agents) MeetingClosed(meetingID, byID string) {
 	}
 	active, err := a.members(meetingID, true)
 	a.logErr("meeting closed", err)
-	a.wake(slices.DeleteFunc(active, func(id string) bool { return id == byID })...)
+	a.waiters.wake(slices.DeleteFunc(active, func(id string) bool { return id == byID })...)
 }
 
 // MeetingNotice (api.MeetingNotifier): each of the sessions in to that exists
@@ -318,5 +318,5 @@ func (a *Agents) MeetingNotice(meetingID string, to []string, text string, data 
 	}
 	active, err := a.members(meetingID, true)
 	a.logErr("meeting notice", err)
-	a.wake(slices.DeleteFunc(active, func(id string) bool { return !told[id] })...)
+	a.waiters.wake(slices.DeleteFunc(active, func(id string) bool { return !told[id] })...)
 }

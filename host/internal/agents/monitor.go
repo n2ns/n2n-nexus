@@ -188,12 +188,10 @@ func (a *Agents) checkMonitor(id string, m *sessionMonitor, now time.Time) error
 		a.monitorOwners[id] = m
 	}
 	delete(a.disconnected, id)
-	a.dropApprovals(id)
-	for _, w := range a.backgroundWaits(id) {
-		a.endWait(w, map[string]any{"timeout": true})
-	}
+	a.approvals.dropApprovals(id)
+	a.waiters.expire(id)
 	subscribers, err := a.storage.fireIdle(id, "offline", now)
-	a.wake(subscribers...)
+	a.waiters.wake(subscribers...)
 	return err
 }
 

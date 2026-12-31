@@ -61,8 +61,8 @@ func (h *harness) notifiedCount() int {
 func (h *harness) agentState(id string) (autoTurns int, woken, pending bool) {
 	h.ag.mu.Lock()
 	defer h.ag.mu.Unlock()
-	_, woken = h.ag.wokenAt[id]
-	return h.ag.autoTurns[id], woken, h.ag.dispatches[id] != nil
+	_, woken = h.ag.delivery.wokenAt[id]
+	return h.ag.delivery.autoTurns[id], woken, h.ag.delivery.dispatches[id] != nil
 }
 
 func TestWakeResultFailedUndoesTheWake(t *testing.T) {
@@ -135,7 +135,7 @@ func TestWakeResultUnknownDispatchIgnored(t *testing.T) {
 	out := wokenSession(t, h)
 	// A background wait held meanwhile (it does not deliver while the session is working).
 	waiting := h.openHook("claude", texts0BackgroundWait(), "r")
-	h.until("wait registered", func() bool { h.ag.mu.Lock(); defer h.ag.mu.Unlock(); return len(h.ag.backgroundWaits("claude:r")) == 1 })
+	h.until("wait registered", func() bool { h.ag.mu.Lock(); defer h.ag.mu.Unlock(); return len(h.ag.waiters["claude:r"]) == 1 })
 
 	h.hook("claude", testContract.Hook.WakeResultEvent, "r", wakeResult("not-this-one", false))
 	h.hook("claude", testContract.Hook.WakeResultEvent, "r", wakeResult("", false))
@@ -174,7 +174,7 @@ func TestFailedWakeDoesNotRedeliverAnExpiredAssignment(t *testing.T) {
 	h.until("another background wait", func() bool {
 		h.ag.mu.Lock()
 		defer h.ag.mu.Unlock()
-		return len(h.ag.backgroundWaits("claude:r")) > 0
+		return len(h.ag.waiters["claude:r"]) > 0
 	})
 	h.at(100 * time.Millisecond)
 	h.hook("claude", testContract.Hook.WakeResultEvent, "r", wakeResult(first.str("dispatchId"), false))

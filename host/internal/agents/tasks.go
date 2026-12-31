@@ -54,23 +54,23 @@ type assignmentReceipt struct {
 }
 
 // acceptMinutes is how long an assignment may stay unaccepted before its owner is told.
-func (a *Agents) acceptMinutes() int64 {
-	return a.o.Contract.Hook.Timing.AssignmentAcceptMs / 60000
+func (a *conversationStore) acceptMinutes() int64 {
+	return a.hook.Timing.AssignmentAcceptMs / 60000
 }
 
 // notListeningNote is the receipt's note for a recipient that is idle or offline, "" otherwise.
-func (a *Agents) notListeningNote(s recipient) string {
+func (a *conversationStore) notListeningNote(s recipient) string {
 	if s.Status != "idle" && s.Status != "offline" {
 		return ""
 	}
-	return fmt.Sprintf(a.o.Contract.Hook.Texts.AssignedNotListening, s.Name, s.Status, a.acceptMinutes())
+	return fmt.Sprintf(a.hook.Texts.AssignedNotListening, s.Name, s.Status, a.acceptMinutes())
 }
 
 // requestedTask is the receipt of the task that the conversation created with
 // this requestId, with its current dispatch; nil when there is none.
-func (a *Agents) requestedTask(ownerID, requestID string) (*assignmentReceipt, error) {
+func (a *conversationStore) requestedTask(ownerID, requestID string) (*assignmentReceipt, error) {
 	var r assignmentReceipt
-	err := a.storage.db().QueryRowContext(bg, `SELECT t.id, d.id, d.message_id, d.assignee_id, d.assignee_name,
+	err := a.db().QueryRowContext(bg, `SELECT t.id, d.id, d.message_id, d.assignee_id, d.assignee_name,
 		COALESCE(d.assignee_status, s.status, 'offline')
 		FROM tasks t JOIN task_dispatches d ON `+taskdispatch.Current+`
 		LEFT JOIN session_runtime s ON s.id = d.assignee_id WHERE t.creator_id = ? AND t.request_id = ?`, ownerID, requestID).
@@ -99,7 +99,7 @@ func (a *Agents) toolAssignTask(c api.Call, args assignTaskArgs) (any, error) {
 			return nil, api.Errorf("requestId is for a task that this call creates: omit it or taskId.")
 		}
 		// Every tool call here holds a.mu, so of two that arrive together the second finds the task.
-		if receipt, err := a.requestedTask(owner.ID, args.RequestID); receipt != nil || err != nil {
+		if receipt, err := a.storage.requestedTask(owner.ID, args.RequestID); receipt != nil || err != nil {
 			return receipt, err
 		}
 	}
@@ -112,13 +112,30 @@ func (a *Agents) toolAssignTask(c api.Call, args assignTaskArgs) (any, error) {
 		return nil, err
 	}
 	now := a.o.Clock.Now()
+	receipt, wake, err := a.storage.assignTask(owner, assignee, args, project, now)
+	if err != nil {
+		return nil, err
+	}
+	if len(wake) > 0 && args.NotifyWhenIdle {
+		if err := a.storage.subscribeIdle(owner.ID, assignee.ID, now); err != nil {
+			return nil, err
+		}
+	}
+	a.waiters.wake(wake...)
+	receipt.Note = a.storage.notListeningNote(receipt.To)
+	return receipt, nil
+}
+
+// assignTask commits the dispatch with its message and any reassignment
+// notice. A retry returns the same receipt with no sessions to wake.
+func (a *conversationStore) assignTask(owner, assignee *session, args assignTaskArgs, project string, now time.Time) (assignmentReceipt, []string, error) {
+	newTask := args.TaskID == ""
 	if newTask {
 		args.TaskID = taskdispatch.NewTaskID(now)
 	}
 	receipt := assignmentReceipt{TaskID: args.TaskID}
-	created := false
-	var replaced *session // the previous assignee, when it is told that the task is no longer its own
-	err = a.storage.tx(func(tx *sql.Tx) error {
+	var wake []string
+	err := a.tx(func(tx *sql.Tx) error {
 		if newTask {
 			metadata, err := json.Marshal(map[string]string{"title": newTaskTitle(args.Title, args.Brief)})
 			if err != nil {
@@ -179,7 +196,7 @@ func (a *Agents) toolAssignTask(c api.Call, args assignTaskArgs) (any, error) {
 				return api.Errorf("Only a pending task without a known creator can be assigned for the first time.")
 			}
 		}
-		expiresAt := a.storage.messageDeadline(now)
+		expiresAt := a.messageDeadline(now)
 		if deadline.Valid && deadline.Int64 < expiresAt.UnixMilli() {
 			expiresAt = time.UnixMilli(deadline.Int64)
 		}
@@ -195,10 +212,11 @@ func (a *Agents) toolAssignTask(c api.Call, args assignTaskArgs) (any, error) {
 			"A report holds at most 2400 characters: put a longer result into a file and its path into result_uri. "+
 			"Use reply only to ask the sender a question.\n\n%s",
 			args.TaskID, receipt.DispatchID, revision, revision, args.Brief)
-		receipt.MessageID, err = a.storage.insertMessage(tx, owner.ID, assignee.ID, text, "", nil, false, true, now, expiresAt)
+		receipt.MessageID, err = a.insertMessage(tx, owner.ID, assignee.ID, text, "", nil, false, true, now, expiresAt)
 		if err != nil {
 			return err
 		}
+		wake = append(wake, assignee.ID)
 		if _, err := tx.ExecContext(bg, `INSERT INTO task_dispatches
 			(id, task_id, previous_id, owner_id, owner_name, assignee_id, assignee_name, assignee_status, brief, message_id, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, receipt.DispatchID, args.TaskID, currentID,
@@ -210,40 +228,26 @@ func (a *Agents) toolAssignTask(c api.Call, args assignTaskArgs) (any, error) {
 				return err
 			}
 			// The same assignee learns it from the new assignment.
+			var replaced *session
 			if working && original.ID != assignee.ID {
 				if replaced, err = getSession(tx, original.ID); err != nil {
 					return err
 				}
 			}
 			if replaced != nil {
-				text := fmt.Sprintf(a.o.Contract.Hook.Texts.TaskReassigned, owner.Name, args.TaskID, currentID, assignee.Name)
+				text := fmt.Sprintf(a.hook.Texts.TaskReassigned, owner.Name, args.TaskID, currentID, assignee.Name)
 				data := api.NoticeData{Type: api.NoticeTaskReassigned, TaskID: args.TaskID, DispatchID: currentID, Session: owner.ID, Name: owner.Name}
-				if err := a.storage.addNotice(tx, replaced.ID, text, data, now); err != nil {
+				if err := a.addNotice(tx, replaced.ID, text, data, now); err != nil {
 					return err
 				}
+				wake = append(wake, replaced.ID)
 			}
 		}
 		_, err = tx.ExecContext(bg, `UPDATE tasks SET status = 'pending', progress = 0,
 			result_uri = NULL, error_message = NULL, updated_at = ? WHERE id = ?`, store.ISO(now), args.TaskID)
-		created = err == nil
 		return err
 	})
-	if err != nil {
-		return nil, err
-	}
-	if created {
-		if args.NotifyWhenIdle {
-			if err := a.storage.subscribeIdle(owner.ID, assignee.ID, now); err != nil {
-				return nil, err
-			}
-		}
-		a.wake(assignee.ID)
-		if replaced != nil {
-			a.wake(replaced.ID)
-		}
-	}
-	receipt.Note = a.notListeningNote(receipt.To)
-	return receipt, nil
+	return receipt, wake, err
 }
 
 type reportTaskArgs struct {
@@ -266,9 +270,9 @@ type reportReceipt struct {
 
 // requestedReport is the receipt of the report_task call that the conversation
 // made with this requestID; nil when there is none.
-func (a *Agents) requestedReport(sessionID, requestID string) (*reportReceipt, error) {
+func (a *conversationStore) requestedReport(sessionID, requestID string) (*reportReceipt, error) {
 	var r reportReceipt
-	err := a.storage.db().QueryRowContext(bg,
+	err := a.db().QueryRowContext(bg,
 		`SELECT task_id, dispatch_id, status, revision, applied FROM task_report_requests WHERE session_id = ? AND request_id = ?`,
 		sessionID, requestID).Scan(&r.TaskID, &r.DispatchID, &r.Status, &r.Revision, &r.Applied)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -284,17 +288,29 @@ func (a *Agents) toolReportTask(c api.Call, args reportTaskArgs) (any, error) {
 	}
 	if args.RequestID != "" {
 		// Every tool call here holds a.mu, so of two that arrive together the second finds the receipt.
-		if first, err := a.requestedReport(self.ID, args.RequestID); first != nil || err != nil {
+		if first, err := a.storage.requestedReport(self.ID, args.RequestID); first != nil || err != nil {
 			return first, err
 		}
 	}
 	if strings.TrimSpace(args.Report) == "" {
 		return nil, api.Errorf("Enter a report for this assignment.")
 	}
-	now := a.o.Clock.Now()
+	receipt, notify, err := a.storage.reportTask(self.ID, args, a.o.Clock.Now())
+	if err != nil {
+		return nil, err
+	}
+	if notify != "" {
+		a.waiters.wake(notify)
+	}
+	return receipt, nil
+}
+
+// reportTask applies the report and writes its message in one transaction.
+// Return the owner to wake only when there is a new message for it.
+func (a *conversationStore) reportTask(sessionID string, args reportTaskArgs, now time.Time) (reportReceipt, string, error) {
 	receipt := reportReceipt{TaskID: args.TaskID, DispatchID: args.DispatchID, Status: args.Status}
 	var notify string
-	err = a.storage.tx(func(tx *sql.Tx) error {
+	err := a.tx(func(tx *sql.Tx) error {
 		var owner, assignee, status, report, resultURI, messageID, taskStatus string
 		var current, expired bool
 		var revision int64
@@ -310,7 +326,7 @@ func (a *Agents) toolReportTask(c api.Call, args reportTaskArgs) (any, error) {
 		if err != nil {
 			return err
 		}
-		if assignee != self.ID {
+		if assignee != sessionID {
 			return api.Errorf("Only the assigned conversation can report this dispatch.")
 		}
 		recordRequest := func() error {
@@ -319,7 +335,7 @@ func (a *Agents) toolReportTask(c api.Call, args reportTaskArgs) (any, error) {
 			}
 			_, err := tx.ExecContext(bg, `INSERT INTO task_report_requests (session_id, request_id, task_id, dispatch_id, status, revision, applied, created_at)
 				VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-				self.ID, args.RequestID, receipt.TaskID, receipt.DispatchID, receipt.Status, receipt.Revision, receipt.Applied, store.ISO(now))
+				sessionID, args.RequestID, receipt.TaskID, receipt.DispatchID, receipt.Status, receipt.Revision, receipt.Applied, store.ISO(now))
 			return err
 		}
 		active := current && !expired && (taskStatus == "pending" || taskStatus == "running")
@@ -378,7 +394,7 @@ func (a *Agents) toolReportTask(c api.Call, args reportTaskArgs) (any, error) {
 		if args.ResultURI != "" {
 			text += "\n\nEvidence: " + args.ResultURI
 		}
-		id, err := a.storage.insertMessage(tx, self.ID, owner, text, "", nil, false, true, now, a.storage.messageDeadline(now))
+		id, err := a.insertMessage(tx, sessionID, owner, text, "", nil, false, true, now, a.messageDeadline(now))
 		if err != nil {
 			return err
 		}
@@ -392,22 +408,27 @@ func (a *Agents) toolReportTask(c api.Call, args reportTaskArgs) (any, error) {
 		notify = owner
 		return nil
 	})
-	if err != nil {
-		return nil, err
-	}
-	if notify != "" {
-		a.wake(notify)
-	}
-	return receipt, nil
+	return receipt, notify, err
 }
 
 // remindUnaccepted tells the owner of each current assignment that is still not
 // accepted assignmentAcceptMs after it was made, once per dispatch, with a notice
 // that wakes it (mu held).
 func (a *Agents) remindUnaccepted(now time.Time) error {
-	cutoff := store.ISO(now.Add(-ms(a.o.Contract.Hook.Timing.AssignmentAcceptMs)))
+	owners, err := a.storage.assignmentReminders(now)
+	if err != nil {
+		return err
+	}
+	a.waiters.wake(owners...)
+	return nil
+}
+
+// assignmentReminders stores one notice per overdue dispatch and returns
+// its owners in dispatch order, each once.
+func (a *conversationStore) assignmentReminders(now time.Time) ([]string, error) {
+	cutoff := store.ISO(now.Add(-ms(a.hook.Timing.AssignmentAcceptMs)))
 	var owners []string
-	err := a.storage.tx(func(tx *sql.Tx) error {
+	err := a.tx(func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(bg, `SELECT d.id, d.task_id, d.owner_id, d.assignee_id, d.assignee_name, COALESCE(s.status, 'offline')
 			FROM tasks t JOIN task_dispatches d ON `+taskdispatch.Current+`
 			LEFT JOIN session_runtime s ON s.id = d.assignee_id
@@ -427,9 +448,9 @@ func (a *Agents) remindUnaccepted(now time.Time) error {
 			if _, err := tx.ExecContext(bg, "UPDATE task_dispatches SET accept_reminded = 1 WHERE id = ?", r.dispatch); err != nil {
 				return err
 			}
-			text := fmt.Sprintf(a.o.Contract.Hook.Texts.AssignmentNotAccepted, r.name, r.assignee, r.task, r.dispatch, a.acceptMinutes(), r.status)
+			text := fmt.Sprintf(a.hook.Texts.AssignmentNotAccepted, r.name, r.assignee, r.task, r.dispatch, a.acceptMinutes(), r.status)
 			data := api.NoticeData{Type: api.NoticeTaskNotAccepted, TaskID: r.task, DispatchID: r.dispatch, Session: r.assignee, Name: r.name, Offline: r.status == "offline"}
-			if err := a.storage.addNotice(tx, r.owner, text, data, now); err != nil {
+			if err := a.addNotice(tx, r.owner, text, data, now); err != nil {
 				return err
 			}
 			if !seen[r.owner] {
@@ -439,11 +460,7 @@ func (a *Agents) remindUnaccepted(now time.Time) error {
 		}
 		return nil
 	})
-	if err != nil {
-		return err
-	}
-	a.wake(owners...)
-	return nil
+	return owners, err
 }
 
 // SessionNotice (api.SessionNotifier) gives the session a notice and wakes it with it.
@@ -462,7 +479,7 @@ func (a *Agents) SessionNotice(sessionID, text string, data api.NoticeData) {
 		a.logErr("session notice", err)
 		return
 	}
-	a.wake(sessionID)
+	a.waiters.wake(sessionID)
 }
 
 // RemindAssignments runs remindUnaccepted for the host's periodic check; the

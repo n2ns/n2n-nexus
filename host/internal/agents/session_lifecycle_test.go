@@ -65,7 +65,7 @@ func TestRestartStandbyInterrupt(t *testing.T) {
 	h.until("standby registered after restart", func() bool {
 		h.ag.mu.Lock()
 		defer h.ag.mu.Unlock()
-		return len(h.ag.backgroundWaits("claude:r")) == 1
+		return len(h.ag.waiters["claude:r"]) == 1
 	})
 	eq(t, h.status("claude:r"), "offline")
 	h.hook("claude", "PreToolUse", "r", map[string]any{"tool_name": "Bash"})
@@ -391,7 +391,7 @@ func TestCleanupFiresIdleOfflineAndDropsInMemoryState(t *testing.T) {
 	h.hook("claude", "UserPromptSubmit", "t")
 	// Record in-memory automatic turn state for claude:t, then let w subscribe right before t goes inactive.
 	h.ag.mu.Lock()
-	h.ag.autoTurns["claude:t"] = 2
+	h.ag.delivery.autoTurns["claude:t"] = 2
 	h.ag.mu.Unlock()
 	// At 20m (< 30m stale window): claude:t is still working when w subscribes, then the machine sleeps for 24h.
 	h.at(20 * time.Minute)
@@ -408,7 +408,7 @@ func TestCleanupFiresIdleOfflineAndDropsInMemoryState(t *testing.T) {
 	eq(t, len(out.Sessions), 1)
 	eq(t, out.Sessions[0].ID, "claude:t")
 	h.ag.mu.Lock()
-	_, leakedTurns := h.ag.autoTurns["claude:t"]
+	_, leakedTurns := h.ag.delivery.autoTurns["claude:t"]
 	h.ag.mu.Unlock()
 	if leakedTurns {
 		t.Fatal("Cleanup deleted claude:t from DB but leaked its in-memory autoTurns entry")

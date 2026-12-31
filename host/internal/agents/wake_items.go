@@ -73,7 +73,7 @@ type wakeMeetingMessage struct {
 }
 
 // addWakeItems gives d, which goes to a direct client, the items of b, whose text for a model is shown.
-func (a *Agents) addWakeItems(d *dispatch, b batch, shown announcement) error {
+func (a *deliveryState) addWakeItems(d *dispatch, b batch, shown announcement) error {
 	// ids: the client stores a wake before it confirms it, and knows by them the items it already has.
 	ids := []string{}
 	messages := []wakeMessage{}

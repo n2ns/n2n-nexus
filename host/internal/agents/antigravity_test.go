@@ -25,7 +25,7 @@ func (h *harness) antigravity(sessionID, tool string, args map[string]any) toolR
 func (h *harness) antigravityWaits(id string) int {
 	h.ag.mu.Lock()
 	defer h.ag.mu.Unlock()
-	return len(h.ag.backgroundWaits(id))
+	return len(h.ag.waiters[id])
 }
 
 func TestAntigravityIdentityAndOutputs(t *testing.T) {
@@ -228,7 +228,7 @@ func TestAntigravityOwnEventIsNotOvertakenByItsWaiter(t *testing.T) {
 	eq(t, h.antigravityWaits("antigravity:a"), 1)
 	eq(t, h.status("antigravity:a"), "working")
 	h.ag.mu.Lock()
-	pending := h.ag.dispatches["antigravity:a"]
+	pending := h.ag.delivery.dispatches["antigravity:a"]
 	h.ag.mu.Unlock()
 	if pending != nil {
 		t.Fatal("the waiter was handed a wake during the prompt")

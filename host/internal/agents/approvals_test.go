@@ -169,6 +169,27 @@ func TestApproveOnThePhone(t *testing.T) {
 	eq(t, hook.wait(t)["approval"].(map[string]any)["answers"].(map[string]any)["Which?"], any("neither"))
 }
 
+// A Claude prompt can have both a standby wait and a permission hook.
+func TestApprovalLeavesStandbyWaitOpen(t *testing.T) {
+	h, l := working(t, listenWait(5*time.Second))
+	h.hook("codex", "SessionStart", "sender")
+	standby := h.openHook("claude", texts0BackgroundWait(), "s", map[string]any{"turn_wait": true})
+	h.until("standby registered", func() bool {
+		h.ag.mu.Lock()
+		defer h.ag.mu.Unlock()
+		return len(h.ag.waiters["claude:s"]) == 1
+	})
+	h.hook("claude", "PreToolUse", "s", bash("t1", "a"))
+	permission := h.openHook("claude", "PermissionRequest", "s", asks("permission", "Bash", "a"))
+	id := l.opened().ID
+	eq(t, l.approve(id, `"allow":true`), 200)
+	eq(t, permission.wait(t)["approval"].(map[string]any)["allow"], any(true))
+	h.hook("claude", "Interrupt", "s")
+	eq(t, h.status("claude:s"), "listening")
+	h.send("sender", "claude:s", "resume", false)
+	contains(t, standby.wait(t).str("wake"), "resume")
+}
+
 func TestAnsweredAtTheComputer(t *testing.T) {
 	h, l := working(t, listenWait(5*time.Second))
 	h.hook("claude", "PreToolUse", "s", bash("t1", "a"))

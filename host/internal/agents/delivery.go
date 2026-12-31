@@ -5,13 +5,110 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"time"
 
 	"nexus/host/internal/store"
 )
 
-// ---------------------------------------------------------------------------
-// Notifications
-// ---------------------------------------------------------------------------
+// deliveryState owns what each session has already seen or can still
+// receive. The coordinator serializes it with session and wait transitions.
+type deliveryState struct {
+	o       *Options
+	storage *conversationStore
+	// Items withheld after an interrupted turn until the next manual prompt.
+	interrupted map[string]*interruption
+	// Automatic turns since the user's last prompt and the last wake.
+	autoTurns map[string]int
+	wokenAt   map[string]wakeMark
+	// Unconfirmed deliveries in order, oldest first.
+	dispatches map[string][]*dispatch
+	// An announcement at a tool call might reach only a sub-agent.
+	tools map[string]toolAnnouncements
+}
+
+func newDeliveryState(o *Options, storage *conversationStore) deliveryState {
+	return deliveryState{
+		o: o, storage: storage,
+		interrupted: map[string]*interruption{},
+		autoTurns:   map[string]int{},
+		wokenAt:     map[string]wakeMark{},
+		dispatches:  map[string][]*dispatch{},
+		tools:       map[string]toolAnnouncements{},
+	}
+}
+
+// remove is for permanent deletion, not SessionEnd: a session can resume.
+func (a *deliveryState) remove(id string) {
+	delete(a.interrupted, id)
+	delete(a.autoTurns, id)
+	delete(a.wokenAt, id)
+	delete(a.dispatches, id)
+	delete(a.tools, id)
+}
+
+type toolAnnouncements struct {
+	messages []string
+	// First boundary before news announced only by a tool or brief Stop.
+	meetings map[string]int64
+}
+
+func (a *deliveryState) takeAnnouncements(id string) toolAnnouncements {
+	announced := a.tools[id]
+	delete(a.tools, id)
+	return announced
+}
+
+// A brief wake consuming the last automatic turn still owes its prompt
+// the messages and notices it named. Later arrivals wait for the user.
+type wakeMark struct {
+	at         time.Time
+	messageIDs []string
+	noticeIDs  []int64
+}
+
+func (a *deliveryState) autoTurnAllowed(sessionID string) bool {
+	return a.o.MaxAutoTurns == 0 || a.autoTurns[sessionID] < a.o.MaxAutoTurns
+}
+
+// autoTurn counts an automatic turn for text (a notification that continues the session) and says so in it.
+func (a *deliveryState) autoTurn(sessionID, text string) string {
+	n := a.autoTurns[sessionID] + 1
+	a.autoTurns[sessionID] = n
+	if a.o.MaxAutoTurns == 0 {
+		return text
+	}
+	return fmt.Sprintf("%s\n%s Automatic turn %d of %d since your user's last prompt; after turn %d, messages wait until your user prompts again.",
+		text, a.o.Contract.Hook.Texts.NoticePrefix, n, a.o.MaxAutoTurns, a.o.MaxAutoTurns)
+}
+
+// userPrompted: a prompt resets the count, unless it starts the turn a wake
+// just began; in that case return the wake.
+func (a *deliveryState) userPrompted(sessionID string, now time.Time) (bool, wakeMark) {
+	delete(a.tools, sessionID)
+	wake, ok := a.wokenAt[sessionID]
+	delete(a.wokenAt, sessionID)
+	if !ok || now.Sub(wake.at) > ms(a.o.Contract.Hook.Timing.WakePromptWindowMs) {
+		delete(a.autoTurns, sessionID)
+		return false, wakeMark{}
+	}
+	return true, wake
+}
+
+// undoTurn takes back the turn that the undelivered wake d counted as begun (mu held).
+func (a *deliveryState) undoTurn(sessionID string, d *dispatch) {
+	if d.counted {
+		if n := a.autoTurns[sessionID] - 1; n > 0 {
+			a.autoTurns[sessionID] = n
+		} else {
+			delete(a.autoTurns, sessionID)
+		}
+	}
+	if d.prevWokenAt.at.IsZero() {
+		delete(a.wokenAt, sessionID)
+	} else {
+		a.wokenAt[sessionID] = d.prevWokenAt
+	}
+}
 
 // batch is what one notification announces.
 type batch struct {
@@ -53,9 +150,37 @@ func (b batch) interrupt() *interruption {
 	return p
 }
 
+func (a *deliveryState) resetInterruption(id string) error {
+	delete(a.tools, id)
+	delete(a.wokenAt, id)
+	return a.clearInterruption(id)
+}
+
+func (a *deliveryState) armed(id string) bool {
+	prior := a.interrupted[id]
+	return prior != nil && prior.Armed
+}
+
+// A wake resumes delivery of new messages. Only a manual prompt releases
+// what was already pending when the user interrupted the session.
+func (a *deliveryState) resume(id string, woken bool) error {
+	if !woken {
+		return a.clearInterruption(id)
+	}
+	if prior := a.interrupted[id]; prior != nil {
+		prior.Armed = false
+		return a.keepInterruption(id, prior)
+	}
+	return nil
+}
+
 // Each affected meeting gets a temporary cursor starting after the
 // interrupted turn's pending rows. The durable cursor stays where it was.
-func (a *Agents) interrupt(sessionID string, b batch) error {
+func (a *deliveryState) interrupt(sessionID string) error {
+	b, err := a.gather(sessionID, true, false)
+	if err != nil {
+		return err
+	}
 	p := b.interrupt()
 	if err := a.suspendReads(sessionID, p); err != nil {
 		return err
@@ -66,7 +191,7 @@ func (a *Agents) interrupt(sessionID string, b batch) error {
 
 // suspendReads gives the meetings of p their temporary cursors. After a restart
 // they go on where the session has read since (meeting_read_ranges).
-func (a *Agents) suspendReads(sessionID string, p *interruption) error {
+func (a *deliveryState) suspendReads(sessionID string, p *interruption) error {
 	if len(p.Meetings) == 0 {
 		return nil
 	}
@@ -82,7 +207,7 @@ func (a *Agents) suspendReads(sessionID string, p *interruption) error {
 	})
 }
 
-func (a *Agents) keepInterruption(sessionID string, p *interruption) error {
+func (a *deliveryState) keepInterruption(sessionID string, p *interruption) error {
 	raw, err := json.Marshal(p)
 	if err != nil {
 		return err
@@ -92,7 +217,7 @@ func (a *Agents) keepInterruption(sessionID string, p *interruption) error {
 }
 
 // restoreInterruptions takes over the interruptions that the last host kept.
-func (a *Agents) restoreInterruptions() error {
+func (a *deliveryState) restoreInterruptions() error {
 	type row struct{ session, held string }
 	rows, err := a.storage.db().Query("SELECT session_id, held FROM interruptions")
 	list, err := store.Append(nil, rows, err, func(rows *sql.Rows) (row, error) {
@@ -115,7 +240,7 @@ func (a *Agents) restoreInterruptions() error {
 	return nil
 }
 
-func (a *Agents) clearInterruption(sessionID string) error {
+func (a *deliveryState) clearInterruption(sessionID string) error {
 	if a.interrupted[sessionID] == nil {
 		return nil
 	}
@@ -192,7 +317,7 @@ func (b batch) counts() bool {
 // yet (with all, the earlier unread ones too, counted), pending notices and
 // meeting news (with all, the earlier unread meeting messages too, counted). With capped (the automatic-turn limit is reached), direct
 // messages and their notices are left for the user's next prompt.
-func (a *Agents) gather(sessionID string, all, capped bool) (batch, error) {
+func (a *deliveryState) gather(sessionID string, all, capped bool) (batch, error) {
 	var b batch
 	unreadMessages, err := unread(a.storage.db(), sessionID)
 	if err != nil {
@@ -257,7 +382,7 @@ const (
 // marked read. The others, and a message cut or not listed, stay unread until
 // read returns them or reply answers them, so Stop holds the turn for them.
 // closing ends the direct-message part when a message expects a reply.
-func (a *Agents) announce(sessionID string, b batch, label, closing string, mark readMark, d *dispatch) (string, error) {
+func (a *deliveryState) announce(sessionID string, b batch, label, closing string, mark readMark, d *dispatch) (string, error) {
 	var client string
 	wantsReply := b.wantsReply()
 	if wantsReply {
@@ -283,7 +408,7 @@ func (a *Agents) announce(sessionID string, b batch, label, closing string, mark
 
 // markAnnounced marks a batch notified, the messages in shown and, up to the
 // message named per meeting in read, its meeting news read.
-func (a *Agents) markAnnounced(sessionID string, b batch, shown []string, read map[string]int64, mark readMark, d *dispatch) error {
+func (a *deliveryState) markAnnounced(sessionID string, b batch, shown []string, read map[string]int64, mark readMark, d *dispatch) error {
 	now := store.ISO(a.o.Clock.Now())
 	if d != nil && d.members == nil {
 		var err error
@@ -324,23 +449,27 @@ func (a *Agents) markAnnounced(sessionID string, b batch, shown []string, read m
 		return err
 	}
 	if mark == markNone || mark == markToolNoReply {
+		t := a.tools[sessionID]
 		for _, n := range b.news {
 			if !n.active {
 				continue
 			}
-			if a.toolMeetings[sessionID] == nil {
-				a.toolMeetings[sessionID] = map[string]int64{}
+			if t.meetings == nil {
+				t.meetings = map[string]int64{}
 			}
-			if _, tracked := a.toolMeetings[sessionID][n.meetingID]; !tracked {
-				a.toolMeetings[sessionID][n.meetingID] = n.messages[0].row - 1
+			if _, tracked := t.meetings[n.meetingID]; !tracked {
+				t.meetings[n.meetingID] = n.messages[0].row - 1
 			}
 		}
 		// A tool call's announcement may have reached a sub-agent only: the Stop of a turn
 		// that an earlier Stop continued offers these again (stop).
 		for _, m := range b.messages {
 			if m.Wake && !slices.Contains(shown, m.ID) {
-				a.toolAnnounced[sessionID] = append(a.toolAnnounced[sessionID], m.ID)
+				t.messages = append(t.messages, m.ID)
 			}
+		}
+		if len(t.messages) > 0 || len(t.meetings) > 0 {
+			a.tools[sessionID] = t
 		}
 	}
 	return nil
@@ -354,12 +483,12 @@ func briefClient(client string) bool { return client == "codex" }
 // announceBriefly is announce for a Stop of a brief client: one line says what
 // is new, read and read_messages return the texts. Only notices, which no tool
 // returns, are shown.
-func (a *Agents) announceBriefly(sessionID string, b batch, d *dispatch) (string, error) {
+func (a *deliveryState) announceBriefly(sessionID string, b batch, d *dispatch) (string, error) {
 	return renderBriefAnnouncement(&a.o.Contract.Hook, b), a.markAnnounced(sessionID, b, nil, nil, markNone, d)
 }
 
 // notifyAll: for a prompt, every unread message (the earlier ones counted), pending notices and meeting news; "" when there are none.
-func (a *Agents) notifyAll(sessionID, closing string, mark readMark, d *dispatch) (string, error) {
+func (a *deliveryState) notifyAll(sessionID, closing string, mark readMark, d *dispatch) (string, error) {
 	b, err := a.gather(sessionID, true, false)
 	if err != nil || b.empty() {
 		return "", err
@@ -368,7 +497,7 @@ func (a *Agents) notifyAll(sessionID, closing string, mark readMark, d *dispatch
 }
 
 // notifyFresh: for a tool call, or the prompt of a woken turn, what was not announced yet, or "" when nothing is new.
-func (a *Agents) notifyFresh(sessionID string, wake wakeMark, closing string, mark readMark, d *dispatch) (string, error) {
+func (a *deliveryState) notifyFresh(sessionID string, wake wakeMark, closing string, mark readMark, d *dispatch) (string, error) {
 	b, err := a.gather(sessionID, false, false)
 	if !a.autoTurnAllowed(sessionID) {
 		b.messages = slices.DeleteFunc(b.messages, func(m *message) bool { return !slices.Contains(wake.messageIDs, m.ID) })
@@ -383,22 +512,49 @@ func (a *Agents) notifyFresh(sessionID string, wake wakeMark, closing string, ma
 // continueWith announces a batch that wakes the session or holds its Stop: it
 // counts the meeting wakes and, for direct messages, the automatic turn. It
 // returns the text (mu held).
-func (a *Agents) continueWith(sessionID string, b batch, label, closing string, d *dispatch) (string, error) {
+func (a *deliveryState) continueWith(sessionID string, b batch, label, closing string, d *dispatch) (string, error) {
 	return a.continueTurn(sessionID, b, d, func() (string, error) { return a.announce(sessionID, b, label, closing, markShown, d) })
 }
 
 // holdWith is continueWith for a Stop, brief for a brief client.
-func (a *Agents) holdWith(client, sessionID string, b batch, label string, d *dispatch) (string, error) {
+func (a *deliveryState) holdWith(client, sessionID string, b batch, label string, d *dispatch) (string, error) {
 	if briefClient(client) {
 		return a.continueTurn(sessionID, b, d, func() (string, error) { return a.announceBriefly(sessionID, b, d) })
 	}
 	return a.continueWith(sessionID, b, label, a.o.Contract.Hook.Texts.StopClosing, d)
 }
 
+// prepareWake returns nil if nothing can wake the session. Active meetings
+// can still wake it when direct messages have reached the automatic-turn limit.
+func (a *deliveryState) prepareWake(s *session, link int64) (map[string]any, *dispatch, error) {
+	b, err := a.gather(s.ID, false, !a.autoTurnAllowed(s.ID))
+	if err != nil || !b.wakes() {
+		return nil, nil, err
+	}
+	d := &dispatch{
+		id: newDispatchID(), prevWokenAt: a.wokenAt[s.ID], counted: b.counts(),
+		turn: true, kept: a.o.Contract.Hook.DirectClient(s.Client), link: link,
+	}
+	text, err := a.wakeWith(s.Client, s.ID, b, d)
+	if err != nil {
+		return nil, nil, err
+	}
+	out := a.handOver(s.ID, d, map[string]any{"wake": text})
+	return out, d, nil
+}
+
+func (a *deliveryState) recordWake(s *session, d *dispatch) {
+	wake := wakeMark{at: a.o.Clock.Now()}
+	if briefClient(s.Client) && d.counted && !a.autoTurnAllowed(s.ID) {
+		wake.messageIDs, wake.noticeIDs = d.messageIDs, d.noticeIDs
+	}
+	a.wokenAt[s.ID] = wake
+}
+
 // wakeWith is continueWith for a background wait. The wake of a brief client
 // says what is new and marks nothing: the prompt it becomes brings the texts
 // (UserPromptSubmit).
-func (a *Agents) wakeWith(client, sessionID string, b batch, d *dispatch) (string, error) {
+func (a *deliveryState) wakeWith(client, sessionID string, b batch, d *dispatch) (string, error) {
 	h := a.o.Contract.Hook
 	if !briefClient(client) {
 		return a.continueWith(sessionID, b, "new", h.Texts.NotifyClosing, d)
@@ -410,7 +566,7 @@ func (a *Agents) wakeWith(client, sessionID string, b batch, d *dispatch) (strin
 }
 
 // continueTurn counts what continueWith says around the announcement build makes (mu held).
-func (a *Agents) continueTurn(sessionID string, b batch, d *dispatch, build func() (string, error)) (string, error) {
+func (a *deliveryState) continueTurn(sessionID string, b batch, d *dispatch, build func() (string, error)) (string, error) {
 	before, err := a.countMeetingWakes(sessionID, b.news)
 	if err != nil {
 		return "", err
