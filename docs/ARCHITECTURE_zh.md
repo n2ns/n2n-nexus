@@ -242,6 +242,7 @@ host/
     ├── agents/           对话：hooks、直接消息工具、等待，以及它们的表
     ├── taskdispatch/     任务派工与截止时间的共用 SQL 表达式与辅助函数
     ├── modules/          按模块和键前缀存取 JSON、订阅变化
+    ├── attachments/      文件上传、媒体识别、发布和分块读取
     ├── api/              HTTP 服务器：各接口和长连接、Host / Origin 检查、请求体上限、限流
     ├── relay/            手机配对、设备同步和中枢连接
     ├── discovery/        UDP 局域网发现应答
@@ -262,15 +263,16 @@ host/
 - `internal/store` — 打开 `<数据目录>/nexus.db`（WAL、外键、单连接），按顺序执行 `migrations/NNNN_*.sql`（版本记在 `PRAGMA user_version`），`Tx` 让每次写入在一个事务里完成。
 - `internal/core` — 项目、文档、会议、聊天、事件和任务工具及其表（`0001_core.sql`），每小时一次的清理（`cleanup.go`，它也通过 `api.Cleaner` 执行 agents 的清理）。
 - `internal/cursors` — 读取游标与会议通知水位线（`read_cursors`、`meeting_members.notified_id`），core 与 agents 共用。
-- `internal/agents` — 对话：hook 处理函数、直接消息工具及其表（`0002_agents.sql`）。`agents.Agents` 是进程内的协调者，把全部等待状态放在一把互斥锁后面。
+- `internal/agents` — 对话：hook 处理函数、直接消息工具及其表（`0002_agents.sql`）。`agents.Agents` 用一把互斥锁协调会话生命周期。`waitQueue` 管理后台等待，`deliveryState` 跟踪投递和回滚，`approvalState` 跟踪审批和工具活动。
 - `internal/taskdispatch` — 当前任务派工、截止时间和派工消息失效的共用 SQL 表达式与辅助函数。
-- `internal/modules` — 模块的数据（`0021_module_data.sql`）；模块是由 AI Worker 等客户端加载的小程序。按模块和键保存 JSON，并把每次变化通知正在关注的连接。Host 保留 `nexus-attachments` 用于文件信息和下载。
+- `internal/modules` — 模块的数据（`0021_module_data.sql`）；模块是由 AI Worker 等客户端加载的小程序。按模块和键保存 JSON，并把每次变化通知正在关注的连接。`Data.Commit` 保证 Host 事务、变更通知和订阅快照的先后顺序。
+- `internal/attachments` — `store.go` 管理上传、发布和清理，`media.go` 与 `webm.go` 识别媒体，`transfer.go` 流式接收文件和分块读取，不占用模块订阅锁。`internal/api/data.go` 对外提供只读的 `nexus-attachments`，把元数据读取和订阅交给 `internal/modules`。
 - `internal/api` — HTTP 服务器：`GET /health`、`POST /api/pairing`、`POST /api/pair`、`GET /api/sessions`、`GET /api/tools`、`POST /api/attachments`、`POST /api/tools/call`、`POST /api/hook`，以及用一个 WebSocket 承载同样请求的 `GET /api/link`（`link.go`）；Host / Origin 检查，JSON 上限 16 MiB，文件上传上限 128 MiB，按对话（识别不出对话时按实例）、按地址和按 hook 会话限流。
 - `internal/discovery` — UDP 局域网发现应答。`internal/host` — 组装一个 host（单实例 `host.lock`、数据库、工具、服务器、发现、每小时清理、`host.log` / `tray.log` 轮转）。`internal/tray` — 托盘菜单及文本。`internal/service` — 各系统的开机服务和自启文件、`serve --supervise`、Windows 防火墙脚本。`internal/update` — 启动时和手动触发的 host 版本校验与升级（压缩包、Homebrew、Scoop）。`internal/clock`、`internal/testhooks` — 可设置的时钟以及 `POST /test/clock` / `POST /test/shutdown` / `--test-listen-wait-ms`，只在 `-tags testclock` 下编译。
 
 Go 模块是仓库根目录的 `nexus`，所以 host 直接嵌入 `contract/`。工具只有出现在 `contract/tools.json` 里才存在；host 为每个工具注册一个处理函数，启动时记录缺少处理函数的工具。
 
-**会话状态机**：`agents.Agents` 是一个 host 的进程内协调者。它把全部内存中的对话状态——后台等待、自动轮次计数、唤醒时间——放在一把互斥锁后面；每个 hook 和直接消息工具调用都在锁内执行，存下消息或通知的一方在释放锁之前就把它交给正在等待的 hook。重启时运行状态表为空，会话重新接入后才出现在在线名单中。关闭时先用 `{ "output": { "timeout": true } }` 答复挂起的后台等待，让客户端重连，然后再关闭服务器。时间来自 `Clock`：正式版本用系统时间，`testclock` 构建中由一致性测试通过 `POST /test/clock` 设置。
+**会话状态机**：`agents.Agents` 是一个 host 的进程内协调者。它用一把互斥锁协调 hook 和直接消息工具调用。`waits.go` 管理后台等待，`approvals.go` 单独处理审批请求。`delivery.go` 记录自动轮次和唤醒时间，`unconfirmed.go` 在断线或重启后恢复未确认的投递。`tasks.go` 中的 `conversationStore` 在同一个事务里提交任务变更和对应消息，随后协调者在释放锁之前唤醒等待中的 hook。重启时运行状态表为空，会话重新接入后才出现在在线名单中。关闭时先用 `{ "output": { "timeout": true } }` 答复挂起的后台等待，让客户端重连，然后再关闭服务器。时间来自 `Clock`：正式版本用系统时间，`testclock` 构建中由一致性测试通过 `POST /test/clock` 设置。
 
 **会话发现**。通过 `watchPeers` 接收全量名单和后续 `peerDelta`，重连后重新订阅。MCP 适配器把名单作为 `nexus://sessions` 资源提供，变更通知不唤醒模型。随时可主动调用 `peers` 查看当前名单、任务和审批。结束一轮不代表会话退出，明确退出后的迟到 Stop 不恢复在线状态。模块在 `live-` 通道使用 `publish` 时仅通知当前监听者，数据不落库。
 
@@ -297,9 +299,9 @@ Go host 嵌入 `contract/` 里的公开工具定义、hook 设置、错误格式
 
 `src/index.ts` 分发到 `NexusServer().run()`（`src/server/nexus.ts`，默认的 `mcp`）或 `hook` / `install` / `uninstall` / `doctor` / `discover` / `update` / `auto-update` 命令（`src/cli/`）。hook 这条路径是动态导入的，必须不依赖 MCP SDK：客户端每次调用工具都会运行它。MCP 代理没有存储，也从不启动 host；本地更新器保存全局 hook 升级的重试状态；没有 host 应答时，工具调用以 `unavailableHint(endpoint)`（`src/client/discovery.ts`）失败，hook 则跳过：退出码 0，stdout 不输出任何内容（Claude Code 的 SessionStart 和 CwdChanged hook 仍会输出对话唤醒文件的 `watchPaths`），stderr 输出一行。
 
-`src/server/nexus.ts` 是基于 MCP TypeScript SDK v2（`@modelcontextprotocol/server`）的无状态代理：它通过 `serveStdio(() => buildServer())` 提供 stdio 服务，在后台请求 `GET /api/tools`（第一次 `tools/list` 最多等 1 秒），host 连不上时每 3 秒重试，连上时调用 `sendToolListChanged()`。`tools/call` → `POST /api/tools/call`，带上实例 ID（`src/server/instance-id.ts`）和从请求 `_meta` 读出的 `caller`（Claude Code 是 `claudecode/toolUseId`，Codex 是 `sessionId` 和 `threadId`，Antigravity 是 `antigravity.google/conversation_id`；pi 都不发，所以适配器报告它上面的进程 `clientPids` 和所在的 `machine`），绝不取自模型提供的参数。host 在请求超时内没有应答的调用一般只是这一次失败，但 `send`、`reply`、`broadcast`、`create_task`、`assign_task`、`report_task` 例外：当模型未传 `requestId` 时（不含带已有 `taskId` 的 `assign_task`——host 已有幂等判重，也不含未登记会话的 `create_task`），适配器自动生成一个 `requestId`，在连不上 host 或响应慢时用同一编号重试，总计最多 50 秒（低于 Codex 的 60 秒工具时限），host 明确拒绝时不重试；50 秒后仍未成功，返回的错误会如实区分“根本没连上（未送到）”和“已连上但未等到应答（可能已送到）”，并说明内容还在、Host 恢复后请用同一个 `requestId` 再次调用以免重复发送。Claude Code 调用 `mcp__n2n-nexus__*` 的 `PreToolUse` hook 仅在未能交给 host（连不上、超时或因刚连不上过而跳过）时，才把绑定短暂存一份在 `~/.local/state/n2n-nexus/claude-tool-use/`（`src/cli/claude-tool-use.ts`），正常调用不做本地写盘，待 host 恢复后由适配器补绑会话。`src/client/nexus-client.ts` 是 HTTP 客户端，`src/client/discovery.ts` 是 `discover` 的查询端。
+`src/server/nexus.ts` 是基于 MCP TypeScript SDK v2（`@modelcontextprotocol/server`）的无状态代理：它通过 `serveStdio(() => buildServer())` 提供 stdio 服务，在后台请求 `GET /api/tools`（第一次 `tools/list` 最多等 1 秒），host 连不上时每 3 秒重试，连上时调用 `sendToolListChanged()`。`tools/call` → `POST /api/tools/call`，带上实例 ID（`src/server/instance-id.ts`）和从请求 `_meta` 读出的 `caller`（Claude Code 是 `claudecode/toolUseId`，Codex 是 `sessionId` 和 `threadId`，Antigravity 是 `antigravity.google/conversation_id`；pi 都不发，所以适配器报告它上面的进程 `clientPids` 和所在的 `machine`），绝不取自模型提供的参数。`src/server/tool-arguments.ts` 准备参数并判断何时可重试。`NexusServer.executeTool` 统一处理工具定义刷新、身份恢复和重连。普通调用超时即结束。文件发布按上传 ID 重试，详见下文。`send`、`reply`、`broadcast`、`create_task`、`assign_task`、`report_task` 六个工具可以离线发起，断线后重试。当模型未传 `requestId` 时（不含带已有 `taskId` 的 `assign_task`——host 已有幂等判重，也不含未登记会话的 `create_task`），适配器自动生成一个 `requestId`，在连不上 host 或响应慢时用同一编号重试，总计最多 50 秒（低于 Codex 的 60 秒工具时限），host 明确拒绝时不重试；50 秒后仍未成功，返回的错误会如实区分“根本没连上（未送到）”和“已连上但未等到应答（可能已送到）”，并说明内容还在、Host 恢复后请用同一个 `requestId` 再次调用以免重复发送。Claude Code 调用 `mcp__n2n-nexus__*` 的 `PreToolUse` hook 仅在未能交给 host（连不上、超时或因刚连不上过而跳过）时，才把绑定短暂存一份在 `~/.local/state/n2n-nexus/claude-tool-use/`（`src/cli/claude-tool-use.ts`），正常调用不做本地写盘，待 host 恢复后由适配器补绑会话。`src/client/nexus-client.ts` 是 HTTP 客户端，`src/client/discovery.ts` 是 `discover` 的查询端。
 
-`n2n-nexus hook <client>` 把 hook stdin 里的 `HOOK_INPUT_FIELDS` 转发到 `POST /api/hook`，并输出 `output`（`hook antigravity <Event>` 把 Antigravity 的 camelCase 输入映射到这些字段，output 为 null 时输出 `{}`；`hook antigravity --wait` 是由模型启动的消息等待器，见 `src/cli/hook.ts` 里的 `antigravityInput` 和 `runAntigravityWait`；`hook claude --wake` 是 Claude Code 的 FileChanged hook，它把一轮里分离出去的待命等待写下的内容交出来，见 `src/cli/claude-wake.ts`）；遇到任何错误都以 0 退出，stdout 不输出，stderr 输出一行（`[n2n-nexus] hook: …`）。见 [TOOLS_REFERENCE_zh.md](TOOLS_REFERENCE_zh.md) 的“对话之间的直接消息”一节。
+`src/cli/hook.ts` 分发命令，`hook-io.ts` 处理参数和输入输出，`hook-host.ts` 负责请求和重试，`hook-process.ts` 启动独立进程并注册会话监控。`n2n-nexus hook <client>` 把 hook stdin 里的 `HOOK_INPUT_FIELDS` 转发到 `POST /api/hook`，并输出 `output`（`hook antigravity <Event>` 把 Antigravity 的 camelCase 输入映射到这些字段，output 为 null 时输出 `{}`；`hook antigravity --wait` 是由模型启动的消息等待器，见 `src/cli/hook-input.ts` 里的 `antigravityInput` 和 `src/cli/hook-wait.ts` 里的 `runAntigravityWait`；`hook claude --wake` 是 Claude Code 的 FileChanged hook，它把一轮里分离出去的待命等待写下的内容交出来，见 `src/cli/claude-wake.ts`）；遇到任何错误都以 0 退出，stdout 不输出，stderr 输出一行（`[n2n-nexus] hook: …`）。见 [TOOLS_REFERENCE_zh.md](TOOLS_REFERENCE_zh.md) 的“对话之间的直接消息”一节。
 
 ### 长连接和模块数据
 
@@ -307,7 +309,7 @@ Go host 嵌入 `contract/` 里的公开工具定义、hook 设置、错误格式
 
 用 `{ id, data: { module, op, key, value } }` 操作模块数据。模块名匹配 `[a-z0-9-]{1,48}`，键最长 300 字节。对单个键用 `get`、`put`（附 JSON 值）或 `delete`。`list` 和 `watch` 用键作前缀，空前缀表示全部。`watch` 先返回快照，随后按顺序推送 `changed`，也包含本连接自己的写入。重连后要重新订阅。host 把数据存进 `module_data`，模块代码由客户端运行。
 
-调用 [`send_file`](TOOLS_REFERENCE_zh.md#发送和接收文件) 时，MCP 适配器先流式上传本地文件，再用上传 ID 调用工具。`internal/modules/attachments.go` 允许 8 个并发上传，另行暂存最近 8 个未发布的上传，最长十分钟，重启后首次上传时清理遗留的原件。MCP 取消会中止上传和后续发布尝试。发布重试使用同一个上传 ID，最长 50 秒。发布时在同一事务内写入 `meta/` 记录并淘汰最早的记录，最多保留 64 个文件、共 512 MiB。只读的 `nexus-attachments` 通过现有连接提供 `file/<id>/<index>` 分块下载，每块 1 MiB。中继原样转发这些帧。
+调用 [`send_file`](TOOLS_REFERENCE_zh.md#发送和接收文件) 时，MCP 适配器先流式上传本地文件，再用上传 ID 调用工具。`internal/attachments/store.go` 允许 8 个并发上传，另行暂存最近 8 个未发布的上传，最长十分钟，重启后首次上传时清理遗留的原件。MCP 取消会中止上传和后续发布尝试。发布重试使用同一个上传 ID，最长 50 秒。发布时在同一事务内写入 `meta/` 记录并淘汰最早的记录，最多保留 64 个文件、共 512 MiB。只读的 `nexus-attachments` 通过现有连接提供 `file/<id>/<index>` 分块下载，每块 1 MiB。Host 把响应和通道号一起编码为 JSON，中继直接转发其中已编码的消息。文件字节只在输出 JSON 时转为 Base64。
 
 ### Chrome 扩展
 

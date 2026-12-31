@@ -96,7 +96,7 @@ Add `host/internal/store/migrations/0011_antigravity_client.sql`. The current `0
 
 ### 4.3 Hooks
 
-`n2n-nexus hook antigravity <Event>` keeps the explicitly registered event argument as the event source for both historical and current payloads; 1.5.13 also supplies `hookEventName` on stdin. Normalize the event before choosing the Stop timeout or retry path, which currently reads `stdin.hook_event_name`. The client (`src/cli/hook.ts`) maps the input onto the fields the host already reads:
+`n2n-nexus hook antigravity <Event>` keeps the explicitly registered event argument as the event source for both historical and current payloads; 1.5.13 also supplies `hookEventName` on stdin. Normalize the event before choosing the Stop timeout or retry path, which currently reads `stdin.hook_event_name`. The client (`src/cli/hook-input.ts`) maps the input onto the fields the host already reads:
 
 | Antigravity | forwarded as |
 |---|---|
@@ -123,7 +123,7 @@ Registered events and timeouts:
 
 ### 4.4 Waiter
 
-`n2n-nexus hook antigravity --wait` (`src/cli/hook.ts`), started by the agent as a background `run_command`:
+`n2n-nexus hook antigravity --wait` (`src/cli/hook-wait.ts`), started by the agent as a background `run_command`:
 
 1. It reads `ANTIGRAVITY_CONVERSATION_ID`, `ANTIGRAVITY_AGENTAPI_EXE`, `ANTIGRAVITY_LS_ADDRESS` and `ANTIGRAVITY_CSRF_TOKEN`. Without them it prints why and exits 1, without printing their values. Missing variables are a startup failure, not proof that a command was run outside Antigravity.
 2. It loops forever: ask the host for a wake (`BackgroundWait`, as `waitForWake`). A held-request timeout starts the next wait. A null result (for example, a session not yet registered with a newly discovered host) and unreachable-host errors use backoff from `wakeRetryFirstDelayMs` to `wakeRetryMaxDelayMs`, preventing a tight loop while awaiting a real hook to register the session again. There is no deadline: the waiter ending would itself start a turn.
@@ -180,8 +180,8 @@ Implemented on 2026-11-21 in these files; the Antigravity installer helpers are 
 |---|---|
 | Contract | `contract/hook.json` client list, request/caller schemas, metadata, texts; `contract/tools.json` profile enums and descriptions; `src/contract.ts` types and exports |
 | Storage | New `host/internal/store/migrations/0011_antigravity_client.sql`; migration regression in `host/internal/store/migrate_test.go` |
-| Host | `host/internal/protocol/protocol.go` typed reminder text; `host/internal/api/api.go` caller/hook admission; `host/internal/agents/identity.go` session identity; `host/internal/agents/hooks.go` and `agents.go` client-specific outputs, title initialization, reminder and persistent waits |
-| Client | `src/server/nexus.ts` caller identity and client-list instructions; `src/cli/hook.ts` input normalization and persistent waiter; `src/cli/client-command.ts` executable/wrapper handling; `src/cli/hook-command.ts` event arguments and PowerShell command form; `src/cli/install.ts`, `doctor.ts`, `client-dirs.ts`, `mcp-config.ts` registration, named hooks, rules, grants and diagnosis |
+| Host | `host/internal/protocol/protocol.go` typed reminder text; `host/internal/api/api.go` caller/hook admission; `host/internal/agents/identity.go` session identity; `host/internal/agents/hooks.go` and `agents.go` client-specific outputs, title initialization and reminder, `waits.go` persistent waits |
+| Client | `src/server/nexus.ts` caller identity and client-list instructions; `src/cli/hook-input.ts` input normalization and `src/cli/hook-wait.ts` persistent waiter; `src/cli/client-command.ts` executable/wrapper handling; `src/cli/hook-command.ts` event arguments and PowerShell command form; `src/cli/install.ts`, `doctor.ts`, `client-dirs.ts`, `mcp-config.ts` registration, named hooks, rules, grants and diagnosis |
 | Documentation | `docs/TOOLS_REFERENCE.md` and `_zh`, `docs/ASSISTANT_GUIDE.md` and `_zh`, `docs/ARCHITECTURE.md` and `_zh`, `docs/INSTALL.md` and `_zh`, `docs/USER_GUIDE.md` and `_zh`, `README.md`, `docs/README_zh.md`, `AGENTS.md`; user-visible implementation entries in `CHANGELOG.md` and `docs/CHANGELOG_zh.md` under Unreleased |
 
 During implementation, search the whole repository for the three-client lists, installation usage, session-ID examples, schema enums and wake descriptions. Update every statement made outdated by the implementation, including this plan's status. Do not claim four-client support in current user documentation before the implementation exists.
