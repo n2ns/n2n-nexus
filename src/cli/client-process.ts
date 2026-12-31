@@ -90,7 +90,7 @@ export function ancestorPids(): number[] {
  * The process that ran this hook, past the shells it went through: the
  * nearest ancestor that is not a shell; undefined when it cannot be told.
  * Linux and macOS only: on Windows the PowerShell that starts the detached wait
- * looks it up itself (hook.ts startDetached), saving a PowerShell of its own.
+ * looks it up itself (hook-process.ts startDetached), saving a PowerShell of its own.
  */
 export function hookClientPid(): number | undefined {
     if (process.platform === "win32") return undefined;

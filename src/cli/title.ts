@@ -107,7 +107,7 @@ async function codexTitle(sessionId: unknown): Promise<string | undefined> {
 
 /**
  * The title of the conversation `input` (the hook's stdin) belongs to, or undefined (always for pi, which has
- * no source for one, and for Antigravity, whose title is its first prompt, see hook.ts); never throws.
+ * no source for one, and for Antigravity, whose title is its first prompt, see hook-input.ts); never throws.
  */
 export async function readTitle(client: HookClient, input: Record<string, unknown>): Promise<string | undefined> {
     if (client === "pi" || client === "antigravity") return undefined;
