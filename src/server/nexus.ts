@@ -1,5 +1,3 @@
-import { randomUUID } from "node:crypto";
-import { basename, isAbsolute } from "node:path";
 import {
     CLIENT_INFO_META_KEY,
     ProtocolError,
@@ -16,38 +14,20 @@ import { ANTIGRAVITY_CONVERSATION_META_KEY, ANTIGRAVITY_ROOT_CONVERSATION_META_K
 import { loadClaudeToolUse, removeClaudeToolUse } from "../cli/claude-tool-use.js";
 import { ancestorPids } from "../cli/client-process.js";
 import { machineInfo } from "../cli/machine.js";
+import { canStartOffline, mcpTool, prepareArguments, prepareFile, type PreparedCall } from "./tool-arguments.js";
 import { SessionResource } from "./session-resource.js";
 import { resolveInstanceId } from "./instance-id.js";
 
 const RETRY_INTERVAL_MS = 3000;
 /** How long the first tools/list waits for the startup daemon fetch before answering with what it has. */
 const INITIAL_LIST_WAIT_MS = 1000;
-/** Tools that carry a requestId so the adapter can retry across a host outage or slow answer. */
-const RESEND_TOOLS = new Set(["send", "reply", "broadcast", "create_task", "assign_task", "report_task"]);
-/** Total retry budget for RESEND_TOOLS: stays under Codex's 60 s tool timeout. */
+/** Total retry budget for resendable calls: stays under Codex's 60 s tool timeout. */
 const RESEND_TIMEOUT_MS = 50_000;
 const RESEND_DELAY_MS = 500;
 const RESEND_MAX_DELAY_MS = 2000;
-const isPlainObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** Only this adapter sees the local path. Direct clients upload bytes and pass an attachment ID. */
-function mcpTool(tool: Tool): Tool {
-    if (tool.name !== "send_file") return tool;
-    return {
-        ...tool,
-        inputSchema: {
-            type: "object",
-            properties: {
-                path: { type: "string", description: "Absolute path of the file on this computer." },
-                text: tool.inputSchema.properties!.text,
-                retryAttachmentId: {
-                    type: "string", format: "uuid",
-                    description: "Only for an unconfirmed send. Reuse the ID from the error to publish the same upload."
-                }
-            },
-            required: ["path"]
-        }
-    };
+function unknownTool(name: string): ProtocolError {
+    return new ProtocolError(ProtocolErrorCode.InvalidParams, `Unknown tool: ${name}`);
 }
 
 const SERVICE_NAME = "n2n-nexus";
@@ -177,10 +157,9 @@ export class NexusServer {
         server.setRequestHandler("tools/call", async (request, ctx) => {
             this.identifyClient(ctx.mcpReq.envelope, server);
             const name = request.params.name;
-            const resendable = RESEND_TOOLS.has(name);
             const chosen = this.discover ? chosenHost() : null;
             if (this.discover && !chosen) return { content: [{ type: "text", text: NOT_CHOSEN }], isError: true };
-            if (!this.connected && !resendable) {
+            if (!this.connected && !canStartOffline(name)) {
                 return {
                     content: [{ type: "text", text: `n2n-nexus-host is not available at ${this.endpoint}. ${unavailableHint(this.endpoint)} Then retry.` }],
                     isError: true
@@ -188,59 +167,20 @@ export class NexusServer {
             }
 
             // Unknown tool is a protocol error (JSON-RPC -32602), not a tool execution error.
-            const unknownTool = () => new ProtocolError(ProtocolErrorCode.InvalidParams, `Unknown tool: ${name}`);
-            const definition = () => this.cachedTools.find((t) => t.name === name);
             const original = (listedTools ?? this.cachedTools).find((t) => t.name === name);
-            if (!original && this.connected) throw unknownTool();
+            if (!original && this.connected) throw unknownTool(name);
 
-            let callingTool = false;
             try {
                 if (this.stopped) throw new NexusTransportError("MCP connection is closed");
-                callingTool = true;
                 // A hook may have found the chosen host at another address, or the user has chosen
                 // another one: this conversation's hooks and tool calls reach the same host.
                 if (chosen && chosen.endpoint !== this.endpoint) this.useEndpoint(await resolveEndpoint(DISCOVER_ENDPOINT));
                 const caller = this.callerOf(request.params._meta);
-                const ensureSchema = (): Tool => {
-                    const current = definition();
-                    if (!current) throw unknownTool();
-                    if (original && original !== current && JSON.stringify(original) !== JSON.stringify(current)) {
-                        throw new Error("Tool definition changed. Refresh the tool list and try again. The tool was not run.");
-                    }
-                    return current;
-                };
-                let result: unknown;
-                if (resendable || name === "send_file") {
-                    const signal = name === "send_file" ? ctx.mcpReq.signal : undefined;
-                    let args: unknown = request.params.arguments;
-                    if (signal) {
-                        ensureSchema();
-                        args = await this.prepareFile(args, signal);
-                    }
-                    const outcome = await this.callResendable(name, args, caller, ensureSchema, signal);
-                    if (!outcome.ok) return outcome.errorResponse;
-                    result = outcome.result;
-                } else {
-                    const call = () => {
-                        ensureSchema();
-                        return this.client.callTool(name, request.params.arguments, this.instanceId, caller);
-                    };
-                    let replayedBinding = false;
-                    try {
-                        result = await call();
-                    } catch (e) {
-                        // Both failures precede execution. Never replay a call under a changed definition.
-                        if (e instanceof NexusToolError && e.status === 412) {
-                            if (!await this.refreshTools()) throw e;
-                        } else if (e instanceof NexusTransportError && e.code === "ECONNREFUSED") {
-                            if (!await this.connect(true)) throw e;
-                        } else if (!replayedBinding && e instanceof NexusToolError && this.canReplayClaudeBinding(caller, e)) {
-                            replayedBinding = true;
-                            if (!await this.replayClaudeToolUse(caller, this.requestTimeoutMs)) throw e;
-                        } else throw e;
-                        result = await call();
-                    }
-                }
+                const args = request.params.arguments;
+                const prepared = name === "send_file"
+                    ? await this.prepareUpload(args, ctx.mcpReq.signal, original)
+                    : prepareArguments(name, args, caller);
+                const result = await this.executeTool(name, prepared, caller, original);
                 if (caller?.client === "claude" && caller.toolUseId) removeClaudeToolUse(caller.toolUseId);
                 // Every daemon result is a JSON object, so it goes out as structuredContent
                 // (data tools also publish an outputSchema for it; write tools do not). The
@@ -254,9 +194,9 @@ export class NexusServer {
                 if (e instanceof ProtocolError) throw e;
                 const message = e instanceof Error ? e.message : String(e);
                 // The daemon dropped the tool since the list was fetched: resync so tools/list stops offering it.
-                if (callingTool && e instanceof NexusToolError && e.status === 404) {
+                if (e instanceof NexusToolError && e.status === 404) {
                     await this.refreshTools();
-                    throw unknownTool();
+                    throw unknownTool(name);
                 }
                 if (!(e instanceof NexusTransportError)) {
                     // The daemon answered; the tool itself failed. Keep the tool list.
@@ -337,26 +277,19 @@ export class NexusServer {
         await this.server?.sendToolListChanged().catch(() => { });
     }
 
-    /** Upload once. A retry of publication needs only the original receipt. */
-    private async prepareFile(args: unknown, signal: AbortSignal) {
-        if (!isPlainObject(args) || typeof args.path !== "string" || !isAbsolute(args.path)) throw new Error("Provide an absolute file path.");
-        if (args.text !== undefined && (typeof args.text !== "string" || [...args.text].length > 2000)) {
-            throw new Error("The caption must be a string of at most 2000 characters.");
+    /** A refresh or reconnect can invalidate the schema the IDE used to build this call. */
+    private ensureSchema(name: string, original: Tool | undefined): void {
+        const current = this.cachedTools.find((tool) => tool.name === name);
+        if (!current) throw unknownTool(name);
+        if (original && original !== current && JSON.stringify(original) !== JSON.stringify(current)) {
+            throw new Error("Tool definition changed. Refresh the tool list and try again. The tool was not run.");
         }
-        // A timestamp in a Mac or Linux file name can include colons.
-        const filename = basename(args.path).replace(/[\\:]/g, "_");
-        if (!filename.trim() || filename === "." || filename === ".." || /\p{Cc}/u.test(filename) || [...filename].length > 255) {
-            throw new Error("Choose a file with a nonempty name of at most 255 characters and no control characters.");
-        }
-        if (args.retryAttachmentId !== undefined) {
-            if (typeof args.retryAttachmentId !== "string" || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(args.retryAttachmentId)) {
-                throw new Error("Use the retryAttachmentId returned by the unconfirmed send.");
-            }
-            return { attachmentId: args.retryAttachmentId, filename, text: args.text };
-        }
+    }
+
+    private async prepareUpload(args: unknown, signal: AbortSignal, original: Tool | undefined): Promise<PreparedCall> {
+        this.ensureSchema("send_file", original);
         try {
-            const attachmentId = await this.client.uploadAttachment(args.path, signal);
-            return { attachmentId, filename, text: args.text };
+            return await prepareFile(this.client, args, signal);
         } catch (error) {
             signal.throwIfAborted();
             if (error instanceof NexusTransportError) {
@@ -365,38 +298,6 @@ export class NexusServer {
             }
             throw error;
         }
-    }
-
-    /** Attach a generated requestId when the model omitted one. */
-    private prepareResendArgs(
-        name: string,
-        rawArgs: unknown,
-        caller: Caller | undefined,
-        generatedId: string,
-        omitGeneratedForCreateTask: boolean
-    ): { args: unknown; generatedRequestId: boolean; requestId: string | undefined; safeToRetryAfterConnect: boolean } {
-        const asIs = { args: rawArgs, generatedRequestId: false, requestId: undefined };
-        if (!isPlainObject(rawArgs)) return { ...asIs, safeToRetryAfterConnect: false };
-        if (name === "send_file") return { ...asIs, safeToRetryAfterConnect: true };
-        if (typeof rawArgs.requestId === "string" && rawArgs.requestId.length > 0) {
-            return { ...asIs, requestId: rawArgs.requestId, safeToRetryAfterConnect: true };
-        }
-        // The host recognises a repeated assignment by its taskId.
-        if (name === "assign_task" && typeof rawArgs.taskId === "string" && rawArgs.taskId.length > 0) return { ...asIs, safeToRetryAfterConnect: true };
-        if (name === "create_task" && (!caller || omitGeneratedForCreateTask)) return { ...asIs, safeToRetryAfterConnect: false };
-        return { args: { ...rawArgs, requestId: generatedId }, generatedRequestId: true, requestId: generatedId, safeToRetryAfterConnect: true };
-    }
-
-    private canReplayClaudeBinding(caller: Caller | undefined, error: NexusToolError): boolean {
-        return caller?.client === "claude" && Boolean(caller.toolUseId) && error.message.includes("carries no agent session");
-    }
-
-    private async replayClaudeToolUse(caller: Caller | undefined, timeoutMs: number): Promise<boolean> {
-        if (caller?.client !== "claude" || !caller.toolUseId) return false;
-        const input = loadClaudeToolUse(caller.toolUseId);
-        if (!input) return false;
-        await this.client.hook({ client: "claude", input }, timeoutMs);
-        return true;
     }
 
     private sleep(ms: number): Promise<void> {
@@ -413,95 +314,81 @@ export class NexusServer {
     }
 
     /**
-     * Retry a publication by attachment ID or a message by requestId across outages or
-     * slow answers up to `resendTimeoutMs` (default 50 s). Explicit host refusals are never retried; a call
-     * the host could not recognise as a repeat is retried only when the connection never succeeded.
+     * Ordinary calls can recover once, only before execution. Resendable calls also
+     * survive outages, but only a deduplicated payload can survive a lost response.
      */
-    private async callResendable(
-        name: string,
-        rawArgs: unknown,
-        caller: Caller | undefined,
-        ensureSchema: () => Tool,
-        signal?: AbortSignal
-    ): Promise<{ ok: true; result: unknown } | { ok: false; errorResponse: { content: Array<{ type: "text"; text: string }>; isError: true } }> {
-        const deadline = Date.now() + this.resendTimeoutMs;
-        const generatedId = randomUUID();
+    private async executeTool(name: string, prepared: PreparedCall, caller: Caller | undefined, original: Tool | undefined): Promise<unknown> {
+        const resend = prepared.retry !== "none";
+        const deadline = resend ? Date.now() + this.resendTimeoutMs : Infinity;
+        const { signal } = prepared;
         let delay = this.resendDelayMs;
-        let needReconnect = !this.connected;
+        let reconnect = false;
         let everConnected = false;
-        let refreshedFor412 = false;
+        let refreshed = false;
         let replayedBinding = false;
-        let omitGeneratedForCreateTask = false;
         let lastError: NexusTransportError | undefined;
-        let lastUsedRequestId: string | undefined;
+        let requestId: string | undefined;
 
-        while (!this.stopped) {
+        for (let attempt = 0; !this.stopped; attempt++) {
             signal?.throwIfAborted();
             const remaining = deadline - Date.now();
             if (remaining <= 0) break;
-            const attemptTimeout = Math.max(1, Math.min(this.requestTimeoutMs, remaining));
-
-            if (needReconnect || !this.connected) {
-                const ok = await this.connect(false, attemptTimeout);
-                if (this.stopped) throw new NexusTransportError("MCP connection is closed");
-                if (!ok) {
-                    lastError = new NexusTransportError(`No connection to ${this.endpoint}`, "ECONNREFUSED", true);
-                    const wait = Math.min(delay, Math.max(0, deadline - Date.now()));
-                    if (wait <= 0) break;
-                    await this.sleep(wait);
-                    delay = Math.min(delay * 2, RESEND_MAX_DELAY_MS);
-                    continue;
-                }
-                needReconnect = false;
-            }
-
-            signal?.throwIfAborted();
-            ensureSchema();
-            const prepared = this.prepareResendArgs(name, rawArgs, caller, generatedId, omitGeneratedForCreateTask);
-            if (prepared.requestId) lastUsedRequestId = prepared.requestId;
+            const timeout = Math.max(1, Math.min(this.requestTimeoutMs, remaining));
 
             try {
-                const result = await this.client.callTool(name, prepared.args, this.instanceId, caller, attemptTimeout, signal);
-                return { ok: true, result };
-            } catch (e) {
-                signal?.throwIfAborted();
-                if (e instanceof ProtocolError) throw e;
-                let transportErr: NexusTransportError | undefined;
-                if (e instanceof NexusToolError) {
-                    if (e.status === 412 && !refreshedFor412) {
-                        refreshedFor412 = true;
-                        if (!await this.refreshTools(attemptTimeout)) throw e;
-                        continue;
+                if (reconnect || (resend && !this.connected)) {
+                    // After a refusal ordinary calls may follow a new discovery address only.
+                    const connected = await this.connect(!resend, timeout);
+                    if (this.stopped) break;
+                    if (!connected) {
+                        if (!resend && lastError) throw lastError;
+                        throw new NexusTransportError(`No connection to ${this.endpoint}`, "ECONNREFUSED", true);
                     }
-                    if (prepared.generatedRequestId && name === "create_task" && !omitGeneratedForCreateTask && e.message.includes("requestId needs a conversation")) {
-                        omitGeneratedForCreateTask = true;
-                        continue;
-                    }
-                    if (!replayedBinding && this.canReplayClaudeBinding(caller, e)) {
-                        try {
-                            const replayed = await this.replayClaudeToolUse(caller, attemptTimeout);
-                            replayedBinding = true;
-                            if (replayed) continue;
-                        } catch (replayErr) {
-                            if (replayErr instanceof NexusTransportError) transportErr = replayErr;
-                            else throw e;
-                        }
-                    }
-                    if (!transportErr) throw e;
-                } else if (e instanceof NexusTransportError) {
-                    transportErr = e;
-                } else {
-                    throw e;
+                    reconnect = false;
                 }
 
-                lastError = transportErr;
-                if (!transportErr.beforeConnect) everConnected = true;
-                if (!transportErr.beforeConnect && !prepared.safeToRetryAfterConnect) throw transportErr;
-                if (transportErr.beforeConnect || transportErr.code !== REQUEST_TIMEOUT_CODE) {
-                    needReconnect = true;
-                    replayedBinding = false;
+                signal?.throwIfAborted();
+                this.ensureSchema(name, original);
+                if (prepared.requestId) requestId = prepared.requestId;
+                return await this.client.callTool(name, prepared.args, this.instanceId, caller, timeout, signal);
+            } catch (error) {
+                signal?.throwIfAborted();
+                if (!resend && attempt > 0) throw error;
+                let failure = error;
+                if (error instanceof NexusToolError) {
+                    if (error.status === 412 && !refreshed) {
+                        refreshed = true;
+                        if (!await this.refreshTools(timeout)) throw error;
+                        continue;
+                    }
+                    if (prepared.anonymousArgs && error.message.includes("requestId needs a conversation")) {
+                        prepared = { args: prepared.anonymousArgs, retry: "beforeConnect" };
+                        continue;
+                    }
+                    if (replayedBinding || caller?.client !== "claude" || !caller.toolUseId ||
+                        !error.message.includes("carries no agent session")) throw error;
+                    const input = loadClaudeToolUse(caller.toolUseId);
+                    if (!input) throw error;
+                    try {
+                        await this.client.hook({ client: "claude", input }, timeout);
+                        replayedBinding = true;
+                        continue;
+                    } catch (replayError) {
+                        if (!resend) throw replayError;
+                        if (!(replayError instanceof NexusTransportError)) throw error;
+                        failure = replayError;
+                    }
                 }
-                const wait = Math.min(delay, Math.max(0, deadline - Date.now()));
+
+                if (!(failure instanceof NexusTransportError)) throw failure;
+                if (!resend && failure.code !== "ECONNREFUSED") throw failure;
+                lastError = failure;
+                if (!failure.beforeConnect) everConnected = true;
+                if (resend && !failure.beforeConnect && prepared.retry !== "deduplicated") throw failure;
+                reconnect = failure.beforeConnect || failure.code !== REQUEST_TIMEOUT_CODE;
+                if (reconnect) replayedBinding = false;
+                if (!resend) continue;
+                const wait = Math.min(delay, deadline - Date.now());
                 if (wait <= 0) break;
                 await this.sleep(wait);
                 delay = Math.min(delay * 2, RESEND_MAX_DELAY_MS);
@@ -509,24 +396,16 @@ export class NexusServer {
         }
 
         if (this.stopped) throw new NexusTransportError("MCP connection is closed");
-        if (!everConnected || lastError?.code !== REQUEST_TIMEOUT_CODE) {
-            await this.daemonUnavailable();
-        }
+        if (!everConnected || lastError?.code !== REQUEST_TIMEOUT_CODE) await this.daemonUnavailable();
         const waitedSec = Math.max(1, Math.round(this.resendTimeoutMs / 1000));
-        const reqHint = name === "send_file" && isPlainObject(rawArgs)
-            ? ` with the same path, caption and retryAttachmentId "${rawArgs.attachmentId}"`
-            : lastUsedRequestId ? ` with requestId "${lastUsedRequestId}"` : "";
+        const reqHint = prepared.attachmentId
+            ? ` with the same path, caption and retryAttachmentId "${prepared.attachmentId}"`
+            : requestId ? ` with requestId "${requestId}"` : "";
         const hint = lastError?.code === "ECONNREFUSED" ? ` ${unavailableHint(this.endpoint)}` : "";
         const text = everConnected
             ? `This ${name} was not confirmed: n2n-nexus-host at ${this.endpoint} accepted the connection but did not answer within ${waitedSec} s, so it may already have been delivered. Your content is still here — once n2n-nexus-host is responsive, call ${name} again${reqHint} so it is not sent twice.${hint}`
             : `This ${name} was not delivered: n2n-nexus-host at ${this.endpoint} could not be reached within ${waitedSec} s. Your content is still here — please send it again${reqHint} once n2n-nexus-host is back.${hint}`;
-        return {
-            ok: false,
-            errorResponse: {
-                content: [{ type: "text", text }],
-                isError: true
-            }
-        };
+        throw new Error(text);
     }
 
     /** Re-fetch the daemon's tool list; notify the client if it changed. */

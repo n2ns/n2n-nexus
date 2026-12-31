@@ -339,7 +339,7 @@ describe("MCP adapter requestId generation and retry", () => {
         // 1. When PreToolUse reaches the host normally, it must NOT write any local cache file (no extra disk I/O on hot path).
         const { runHook } = await import("../src/cli/hook.js");
         const { PassThrough } = await import("node:stream");
-        const sendHook = async (toolUseId: string) => {
+        const sendHook = async (toolUseId: string, tool = "reply") => {
             const origStdin = process.stdin;
             const fakeStdin = new PassThrough();
             Object.defineProperty(process, "stdin", { value: fakeStdin, configurable: true });
@@ -348,7 +348,7 @@ describe("MCP adapter requestId generation and retry", () => {
                 hook_event_name: "PreToolUse",
                 session_id: "c-worker",
                 cwd: "/tmp",
-                tool_name: "mcp__n2n-nexus__reply",
+                tool_name: `mcp__n2n-nexus__${tool}`,
                 tool_use_id: toolUseId
             }));
             await hookPromise;
@@ -361,6 +361,7 @@ describe("MCP adapter requestId generation and retry", () => {
         // 2. Stop the host BEFORE Claude's PreToolUse hook runs: now PreToolUse cannot reach the host, so it saves the local binding.
         await host.stop();
         await sendHook("toolu_offline_1");
+        await sendHook("toolu_offline_2", "peers");
         expect(fs.existsSync(path.join(cacheDir, "toolu_offline_1.json"))).toBe(true);
 
         // Restart host 300 ms later on the same port while Claude calls reply with that tool_use_id.
@@ -374,5 +375,16 @@ describe("MCP adapter requestId generation and retry", () => {
         expect(res.isError).toBeFalsy();
         const inbox = await host.callTool<{ messages: Array<{ text: string }> }>("read", { count: 10 }, { client: "codex", sessionId: "c-owner" });
         expect(inbox.messages.map((m) => m.text)).toEqual(["claude survived restart"]);
+
+        // A normal call can also restore its own saved binding, without a requestId.
+        const peers = await client.callTool({ name: "peers", arguments: {}, _meta: { "claudecode/toolUseId": "toolu_offline_2" } });
+        expect(peers.isError).toBeFalsy();
+        expect(fs.existsSync(path.join(cacheDir, "toolu_offline_2.json"))).toBe(false);
+
+        // Without a binding, create_task may still run once without the generated requestId.
+        const task = await client.callTool({
+            name: "create_task", arguments: { metadata: { title: "unregistered" } }, _meta: { "claudecode/toolUseId": "toolu_expired" }
+        });
+        expect(task.isError).toBeFalsy();
     }, 15_000);
 });
