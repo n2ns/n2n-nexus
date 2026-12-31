@@ -4,10 +4,33 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 
 	"nexus/host/internal/api"
 	"nexus/host/internal/store"
 )
+
+// expireConversations runs on hook/tool activity and scheduled cleanup.
+// Wake senders before expiring sessions and notifying their subscribers.
+func (a *Agents) expireConversations(now time.Time) (int, error) {
+	senders, expired, err := a.storage.expireMessages(now)
+	if err != nil {
+		return 0, err
+	}
+	a.waiters.wake(senders...)
+	stale, err := a.expireStale(now)
+	if err != nil {
+		return expired, err
+	}
+	for _, id := range stale {
+		subscribers, err := a.storage.fireIdle(id, "offline", now)
+		if err != nil {
+			return expired, err
+		}
+		a.waiters.wake(subscribers...)
+	}
+	return expired, nil
+}
 
 // Cleanup (api.Cleaner) expires unread direct messages (telling the senders)
 // and broadcast deliveries (telling nobody) past their expiry, deletes
@@ -22,22 +45,10 @@ func (a *Agents) Cleanup(ctx context.Context, dryRun bool) (api.Cleanup, error) 
 	var out api.Cleanup
 	now := a.o.Clock.Now()
 	if !dryRun {
-		senders, expired, err := a.storage.expireMessages(now)
-		if err != nil {
-			return out, err
-		}
+		expired, err := a.expireConversations(now)
 		out.MessagesExpired = int64(expired)
-		a.wake(senders...)
-		stale, err := a.expireStale(now)
 		if err != nil {
 			return out, err
-		}
-		for _, id := range stale {
-			subscribers, err := a.storage.fireIdle(id, "offline", now)
-			if err != nil {
-				return out, err
-			}
-			a.wake(subscribers...)
 		}
 	}
 	cutoff := store.ISO(now.AddDate(0, 0, -a.o.RetentionDays))
@@ -123,14 +134,9 @@ func (a *Agents) Cleanup(ctx context.Context, dryRun bool) (api.Cleanup, error) 
 			a.forgetMonitor(s.ID)
 			a.publishTurn(map[string]any{"gone": s.ID})
 			delete(a.monitorOwners, s.ID)
-			delete(a.autoTurns, s.ID)
-			delete(a.interrupted, s.ID)
 			delete(a.prompts, s.ID)
-			delete(a.approvals, s.ID)
-			delete(a.wokenAt, s.ID)
-			delete(a.dispatches, s.ID)
-			delete(a.toolAnnounced, s.ID)
-			delete(a.toolMeetings, s.ID)
+			a.delivery.remove(s.ID)
+			a.approvals.endBatch(s.ID)
 		}
 	}
 	return out, nil

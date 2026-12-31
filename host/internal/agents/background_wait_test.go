@@ -21,7 +21,7 @@ func TestClaudeInterruptedTurn(t *testing.T) {
 			h.until("prompt waiter registered", func() bool {
 				h.ag.mu.Lock()
 				defer h.ag.mu.Unlock()
-				return len(h.ag.backgroundWaits("claude:r")) == 1
+				return len(h.ag.waiters["claude:r"]) == 1
 			})
 			h.hook("claude", "UserPromptSubmit", "r")
 			h.hook("claude", "PostToolUse", "r")
@@ -63,7 +63,7 @@ func TestLateInterruptKeepsTheNextTurn(t *testing.T) {
 			h.until("prompt waiter registered", func() bool {
 				h.ag.mu.Lock()
 				defer h.ag.mu.Unlock()
-				return len(h.ag.backgroundWaits("claude:r")) == 1
+				return len(h.ag.waiters["claude:r"]) == 1
 			})
 			h.send("s", "claude:r", "pending", false)
 			h.hook("claude", event, "r", one)
@@ -131,7 +131,7 @@ func TestScheduledExpiryClearsClaudeTurnState(t *testing.T) {
 	}
 	eq(t, h.status("claude:r"), "offline")
 	h.ag.mu.Lock()
-	_, interrupted := h.ag.interrupted["claude:other"]
+	_, interrupted := h.ag.delivery.interrupted["claude:other"]
 	h.ag.mu.Unlock()
 	eq(t, interrupted, false)
 	h.hook("claude", "Interrupt", "r", map[string]any{"prompt_id": "older"})
@@ -169,7 +169,7 @@ func TestClaudePromptWaitSurvivesContinuedStop(t *testing.T) {
 	h.until("both waits registered", func() bool {
 		h.ag.mu.Lock()
 		defer h.ag.mu.Unlock()
-		return len(h.ag.backgroundWaits("claude:r")) == 2
+		return len(h.ag.waiters["claude:r"]) == 2
 	})
 	h.send("s", "claude:r", "continue", false)
 	eq(t, h.hook("claude", "Stop", "r", stopInactive).str("decision"), "block")
@@ -192,7 +192,7 @@ func TestClaudePromptWaitYieldsToNormalStop(t *testing.T) {
 	h.until("both waits registered", func() bool {
 		h.ag.mu.Lock()
 		defer h.ag.mu.Unlock()
-		return len(h.ag.backgroundWaits("claude:r")) == 2
+		return len(h.ag.waiters["claude:r"]) == 2
 	})
 	h.hook("claude", "Stop", "r")
 	if out := prompt.wait(t); out != nil {
@@ -218,7 +218,7 @@ func TestLateClaudePromptWaitDoesNotKeepListening(t *testing.T) {
 	h.until("late prompt registered", func() bool {
 		h.ag.mu.Lock()
 		defer h.ag.mu.Unlock()
-		return len(h.ag.backgroundWaits("claude:r")) == 2
+		return len(h.ag.waiters["claude:r"]) == 2
 	})
 	stop.cancel()
 	h.untilStatus("claude:r", "idle")
@@ -291,7 +291,7 @@ func TestBackgroundWaitWhileTurnEnds(t *testing.T) {
 	h.hook("codex", "UserPromptSubmit", "r")
 	h.send("s", "codex:r", "before the turn ended", false)
 	waiting := h.openHook("codex", texts0BackgroundWait(), "r") // started alongside Stop
-	h.until("wait registered", func() bool { h.ag.mu.Lock(); defer h.ag.mu.Unlock(); return len(h.ag.backgroundWaits("codex:r")) == 1 })
+	h.until("wait registered", func() bool { h.ag.mu.Lock(); defer h.ag.mu.Unlock(); return len(h.ag.waiters["codex:r"]) == 1 })
 	eq(t, h.status("codex:r"), "working")
 
 	// Stop announces the unread message itself; the wait must not repeat it.
@@ -389,7 +389,7 @@ func TestOwnEventEndsTheBackgroundWaitBeforeTheExpiryCheck(t *testing.T) {
 	}
 	contains(t, ctx, "claude@proj#t (claude:t) went offline.")
 	h.ag.mu.Lock()
-	turns := h.ag.autoTurns["codex:w"]
+	turns := h.ag.delivery.autoTurns["codex:w"]
 	h.ag.mu.Unlock()
 	eq(t, turns, 0) // the user's prompt is no automatic turn
 }
@@ -516,7 +516,7 @@ func TestClaudeSessionStartWait(t *testing.T) {
 			h.restart()
 		}
 		early := h.openHook("claude", texts0BackgroundWait(), "r", atStart)
-		h.until("wait registered", func() bool { h.ag.mu.Lock(); defer h.ag.mu.Unlock(); return len(h.ag.backgroundWaits("claude:r")) == 1 })
+		h.until("wait registered", func() bool { h.ag.mu.Lock(); defer h.ag.mu.Unlock(); return len(h.ag.waiters["claude:r"]) == 1 })
 		h.hook("claude", "SessionStart", "r", map[string]any{"source": "resume"})
 		retry(early.wait(t))
 	}
@@ -534,7 +534,7 @@ func TestClaudeSessionStartWait(t *testing.T) {
 func waitAtTurnEnd(h *harness, active bool) *held {
 	h.t.Helper()
 	w := h.openHook("claude", texts0BackgroundWait(), "r", map[string]any{"prompt_id": "p1", "stop_hook_active": active})
-	h.until("wait registered", func() bool { h.ag.mu.Lock(); defer h.ag.mu.Unlock(); return len(h.ag.backgroundWaits("claude:r")) == 1 })
+	h.until("wait registered", func() bool { h.ag.mu.Lock(); defer h.ag.mu.Unlock(); return len(h.ag.waiters["claude:r"]) == 1 })
 	return w
 }
 
@@ -589,7 +589,7 @@ func TestSlowStopIsNotLost(t *testing.T) {
 	h.send("s", "claude:r", "still going", false)
 	eq(t, h.status("claude:r"), "working")
 	waiting.cancel()
-	h.until("wait gone", func() bool { h.ag.mu.Lock(); defer h.ag.mu.Unlock(); return len(h.ag.backgroundWaits("claude:r")) == 0 })
+	h.until("wait gone", func() bool { h.ag.mu.Lock(); defer h.ag.mu.Unlock(); return len(h.ag.waiters["claude:r"]) == 0 })
 	// The Stop at the end of the held turn is lost in turn.
 	waiting = waitAtTurnEnd(h, true)
 	h.at(5 * lostStop())

@@ -416,10 +416,10 @@ func (a *Agents) expireStale(now time.Time) ([]string, error) {
 		// Keep the prompt ID so a silent turn can still report its own interrupt.
 		for _, id := range ids {
 			a.forgetMonitor(id)
-			if err := a.clearInterruption(id); err != nil {
+			if err := a.delivery.clearInterruption(id); err != nil {
 				return nil, err
 			}
-			a.dropApprovals(id)
+			a.approvals.dropApprovals(id)
 		}
 		if checkSubscriptions {
 			for _, id := range missing {
@@ -427,9 +427,9 @@ func (a *Agents) expireStale(now time.Time) ([]string, error) {
 				if err != nil {
 					return nil, err
 				}
-				a.wake(subscribers...)
+				a.waiters.wake(subscribers...)
 			}
-			if err := a.dropLostQuestions(); err != nil {
+			if err := a.approvals.dropLostQuestions(); err != nil {
 				return nil, err
 			}
 			a.started = time.Time{}

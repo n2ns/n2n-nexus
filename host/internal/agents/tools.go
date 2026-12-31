@@ -124,7 +124,7 @@ func (a *Agents) deliver(from, to *session, text, requestID string, replyTo *mes
 		}
 	}
 	if wake {
-		a.wake(to.ID)
+		a.waiters.wake(to.ID)
 	}
 	return sent{MessageID: id, To: recipient{ID: to.ID, Name: to.Name, Status: to.Status}}, nil
 }
@@ -151,7 +151,7 @@ func (a *Agents) toolPeers(c api.Call, args peersArgs) (any, error) {
 		p := profileOf(s)
 		count := 0
 		if s.Status == "working" {
-			count = a.approvals[s.ID].count()
+			count = a.approvals.count(s.ID)
 		}
 		p.PendingApprovals = &count
 		p.WaitingForApproval = count > 0
@@ -220,7 +220,7 @@ func (a *Agents) toolSend(c api.Call, args sendArgs) (any, error) {
 	}
 	out, err := a.deliver(self, to, args.Text, args.RequestID, nil, args.NotifyWhenIdle, args.ExpectsReply)
 	if err == nil {
-		a.saidTo(self, to.ID)
+		a.approvals.saidTo(self, to.ID)
 	}
 	return out, err
 }
@@ -282,7 +282,7 @@ func (a *Agents) toolBroadcast(c api.Call, args broadcastArgs) (any, error) {
 			listening = append(listening, s.ID)
 		}
 	}
-	a.wake(listening...)
+	a.waiters.wake(listening...)
 	return receipt, nil
 }
 
@@ -296,7 +296,7 @@ type replyArgs struct {
 // The last allowed turn can still read messages named in a brief wake
 // even if its prompt hook has not delivered the texts. Messages shown
 // before an interruption stay suspended even when the caller knows the ID.
-func (a *Agents) deferred(sessionID string, m *message) bool {
+func (a *deliveryState) deferred(sessionID string, m *message) bool {
 	if prior := a.interrupted[sessionID]; prior != nil && prior.Messages[m.ID] {
 		return true
 	}
@@ -321,7 +321,7 @@ func (a *Agents) toolReply(c api.Call, args replyArgs) (any, error) {
 	if original == nil {
 		return nil, api.Errorf("Message '%s' not found or not sent to you; use a messageId from a notification or read.", args.MessageID)
 	}
-	if original.Status == "unread" && a.deferred(self.ID, original) {
+	if original.Status == "unread" && a.delivery.deferred(self.ID, original) {
 		return nil, api.Errorf("This message is waiting for your user's next prompt.")
 	}
 	sender, err := getSession(a.storage.db(), original.FromID)
@@ -362,11 +362,11 @@ func (a *Agents) toolRead(c api.Call, args readArgs) (any, error) {
 				return nil
 			}
 			answer.takes(batch{messages: read})
-			return a.keep(tx, self.ID, answer)
+			return a.delivery.keep(tx, self.ID, answer)
 		}
 	}
 	messages, remaining, err := a.storage.readUnread(self.ID, args.Count, a.o.Clock.Now(), func(m *message) bool {
-		return a.deferred(self.ID, m)
+		return a.delivery.deferred(self.ID, m)
 	}, keep)
 	if err != nil {
 		return nil, err
@@ -391,7 +391,7 @@ func (a *Agents) toolRead(c api.Call, args readArgs) (any, error) {
 		items = append(items, item{MessageID: m.ID, Kind: m.Kind, From: from{m.FromID, m.FromName}, Scope: m.Scope, ReplyTo: m.ReplyTo, ReplyToKind: m.ReplyKind,
 			Text: m.Text, CreatedAt: store.Local(m.CreatedAt), ExpectsReply: m.ExpectsReply})
 	}
-	return a.handOver(self.ID, answer, map[string]any{"messages": items, "remaining": remaining}), nil
+	return a.delivery.handOver(self.ID, answer, map[string]any{"messages": items, "remaining": remaining}), nil
 }
 
 type goOfflineArgs struct{}

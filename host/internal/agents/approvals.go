@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -13,6 +14,97 @@ import (
 	"nexus/host/internal/api"
 	"nexus/host/internal/store"
 )
+
+// approvalState tracks both the tool batches counted by peers and the
+// individual requests shown to watchers. All changes run under Agents.mu.
+type approvalState struct {
+	storage *conversationStore
+	o       *Options
+	batches map[string]approvalBatch
+	calls   map[string]map[string]toolCall
+	asked   []*approval // oldest first
+	watches map[*api.Watch]bool
+	// Answers given between a hook's timeout and its next request.
+	outputs map[string]map[string]any
+}
+
+func newApprovalState(o *Options, storage *conversationStore) approvalState {
+	return approvalState{
+		storage: storage,
+		o:       o,
+		batches: map[string]approvalBatch{},
+		calls:   map[string]map[string]toolCall{},
+		watches: map[*api.Watch]bool{},
+		outputs: map[string]map[string]any{},
+	}
+}
+
+func (a *approvalState) endBatch(id string) { delete(a.batches, id) }
+
+// Claude omits the call ID from PermissionRequest. A fingerprint identifies
+// a request only if a single call is in flight when it arrives.
+type approvalKey struct{ tool, digest string }
+type approvalGroup struct {
+	calls     map[string]bool
+	pending   int
+	ambiguous bool // once a pending request is ambiguous, wait for PostToolBatch
+}
+type approvalBatch map[approvalKey]*approvalGroup
+
+func (a *approvalState) count(id string) int {
+	total := 0
+	for _, group := range a.batches[id] {
+		total += group.pending
+	}
+	return total
+}
+
+func (a *approvalState) observeTool(id, event string, input map[string]any) {
+	name, _ := input["tool_name"].(string)
+	call, _ := input["tool_use_id"].(string)
+	batch := a.batches[id]
+	switch event {
+	case "PostToolBatch":
+		a.endBatch(id)
+		return
+	case "PostToolUse", "PostToolUseFailure":
+		// An approval may edit the arguments. Match the original call ID.
+		if call != "" {
+			for key, group := range batch {
+				if group.calls[call] && (name == "" || name == key.tool) {
+					delete(group.calls, call)
+					if len(group.calls) == 0 && !group.ambiguous {
+						delete(batch, key)
+					}
+					break
+				}
+			}
+		}
+		return
+	}
+	digest, _ := input["tool_input_digest"].(string)
+	if len(digest) != 64 || strings.Trim(digest, "0123456789abcdef") != "" {
+		digest = ""
+	}
+	key := approvalKey{name, digest}
+	if batch == nil {
+		batch = approvalBatch{}
+		a.batches[id] = batch
+	}
+	group := batch[key]
+	if group == nil {
+		group = &approvalGroup{calls: make(map[string]bool)}
+		batch[key] = group
+	}
+	if event == "PreToolUse" {
+		group.calls[call] = true
+	} else if event == "PermissionRequest" {
+		group.pending++
+	}
+	if group.pending > 0 && (group.pending > 1 || len(group.calls) != 1 || group.calls[""] || name == "" || digest == "") {
+		group.ambiguous = true
+	}
+}
 
 // Why an approval is no longer open (watchApprovals in contract/errors.json).
 const (
@@ -80,33 +172,33 @@ func toolCallOf(agent string, input map[string]any) toolCall {
 func (a *Agents) watchApprovals(w *api.Watch) (func(), error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	open := make([]approval, len(a.asked))
-	for i, p := range a.asked {
+	open := make([]approval, len(a.approvals.asked))
+	for i, p := range a.approvals.asked {
 		open[i] = *p
 	}
 	w.Snapshot(map[string]any{"approvals": open})
-	a.approvalWatches[w] = true
+	a.approvals.watches[w] = true
 	return func() {
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		delete(a.approvalWatches, w)
+		delete(a.approvals.watches, w)
 	}, nil
 }
 
-func (a *Agents) publishApproval(p *approval, reason string) {
+func (a *approvalState) publishApproval(p *approval, reason string) {
 	change := map[string]any{"upsert": []approval{}, "removed": []any{}}
 	if reason == "" {
 		change["upsert"] = []approval{*p}
 	} else {
 		change["removed"] = []any{map[string]any{"id": p.ID, "reason": reason}}
 	}
-	for w := range a.approvalWatches {
+	for w := range a.watches {
 		w.Delta(change)
 	}
 }
 
 // openApproval makes what a hook brought in input.approval an open approval of s (mu held).
-func (a *Agents) openApproval(s *session, id string, input map[string]any, call toolCall) (*approval, error) {
+func (a *approvalState) openApproval(s *session, id string, input map[string]any, call toolCall) (*approval, error) {
 	p := &approval{}
 	raw, err := json.Marshal(input["approval"])
 	if err == nil {
@@ -131,7 +223,7 @@ func (a *Agents) openApproval(s *session, id string, input map[string]any, call 
 	return p, nil
 }
 
-func (a *Agents) findApproval(id string) *approval {
+func (a *approvalState) findApproval(id string) *approval {
 	if i := slices.IndexFunc(a.asked, func(p *approval) bool { return p.ID == id }); i >= 0 {
 		return a.asked[i]
 	}
@@ -139,20 +231,22 @@ func (a *Agents) findApproval(id string) *approval {
 }
 
 // closeApproval takes p back everywhere and gives out to its hook. One that is about to ask
-// again finds it in approvalOutputs (mu held).
-func (a *Agents) closeApproval(p *approval, reason string, out map[string]any) {
+// again finds it in outputs (mu held).
+func (a *approvalState) closeApproval(p *approval, reason string, out map[string]any) {
 	a.asked = slices.DeleteFunc(a.asked, func(x *approval) bool { return x == p })
 	if p.hook == nil {
 		_, err := a.storage.db().ExecContext(bg, "DELETE FROM open_questions WHERE id = ?", p.ID)
-		a.logErr("open question", err)
+		if err != nil {
+			a.o.Logger.Printf("agents: open question: %v", err)
+		}
 	}
 	a.publishApproval(p, reason)
-	if p.hook != nil && !a.endWait(p.hook, out) {
-		a.approvalOutputs[p.ID] = out
+	if p.hook != nil && !p.hook.finish(out) {
+		a.outputs[p.ID] = out
 	}
 }
 
-func (a *Agents) closeApprovals(reason string, match func(*approval) bool) {
+func (a *approvalState) closeApprovals(reason string, match func(*approval) bool) {
 	for _, p := range slices.Clone(a.asked) {
 		if match(p) {
 			a.closeApproval(p, reason, map[string]any{"gone": true})
@@ -161,8 +255,8 @@ func (a *Agents) closeApprovals(reason string, match func(*approval) bool) {
 }
 
 // dropApprovals: the session has ended or is not there any more (mu held).
-func (a *Agents) dropApprovals(id string) {
-	delete(a.approvals, id)
+func (a *approvalState) dropApprovals(id string) {
+	a.endBatch(id)
 	delete(a.calls, id)
 	a.closeApprovals(gone, func(p *approval) bool { return p.Session == id })
 }
@@ -190,16 +284,16 @@ func (a *Agents) permission(ctx context.Context, id, agentID string, input map[s
 		}
 	}
 	approvalID, _ := input["approval_id"].(string)
-	if out, ok := a.approvalOutputs[approvalID]; ok {
-		delete(a.approvalOutputs, approvalID)
+	if out, ok := a.approvals.outputs[approvalID]; ok {
+		delete(a.approvals.outputs, approvalID)
 		return out, nil, nil
 	}
-	p := a.findApproval(approvalID)
+	p := a.approvals.findApproval(approvalID)
 	if p == nil {
 		if agentID == "" {
-			a.observeTool(id, "PermissionRequest", input)
+			a.approvals.observeTool(id, "PermissionRequest", input)
 		}
-		if p, err = a.openApproval(s, approvalID, input, toolCallOf(agentID, input)); err != nil {
+		if p, err = a.approvals.openApproval(s, approvalID, input, toolCallOf(agentID, input)); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -208,30 +302,30 @@ func (a *Agents) permission(ctx context.Context, id, agentID string, input map[s
 
 func (a *Agents) holdPermission(ctx context.Context, p *approval) *waiter {
 	if p.hook != nil {
-		a.endWait(p.hook, nil) // the hook asks anew after a broken connection
+		p.hook.finish(nil) // the hook asks anew after a broken connection
 	}
-	w := &waiter{session: p.Session, done: make(chan struct{}), check: func() {}}
+	w := &waiter{session: p.Session, done: make(chan struct{})}
 	p.hook = w
 	leave := func(reason string) {
-		if p.hook == w && a.findApproval(p.ID) == p {
-			a.closeApproval(p, reason, nil)
-			delete(a.approvalOutputs, p.ID)
+		if p.hook == w && a.approvals.findApproval(p.ID) == p {
+			a.approvals.closeApproval(p, reason, nil)
+			delete(a.approvals.outputs, p.ID)
 		}
 	}
 	w.onTimeout = func() {
-		a.endWait(w, map[string]any{"approval_id": p.ID, "timeout": true})
+		w.finish(map[string]any{"approval_id": p.ID, "timeout": true})
 		time.AfterFunc(approvalGrace, func() {
 			a.mu.Lock()
 			defer a.mu.Unlock()
 			leave(gone)
 			if p.hook == w {
-				delete(a.approvalOutputs, p.ID)
+				delete(a.approvals.outputs, p.ID)
 			}
 		})
 	}
 	// Claude Code ended the hook: the user refused at the computer or stopped the turn, or its time is over.
 	w.onAbort = func() {
-		a.endWait(w, nil)
+		w.finish(nil)
 		limit := time.Duration(a.o.Contract.Hook.Timing.WaitHookTimeoutSec)*time.Second - hookEnd
 		if a.o.Clock.Now().Sub(p.asked) >= limit {
 			leave(goneExpired)
@@ -249,7 +343,7 @@ func (a *Agents) holdPermission(ctx context.Context, p *approval) *waiter {
 
 // settle takes back the approvals that an event of Claude Code shows as answered at the
 // computer: the call has run, its batch is over, or the turn has ended (mu held).
-func (a *Agents) settle(id, agentID, event string, input map[string]any) {
+func (a *approvalState) settle(id, agentID, event string, input map[string]any) {
 	callID, _ := input["tool_use_id"].(string)
 	calls := a.calls[id]
 	switch event {
@@ -288,7 +382,7 @@ func (a *Agents) approve(id string, allow bool, message string, answers map[stri
 	refuse := func(status int, text string) (int, any) {
 		return status, map[string]any{"ok": false, "error": text}
 	}
-	p := a.findApproval(id)
+	p := a.approvals.findApproval(id)
 	switch {
 	case p == nil:
 		return refuse(410, "This request is answered, withdrawn, expired or unknown")
@@ -310,12 +404,12 @@ func (a *Agents) approve(id string, allow bool, message string, answers map[stri
 	if len(answers) > 0 {
 		answer["answers"] = answers
 	}
-	a.closeApproval(p, goneAnswered, map[string]any{"approval": answer})
+	a.approvals.closeApproval(p, goneAnswered, map[string]any{"approval": answer})
 	return 200, map[string]any{"ok": true}
 }
 
 // ask opens the questions of a Codex tool call, which goes on without the answers (mu held).
-func (a *Agents) ask(id string, input map[string]any) error {
+func (a *approvalState) ask(id string, input map[string]any) error {
 	s, err := getSession(a.storage.db(), id)
 	if err != nil || s == nil {
 		return err
@@ -329,7 +423,7 @@ func (a *Agents) ask(id string, input map[string]any) error {
 }
 
 // keepQuestion saves an open question for a restart of the host (mu held).
-func (a *Agents) keepQuestion(p *approval) error {
+func (a *approvalState) keepQuestion(p *approval) error {
 	numbers := make([]int, len(p.Questions))
 	for i, q := range p.Questions {
 		numbers[i] = q.number
@@ -354,7 +448,7 @@ func (a *Agents) keepQuestion(p *approval) error {
 }
 
 // restoreQuestions opens again what was open when the host stopped.
-func (a *Agents) restoreQuestions() error {
+func (a *approvalState) restoreQuestions() error {
 	rows, err := a.storage.db().QueryContext(bg, `
 		SELECT q.id, s.id, s.name, s.title, s.hostname, s.platform, s.environment, s.cwd, q.call_id, q.asked_at, q.tool, q.input, q.questions, q.numbers
 		FROM open_questions q JOIN session_states s ON s.id = q.session_id ORDER BY q.asked_at, q.rowid`)
@@ -388,7 +482,7 @@ func (a *Agents) restoreQuestions() error {
 
 // dropLostQuestions: a session that has not been heard of since the host started some time ago
 // ended while there was none (mu held).
-func (a *Agents) dropLostQuestions() error {
+func (a *approvalState) dropLostQuestions() error {
 	for _, p := range slices.Clone(a.asked) {
 		s, err := getSession(a.storage.db(), p.Session)
 		if err != nil {
@@ -404,7 +498,7 @@ func (a *Agents) dropLostQuestions() error {
 // answeredAtComputer takes back the questions that a Codex prompt answers: input.answered_questions
 // has the tool call and the number of each. Codex shows them only until the turn ends. After that
 // the user answers with an ordinary prompt (mu held).
-func (a *Agents) answeredAtComputer(id string, woken bool, input map[string]any) error {
+func (a *approvalState) answeredAtComputer(id string, woken bool, input map[string]any) error {
 	answered, _ := input["answered_questions"].([]any)
 	if len(answered) == 0 && !woken {
 		s, err := getSession(a.storage.db(), id)
@@ -439,8 +533,8 @@ func (a *Agents) answeredAtComputer(id string, woken bool, input map[string]any)
 }
 
 // saidTo: the user's program sent the session a message, which answers what it asked that way (mu held).
-func (a *Agents) saidTo(from *session, to string) {
-	if a.isDirect(from.Client) && from.Client != web {
+func (a *approvalState) saidTo(from *session, to string) {
+	if a.o.Contract.Hook.DirectClient(from.Client) && from.Client != web {
 		a.closeApprovals(goneAnswered, func(p *approval) bool { return p.Session == to && p.hook == nil })
 	}
 }
