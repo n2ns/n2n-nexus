@@ -134,7 +134,7 @@ func (r *Relay) fromHost(h *hostEnd, m link.Message) error {
 		return h.conn.Send(link.Message{Beat: true})
 	case m.On != 0 && m.Frame != nil:
 		if p := r.channel(h, m.On); p != nil {
-			_ = p.conn.Send(m.Frame) // the phone may be gone
+			_ = p.conn.SendEncoded(m.Frame) // the phone may be gone
 		}
 	case m.Close != 0:
 		if p := r.channel(h, m.Close); p != nil {

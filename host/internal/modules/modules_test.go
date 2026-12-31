@@ -46,10 +46,9 @@ func (v *view) watch(t *testing.T, d *Data, prefix string) {
 }
 
 func do(t *testing.T, d *Data, w *Watcher, r Request, answer func(map[string]any)) {
-	raw, _ := json.Marshal(r)
-	d.Do(w, raw, func(status int, body map[string]any) {
-		if status != 200 {
-			t.Errorf("%s: %d %v", raw, status, body)
+	d.Do(w, r, func(body map[string]any, err error) {
+		if err != nil {
+			t.Errorf("%v: %v", r, err)
 		} else if answer != nil {
 			answer(body)
 		}

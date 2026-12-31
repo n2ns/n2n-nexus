@@ -1,4 +1,4 @@
-package modules
+package attachments
 
 import (
 	"context"
@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"nexus/host/internal/clock"
+	"nexus/host/internal/modules"
 	"nexus/host/internal/store"
 )
 
@@ -19,7 +20,7 @@ func TestAbandonedUploadsDoNotBlockPublication(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	d := New(st, clock.System{})
+	d := New(st, clock.System{}, modules.New(st, clock.System{}))
 	var first, last Upload
 	for i := 0; i <= maxUploads; i++ {
 		last, err = d.Upload(strings.NewReader("file"))
@@ -33,7 +34,7 @@ func TestAbandonedUploadsDoNotBlockPublication(t *testing.T) {
 	if _, err := os.Stat(d.file(first.ID)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("old upload remains: %v", err)
 	}
-	if _, err := d.PublishAttachment(context.Background(), last.ID, "sender", "", "report.txt", ""); err != nil {
+	if _, err := d.Publish(context.Background(), last.ID, "sender", "", "report.txt", ""); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -62,14 +63,18 @@ func TestAttachmentRetention(t *testing.T) {
 	defer st.Close()
 	clk := &clock.Settable{}
 	clk.Set(time.Now())
-	d := New(st, clk)
+	d := New(st, clk, modules.New(st, clk))
 	var deleted []string
-	watcher := &Watcher{Notify: func(c Change) {
+	watcher := &modules.Watcher{Notify: func(c modules.Change) {
 		if c.Deleted {
 			deleted = append(deleted, c.Key)
 		}
 	}}
-	do(t, d, watcher, Request{Op: "watch", Module: attachmentModule, Key: "meta/"}, nil)
+	d.data.Do(watcher, modules.Request{Op: "watch", Module: Module, Key: "meta/"}, func(_ map[string]any, err error) {
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
 	var ids []string
 	for i := range maxFiles + 1 {
 		if i == maxFiles {
@@ -81,7 +86,7 @@ func TestAttachmentRetention(t *testing.T) {
 			t.Fatal(err)
 		}
 		ids = append(ids, u.ID)
-		if _, err := d.PublishAttachment(context.Background(), u.ID, "s", "sender", "a.txt", ""); err != nil {
+		if _, err := d.Publish(context.Background(), u.ID, "s", "sender", "a.txt", ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -96,15 +101,18 @@ func TestAttachmentRetention(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	next := New(st, clk)
+	next := New(st, clk, modules.New(st, clk))
 	if _, err := next.Upload(strings.NewReader("new")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(d.file(pending.ID)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("orphan remains: %v", err)
 	}
-	do(t, next, &Watcher{}, Request{Op: "list", Module: attachmentModule, Key: "meta/"}, func(body map[string]any) {
-		items := body["items"].([]Item)
+	next.data.Do(&modules.Watcher{}, modules.Request{Op: "list", Module: Module, Key: "meta/"}, func(body map[string]any, err error) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		items := body["items"].([]modules.Item)
 		if len(items) != maxFiles {
 			t.Fatalf("retained %d", len(items))
 		}

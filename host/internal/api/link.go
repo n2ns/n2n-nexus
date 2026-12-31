@@ -306,7 +306,7 @@ func (l *Link) Receive(raw []byte) error {
 	case req.WatchTasks != nil:
 		l.watchTasks(req.ID, req.WatchTasks)
 	case req.Data != nil:
-		s.opts.Modules.Do(l.watcher, req.Data, func(status int, body map[string]any) { l.push(linkAnswer{req.ID, status, body}) })
+		l.data(req.ID, req.Data)
 	default:
 		l.send(linkAnswer{req.ID, http.StatusBadRequest, errorBody("Expected one of hook, call, data, watchPeers, watchTasks, watchTurns, watchApprovals, approve, relays, paired, tools and beat")})
 	}

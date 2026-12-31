@@ -16,6 +16,7 @@ import (
 
 	"nexus/host/internal/agents"
 	"nexus/host/internal/api"
+	"nexus/host/internal/attachments"
 	"nexus/host/internal/config"
 	"nexus/host/internal/core"
 	"nexus/host/internal/discovery"
@@ -118,6 +119,8 @@ func start(o Options, lock *Lock) (*Host, error) {
 	if o.Settings.Host != "" && net.ParseIP(o.Settings.Host) == nil {
 		allowed = append(append([]string{}, allowed...), o.Settings.Host)
 	}
+	data := modules.New(st, clk)
+	files := attachments.New(st, clk, data)
 	serverOpts := api.Options{
 		LAN:     discovery.AnswersDiscovery(o.Settings.Host),
 		Version: o.Version, HostID: id, Contract: contract, Clock: clk,
@@ -129,11 +132,11 @@ func start(o Options, lock *Lock) (*Host, error) {
 			return body
 		},
 		Sessions: ag.ListOnlineSessions, SessionOf: ag.SessionOf,
-		LinkClosed: ag.LinkClosed, LeftBehind: ag.LeftBehind, Modules: modules.New(st, clk),
+		LinkClosed: ag.LinkClosed, LeftBehind: ag.LeftBehind, Modules: data, Attachments: files,
 	}
 	relays := relay.New(relay.Options{DataDir: o.DataDir, HostID: id, Name: name, Logger: o.Logger}, &serverOpts)
 	srv := api.New(serverOpts)
-	c := core.New(core.Deps{Store: st, Clock: clk, Contract: contract, Logger: o.Logger, Identities: ag, Confirms: ag, SessionExpiry: ag.SessionExpiry, Meetings: ag, Sessions: ag,
+	c := core.New(core.Deps{Store: st, Attachments: files, Clock: clk, Contract: contract, Logger: o.Logger, Identities: ag, Confirms: ag, SessionExpiry: ag.SessionExpiry, Meetings: ag, Sessions: ag,
 		Cleaner: ag, MeetingRetentionDays: o.Settings.MeetingRetentionDays, RetentionDays: o.Settings.RetentionDays})
 	c.Register(srv)
 	ag.Register(srv)

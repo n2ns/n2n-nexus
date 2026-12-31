@@ -32,16 +32,20 @@ const (
 var ErrBehind = errors.New("the other side of the link reads too slowly")
 
 // Message is one message between the host and the relay. One of its groups is set.
-type Message struct {
+type Message = Envelope[json.RawMessage]
+
+// Envelope lets the sender encode a typed frame together with its channel.
+// The receiver keeps Frame as raw JSON to forward it without re-encoding.
+type Envelope[F any] struct {
 	Beat bool `json:"beat,omitempty"`
 
 	// Open begins the channel of a device, On carries a Frame of it, Close ends it.
 	// The numbers of the channels begin at 1.
-	Open   int64           `json:"open,omitempty"`
-	Device string          `json:"device,omitempty"`
-	On     int64           `json:"on,omitempty"`
-	Frame  json.RawMessage `json:"frame,omitempty"`
-	Close  int64           `json:"close,omitempty"`
+	Open   int64  `json:"open,omitempty"`
+	Device string `json:"device,omitempty"`
+	On     int64  `json:"on,omitempty"`
+	Frame  F      `json:"frame,omitempty"`
+	Close  int64  `json:"close,omitempty"`
 
 	// Host identifies the computer on connection and after a rename.
 	Host *Host `json:"host,omitempty"`
@@ -118,6 +122,11 @@ func (c *Conn) Send(message any) error {
 	if err != nil {
 		return err
 	}
+	return c.SendEncoded(raw)
+}
+
+// SendEncoded takes ownership of one already encoded JSON message.
+func (c *Conn) SendEncoded(raw json.RawMessage) error {
 	select {
 	case <-c.ctx.Done():
 		return context.Cause(c.ctx)

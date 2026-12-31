@@ -8,6 +8,7 @@ import (
 	"log"
 
 	"nexus/host/internal/api"
+	"nexus/host/internal/attachments"
 	"nexus/host/internal/clock"
 	"nexus/host/internal/protocol"
 	"nexus/host/internal/store"
@@ -15,10 +16,11 @@ import (
 
 // Deps are what the core tools need; every field is required.
 type Deps struct {
-	Store    *store.Store
-	Clock    clock.Clock
-	Contract *protocol.Contract
-	Logger   *log.Logger
+	Store       *store.Store
+	Attachments *attachments.Store
+	Clock       clock.Clock
+	Contract    *protocol.Contract
+	Logger      *log.Logger
 	// Identities resolves who a chat or meeting call acts as.
 	Identities api.IdentityResolver
 	// Confirms keeps what a program has not confirmed.
@@ -56,7 +58,7 @@ func (c *Core) Register(srv *api.Server) {
 	srv.Register("host_delete_project", api.Tool(projectIDArgs{}, c.deleteProject))
 	// Chat and events
 	srv.Register("send_message", api.Tool(sendMessageArgs{}, c.sendMessage))
-	srv.Register("send_file", c.sendFile(srv))
+	srv.Register("send_file", api.Tool(attachmentArgs{}, c.sendFile))
 	srv.Register("read_messages", api.Tool(readMessagesArgs{Count: 10}, c.readMessages))
 	srv.Register("list_events", api.Tool(listEventsArgs{Limit: 20}, c.listEvents))
 	srv.Register("host_maintenance", api.Tool(maintenanceArgs{}, c.hostMaintenance))

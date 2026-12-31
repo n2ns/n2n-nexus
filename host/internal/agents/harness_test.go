@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"nexus/host/internal/api"
+	"nexus/host/internal/attachments"
 	"nexus/host/internal/clock"
 	"nexus/host/internal/core"
 	"nexus/host/internal/modules"
@@ -93,9 +94,11 @@ func (h *harness) open() {
 		h.t.Fatal(err)
 	}
 	h.ag = ag
-	srv := api.New(api.Options{Version: "test", Contract: testContract, Clock: h.clk, RateLimit: 10000, RateBurst: 10000, Logger: o.Logger, SessionOf: ag.SessionOf, LinkClosed: ag.LinkClosed, Modules: modules.New(st, h.clk)})
+	data := modules.New(st, h.clk)
+	files := attachments.New(st, h.clk, data)
+	srv := api.New(api.Options{Version: "test", Contract: testContract, Clock: h.clk, RateLimit: 10000, RateBurst: 10000, Logger: o.Logger, SessionOf: ag.SessionOf, LinkClosed: ag.LinkClosed, Modules: data, Attachments: files})
 	ag.Register(srv)
-	core.New(core.Deps{Store: st, Clock: h.clk, Contract: testContract, Logger: o.Logger, Identities: ag, Confirms: ag, SessionExpiry: ag.SessionExpiry, Meetings: ag, Sessions: ag,
+	core.New(core.Deps{Store: st, Attachments: files, Clock: h.clk, Contract: testContract, Logger: o.Logger, Identities: ag, Confirms: ag, SessionExpiry: ag.SessionExpiry, Meetings: ag, Sessions: ag,
 		Cleaner: ag, MeetingRetentionDays: 30, RetentionDays: o.RetentionDays}).Register(srv)
 	srv.SetHook(func(ctx context.Context, client string, input map[string]any) (map[string]any, error) {
 		watch := h.watch.Load()

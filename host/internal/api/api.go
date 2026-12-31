@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"nexus/contract"
+	"nexus/host/internal/attachments"
 	"nexus/host/internal/clock"
 	"nexus/host/internal/modules"
 	"nexus/host/internal/protocol"
@@ -283,7 +284,8 @@ type Options struct {
 	// LinkClosed is told that a link has ended (Frame.Link), with all its requests.
 	LinkClosed func(link int64)
 	// Modules keeps the data of modules, reached on a link.
-	Modules *modules.Data
+	Modules     *modules.Data
+	Attachments *attachments.Store
 
 	// Relays lists the paired addresses in pairing order. Paired acknowledges
 	// that a device saved the pairing, by the SHA-256 of its token.

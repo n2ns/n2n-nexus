@@ -349,11 +349,7 @@ func (s *session) receive(raw []byte) error {
 
 func (s *session) open(number int64, device string) {
 	channel := s.o.Server.OpenLink(address(device), func(_ context.Context, frame any) error {
-		raw, err := link.Encode(frame)
-		if err != nil {
-			return err
-		}
-		return s.send(link.Message{On: number, Frame: raw})
+		return s.send(link.Envelope[any]{On: number, Frame: frame})
 	})
 	s.mu.Lock()
 	s.channels[number] = channel
@@ -431,7 +427,7 @@ func address(device string) string { return "device:" + device }
 var errTooLong = errors.New("the message is too long for the relay")
 
 // send leaves out a message that would make the relay end the connection of every device.
-func (s *session) send(m link.Message) error {
+func (s *session) send(m any) error {
 	raw, err := link.Encode(m)
 	if err != nil {
 		return err
@@ -439,5 +435,5 @@ func (s *session) send(m link.Message) error {
 	if len(raw) > link.MaxFrame {
 		return errTooLong
 	}
-	return s.conn.Send(json.RawMessage(raw))
+	return s.conn.SendEncoded(raw)
 }

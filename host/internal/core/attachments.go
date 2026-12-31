@@ -1,6 +1,11 @@
 package core
 
-import "nexus/host/internal/api"
+import (
+	"errors"
+
+	"nexus/host/internal/api"
+	"nexus/host/internal/attachments"
+)
 
 type attachmentArgs struct {
 	AttachmentID string `json:"attachmentId"`
@@ -8,12 +13,15 @@ type attachmentArgs struct {
 	Text         string `json:"text"`
 }
 
-func (c *Core) sendFile(srv *api.Server) api.ToolFunc {
-	return api.Tool(attachmentArgs{}, func(call api.Call, args attachmentArgs) (any, error) {
-		sender, err := c.identity(call, "send_file")
-		if err != nil {
-			return nil, err
-		}
-		return srv.PublishAttachment(call.Ctx, sender, args.AttachmentID, args.Filename, args.Text)
-	})
+func (c *Core) sendFile(call api.Call, args attachmentArgs) (any, error) {
+	sender, err := c.identity(call, "send_file")
+	if err != nil {
+		return nil, err
+	}
+	result, err := c.d.Attachments.Publish(call.Ctx, args.AttachmentID, sender.ID, sender.Name, args.Filename, args.Text)
+	var invalid attachments.Invalid
+	if errors.As(err, &invalid) {
+		return nil, api.Errorf("%s", invalid)
+	}
+	return result, err
 }

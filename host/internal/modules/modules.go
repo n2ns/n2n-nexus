@@ -5,10 +5,10 @@
 package modules
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"net/http"
 	"regexp"
 	"strings"
 	"sync"
@@ -49,9 +49,8 @@ type watch struct{ module, prefix string }
 
 // Data is the modules' data of one host.
 type Data struct {
-	attachments attachmentStore
-	store       *store.Store
-	clock       clock.Clock
+	store *store.Store
+	clock clock.Clock
 	// mu orders the writes, the answers and what the watchers are told.
 	mu       sync.Mutex
 	watchers map[*Watcher]bool
@@ -65,22 +64,30 @@ var moduleName = regexp.MustCompile(`^[a-z0-9-]{1,48}$`)
 
 const maxKeyBytes = 300
 
-// Do runs the request of a link and passes the status and body of its answer to
-// answer, which must not block. A watch answers with the present values; every
-// later change follows that answer.
-func (d *Data) Do(w *Watcher, raw []byte, answer func(status int, body map[string]any)) {
+// Commit orders a host-owned transaction and its notifications with watch snapshots.
+// The callback returns changes in delivery order. A rollback delivers none.
+func (d *Data) Commit(ctx context.Context, write func(*sql.Tx) ([]Change, error)) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	body, err := d.do(w, raw)
-	var bad badRequest
-	switch {
-	case errors.As(err, &bad):
-		answer(http.StatusBadRequest, map[string]any{"ok": false, "error": bad.Error()})
-	case err != nil:
-		answer(http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
-	default:
-		answer(http.StatusOK, body)
+	var changes []Change
+	if err := d.store.Tx(ctx, func(tx *sql.Tx) error {
+		var err error
+		changes, err = write(tx)
+		return err
+	}); err != nil {
+		return err
 	}
+	for _, c := range changes {
+		d.tell(c)
+	}
+	return nil
+}
+
+// Do queues the answer before releasing the watch lock. The callback must not block.
+func (d *Data) Do(w *Watcher, r Request, answer func(map[string]any, error)) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	answer(d.do(w, r))
 }
 
 // Leave forgets a link that ended.
@@ -90,35 +97,28 @@ func (d *Data) Leave(w *Watcher) {
 	delete(d.watchers, w)
 }
 
-type badRequest string
+type BadRequest string
 
-func (b badRequest) Error() string { return string(b) }
+func (b BadRequest) Error() string { return string(b) }
 
-func (d *Data) do(w *Watcher, raw []byte) (map[string]any, error) {
+func Parse(raw []byte) (Request, error) {
 	var r Request
 	if json.Unmarshal(raw, &r) != nil || !moduleName.MatchString(r.Module) {
-		return nil, badRequest("data: expected {module, op, key, value}; a module name has up to 48 lowercase letters, digits and hyphens")
+		return r, BadRequest("data: expected {module, op, key, value}; a module name has up to 48 lowercase letters, digits and hyphens")
 	}
 	if len(r.Key) > maxKeyBytes {
-		return nil, badRequest("data: a key has at most 300 bytes")
+		return r, BadRequest("data: a key has at most 300 bytes")
 	}
 	if r.Key == "" && r.Op != "list" && r.Op != "watch" {
-		return nil, badRequest("data: key is required")
+		return r, BadRequest("data: key is required")
 	}
-	if r.Module == attachmentModule {
-		switch r.Op {
-		case "get":
-			if strings.HasPrefix(r.Key, "file/") {
-				return d.chunk(r.Key)
-			}
-		case "list", "watch":
-		default:
-			return nil, badRequest("data: attachments are read-only")
-		}
-	}
+	return r, nil
+}
+
+func (d *Data) do(w *Watcher, r Request) (map[string]any, error) {
 	// Keep transient notifications separate from persisted module state.
 	if r.Op == "publish" && !strings.HasPrefix(r.Module, "live-") {
-		return nil, badRequest("data: publish requires a live- channel")
+		return nil, BadRequest("data: publish requires a live- channel")
 	}
 	switch r.Op {
 	case "get":
@@ -130,7 +130,7 @@ func (d *Data) do(w *Watcher, raw []byte) (map[string]any, error) {
 		return map[string]any{"found": true, "value": json.RawMessage(value)}, err
 	case "put", "publish":
 		if len(r.Value) == 0 {
-			return nil, badRequest("data: value is required")
+			return nil, BadRequest("data: value is required")
 		}
 		// Presence changes and discovery replies are only meaningful to
 		// current listeners. They must never become a stored snapshot.
@@ -166,7 +166,7 @@ func (d *Data) do(w *Watcher, raw []byte) (map[string]any, error) {
 		}
 		return map[string]any{"items": items}, nil
 	}
-	return nil, badRequest("data: op is get, put, publish, delete, list or watch")
+	return nil, BadRequest("data: op is get, put, publish, delete, list or watch")
 }
 
 func (d *Data) list(module, prefix string) ([]Item, error) {

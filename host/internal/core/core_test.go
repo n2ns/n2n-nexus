@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"nexus/host/internal/api"
+	"nexus/host/internal/attachments"
 	"nexus/host/internal/clock"
 	"nexus/host/internal/modules"
 	"nexus/host/internal/protocol"
@@ -72,9 +73,11 @@ func newHarnessWith(t *testing.T, ids api.IdentityResolver, meetings ...api.Meet
 	clk := &clock.Settable{}
 	clk.Set(start)
 	logger := log.New(io.Discard, "", 0)
+	data := modules.New(st, clk)
+	files := attachments.New(st, clk, data)
 	srv := api.New(api.Options{Version: "test", Contract: contract, Clock: clk, Logger: logger, LinkClosed: func(int64) {},
-		SessionOf: func(*api.Caller) string { return "" }, Modules: modules.New(st, clk)})
-	d := Deps{Store: st, Clock: clk, Contract: contract, Logger: logger, Identities: ids, Confirms: noAgents{}, Meetings: noAgents{}, Sessions: noAgents{}, Cleaner: noAgents{},
+		SessionOf: func(*api.Caller) string { return "" }, Modules: data, Attachments: files})
+	d := Deps{Store: st, Attachments: files, Clock: clk, Contract: contract, Logger: logger, Identities: ids, Confirms: noAgents{}, Meetings: noAgents{}, Sessions: noAgents{}, Cleaner: noAgents{},
 		SessionExpiry: func() store.SessionExpiry {
 			return store.SessionExpiry{StaleBefore: store.ISO(clk.Now().Add(-time.Duration(contract.Hook.Timing.StaleSessionMs) * time.Millisecond))}
 		}, MeetingRetentionDays: 30, RetentionDays: 7}
