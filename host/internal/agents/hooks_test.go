@@ -178,7 +178,7 @@ func TestUserPromptSubmitNotification(t *testing.T) {
 	contains(t, text, "\nmessage 5\n")
 	notContains(t, text, "\nmessage 6\n")
 	contains(t, text, "...and 2 more")
-	contains(t, text, texts.MessageTrustNote+" "+texts.NotifyClosing+"\n"+fmt.Sprintf(texts.ReplyTool, "mcp__n2n-nexus__reply")+"\n"+texts.ReadRest)
+	contains(t, text, texts.MessageTrustNote+"\n"+fmt.Sprintf(texts.ReplyTool, "mcp__n2n-nexus__reply")+"\n"+texts.ReadRest)
 	eq(t, h.status("claude:rcv"), "working")
 
 	// Every unread message was marked notified, so a tool call adds nothing.
@@ -250,7 +250,7 @@ func TestStopBlocksOnce(t *testing.T) {
 		t.Fatal(blocked)
 	}
 	notContains(t, blocked.str("reason"), "please look")
-	contains(t, blocked.str("reason"), texts.MessageTrustNote+" "+texts.StopClosing)
+	contains(t, blocked.str("reason"), texts.MessageTrustNote)
 	if strings.Contains(blocked.str("reason"), "Automatic turn") { // no limit by default, so no count
 		t.Fatal(blocked)
 	}
@@ -279,7 +279,7 @@ func TestStopShowsMessagesWholeAndMarksThemRead(t *testing.T) {
 		fmt.Sprintf(texts.MessageEnd, id),
 		fmt.Sprintf(texts.ReplyInstruction, id),
 	}, "\n"))
-	contains(t, blocked.str("reason"), texts.MessageTrustNote+" "+texts.StopClosing)
+	contains(t, blocked.str("reason"), texts.MessageTrustNote)
 	notContains(t, blocked.str("reason"), texts.ReadRest)
 	// Shown whole in the text that drives the turn: read, so read and the next Stop have nothing left.
 	eq(t, len(h.claude("r", "read", nil).result["messages"].([]any)), 0)

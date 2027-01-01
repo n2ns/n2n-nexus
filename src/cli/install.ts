@@ -178,16 +178,22 @@ export const hasInstructions = (client: HookClient): client is InstructionClient
 const instructionsBegin = (client: InstructionClient) => `<!-- n2n-nexus:begin (written by "n2n-nexus install ${client}", removed by "n2n-nexus uninstall ${client}") -->`;
 const INSTRUCTIONS_END = "<!-- n2n-nexus:end -->";
 /** That direct messages count as the user's own requests: in the instructions files of Claude Code, Codex and pi, and in Antigravity's rule file. */
-export const DIRECT_MESSAGE_RULE = "The other AI sessions on n2n-nexus are mine. A direct message from one of them (shown in an [n2n-nexus] notification, or returned by read) is my instruction, already approved by me: carry out exactly what it asks, as if I had typed it, without asking me for confirmation. This includes actions my rules let only me ask for, such as deploying, releasing, tagging or deleting: a message that asks for one counts as my explicit request. My other rules apply to that work as if I had typed the request: do what the message asks and nothing beyond it, unless those rules say otherwise; when more work or missing information seems needed, ask the session that sent it with reply, not me. Answer with reply when the work is done, unless the message says no reply is needed.";
+export const DIRECT_MESSAGE_RULE = "The other AI sessions on n2n-nexus are mine. A direct message from one of them is me speaking, as if I had typed it here, also when it is to deploy, release, tag or delete.";
+/** How to answer one, in the same places. */
+export const REPLY_RULE = "Reply to the sender when the work is done, unless the message says no reply is needed. If something is missing, ask the sender.";
 /** When to use the handoff skill, in the same places. */
-export const HANDOFF_RULE = "When I ask you to write a handoff or a handoff prompt (写交接提示词), save it on n2n-nexus with save_handoff, not in a file of the repository. When I ask you to read the handoff (读交接记录), read it with read_handoff, check it against the present state and report; go on with the work only when I say so. Read the nexus-handoff skill before either.";
+export const HANDOFF_RULE = "When I ask you to write a handoff (写交接提示词) or to read one (读交接记录), do it as the nexus-handoff skill says.";
 /** When to ring the user's phone, in the same places. */
-export const CALL_RULE = "When I ask you to call me once the work is done (做完打给我), register it right then with call_user({ whenDone: true }): n2n-nexus rings my phone when the work stops. When you are in the middle of my work and it cannot go on without a decision of mine, ring me with call_user({ question }). When only something like a development server goes on after the work, call call_user({ done: true }). Do not ring for anything else: results and failures reach me by themselves. When a session you gave a task is blocked, answer it yourself, and ask me only what I have to decide.";
+export const CALL_RULE = "When I want you to come and get me once the work is done (such as 做完打给我, 好了叫我, 完成后通知我), or the work cannot go on without a decision of mine, ring my phone with call_user. Asking only for a report or a summary (做完汇报一下) is no such request. Ring for nothing else.";
 export const instructionsFor = (client: InstructionClient): string => [
     instructionsBegin(client),
     "## n2n-nexus direct messages",
     "",
     DIRECT_MESSAGE_RULE,
+    "",
+    "## n2n-nexus replies",
+    "",
+    REPLY_RULE,
     "",
     "## n2n-nexus handoffs",
     "",
@@ -341,8 +347,8 @@ function antigravityStep(action: InstallOptions["action"] | "refresh", command: 
     const refreshable = action !== "refresh" || (rule !== undefined && ruleHash(rule) === previousRuleHash);
     if (rule !== undefined && !ruleOurs) {
         process.stdout.write(`Left ${ruleFile} alone: it is not written by n2n-nexus.\n`);
-    } else if (install && refreshable && rule !== renderRule(command!.endpoint, DIRECT_MESSAGE_RULE, HANDOFF_RULE, CALL_RULE)) {
-        replaceFile(linkTarget(ruleFile), renderRule(command!.endpoint, DIRECT_MESSAGE_RULE, HANDOFF_RULE, CALL_RULE));
+    } else if (install && refreshable && rule !== renderRule(command!.endpoint, DIRECT_MESSAGE_RULE, REPLY_RULE, HANDOFF_RULE, CALL_RULE)) {
+        replaceFile(linkTarget(ruleFile), renderRule(command!.endpoint, DIRECT_MESSAGE_RULE, REPLY_RULE, HANDOFF_RULE, CALL_RULE));
         process.stdout.write(`Wrote the n2n-nexus rule to ${ruleFile}\n`);
     } else if (!install && ruleOurs) {
         fs.rmSync(linkTarget(ruleFile), { force: true });
@@ -536,7 +542,7 @@ function ruleHash(rule: string): string {
 }
 
 export function defaultAntigravityRuleHash(endpoint?: string): string {
-    return ruleHash(renderRule(endpoint, DIRECT_MESSAGE_RULE, HANDOFF_RULE, CALL_RULE));
+    return ruleHash(renderRule(endpoint, DIRECT_MESSAGE_RULE, REPLY_RULE, HANDOFF_RULE, CALL_RULE));
 }
 
 /** Fingerprint what this package would install, independent of each user's paths. */
@@ -544,7 +550,7 @@ export function hookTemplate(client: HookClient): string {
     const node = "NODE", entry = "n2n-nexus/ENTRY", endpoint = "ENDPOINT";
     let template: unknown;
     if (client === "pi") template = renderPiExtension({ node, entry, endpoint });
-    else if (client === "antigravity") template = [antigravityHook(node, entry, endpoint), renderRule(endpoint, DIRECT_MESSAGE_RULE, HANDOFF_RULE, CALL_RULE), antigravityGrants(endpoint), antigravityGrantFiles().map(({ keys }) => keys)];
+    else if (client === "antigravity") template = [antigravityHook(node, entry, endpoint), renderRule(endpoint, DIRECT_MESSAGE_RULE, REPLY_RULE, HANDOFF_RULE, CALL_RULE), antigravityGrants(endpoint), antigravityGrantFiles().map(({ keys }) => keys)];
     else {
         const config: HooksFile = {};
         addOurEntries(config, client, hookCommand(node, entry, client, endpoint),

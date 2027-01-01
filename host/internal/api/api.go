@@ -208,7 +208,9 @@ const (
 	NoticeTaskExpired = "taskExpired"
 	// NoticeStall: the host asks a silent session for a sign of life, says that a command of it was stopped,
 	// or asks whether what it left running belongs to the work the user wants a call for.
-	NoticeStall        = "stall"
+	NoticeStall = "stall"
+	// NoticeQuestion: the host asks whether what the user said settles the session's question.
+	NoticeQuestion     = "question"
 	NoticeMeetingEnded = "meetingEnded"
 	// NoticeStanceNeeded: a draft waits for the stance of the recipient.
 	NoticeStanceNeeded = "stanceNeeded"

@@ -11,12 +11,17 @@ import (
 	"github.com/coder/websocket/wsjson"
 )
 
+type phoneItem struct {
+	ID, Session, Name, Title, Computer, Client, State, Text, Reason, TurnID, TaskID, At, DueAt string
+	Open, Rung, Seen                                                                           bool
+}
 type phoneView struct {
 	Busy  bool
-	Items []struct{ ID, Session, Name, Title, Computer, Client, State, Text, Reason, TurnID, TaskID, At, DueAt string }
+	Items []phoneItem
 	Call  *struct {
 		ID, DeviceID, State, Session, Title, Reason, Text string
 		ItemIDs                                           []string
+		Items                                             []phoneItem
 	}
 }
 type testPhone struct {

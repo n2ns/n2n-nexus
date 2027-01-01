@@ -388,7 +388,9 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 			}
 		}
 		if background && !woken {
-			a.delivery.run(id).source("system")
+			r := a.delivery.run(id)
+			r.source("system")
+			r.check = false
 		}
 		if err := a.beginTurn(client, id, woken || background, now); err != nil {
 			return nil, nil, err
@@ -414,9 +416,9 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		var text string
 		var err error
 		if woken {
-			text, err = a.delivery.notifyFresh(id, wake, a.o.Contract.Hook.Texts.NotifyClosing, mark, answer)
+			text, err = a.delivery.notifyFresh(id, wake, mark, answer)
 		} else {
-			text, err = a.delivery.notifyAll(id, a.o.Contract.Hook.Texts.NotifyClosing, mark, answer)
+			text, err = a.delivery.notifyAll(id, mark, answer)
 		}
 		// An Antigravity conversation is woken only by the waiter the model starts: say when
 		// none is open. A turn a wake began needs no reminder: its waiter delivered the wake.
@@ -456,7 +458,7 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		} else if answer != nil {
 			mark = markShown
 		}
-		text, err := a.delivery.notifyFresh(id, wakeMark{}, a.o.Contract.Hook.Texts.NotifyClosing, mark, answer)
+		text, err := a.delivery.notifyFresh(id, wakeMark{}, mark, answer)
 		return a.delivery.handOver(id, answer, contextOutput(client, "PostToolUse", text)), nil, err
 	case "Stop":
 		// go_offline: the turn ends here and so does the session, as with SessionEnd.
@@ -484,6 +486,7 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 	case "SessionEnd":
 		if input["reason"] == "clear" {
 			a.dropRequest(id, "the user cleared the conversation")
+			a.dropQuestions(id)
 		}
 		if err := a.endSession(client, id, now); err != nil || !leaves {
 			return nil, nil, err
@@ -530,6 +533,9 @@ func (a *Agents) stop(client, id string, input map[string]any, answer *dispatch)
 	announced := a.delivery.takeAnnouncements(id)
 	// An interrupted Codex turn does not go on, so its Stop holds nothing: the wait delivers what came since.
 	stopped := client == "codex" && a.delivery.armed(id)
+	if !stopped && input["ended_by"] == nil {
+		a.settleQuestions(id)
+	}
 	if active, _ := input["stop_hook_active"].(bool); !active && !stopped {
 		// Past the automatic-turn limit, direct messages wait for the user; meeting news still holds the Stop.
 		b, err := a.delivery.gather(id, true, !a.delivery.autoTurnAllowed(id))

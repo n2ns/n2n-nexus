@@ -394,8 +394,7 @@ const (
 // contract's notifyTextChars; mark says which of those shown whole are also
 // marked read. The others, and a message cut or not listed, stay unread until
 // read returns them or reply answers them, so Stop holds the turn for them.
-// closing ends the direct-message part when a message expects a reply.
-func (a *deliveryState) announce(sessionID string, b batch, label, closing string, mark readMark, d *dispatch) (string, error) {
+func (a *deliveryState) announce(sessionID string, b batch, label string, mark readMark, d *dispatch) (string, error) {
 	var client string
 	wantsReply := b.wantsReply()
 	if wantsReply {
@@ -407,7 +406,7 @@ func (a *deliveryState) announce(sessionID string, b batch, label, closing strin
 			client = session.Client
 		}
 	}
-	rendered := renderAnnouncement(&a.o.Contract.Hook, b, client, label, closing, mark, wantsReply)
+	rendered := renderAnnouncement(&a.o.Contract.Hook, b, client, label, mark, wantsReply)
 	if d != nil && d.kept {
 		if err := a.addWakeItems(d, b, rendered); err != nil {
 			return "", err
@@ -501,17 +500,17 @@ func (a *deliveryState) announceBriefly(sessionID string, b batch, d *dispatch) 
 }
 
 // notifyAll: for a prompt, every unread message (the earlier ones counted), pending notices and meeting news; "" when there are none.
-func (a *deliveryState) notifyAll(sessionID, closing string, mark readMark, d *dispatch) (string, error) {
+func (a *deliveryState) notifyAll(sessionID string, mark readMark, d *dispatch) (string, error) {
 	b, err := a.gather(sessionID, true, false)
 	if err != nil || b.empty() {
 		return "", err
 	}
 	a.observe(sessionID, b)
-	return a.announce(sessionID, b, "unread", closing, mark, d)
+	return a.announce(sessionID, b, "unread", mark, d)
 }
 
 // notifyFresh: for a tool call, or the prompt of a woken turn, what was not announced yet, or "" when nothing is new.
-func (a *deliveryState) notifyFresh(sessionID string, wake wakeMark, closing string, mark readMark, d *dispatch) (string, error) {
+func (a *deliveryState) notifyFresh(sessionID string, wake wakeMark, mark readMark, d *dispatch) (string, error) {
 	b, err := a.gather(sessionID, false, false)
 	// Leave a new window question for Stop, where it starts its own answer.
 	// A tool notification could reach only a sub-agent and be shown again.
@@ -529,14 +528,14 @@ func (a *deliveryState) notifyFresh(sessionID string, wake wakeMark, closing str
 		delete(a.meetingTurns, sessionID)
 	}
 	a.observe(sessionID, b)
-	return a.announce(sessionID, b, "new", closing, mark, d)
+	return a.announce(sessionID, b, "new", mark, d)
 }
 
 // continueWith announces a batch that wakes the session or holds its Stop: it
 // counts the meeting wakes and, for direct messages, the automatic turn. It
 // returns the text (mu held).
-func (a *deliveryState) continueWith(sessionID string, b batch, label, closing string, d *dispatch) (string, error) {
-	return a.continueTurn(sessionID, b, d, func() (string, error) { return a.announce(sessionID, b, label, closing, markShown, d) })
+func (a *deliveryState) continueWith(sessionID string, b batch, label string, d *dispatch) (string, error) {
+	return a.continueTurn(sessionID, b, d, func() (string, error) { return a.announce(sessionID, b, label, markShown, d) })
 }
 
 // holdWith is continueWith for a Stop, brief for a brief client.
@@ -544,7 +543,7 @@ func (a *deliveryState) holdWith(client, sessionID string, b batch, label string
 	if briefClient(client) {
 		return a.continueTurn(sessionID, b, d, func() (string, error) { return a.announceBriefly(sessionID, b, d) })
 	}
-	return a.continueWith(sessionID, b, label, a.o.Contract.Hook.Texts.StopClosing, d)
+	return a.continueWith(sessionID, b, label, d)
 }
 
 // prepareWake returns nil if nothing can wake the session. Active meetings
@@ -591,7 +590,7 @@ func (a *deliveryState) recordWake(s *session, d *dispatch) {
 func (a *deliveryState) wakeWith(client, sessionID string, b batch, d *dispatch) (string, error) {
 	h := a.o.Contract.Hook
 	if !briefClient(client) {
-		return a.continueWith(sessionID, b, "new", h.Texts.NotifyClosing, d)
+		return a.continueWith(sessionID, b, "new", d)
 	}
 	d.takes(b)
 	return a.continueTurn(sessionID, b, d, func() (string, error) {

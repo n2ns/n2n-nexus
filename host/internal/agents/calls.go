@@ -3,6 +3,7 @@ package agents
 import (
 	"cmp"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"strings"
@@ -43,6 +44,10 @@ type callItem struct {
 	TurnID string `json:"turnId,omitempty"`
 	DueAt  string `json:"dueAt"`
 	State  string `json:"state"`
+	// Open: the user has to decide it. Rung: it does not ring again by itself.
+	Open bool `json:"open"`
+	Rung bool `json:"rung"`
+	Seen bool `json:"seen"`
 }
 type activeCall struct {
 	callDetails
@@ -50,7 +55,9 @@ type activeCall struct {
 	DeviceID string   `json:"deviceId"`
 	State    string   `json:"state"`
 	ItemIDs  []string `json:"itemIds"`
-	expires  int64
+	// Items are the matters of the call, each with its own session: an answer goes to that one.
+	Items   []callItem `json:"items"`
+	expires int64
 }
 type callState struct {
 	Busy  bool        `json:"busy"`
@@ -187,8 +194,15 @@ func currentCall(tx *sql.Tx) (*activeCall, error) {
 	return &c, err
 }
 
+// finishCall ends the call. What has rung does not ring again unless the user chose a time (waiting), or
+// the line was taken before they could answer (queued). What they have not decided stays in the list.
 func finishCall(tx *sql.Tx, state string) error {
-	if _, err := tx.Exec("UPDATE call_items SET state=? WHERE state='active'", state); err != nil {
+	if _, err := tx.Exec("DELETE FROM call_items WHERE state='active' AND asked=4"); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE call_items SET state=CASE WHEN asked IN (2,3) THEN 'seen' WHEN ?1='seen' AND `+undecided+` THEN 'banner' ELSE ?1 END,
+		rung=CASE WHEN ?1='queued' THEN rung ELSE 1 END, snoozed=CASE ?1 WHEN 'queued' THEN snoozed WHEN 'waiting' THEN 1 ELSE 0 END
+		WHERE state='active'`, state); err != nil {
 		return err
 	}
 	_, err := tx.Exec("DELETE FROM call_line")
@@ -255,13 +269,14 @@ func (a *Agents) updateCalls(joining *callDevice) error {
 		}
 		rows, err := tx.Query(`SELECT i.id,i.session_id,s.name,
 			CASE WHEN s.title='' AND json_valid(t.metadata) THEN COALESCE(json_extract(t.metadata,'$.title'),'') ELSE s.title END,
-			s.hostname,s.client,i.reason,i.text,i.at,i.due,i.state,i.turn_id,i.task_id
+			s.hostname,s.client,i.reason,i.text,i.at,i.due,i.state,i.turn_id,i.task_id,
+			` + undecided + `,i.rung,i.viewed
 			FROM call_items i JOIN agent_sessions s ON s.id=i.session_id
 			LEFT JOIN tasks t ON t.id=i.task_id WHERE i.state!='seen' ORDER BY i.due,i.rowid`)
 		state.Items, err = store.Append([]callItem{}, rows, err, func(rows *sql.Rows) (callItem, error) {
 			var i callItem
 			var at, due int64
-			if err := rows.Scan(&i.ID, &i.Session, &i.Name, &i.Title, &i.Computer, &i.Client, &i.Reason, &i.Text, &at, &due, &i.State, &i.TurnID, &i.TaskID); err != nil {
+			if err := rows.Scan(&i.ID, &i.Session, &i.Name, &i.Title, &i.Computer, &i.Client, &i.Reason, &i.Text, &at, &due, &i.State, &i.TurnID, &i.TaskID, &i.Open, &i.Rung, &i.Seen); err != nil {
 				return i, err
 			}
 			i.At, i.DueAt = callTime(at), callTime(due)
@@ -279,6 +294,7 @@ func (a *Agents) updateCalls(joining *callDevice) error {
 					c.Text += "\n\n" + i.Text
 				}
 				c.ItemIDs = append(c.ItemIDs, i.ID)
+				c.Items = append(c.Items, i)
 			}
 			return i, nil
 		})
@@ -333,9 +349,10 @@ func (a *Agents) actOnCall(id string, d *callDevice, r api.CallAction, reply fun
 			if q.busy() {
 				return errCallConflict
 			}
-			n, err := store.Affected(tx.Exec(`UPDATE call_items SET state='active' WHERE state='queued' AND session_id=(
-				SELECT session_id FROM call_items WHERE state='queued' ORDER BY due,rowid LIMIT 1)
-				AND NOT EXISTS (SELECT 1 FROM call_line)`))
+			// A phone that does not tell the sessions of a call apart would send every answer to the first.
+			n, err := store.Affected(tx.Exec(`UPDATE call_items SET state='active' WHERE state='queued' AND (? OR session_id=(
+				SELECT session_id FROM call_items WHERE state='queued' ORDER BY due,rowid LIMIT 1))
+				AND NOT EXISTS (SELECT 1 FROM call_line)`, r.Merge))
 			if err != nil {
 				return err
 			}
@@ -352,7 +369,7 @@ func (a *Agents) actOnCall(id string, d *callDevice, r api.CallAction, reply fun
 				if item == "" {
 					return errCallInput
 				}
-				if _, err := tx.Exec("UPDATE call_items SET state='seen' WHERE id=? AND state!='active'", item); err != nil {
+				if _, err := tx.Exec("UPDATE call_items SET viewed=1,state=CASE WHEN "+undecided+" THEN state ELSE 'seen' END WHERE id=? AND state!='active'", item); err != nil {
 					return err
 				}
 			}
@@ -391,7 +408,7 @@ func (a *Agents) actOnCall(id string, d *callDevice, r api.CallAction, reply fun
 	switch r.Action {
 	case "seen":
 		for _, item := range r.ItemIDs {
-			a.storage.logCall(item, "taken back: seen on a phone")
+			a.storage.logCall(item, "seen on a phone")
 		}
 	case "presence", "offer", "immediate":
 	default:
@@ -421,6 +438,16 @@ func acknowledgeCall(tx *sql.Tx, id string, r api.CallAction, now time.Time) err
 		return nil
 	}
 	if r.Action == "ended" && c.State == "answered" {
+		if r.ItemIDs != nil {
+			// What the user did not get to hear stays unread.
+			dealt, err := json.Marshal(r.ItemIDs)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec("UPDATE call_items SET state='banner',rung=1,snoozed=0 WHERE state='active' AND asked=0 AND id NOT IN (SELECT value FROM json_each(?))", string(dealt)); err != nil {
+				return err
+			}
+		}
 		return finishCall(tx, "seen")
 	}
 	if c.State == "answered" {
@@ -431,7 +458,7 @@ func acknowledgeCall(tx *sql.Tx, id string, r api.CallAction, now time.Time) err
 		if r.Minutes != 5 && r.Minutes != 10 && r.Minutes != 30 {
 			return errCallInput
 		}
-		if _, err := tx.Exec("UPDATE call_items SET snoozed=1, due=? WHERE state='active'", now.Add(time.Duration(r.Minutes)*time.Minute).UnixMilli()); err != nil {
+		if _, err := tx.Exec("UPDATE call_items SET due=? WHERE state='active'", now.Add(time.Duration(r.Minutes)*time.Minute).UnixMilli()); err != nil {
 			return err
 		}
 		return finishCall(tx, "waiting")

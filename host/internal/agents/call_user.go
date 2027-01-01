@@ -20,6 +20,7 @@ type callUserArgs struct {
 	Question string `json:"question"`
 	WhenDone bool   `json:"whenDone"`
 	Done     bool   `json:"done"`
+	Again    bool   `json:"again"`
 }
 
 type callUserReceipt struct {
@@ -41,8 +42,8 @@ func (a *Agents) toolCallUser(c api.Call, args callUserArgs) (any, error) {
 			given++
 		}
 	}
-	if given != 1 {
-		return nil, api.Errorf("Give one of question, whenDone: true and done: true.")
+	if given != 1 || args.Again && args.Question == "" {
+		return nil, api.Errorf("Give one of question, whenDone: true and done: true; again goes with question.")
 	}
 	texts := a.o.Contract.Hook.Texts
 	now := a.o.Clock.Now()
@@ -58,7 +59,7 @@ func (a *Agents) toolCallUser(c api.Call, args callUserArgs) (any, error) {
 		return callUserReceipt{Status: "registered", Note: texts.CallUserDone}, nil
 	}
 	run := a.delivery.run(self.ID)
-	if !userSources(run.Sources) {
+	if !userSources(run.Sources) && !run.check {
 		if slices.Equal(run.Sources, []string{"meeting"}) {
 			return nil, api.Errorf("%s", texts.CallUserInMeeting)
 		}
@@ -78,7 +79,22 @@ func (a *Agents) toolCallUser(c api.Call, args callUserArgs) (any, error) {
 			return err
 		}
 		receipt = callUserReceipt{Status: "calling", Note: texts.CallUserCalling}
-		asked, err := askedIn(tx, run.id)
+		already := callUserReceipt{Status: "already_called", Note: texts.CallUserAlready}
+		turn := run.id
+		if run.check {
+			// Nobody sees this turn: the question belongs to the one before it.
+			if err := tx.QueryRow("SELECT turn_id FROM session_turns WHERE session_id=?", self.ID).Scan(&turn); err != nil {
+				return err
+			}
+		}
+		found, rings, err := a.storage.askAgain(tx, self.ID, turn, args.Question, args.Again || run.check, now)
+		if err != nil || found {
+			if !rings {
+				receipt = already
+			}
+			return err
+		}
+		asked, err := askedIn(tx, turn)
 		if err != nil {
 			return err
 		}
@@ -86,13 +102,13 @@ func (a *Agents) toolCallUser(c api.Call, args callUserArgs) (any, error) {
 			key := "ask:" + uuid.NewString()
 			due, state := a.storage.ringAt(key, now)
 			_, err := tx.Exec(`INSERT INTO call_items(id,session_id,task_id,turn_id,reason,text,at,due,state,asked) VALUES(?,?,'',?,'blocked',?,?,?,?,1)`,
-				key, self.ID, run.id, args.Question, now.UnixMilli(), due.UnixMilli(), state)
+				key, self.ID, turn, args.Question, now.UnixMilli(), due.UnixMilli(), state)
 			return err
 		}
 		// One call for one matter: until the user answers, a question that has not rung takes the new words.
-		n, err := store.Affected(tx.Exec("UPDATE call_items SET text=? WHERE asked=1 AND turn_id=? AND state IN ('waiting','queued')", args.Question, run.id))
+		n, err := store.Affected(tx.Exec("UPDATE call_items SET text=? WHERE asked=1 AND turn_id=? AND state IN ('waiting','queued')", args.Question, turn))
 		if err == nil && n == 0 {
-			receipt = callUserReceipt{Status: "already_called", Note: texts.CallUserAlready}
+			receipt = already
 		}
 		return err
 	})
@@ -101,6 +117,87 @@ func (a *Agents) toolCallUser(c api.Call, args callUserArgs) (any, error) {
 	}
 	a.notifyCalls()
 	return receipt, nil
+}
+
+// askAgain puts a question to the user again under the same item, when the session has one that is not
+// settled: the one with these words, or with again the last. What has rung stays silent in the list. What
+// the user wanted later keeps that time, and the rest waits for an answer from now on.
+func (a *conversationStore) askAgain(tx *sql.Tx, session, turn, text string, again bool, now time.Time) (found, rings bool, err error) {
+	var id, state string
+	var asked int
+	var due int64
+	var snoozed, rung bool
+	err = tx.QueryRow(`SELECT id,asked,state,due,snoozed,rung FROM call_items WHERE session_id=?1 AND asked BETWEEN 1 AND 3 AND (?2 OR text=?3)
+		ORDER BY text=?3 DESC, asked>1 DESC, at DESC, rowid DESC LIMIT 1`, session, again, text).Scan(&id, &asked, &state, &due, &snoozed, &rung)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, err
+	}
+	if asked > 1 && state != "active" {
+		wait := now.Add(callAnswerTime).UnixMilli()
+		switch {
+		case snoozed:
+			state, due = "waiting", max(due, wait)
+		case rung:
+			state, due = "banner", now.UnixMilli()
+		default:
+			state, due = "waiting", wait
+		}
+		a.logCall(id, "asked again after the user spoke: %s", state)
+	}
+	_, err = tx.Exec("UPDATE call_items SET asked=1,text=?,turn_id=?,state=?,due=?,at=CASE WHEN asked>1 THEN ? ELSE at END,viewed=CASE WHEN asked>1 THEN 0 ELSE viewed END WHERE id=?",
+		text, turn, state, due, now.UnixMilli(), id)
+	return true, state == "waiting" || state == "queued", err
+}
+
+// settleQuestions: the session stops. What the user said after a question can have been an answer or only
+// something about it, which the session knows: it is asked once. A question it does not ask again then is
+// settled (mu held).
+func (a *Agents) settleQuestions(id string) {
+	now := a.o.Clock.Now()
+	a.logErr("questions to the user", a.storage.tx(func(tx *sql.Tx) error {
+		var pending bool
+		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM agent_notices WHERE "+pendingCheck+")", id).Scan(&pending); err != nil || pending {
+			return err
+		}
+		if err := settle(tx, "session_id=? AND asked=3", id); err != nil {
+			return err
+		}
+		rows, err := tx.Query("SELECT text FROM call_items WHERE session_id=? AND asked=2 ORDER BY at,rowid", id)
+		questions, err := store.Append(nil, rows, err, store.ScanString)
+		if err != nil || len(questions) == 0 {
+			return err
+		}
+		a.storage.logCall(id, "the session is asked whether what the user said settles its question")
+		if _, err := tx.Exec("UPDATE call_items SET asked=3 WHERE session_id=? AND asked=2", id); err != nil {
+			return err
+		}
+		return a.storage.addNotice(tx, id, fmt.Sprintf(a.o.Contract.Hook.Texts.CallUndecided, strings.Join(questions, "\n")), api.NoticeData{Type: api.NoticeQuestion}, now)
+	}))
+}
+
+// pendingCheck selects what settleQuestions asks a session and it has not been shown.
+const pendingCheck = "session_id=? AND notified_at IS NULL AND json_extract(data,'$.type')='" + api.NoticeQuestion + "'"
+
+// settle removes what the user has decided; an item of the call that goes on stays until its end.
+func settle(tx *sql.Tx, where string, args ...any) error {
+	if _, err := tx.Exec("UPDATE call_items SET asked=4 WHERE state='active' AND "+where, args...); err != nil {
+		return err
+	}
+	_, err := tx.Exec("DELETE FROM call_items WHERE state!='active' AND "+where, args...)
+	return err
+}
+
+// undecided: the user has to answer the item; having seen or heard it is no answer.
+const undecided = "(asked=1 OR asked=0 AND held=0 AND task_id!='' AND reason='blocked')"
+
+// openQuestion: the session waits for an answer of the user, or has still to say whether it got one.
+func openQuestion(tx *sql.Tx, session string) (bool, error) {
+	var open bool
+	err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM call_items WHERE session_id=? AND asked BETWEEN 1 AND 3)", session).Scan(&open)
+	return open, err
 }
 
 // openAssignment: the session works on a task of another session, which gets its reports.
@@ -141,7 +238,8 @@ func (a *conversationStore) ringAt(key string, now time.Time) (time.Time, string
 }
 
 // userSpoke: the user said something to the session. Its questions and results need no call any more.
-// On the phone answers can name the one they answered; then the others go on waiting (mu held).
+// On the phone answers can name the one they answered, which settles it; the others go on waiting.
+// Without that a question may still be open: settleQuestions asks the session when it stops (mu held).
 func (a *Agents) userSpoke(id, answers string) {
 	a.quotaOver(id, "the user spoke to the session")
 	changed := false
@@ -149,7 +247,10 @@ func (a *Agents) userSpoke(id, answers string) {
 		if _, err := tx.Exec("UPDATE call_done SET done=0 WHERE session_id=?", id); err != nil {
 			return err
 		}
-		rows, err := tx.Query(`SELECT id FROM call_items WHERE session_id=?1 AND (?2='' OR id=?2 OR turn_id=?2) AND (asked=1
+		if _, err := tx.Exec("DELETE FROM agent_notices WHERE "+pendingCheck, id); err != nil {
+			return err
+		}
+		rows, err := tx.Query(`SELECT id FROM call_items WHERE session_id=?1 AND (?2='' OR id=?2 OR turn_id=?2) AND (asked BETWEEN 1 AND 3 OR `+undecided+`
 			OR held=0 AND snoozed=0 AND state IN ('waiting','queued') AND id NOT LIKE 'stall:%' AND id NOT LIKE 'quota:%')`, id, answers)
 		keys, err := store.Append([]string{}, rows, err, store.ScanString)
 		if err != nil {
@@ -159,10 +260,11 @@ func (a *Agents) userSpoke(id, answers string) {
 			a.storage.logCall(key, "taken back: the user spoke to the session")
 			changed = true
 			// The result of a task that was blocked is still to come under the same ID.
-			if _, err := tx.Exec("DELETE FROM call_items WHERE id=? AND asked=0 AND reason='blocked'", key); err != nil {
+			if err := settle(tx, "id=? AND (asked=0 AND reason='blocked' OR asked!=0 AND ?!='')", key, answers); err != nil {
 				return err
 			}
-			if _, err := tx.Exec("UPDATE call_items SET asked=0,state=CASE WHEN state='active' THEN state ELSE 'seen' END WHERE id=?", key); err != nil {
+			if _, err := tx.Exec(`UPDATE call_items SET asked=CASE WHEN asked IN (1,3) THEN 2 ELSE asked END,
+				state=CASE WHEN state='active' THEN state ELSE 'seen' END WHERE id=?`, key); err != nil {
 				return err
 			}
 		}
@@ -183,6 +285,12 @@ func (a *Agents) dropRequest(id, why string) {
 	a.storage.logCall(id, "request taken back: %s", why)
 	_, err = a.storage.db().ExecContext(bg, "DELETE FROM call_items WHERE session_id=? AND (held!=0 OR id LIKE 'running:%')", id)
 	a.logErr("call request", err)
+	a.notifyCalls()
+}
+
+// dropQuestions: the user threw the conversation away, and its questions with it (mu held).
+func (a *Agents) dropQuestions(id string) {
+	a.logErr("questions of a cleared conversation", a.storage.tx(func(tx *sql.Tx) error { return settle(tx, "session_id=? AND asked!=0", id) }))
 	a.notifyCalls()
 }
 
@@ -263,7 +371,7 @@ func openTasks(tx *sql.Tx, session string, since int64, now time.Time) (open int
 
 // stoppedWork calls the user who asked for it once the session's work is done (mu held). That the
 // session has stopped is enough: no model of the phone judges it. It is not the end when the session
-// has just called with a question, waits for the tasks it gave out, goes on with what has arrived,
+// waits for an answer of the user, waits for the tasks it gave out, goes on with what has arrived,
 // left something running in the background, or ran out of quota. Whether what goes on belongs to the
 // work only the session knows: it is asked once, and answers with call_user done.
 func (a *Agents) stoppedWork(t *endedTurn, background []any, known, goesOn, quota bool) {
@@ -278,9 +386,13 @@ func (a *Agents) stoppedWork(t *endedTurn, background []any, known, goesOn, quot
 			return err
 		}
 		wait := func(why string) { a.storage.logCall(t.Session, "turn %s does not ring: %s", t.ID, why) }
-		if asked, err := askedIn(tx, t.ID); err != nil || asked {
+		asked, err := askedIn(tx, t.ID)
+		if err == nil && !asked && t.Outcome != turnFailed {
+			asked, err = openQuestion(tx, t.Session)
+		}
+		if err != nil || asked {
 			if asked {
-				wait("it called with a question")
+				wait("the user has still to answer its question")
 			}
 			return err
 		}
@@ -437,6 +549,15 @@ func (a *Agents) releaseHeld(tx *sql.Tx, now int64) error {
 	}
 	for _, c := range due {
 		if c.held == callGoesOn {
+			if open, err := openQuestion(tx, c.session); err != nil {
+				return err
+			} else if open && c.id != exitCall(c.session) {
+				a.storage.logCall(c.id, "does not ring: the user has still to answer a question of the session")
+				if _, err := tx.Exec("DELETE FROM call_items WHERE id=?", c.id); err != nil {
+					return err
+				}
+				continue
+			}
 			a.storage.logCall(c.id, "rings: the session did not go on")
 			if _, err := tx.Exec("DELETE FROM call_done WHERE session_id=?", c.session); err != nil {
 				return err

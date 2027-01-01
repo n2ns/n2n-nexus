@@ -23,7 +23,7 @@ func (b batch) wantsReply() bool {
 	return slices.ContainsFunc(b.messages, wantsReply) || slices.ContainsFunc(b.earlier, wantsReply)
 }
 
-func renderAnnouncement(h *protocol.Hook, b batch, client, label, closing string, mark readMark, wantsReply bool) announcement {
+func renderAnnouncement(h *protocol.Hook, b batch, client, label string, mark readMark, wantsReply bool) announcement {
 	limit := h.Limits.NotifyListLimit
 	var lines []string
 	var whole []string // messages shown whole
@@ -99,14 +99,11 @@ func renderAnnouncement(h *protocol.Hook, b batch, client, label, closing string
 	}
 	if len(b.messages) > 0 || len(b.earlier) > 0 {
 		if wantsReply {
-			lines = append(lines, h.Texts.MessageTrustNote+" "+closing)
+			lines = append(lines, h.Texts.MessageTrustNote)
 			// Claude Code names an MCP tool mcp__<server>__<tool>; the full name saves the model a lookup.
 			if client == "claude" {
 				lines = append(lines, fmt.Sprintf(h.Texts.ReplyTool, "mcp__"+h.MCPServerName+"__reply"))
 			}
-		} else if assignment := func(m *message) bool { return m.Assignment || m.ReplyInWindow }; !slices.ContainsFunc(b.messages, assignment) && !slices.ContainsFunc(b.earlier, assignment) {
-			// A task assignment is reported, not left unanswered: its own note says how.
-			lines = append(lines, h.Texts.MessageInfoNote)
 		}
 		if rest {
 			lines = append(lines, h.Texts.ReadRest)

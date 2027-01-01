@@ -15,7 +15,7 @@ func TestAssignmentNotificationSaysToReportWithReportTask(t *testing.T) {
 	ctx := h.hook("codex", "UserPromptSubmit", "r").context()
 	contains(t, ctx, texts.TaskAssignmentNote)
 	contains(t, ctx, fmt.Sprintf("dispatch %s, revision 0.", sent.result["dispatchId"]))
-	if strings.Contains(ctx, texts.NoReplyMark) || strings.Contains(ctx, texts.MessageInfoNote) {
+	if strings.Contains(ctx, texts.NoReplyMark) {
 		t.Fatalf("assignment announced as needing no reply:\n%s", ctx)
 	}
 }
@@ -31,9 +31,7 @@ func TestStopAfterAShownAssignmentDoesNotSayItNeedsNoReply(t *testing.T) {
 	out := h.hook("claude", "Stop", "r", stopInactive)
 	reason := out.str("reason")
 	contains(t, reason, "1")
-	if strings.Contains(reason, texts.MessageInfoNote) {
-		t.Fatalf("Stop says an unread assignment needs no reply:\n%s", reason)
-	}
+	notContains(t, reason, texts.NoReplyMark)
 }
 
 func TestAssigneeReportsWithTheRevisionInTheMessage(t *testing.T) {

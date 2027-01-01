@@ -143,15 +143,12 @@ type Hook struct {
 	} `json:"limits"`
 	Texts struct {
 		NoticePrefix            string `json:"noticePrefix"`
-		NotifyClosing           string `json:"notifyClosing"`
-		StopClosing             string `json:"stopClosing"`
 		StatusNote              string `json:"statusNote"`
 		WebInstructions         string `json:"webInstructions"`
 		SessionStartClosing     string `json:"sessionStartClosing"`
 		CollaborationRules      string `json:"collaborationRules"`
 		HandoffsWaiting         string `json:"handoffsWaiting"`
 		MessageTrustNote        string `json:"messageTrustNote"`
-		MessageInfoNote         string `json:"messageInfoNote"`
 		TaskAssignmentNote      string `json:"taskAssignmentNote"`
 		PeersHint               string `json:"peersHint"`
 		AssignedNotListening    string `json:"assignedNotListening"`
@@ -215,6 +212,7 @@ type Hook struct {
 		CallUserDone            string `json:"callUserDone"`
 		CallUserNotAsked        string `json:"callUserNotAsked"`
 		CallWaitsFor            string `json:"callWaitsFor"`
+		CallUndecided           string `json:"callUndecided"`
 		CallUnnamed             string `json:"callUnnamed"`
 		CallSessionExited       string `json:"callSessionExited"`
 		StallPoke               string `json:"stallPoke"`

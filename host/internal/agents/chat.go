@@ -51,6 +51,8 @@ type sentTurn struct {
 type chatRun struct {
 	id      string
 	started bool
+	// check: only the host's question whether the user has decided began the turn. Nobody is shown it.
+	check bool
 	turnOrigins
 }
 
@@ -75,6 +77,12 @@ func (d *deliveryState) observe(id string, b batch) {
 		return
 	}
 	r := d.run(id)
+	if len(b.messages)+len(b.earlier)+len(b.news)+len(b.earlierNews) > 0 ||
+		slices.ContainsFunc(b.notices, func(n notice) bool { return n.Data.Type != api.NoticeQuestion }) {
+		r.check = false
+	} else if len(r.Sources) == 0 {
+		r.check = true
+	}
 	if len(b.news)+len(b.earlierNews) > 0 {
 		r.source("meeting")
 	}

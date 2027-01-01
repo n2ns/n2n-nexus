@@ -104,8 +104,8 @@ func TestBroadcastNotificationAndRead(t *testing.T) {
 	ctx := h.hook("codex", "UserPromptSubmit", "r").context()
 	contains(t, ctx, fmt.Sprintf(texts.BroadcastHeader, id, "codex@proj#s (box · Linux)", "codex:s", store.Local(store.ISO(h.t0)), fmt.Sprintf(texts.BroadcastToProject, "/work"))+"\nfyi all\n")
 	contains(t, ctx, texts.MessageEnd[:len("--- End of message ")]+id+" ---")
-	contains(t, ctx, " ---\n"+texts.NoReplyMark+"\n")
-	contains(t, ctx, texts.MessageInfoNote)
+	contains(t, ctx, " ---\n"+texts.NoReplyMark)
+	contains(t, ctx, texts.NoReplyMark)
 
 	// read: a broadcast's messageId is the broadcast's id, with its kind and scope.
 	second := h.codex("s", "broadcast", map[string]any{"text": "second", "expectsReply": true, "project": "/work"}).result["broadcastId"].(string)

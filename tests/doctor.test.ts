@@ -8,7 +8,7 @@ import { closedPort, listen } from "./helpers/http.js";
 import { HOOK, Host } from "./conformance/harness.js";
 
 import { CLAUDE_CALL_EVENTS, CLAUDE_EVENTS, CODEX_EVENTS } from "../src/cli/hook-command.js";
-import { CALL_RULE, DIRECT_MESSAGE_RULE, HANDOFF_RULE, instructionsFor } from "../src/cli/install.js";
+import { CALL_RULE, DIRECT_MESSAGE_RULE, HANDOFF_RULE, REPLY_RULE, instructionsFor } from "../src/cli/install.js";
 import { npxFor } from "../src/cli/node-runtime.js";
 import { antigravityHook, renderRule, waiterGrant } from "../src/cli/antigravity.js";
 import { readMcpCommand } from "../src/cli/mcp-config.js";
@@ -417,7 +417,7 @@ describe("doctor", () => {
         fs.mkdirSync(path.join(config, "rules"), { recursive: true });
         fs.mkdirSync(path.dirname(cli), { recursive: true });
         fs.writeFileSync(hooksFile, JSON.stringify({ other: {}, "n2n-nexus": antigravityHook(NODE, ENTRY, endpoint) }));
-        fs.writeFileSync(ruleFile, renderRule(endpoint, DIRECT_MESSAGE_RULE, HANDOFF_RULE, CALL_RULE));
+        fs.writeFileSync(ruleFile, renderRule(endpoint, DIRECT_MESSAGE_RULE, REPLY_RULE, HANDOFF_RULE, CALL_RULE));
         const mcpGrant = "mcp(n2n-nexus/*)";
         fs.writeFileSync(path.join(config, "config.json"), JSON.stringify({ userSettings: { globalPermissionGrants: { allow: [waiterGrant(endpoint), mcpGrant] } } }));
         fs.writeFileSync(cli, JSON.stringify({ permissions: { allow: ["command(ls)", waiterGrant(endpoint), mcpGrant] } }));
@@ -448,7 +448,7 @@ describe("doctor", () => {
 
         // Each part missing or out of step is reported.
         fs.writeFileSync(cli, JSON.stringify({ permissions: { allow: [waiterGrant()] } }));
-        fs.writeFileSync(ruleFile, renderRule(undefined, DIRECT_MESSAGE_RULE, HANDOFF_RULE, CALL_RULE));
+        fs.writeFileSync(ruleFile, renderRule(undefined, DIRECT_MESSAGE_RULE, REPLY_RULE, HANDOFF_RULE, CALL_RULE));
         const hooks = antigravityHook(NODE, ENTRY, endpoint);
         delete hooks.Stop;
         fs.writeFileSync(hooksFile, JSON.stringify({ "n2n-nexus": hooks }));

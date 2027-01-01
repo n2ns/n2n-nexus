@@ -107,7 +107,7 @@ func TestChatHeldStop(t *testing.T) {
 	receipt := h.direct("p", "send", map[string]any{"to": "claude:r", "text": "Phone", "requestId": "mobile", "replyInWindow": true})
 	eq(t, receipt.status, 200)
 	block := h.hook("claude", "Stop", "r", said("desktop answer"))
-	contains(t, block.str("reason"), "Answer directly")
+	contains(t, block.str("reason"), texts.WindowReplyInstruction)
 	h.hook("claude", "Stop", "r", map[string]any{"stop_hook_active": true, "last_assistant_message": "phone answer"})
 	p, a, b := next(), next(), next()
 	eq(t, p.Prompt.TurnID, a.Turn.ID)
@@ -133,7 +133,7 @@ func TestChatBroadcast(t *testing.T) {
 	eq(t, receipt.status, 200)
 	for _, s := range []string{"a", "b"} {
 		prompt := h.hook("codex", "UserPromptSubmit", s, map[string]any{"user_prompt": "more"})
-		contains(t, prompt.context(), "Answer directly")
+		contains(t, prompt.context(), texts.WindowReplyInstruction)
 		h.hook("codex", "Stop", s, said(s))
 	}
 	msg := h.direct("other", "read", nil).result["messages"].([]any)[0].(map[string]any)

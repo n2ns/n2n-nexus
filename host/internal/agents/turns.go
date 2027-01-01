@@ -140,6 +140,10 @@ func (a *Agents) endTurn(client, id string, input map[string]any, outcome string
 	delete(a.delivery.meetingTurns, id)
 	r := a.delivery.run(id)
 	delete(a.delivery.runs, id)
+	if r.check && slices.Equal(r.Sources, []string{"system"}) {
+		a.endCheck(id, input, outcome, goesOn)
+		return
+	}
 	a.logErr("words of the user", a.storage.keepUserTurn(id, r))
 	err := a.storage.endTurn(id, text, images, outcome, role, r, a.o.Clock.Now())
 	var snapshot turnSnapshot
@@ -163,6 +167,25 @@ func (a *Agents) endTurn(client, id string, input map[string]any, outcome string
 			by += " held for new input"
 		}
 		a.o.Logger.Printf("agents: turn %s of %s %s by %s, caused by %s", t.ID, id, t.Outcome, by, strings.Join(t.Sources, "+"))
+		a.stoppedWork(&t, running, known, goesOn, usedUpQuota(input))
+	}
+}
+
+// endCheck ends a turn in which the session only said whether the user has decided: what it said before
+// stays its last turn, and decides whether the work is done (mu held).
+func (a *Agents) endCheck(id string, input map[string]any, outcome string, goesOn bool) {
+	_, err := a.storage.db().ExecContext(bg, "UPDATE session_turns SET started_at='',pending_sent='[]' WHERE session_id=?", id)
+	if err == nil && outcome == turnFailed {
+		_, err = a.storage.db().ExecContext(bg, "UPDATE call_items SET asked=2 WHERE session_id=? AND asked=3", id)
+	}
+	var kept turnSnapshot
+	if err == nil {
+		kept, err = a.storage.keptTurns(id)
+	}
+	a.logErr("end of a check", err)
+	running, known := input["running"].([]any)
+	for _, t := range kept.Turns {
+		a.o.Logger.Printf("agents: %s said whether its question is settled; turn %s stays its last", id, t.ID)
 		a.stoppedWork(&t, running, known, goesOn, usedUpQuota(input))
 	}
 }

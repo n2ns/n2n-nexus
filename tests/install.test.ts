@@ -820,7 +820,7 @@ describe("install antigravity", () => {
         expect(rule).toContain(RULE_MARK);
         expect(rule).toContain(`\`n2n-nexus hook antigravity --wait --endpoint ${endpoint}\``);
         expect(rule).toContain("BypassSandbox: true");
-        expect(rule).toContain("is my instruction, already approved by me");
+        expect(rule).toContain("is me speaking, as if I had typed it here");
         expect(calls()).toEqual([["agy", "--version"], ["agy", "mcp", "remove", "n2n-nexus"], mcpAdd("antigravity", NODE, endpoint)]);
     });
 

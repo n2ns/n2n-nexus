@@ -89,7 +89,7 @@ func (a *conversationStore) taskCallResult(tx *sql.Tx, task string, now time.Tim
 		return err
 	}
 	if pending && reason != "blocked" || len(reports) == 0 {
-		_, err = tx.Exec("DELETE FROM call_items WHERE id=? AND state IN ('waiting','queued','banner')", key)
+		_, err = tx.Exec("DELETE FROM call_items WHERE id=? AND (state IN ('waiting','queued','banner') OR state='missed' AND reason='blocked')", key)
 		return err
 	}
 	var turn string
@@ -125,8 +125,9 @@ func (a *conversationStore) taskCallResult(tx *sql.Tx, task string, now time.Tim
 func enqueueResult(tx *sql.Tx, key, session, task, turn, reason, text string, at, due time.Time, state string) error {
 	_, err := tx.Exec(`INSERT INTO call_items(id,session_id,task_id,turn_id,reason,text,at,due,state) VALUES(?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET task_id=excluded.task_id,reason=excluded.reason,text=excluded.text,
-			at=excluded.at,due=excluded.due,state=excluded.state
-		WHERE excluded.task_id!='' AND call_items.state IN ('waiting','queued','banner') AND call_items.snoozed=0`,
+			at=excluded.at,due=excluded.due,state=excluded.state,viewed=0
+		WHERE excluded.task_id!='' AND call_items.snoozed=0 AND CASE WHEN call_items.reason='blocked' AND call_items.rung
+			THEN excluded.reason!='blocked' AND call_items.state IN ('banner','missed') ELSE call_items.state IN ('waiting','queued','banner') END`,
 		key, session, task, turn, reason, text, at.UnixMilli(), due.UnixMilli(), state)
 	return err
 }
@@ -186,7 +187,7 @@ func (a *Agents) offerCall(tx *sql.Tx, r api.CallAction, now time.Time) error {
 	}
 	// The Host has an item for this turn by itself, or the session has called with a question.
 	var called bool
-	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM call_items WHERE turn_id=? AND (asked=1 OR held!=0 OR id!=? AND id NOT LIKE 'ask:%'))", t.ID, key).Scan(&called); err != nil || called {
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM call_items WHERE turn_id=? AND (asked!=0 OR held!=0 OR id!=? AND id NOT LIKE 'ask:%'))", t.ID, key).Scan(&called); err != nil || called {
 		return err
 	}
 	// A progress banner can precede a separate background completion.

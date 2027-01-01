@@ -735,3 +735,29 @@ func TestMigrationCalls(t *testing.T) {
 		t.Fatalf("existing assignment routing: %d %v", n, err)
 	}
 }
+
+// 0047 keeps what the user has still to decide and drops what is over.
+func TestMigrationOpenQuestions(t *testing.T) {
+	item := func(id, task, state string, asked int) string {
+		return fmt.Sprintf("INSERT INTO call_items(id,session_id,task_id,turn_id,reason,text,at,due,state,asked) VALUES('%s','claude:1','%s','','blocked','?',1,1,'%s',%d)", id, task, state, asked)
+	}
+	dir := historicalDatabase(t, 46,
+		`INSERT INTO agent_sessions (id, client, name, cwd, created_at, retained_at, title, hostname, platform, utc_offset, label, environment)
+			VALUES ('claude:1', 'claude', 'claude@p#1', '/p', 't', 't', '', 'box', 'wsl', 0, '', '')`,
+		`INSERT INTO tasks (id, status, created_at, updated_at) VALUES ('going', 'running', 't', 't'), ('over', 'completed', 't', 't')`,
+		item("ask:missed", "", "missed", 1), item("ask:seen", "", "seen", 1), item("ask:answered", "", "seen", 0),
+		item("task:going", "going", "missed", 0), item("task:over", "over", "missed", 0))
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	assertLatestVersion(t, s)
+	var got string
+	if err := s.DB.QueryRow("SELECT group_concat(id||' '||rung, ', ') FROM (SELECT id,rung FROM call_items WHERE state!='seen' ORDER BY id)").Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if want := "ask:missed 1, task:going 1"; got != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+}

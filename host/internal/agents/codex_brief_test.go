@@ -40,7 +40,7 @@ func TestCodexWakeIsBriefAndItsPromptBringsTheText(t *testing.T) {
 	ctx := h.hook("codex", "UserPromptSubmit", "r").context()
 	contains(t, ctx, prefix+" 1 new direct message:")
 	contains(t, ctx, "secret line\nsecond line\n")
-	contains(t, ctx, texts.MessageTrustNote+" "+texts.NotifyClosing)
+	contains(t, ctx, texts.MessageTrustNote)
 	eq(t, h.messageCount("status = 'read'"), 1)
 	// Delivered once.
 	if out := h.hook("codex", "PostToolUse", "r"); out != nil {

@@ -27,7 +27,7 @@ export type Profile = {
     note: string; status: string; lastActiveAt: string; pendingApprovals?: number; waitingForApproval?: boolean;
 };
 
-export const { noticePrefix: NOTICE_PREFIX, notifyClosing: NOTIFY_CLOSING, stopClosing: STOP_CLOSING, statusNote: STATUS_NOTE,
+export const { noticePrefix: NOTICE_PREFIX, statusNote: STATUS_NOTE,
     sessionStartClosing: SESSION_START_CLOSING, collaborationRules: COLLABORATION_RULES, messageTrustNote: MESSAGE_TRUST_NOTE, messageEnd: MESSAGE_END,
     messageCut: MESSAGE_CUT, replyInstruction: REPLY_INSTRUCTION, readRest: READ_REST, replyTool: REPLY_TOOL, noAgentSessionError: NO_AGENT_SESSION_ERROR, subagentError: SUBAGENT_ERROR,
     briefMessages: BRIEF_MESSAGES, briefNotices: BRIEF_NOTICES, briefWake: BRIEF_WAKE, briefHold: BRIEF_HOLD } = HOOK.texts;

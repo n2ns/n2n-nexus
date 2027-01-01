@@ -81,6 +81,10 @@ func TestDirectClientGetsTheMessagesOfAWakeAsData(t *testing.T) {
 	}
 	same := func(got []wakeMessage, want ...wakeMessage) {
 		t.Helper()
+		got = slices.Clone(got)
+		for i := range got {
+			got[i].Turn = nil // TestTurnOfMessage and the like cover it
+		}
 		a, _ := json.Marshal(got)
 		b, _ := json.Marshal(want)
 		if string(a) != string(b) {

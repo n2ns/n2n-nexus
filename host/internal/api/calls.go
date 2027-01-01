@@ -17,6 +17,7 @@ type CallAction struct {
 	OriginTurnID string   `json:"originTurnId"`
 	Reason       string   `json:"reason"`
 	Immediate    bool     `json:"immediate"`
+	Merge        bool     `json:"merge"`
 }
 
 type CallConnection struct {

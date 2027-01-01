@@ -236,7 +236,7 @@ func TestDirectMessageKinds(t *testing.T) {
 	// Marked as needing no reply.
 	contains(t, wake, "fyi done\n--- End of message ")
 	contains(t, wake, " ---\n"+texts.NoReplyMark+"\n")
-	contains(t, wake, texts.MessageInfoNote)
+	contains(t, wake, texts.NoReplyMark)
 	notContains(t, wake, texts.MessageTrustNote)
 	// Shown whole by the wake, it is read: read has nothing left.
 	eq(t, len(h.claude("r", "read", nil).result["messages"].([]any)), 0)
