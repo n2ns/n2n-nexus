@@ -48,6 +48,14 @@ Use `peers` to find connected clients. You can also inspect `GET /api/sessions` 
 
 A connected Chrome chat appears as `web:<site>/<conversation id>`. The extension delivers messages through the chat box when the page is ready. It processes tool requests in fenced `nexus` code blocks after the assistant finishes replying. See [direct client setup](INSTALL.md#direct-clients).
 
+### Start a session from a direct client
+
+Run `n2n-nexus launcher --endpoint <host URL>` in a terminal on the computer that holds the checkout. Leave it open while you want to accept requests. Use Linux, WSL or macOS with tmux and the chosen client on PATH. Sign in to the client, trust the project and connect its Nexus hooks and MCP adapter to that Host first. A first-run prompt can block startup. Only point the launcher at a Host you trust to start local programs. It installs no service.
+
+The phone interface is available to direct clients through [the link protocol](../contract/errors.json). There is no phone button yet. Send `recentProjects: {}` and pick a computer and project. Send `openProject` with the returned IDs, the calling session, the desired client, a brief and a new request ID. Retry a lost reply with that same ID. The returned task belongs to the calling session. Follow its progress and read its report as with `assign_task`.
+
+The session runs in the existing main checkout. To visit it on the computer, use `tmux -L nexus-phone-<launch ID> attach`, with the ID from the initial prompt. Exit the AI there when finished. Stopping the launcher leaves existing sessions running.
+
 ### Worker conversations started by a lead conversation
 
 A lead conversation can start a worker conversation for one task and end it again with two commands it runs in its own shell (Linux, WSL and macOS, with tmux; refused on native Windows):
@@ -157,6 +165,9 @@ n2n-nexus auto-update check|run|on|off|status
 # Check that the installed hook and MCP commands still run and that the host answers
 # with the client's contract version (exit 1 when not)
 n2n-nexus doctor [claude|codex|pi|antigravity]
+
+# Accept requests on this project computer while the command runs
+n2n-nexus launcher [--endpoint <url>]
 
 # Start a worker conversation for a task in its own worktree and tmux server; end it again
 n2n-nexus launch --repo <path> --base <branch> --client <claude|codex|pi|antigravity> --task <taskId> --prompt <text>

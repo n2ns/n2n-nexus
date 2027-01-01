@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 
 import { hookInput } from "../src/cli/hook-input.js";
-import { repositoryName } from "../src/cli/repository.js";
+import { repositoryName, repositoryRoot } from "../src/cli/repository.js";
 
 let dir: string;
 beforeEach(() => { dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "nexus-repository-"))); });
@@ -20,6 +20,7 @@ it("names the main checkout from a subdirectory and a linked worktree, and nothi
     git("-C", main, "worktree", "add", linked);
     for (const at of [main, linked]) {
         fs.mkdirSync(path.join(at, "src", "deep"), { recursive: true });
+        expect(repositoryRoot(path.join(at, "src", "deep"))).toBe(main);
         expect(repositoryName(path.join(at, "src", "deep"))).toBe("shop");
     }
     expect(repositoryName(dir)).toBeUndefined();

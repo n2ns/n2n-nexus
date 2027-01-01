@@ -66,10 +66,12 @@ type Agents struct {
 	heldStop map[string]bool
 	// inEvent is the session whose own hook event runs now: its background waits,
 	// which an Antigravity event leaves open, deliver nothing meanwhile.
-	inEvent string
-	peers   peerWatches
-	calls   callQueue
-	stalls  stallState
+	inEvent   string
+	launchers map[string]*api.Watch
+	launches  map[string]*projectLaunch
+	peers     peerWatches
+	calls     callQueue
+	stalls    stallState
 	// turns: the links that watch what sessions say at the end of a turn.
 	chat  map[*api.Watch]bool
 	turns map[*api.Watch]bool
@@ -131,6 +133,7 @@ func (a *Agents) Register(srv *api.Server) {
 	srv.Register("call_user", a.locked(api.Tool(callUserArgs{}, a.toolCallUser)))
 	srv.SetHook(a.Hook)
 	srv.SetPeerWatch(a.watchPeers)
+	srv.SetProjects(a)
 	srv.SetChatWatch(a.watchChat)
 	srv.SetCallWatch(a.watchCalls)
 	srv.SetTurnWatch(a.watchTurns)
@@ -181,6 +184,9 @@ func (a *Agents) Close() {
 	if !a.closed {
 		a.peers.stopTimer()
 		a.calls.stopTimer()
+		for _, p := range a.launches {
+			p.timer.Stop()
+		}
 		a.closed = true
 		for id := range a.monitors {
 			a.forgetMonitor(id)

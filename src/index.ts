@@ -32,6 +32,7 @@ USAGE:
                      the Node path and npx in the MCP command exist and run, and that the
                      host answers with the same contract version; exit 1 and say how to
                      fix them when not. Also reports the last client update failure.
+  n2n-nexus launcher [--endpoint <url>]  Accept project launches on this computer
   n2n-nexus launch --repo <path> --base <branch> --client <claude|codex|pi|antigravity>
                    --task <taskId> --prompt <text>
                      Start a worker conversation for a task in its own git worktree (branch
@@ -115,6 +116,12 @@ async function main() {
     if (command === "doctor") {
         const { runDoctor } = await import("./cli/doctor.js");
         process.exit(await runDoctor(process.argv.slice(3)));
+    }
+
+    if (command === "launcher") {
+        const { runLauncher } = await import("./cli/launcher.js");
+        process.exitCode = await runLauncher(process.argv.slice(3));
+        return;
     }
 
     if (command === "launch") {

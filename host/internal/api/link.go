@@ -35,9 +35,13 @@ const linkBacklog = 1024
 
 // linkRequest is one frame to the host. Each frame carries one request.
 type linkRequest struct {
-	ID   int64           `json:"id"`
-	Hook json.RawMessage `json:"hook"`
-	Call json.RawMessage `json:"call"`
+	RecentProjects json.RawMessage `json:"recentProjects"`
+	OpenProject    json.RawMessage `json:"openProject"`
+	Launcher       json.RawMessage `json:"launcher"`
+	LaunchFailed   json.RawMessage `json:"launchFailed"`
+	ID             int64           `json:"id"`
+	Hook           json.RawMessage `json:"hook"`
+	Call           json.RawMessage `json:"call"`
 	// Data is an operation on the data of a module (internal/modules).
 	Data           json.RawMessage `json:"data"`
 	WatchPeers     json.RawMessage `json:"watchPeers"`
@@ -184,6 +188,7 @@ type Link struct {
 	// queue: answers and notifications leave in their order.
 	queue         chan any
 	watcher       *modules.Watcher
+	launcher      *LauncherConnection
 	stopPeers     func()
 	stopMeetings  func()
 	stopChat      func()
@@ -299,6 +304,8 @@ func (l *Link) Receive(raw []byte) error {
 		})
 	case req.Paired != nil:
 		l.paired(req.ID, req.Paired)
+	case req.RecentProjects != nil || req.OpenProject != nil || req.Launcher != nil || req.LaunchFailed != nil:
+		l.projectRequest(ctx, req)
 	case req.WatchMeetings != nil:
 		s.mu.RLock()
 		fn := s.watchMeetings
@@ -385,7 +392,7 @@ func (l *Link) Receive(raw []byte) error {
 	case req.Data != nil:
 		l.data(req.ID, req.Data)
 	default:
-		l.send(linkAnswer{req.ID, http.StatusBadRequest, errorBody("Expected one of hook, call, data, watchPeers, watchTasks, watchMeetings, watchCalls, callAction, watchChat, watchTurns, watchApprovals, approve, watchStalls, answerStall, relays, paired, tools and beat")})
+		l.send(linkAnswer{req.ID, http.StatusBadRequest, errorBody("Expected one of hook, call, data, recentProjects, openProject, launcher, launchFailed, watchPeers, watchTasks, watchMeetings, watchCalls, callAction, watchChat, watchTurns, watchApprovals, approve, watchStalls, answerStall, relays, paired, tools and beat")})
 	}
 	return nil
 }
@@ -552,6 +559,9 @@ func (l *Link) Close() {
 	l.mu.Lock()
 	l.closed = true
 	l.mu.Unlock()
+	if l.launcher != nil {
+		l.launcher.Close()
+	}
 	if l.stopPeers != nil {
 		l.stopPeers()
 	}

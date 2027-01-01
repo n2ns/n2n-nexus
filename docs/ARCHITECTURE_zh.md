@@ -147,6 +147,12 @@ Antigravity 没有能在后台等待的 hook，所以它的等待器是一条由
 
 ---
 
+### 从最近项目新开会话
+
+`recentProjects` 把保留的钩子会话按电脑（主机名、平台和运行环境）及主工作目录名归组。关联工作树计入主项目。同一台电脑上的同名仓库共用一行。只有这台电脑的 launcher 收到按最近使用时间降序排列的目录，找到首个名称匹配的 Git 主目录后，就在那里启动客户端。新开和替换停滞会话共用独立 tmux 启动函数和环境清理逻辑。新开的 Claude 进程关闭实验性 Code Mode，避免启动时要求确认。launcher 独立于会话监控运行。
+
+`openProject` 在下发启动指令前，用迁移 0043 的表登记发起会话和请求 ID。启动提示只带生成的启动 ID。Host 在 `UserPromptSubmit` 核对新会话的客户端、电脑和项目，走已有派工流程送入任务说明，保存回执。Host 重启后如缺回执，按启动 ID 从任务找回，找不到则报告中断。手机断线保留登记。见[连接协议及失败原因](../contract/errors.json)。
+
 ### 工作会话：launch 与 end
 
 `n2n-nexus launch` 和 `n2n-nexus end`（`src/cli/session-launch.ts`）是客户端命令，不是 host 工具：host 可能和仓库不在同一个操作系统上（例如 WSL 里的仓库用的是 Windows 上的 host），所以只有客户端（由负责人会话在自己的 shell 里运行）能在仓库和工作会话所在的地方运行 `git` 和 `tmux`。`launch` 创建工作树和分支 `wt/<name>`，写入信任，在独立的 tmux 服务器里（套接字与会话名都是 `nexus-<项目>-<name>`）启动客户端，然后等 SessionStart hook 在 host 应答该事件后写下回执（`~/.n2n-nexus/launches/<name>.session.json`，会话 ID 为 `<client>:<session_id>`）。hook 按目录找到对应的启动：工作树等于对话 `cwd` 的那条记录；之所以不用环境变量，是因为 Codex 在它共享的 app server 里运行 hooks，那里的环境不是工作会话的环境。`end` 检查合并和未提交改动，结束客户端，向 host 发送它的 SessionEnd，删除工作树、分支和启动记录。它们按单个用户设计（一个人，可以开多个窗口）：不为并发或中断的运行加锁或做恢复。
@@ -287,7 +293,7 @@ Go 模块是仓库根目录的 `nexus`，所以 host 直接嵌入 `contract/`。
 
 窗口里的工作由手机根据 `watchChat` 判断，向 `callAction` 提交 `offer`。Host 核对本机历史里的轮次、来源、结束时间和原话，按用户轮次去重。会议、任务回报和无关通知不能发起新呼叫。后台结束通知须关联同一会话更早的用户轮次。无法判断时用 `banner` 留未读。完成或失败后等五分钟，这期间电脑上任一会话收到用户文字就只发横幅。用户明说做完打电话时，手机用 `immediate` 登记在 `call_immediate`，跳过等待。
 
-设备通过 `watchCalls` 同步完整状态，通过 `presence` 报告占线。任一在线设备占线时不能领取呼叫。空闲时 `claim` 在事务中领取最早到期会话的全部到期事项。`call_line` 在一台 Host 上只允许一通。手机拿到成功响应才响铃，随后报告已响、接听、结束或未接。响铃中占线用 `return` 退回。挂断或未接只留未读。选“稍后”用 `snooze` 保存 5、10 或 30 分钟后重拨，到时仍占线就继续等。`seen` 可撤回待拨事项。断线和重启后从 SQLite 恢复。各状态的超时和重连语义见 `contract/errors.json` 的 `ActiveCall`。
+设备通过 `watchCalls` 同步完整状态，通过 `presence` 报告占线。任一在线设备占线时不能领取呼叫。空闲时 `claim` 在事务中领取最早到期会话的全部到期事项。事项优先用会话标题，缺少时用关联的任务标题。来电采用首个事项的标题。`call_line` 在一台 Host 上只允许一通。手机拿到成功响应才响铃，随后报告已响、接听、结束或未接。响铃中占线用 `return` 退回。挂断或未接只留未读。选“稍后”用 `snooze` 保存 5、10 或 30 分钟后重拨，到时仍占线就继续等。`seen` 可撤回待拨事项。断线和重启后从 SQLite 恢复。各状态的超时和重连语义见 `contract/errors.json` 的 `ActiveCall`。
 
 会话自己用 `call_user` 打电话（`host/internal/agents/call_user.go`）。`question` 立即入队，并带 `asked` 标记，直到用户对这个会话说话才清除；在那之前，同一轮不会再加一通。`whenDone` 把会话记入 `call_done`，之后由 host 在它每次停下时判断，不需要手机上的模型。派出的任务没完时不响。因为有新输入而被留住的停止，以及还有东西在跑的停止，先放入一条压着的事项（`held`），等下一次停下，最多分别等一分钟和 `stallCommandMs`（30 分钟）。还有什么在跑，Claude Code 看 `Stop` 的 `running` 列表（来自 `background_tasks` 和一次性的 `session_crons`），其他客户端看会话监控进程见到的命令；交代之前已经跑满 30 分钟的命令（如开发服务器）不算。满 30 分钟时会打，并说明还有东西在跑，登记保留到真正做完。手机对压着的一轮作出的判断只能提前结束等待。
 

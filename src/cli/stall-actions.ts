@@ -371,7 +371,11 @@ function startReplacement(target: Target, cwd: string, text: string, flags: stri
         argv = ["codex", ...(launched ? ["--dangerously-bypass-approvals-and-sandbox"] : []), "--", text];
     }
     const name = `nexus-replace-${target.session.replace(/[^A-Za-z0-9]/g, "").slice(-8)}`;
-    tmux(["-L", name, "new-session", "-d", "-s", name, "-c", cwd, "--", ...argv], workerEnv());
+    startDetachedClient(name, cwd, argv);
+}
+
+export function startDetachedClient(name: string, cwd: string, argv: string[], env = workerEnv()): void {
+    tmux(["-L", name, "new-session", "-d", "-s", name, "-c", cwd, "--", ...argv], env);
 }
 
 /** Carry out one action of the host; throws with the reason when it could not. */

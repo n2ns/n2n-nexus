@@ -362,6 +362,9 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		a.setHeldStop(id, false)
 		delete(a.goingOffline, id)
 		userText, _ := input["user_prompt"].(string)
+		if agentID == "" && strings.HasPrefix(userText, launchPrompt) && a.receiveLaunch(strings.TrimPrefix(userText, launchPrompt), id, client, m) {
+			userText = ""
+		}
 		if userText != "" {
 			delete(a.delivery.wokenAt, id)
 		}

@@ -304,6 +304,7 @@ type Options struct {
 
 // Server routes requests to the registered tools and hook handler.
 type Server struct {
+	projects       ProjectService
 	opts           Options
 	mu             sync.RWMutex
 	tools          map[string]ToolFunc

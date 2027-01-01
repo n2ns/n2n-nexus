@@ -149,6 +149,12 @@ Antigravity has no hook that can wait in the background, so its waiter is a comm
 
 ---
 
+### Opening a recent project
+
+`recentProjects` groups retained hook sessions by computer (hostname, platform and environment) and main checkout name. Linked worktrees count toward the main project. Two checkouts with the same name on that computer share a row. Only the computer's launcher receives the recorded directories, newest first. It checks for a matching Git root, then starts the client there using the same isolated tmux helper and environment cleanup as a stalled session replacement. Claude starts with experimental Code Mode off to avoid its interactive startup confirmation. The launcher runs independently of any monitored session.
+
+For `openProject`, migration 0043 reserves the caller and request ID before dispatch. Only the generated launch ID appears in the prompt. The Host checks the registering client's computer and project on `UserPromptSubmit`, assigns the brief through the normal task path, and saves the receipt. After a restart, a missing receipt can be recovered from the task by launch ID. Otherwise the Host reports interruption. Disconnecting the phone does not cancel the reservation. See [link frames and failures](../contract/errors.json).
+
 ### Worker conversations (launch and end)
 
 `n2n-nexus launch` and `n2n-nexus end` (`src/cli/session-launch.ts`) are client commands, not host tools: the host can run on another OS than the repositories (a Windows host for WSL repositories), so only the client, run by the lead conversation in its own shell, can run `git` and `tmux` where the repository and the worker live. `launch` creates the worktree and the branch `wt/<name>`, records the trust, starts the client in a tmux server of its own (socket and session `nexus-<project>-<name>`), and waits for the receipt the SessionStart hook writes (`~/.n2n-nexus/launches/<name>.session.json`, the session id `<client>:<session_id>`) after the host has answered that event. The hook finds the launch by its directory: the record whose worktree is the conversation's `cwd`, since Codex runs its hooks in its shared app server, whose environment is not the worker's. `end` checks the merge and the uncommitted changes, ends the client, sends the host its SessionEnd, and removes the worktree, the branch and the record. They are built for one user (one person, possibly in several windows): no locks or recovery for concurrent or interrupted runs.

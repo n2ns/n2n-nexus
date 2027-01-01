@@ -48,6 +48,14 @@ codex resume --last "请处理 Nexus 未读消息，没有任务就回复已就�
 
 通过 Chrome 接入的对话显示为 `web:<站点>/<对话编号>`。页面就绪后，扩展通过聊天输入框送入消息。助手回答结束后，扩展依次执行 `nexus` 代码块里的工具请求。见[直连客户端安装说明](INSTALL_zh.md#直连客户端)。
 
+### 从直连客户端新开会话
+
+在项目所在电脑的终端运行 `n2n-nexus launcher --endpoint <Host 地址>`。保持命令运行就能接收请求，不安装常驻服务。支持 Linux、WSL 和 macOS，要求能在命令行运行 tmux 和所选 AI。先登录 AI、信任项目，把它的 Nexus 钩子和 MCP 适配器连到同一台 Host。首次启动的确认框可能挡住会话。只连接你信任的 Host，它能在本机启动程序。
+
+手机按钮还没做，直连客户端可用[连接协议](../contract/errors.json)。发 `recentProjects: {}` 选电脑和项目。看到 `launcher_offline` 表示“这台电脑还不能从手机新开”，`windows_unsupported` 表示原生 Windows 不支持。发 `openProject` 时带上选中的两个 ID、发起会话、想用的 AI、任务说明和新请求 ID。没收到回执时用原请求 ID 重发。任务归发起会话，查看进度和收报告与 `assign_task` 一样。
+
+新会话在现有主工作目录里运行。在电脑上可用首条提示里的启动 ID 执行 `tmux -L nexus-phone-<启动 ID> attach`，用完在里面退出 AI。停掉 launcher 会保留已开的会话。
+
 ### 由负责人会话启动的工作会话
 
 负责人会话可以在自己的 shell 里用两条命令为一个任务启动工作会话、再把它结束（Linux、WSL 和 macOS，需要 tmux；原生 Windows 上拒绝执行）：
@@ -157,6 +165,9 @@ n2n-nexus auto-update check|run|on|off|status
 # 检查已安装的 hook 和 MCP 命令是否还能运行，以及 host 是否以相同协议版本应答
 # （有问题时退出码 1）
 n2n-nexus doctor [claude|codex|pi|antigravity]
+
+# 在项目所在电脑上接收新开会话的请求，保持命令运行
+n2n-nexus launcher [--endpoint <url>]
 
 # 为一个任务在独立的工作树和 tmux 服务器里启动工作会话；结束它
 n2n-nexus launch --repo <路径> --base <分支> --client <claude|codex|pi|antigravity> --task <任务ID> --prompt <文本>
