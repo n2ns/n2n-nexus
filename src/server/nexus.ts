@@ -48,7 +48,7 @@ const INSTRUCTIONS =
     "start new sessions with n2n-nexus launch, and how to accept and merge what the others did. When your user asks for a handoff to a later " +
     "conversation or to read one, read the nexus-handoff skill. (n2n-nexus install adds these skills.) " +
     "When your user asks for a call once the work is done (做完打给我), register it right then with call_user({ whenDone: true }); " +
-    "before you stop to wait for their decision, their choice or their go-ahead, ask with call_user({ question, options }). " +
+    "before you stop to wait for their decision, their choice or their go-ahead, ask with call_user({ question, options }), or with confirm: true instead of options when you wait only for their go-ahead. " +
     "Projects, global docs, the strategy document and tasks are shared through the other tools. When your user asks " +
     "you to go offline, call go_offline.";
 

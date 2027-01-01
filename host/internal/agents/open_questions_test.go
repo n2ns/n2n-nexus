@@ -8,7 +8,7 @@ import (
 var noClaim = map[string]any{"action": "claim", "busy": false}
 
 func ask(text string) map[string]any {
-	return map[string]any{"question": text, "options": []string{"Yes"}}
+	return map[string]any{"question": text, "confirm": true}
 }
 func again(text string) map[string]any { return map[string]any{"question": text, "again": true} }
 

@@ -19,8 +19,9 @@ import (
 
 type callUserArgs struct {
 	Question string `json:"question"`
-	// Options is nil when they are left out, which only a question asked again may do: it keeps its own.
+	// Options is nil when they are left out. Only a question asked again may leave out both: it keeps its own.
 	Options  []string `json:"options"`
+	Confirm  bool     `json:"confirm"`
 	WhenDone bool     `json:"whenDone"`
 	Done     bool     `json:"done"`
 	Again    bool     `json:"again"`
@@ -45,8 +46,11 @@ func (a *Agents) toolCallUser(c api.Call, args callUserArgs) (any, error) {
 			given++
 		}
 	}
-	if given != 1 || (args.Again || args.Options != nil) && args.Question == "" {
-		return nil, api.Errorf("Give one of question, whenDone: true and done: true; again and options go with question.")
+	if given != 1 || (args.Again || args.Confirm || args.Options != nil) && args.Question == "" {
+		return nil, api.Errorf("Give one of question, whenDone: true and done: true; again, options and confirm go with question.")
+	}
+	if args.Confirm && len(args.Options) > 0 {
+		return nil, api.Errorf("Give options or confirm: true, not both.")
 	}
 	texts := a.o.Contract.Hook.Texts
 	now := a.o.Clock.Now()
@@ -74,6 +78,10 @@ func (a *Agents) toolCallUser(c api.Call, args callUserArgs) (any, error) {
 			return nil, api.Errorf("%s", texts.CallUserForTask)
 		}
 	}
+	if len(args.Options) == 1 {
+		return nil, api.Errorf("%s", texts.CallUserOneOption)
+	}
+	answerable := args.Options != nil || args.Confirm
 	options := ""
 	if len(args.Options) > 0 {
 		raw, err := json.Marshal(args.Options)
@@ -98,17 +106,17 @@ func (a *Agents) toolCallUser(c api.Call, args callUserArgs) (any, error) {
 				return err
 			}
 		}
-		found, rings, err := a.storage.askAgain(tx, self.ID, turn, args.Question, options, args.Options != nil, args.Again || run.check, now)
+		found, rings, err := a.storage.askAgain(tx, self.ID, turn, args.Question, options, args.Confirm, answerable, args.Again || run.check, now)
 		if err != nil || found {
 			if !rings {
 				receipt = already
 			}
 			return err
 		}
-		if args.Options == nil {
+		if !answerable {
 			return api.Errorf("%s", texts.CallUserOptions)
 		}
-		if options == "" && !run.noOptions {
+		if options == "" && !args.Confirm && !run.noOptions {
 			run.noOptions = true
 			return api.Errorf("%s", texts.CallUserNoOptions)
 		}
@@ -119,12 +127,12 @@ func (a *Agents) toolCallUser(c api.Call, args callUserArgs) (any, error) {
 		if !asked {
 			key := "ask:" + uuid.NewString()
 			due, state := a.storage.ringAt(key, now)
-			_, err := tx.Exec(`INSERT INTO call_items(id,session_id,task_id,turn_id,reason,text,options,at,due,state,asked) VALUES(?,?,'',?,'blocked',?,?,?,?,?,1)`,
-				key, self.ID, turn, args.Question, options, now.UnixMilli(), due.UnixMilli(), state)
+			_, err := tx.Exec(`INSERT INTO call_items(id,session_id,task_id,turn_id,reason,text,options,confirm,at,due,state,asked) VALUES(?,?,'',?,'blocked',?,?,?,?,?,?,1)`,
+				key, self.ID, turn, args.Question, options, args.Confirm, now.UnixMilli(), due.UnixMilli(), state)
 			return err
 		}
 		// One call for one matter: until the user answers, a question that has not rung takes the new words.
-		n, err := store.Affected(tx.Exec("UPDATE call_items SET text=?,options=? WHERE asked=1 AND turn_id=? AND state IN ('waiting','queued')", args.Question, options, turn))
+		n, err := store.Affected(tx.Exec("UPDATE call_items SET text=?,options=?,confirm=? WHERE asked=1 AND turn_id=? AND state IN ('waiting','queued')", args.Question, options, args.Confirm, turn))
 		if err == nil && n == 0 {
 			receipt = already
 		}
@@ -139,9 +147,9 @@ func (a *Agents) toolCallUser(c api.Call, args callUserArgs) (any, error) {
 
 // askAgain puts a question to the user again under the same item, when the session has one that is not
 // settled: the one with these words, or with again the last. What has rung stays silent in the list. What
-// the user wanted later keeps that time, and the rest waits for an answer from now on. Its options stay
-// unless the session gives others.
-func (a *conversationStore) askAgain(tx *sql.Tx, session, turn, text, options string, given, again bool, now time.Time) (found, rings bool, err error) {
+// the user wanted later keeps that time, and the rest waits for an answer from now on. Its options or
+// confirm stay unless the session gives something else.
+func (a *conversationStore) askAgain(tx *sql.Tx, session, turn, text, options string, confirm, given, again bool, now time.Time) (found, rings bool, err error) {
 	var id, state string
 	var asked int
 	var due int64
@@ -166,8 +174,8 @@ func (a *conversationStore) askAgain(tx *sql.Tx, session, turn, text, options st
 		}
 		a.logCall(id, "asked again after the user spoke: %s", state)
 	}
-	_, err = tx.Exec("UPDATE call_items SET asked=1,text=?,options=CASE WHEN ? THEN ? ELSE options END,turn_id=?,state=?,due=?,at=CASE WHEN asked>1 THEN ? ELSE at END,viewed=CASE WHEN asked>1 THEN 0 ELSE viewed END WHERE id=?",
-		text, given, options, turn, state, due, now.UnixMilli(), id)
+	_, err = tx.Exec("UPDATE call_items SET asked=1,text=?,options=CASE WHEN ?3 THEN ?2 ELSE options END,confirm=CASE WHEN ?3 THEN ?4 ELSE confirm END,turn_id=?,state=?,due=?,at=CASE WHEN asked>1 THEN ? ELSE at END,viewed=CASE WHEN asked>1 THEN 0 ELSE viewed END WHERE id=?",
+		text, options, given, confirm, turn, state, due, now.UnixMilli(), id)
 	return true, state == "waiting" || state == "queued", err
 }
 

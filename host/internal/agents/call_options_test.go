@@ -2,6 +2,7 @@ package agents
 
 import (
 	"encoding/json"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -130,6 +131,50 @@ func TestQuestionWithoutChoicesIsConfirmed(t *testing.T) {
 	eq(t, h.claude("a", "call_user", none).status, 400)
 	callUser(t, h, "claude", "a", choose("1 delete, 2 keep?", "1 delete", "2 keep"), "calling")
 	eq(t, len(offered(t, p.action("presence", "busy", false))), 2)
+}
+
+// A question that waits only for the go-ahead has no options. One that is asked again stays as it is unless the session gives something else.
+func TestQuestionConfirm(t *testing.T) {
+	h := start(t)
+	p, _ := dialPhone(t, h, "p", false)
+	prompt(h, "claude", "a", "Move it")
+	callUser(t, h, "claude", "a", map[string]any{"question": "Delete it?", "confirm": true}, "calling")
+	h.hook("claude", "Stop", "a", finished("Delete it?"))
+	for _, c := range []struct {
+		given   map[string]any
+		confirm bool
+		options int
+	}{
+		{nil, true, 0}, {map[string]any{"options": []string{"Keep", "Drop"}}, false, 2}, {nil, false, 2},
+		{map[string]any{"confirm": true, "options": []string{}}, true, 0}, {map[string]any{"options": []string{}}, false, 0},
+	} {
+		prompt(h, "claude", "a", "Why?")
+		stopAsked(t, h, "a", "Nobody reads it", "elete it")
+		args := again("Shall I delete it?")
+		maps.Copy(args, c.given)
+		callUser(t, h, "claude", "a", args, "calling")
+		stopHeld(h, "a", "Asked")
+		v := p.action("presence", "busy", false)
+		eq(t, len(offered(t, v)), c.options)
+		eq(t, v.Items[0].Confirm, c.confirm)
+	}
+	// Other words in the same turn take its place.
+	prompt(h, "claude", "b", "Move it")
+	callUser(t, h, "claude", "b", choose("Which one?", "Old", "New"), "calling")
+	callUser(t, h, "claude", "b", ask("The old one, then?"), "calling")
+	eq(t, h.count("SELECT COUNT(*) FROM call_items WHERE session_id='claude:b' AND options='' AND confirm=1"), 1)
+}
+
+// One choice is no choice: the session is sent to confirm.
+func TestSingleOptionIsRefused(t *testing.T) {
+	h := start(t)
+	prompt(h, "claude", "a", "Move it")
+	r := h.claude("a", "call_user", choose("Delete it?", "Yes"))
+	eq(t, r.status, 400)
+	contains(t, r.error, testContract.Hook.Texts.CallUserOneOption)
+	eq(t, h.claude("a", "call_user", map[string]any{"question": "Delete it?", "confirm": true, "options": []string{"Yes", "No"}}).status, 400)
+	eq(t, h.claude("a", "call_user", map[string]any{"whenDone": true, "confirm": true}).status, 400)
+	eq(t, h.count("SELECT COUNT(*) FROM call_items"), 0)
 }
 
 func TestOptionsNeedAQuestion(t *testing.T) {
