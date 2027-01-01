@@ -71,11 +71,15 @@ export async function watchSession(client: HookClient, endpoint: string, session
         if (!owner) return;
         const { codexDaemonFile } = await import("./codex-daemon.js");
         const daemon = client === "codex" ? codexDaemonFile(owner.pid) : undefined;
-        const watch = { client, session, token, ...owner, ...(daemon ? { daemon } : {}) };
+        // The hook runs in the client's terminal: its tmux pane is how a stalled conversation is reached.
+        const { TMUX, TMUX_PANE } = process.env;
+        const tmux = client === "claude" && TMUX && TMUX_PANE ? `${TMUX.split(",")[0]},${TMUX_PANE}` : undefined;
+        const watch = { client, session, token, ...owner, ...(daemon ? { daemon } : {}), ...(tmux ? { tmux } : {}) };
         if (await registerWatch(endpoint, watch)) return;
         const args = ["hook", client, "--monitor", token, "--session", session, "--endpoint", endpoint, "--client-pid", String(owner.pid)];
         if (owner.stamp) args.push("--stamp", owner.stamp);
         if (daemon) args.push("--daemon", daemon);
+        if (tmux) args.push("--tmux", tmux);
         await startDetached(args);
     } catch { /* Without a first pulse the host retains its ordinary expiry policy. */ }
 }

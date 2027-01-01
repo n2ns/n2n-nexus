@@ -114,7 +114,7 @@ export async function runHook(argv: string[]): Promise<number> {
         if (!pid || !session) return 0;
         const { client, configured } = clientAndEndpoint(argv);
         const { monitorSession } = await import("./session-monitor.js");
-        await monitorSession(configured, { client, session, token: monitor, pid, stamp: argValue(argv, "--stamp"), daemon: argValue(argv, "--daemon") });
+        await monitorSession(configured, { client, session, token: monitor, pid, stamp: argValue(argv, "--stamp"), daemon: argValue(argv, "--daemon"), tmux: argValue(argv, "--tmux") });
         return 0;
     }
     let source = "hook";

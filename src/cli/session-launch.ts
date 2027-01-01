@@ -192,7 +192,7 @@ function clientArgv(client: HookClient, prompt: string, worktree: string, repo: 
 }
 
 /** The environment of this process without the client session variables (CLIENT_SESSION_ENV): the worker's environment. */
-function workerEnv(): NodeJS.ProcessEnv {
+export function workerEnv(): NodeJS.ProcessEnv {
     const env = { ...process.env };
     for (const name of CLIENT_SESSION_ENV) delete env[name];
     return env;

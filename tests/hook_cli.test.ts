@@ -1110,11 +1110,32 @@ describe("n2n-nexus hook --wait, client gone", () => {
             const result = await runHook([kind, "--monitor", "token", "--session", "s1", "--client-pid", processUnderTest.pid, "--endpoint", fake.endpoint], "");
             expect(result).toMatchObject({ code: 0, stdout: "", stderr: "" });
             const pulse = { hook_event_name: "SessionPulse", session_id: "s1", monitor_id: "token" };
-            expect(inputs()).toEqual([{ ...pulse, exited: false }, { ...pulse, exited: true, resume: true }]);
+            // A Claude Code monitor also says what it can do for a stalled session.
+            const can = kind === "claude" ? { can: expect.any(Object) } : {};
+            expect(inputs()).toEqual([{ ...pulse, ...can, exited: false }, { ...pulse, exited: true, resume: true }]);
         } finally {
             processUnderTest.kill();
         }
     }, 12000);
+
+    it.skipIf(process.platform === "win32")("stops only the command the host names and reports it", async () => {
+        const child = spawn(process.execPath, ["-e", `require("node:child_process").spawn("bash", ["-c", "sleep 47; true"], { stdio: "ignore" }); setTimeout(() => {}, 60000)`], { stdio: "ignore" });
+        type Pulse = { results?: unknown[] };
+        let asked = false;
+        fake.respond = () => {
+            const actions = asked ? undefined : [{ id: "stall-1", type: "stop", text: "", command: "sleep 47; true" }];
+            asked = true;
+            return { raw: JSON.stringify({ output: { active: true, actions } }) };
+        };
+        const run = runHook(["claude", "--monitor", "token", "--session", "s1", "--client-pid", String(child.pid), "--endpoint", fake.endpoint], "");
+        try {
+            await vi.waitFor(() => expect((inputs() as Pulse[]).find(p => p.results)?.results).toEqual([{ id: "stall-1", ok: true }]), { timeout: 12000 });
+            expect(child.exitCode).toBeNull();
+        } finally {
+            child.kill();
+            await run;
+        }
+    }, 22000);
 
     it("shares a worker across sessions and retires only the ended session", async () => {
         const owner = client();
@@ -1178,7 +1199,7 @@ describe("n2n-nexus hook --wait, client gone", () => {
         const first = inputs()[0] as Record<string, unknown>;
         expect(first.monitor_id).toEqual(expect.any(String));
         expect(first.monitor_id).not.toBe("not-from-stdin");
-        expect(inputs()[1]).toEqual({ hook_event_name: "SessionPulse", session_id: "s1", monitor_id: first.monitor_id, exited: false });
+        expect(inputs()[1]).toEqual({ hook_event_name: "SessionPulse", session_id: "s1", monitor_id: first.monitor_id, can: expect.any(Object), exited: false });
     }, 15000);
 
     it("does not register a subagent or run a monitor without a PID", async () => {

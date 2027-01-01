@@ -64,6 +64,13 @@ function claudeFields(input: Record<string, unknown>, stdin: Record<string, unkn
             input.tool_input_digest = createHash("sha256").update(canonicalInput(stdin.tool_input)).digest("hex");
         } catch { /* Deeply nested input must not prevent delivery of the event itself. */ }
     }
+    // The host names a command that runs too long, and calls the user when the quota is used up.
+    const tool = stdin.tool_input;
+    if (input.hook_event_name === "PreToolUse" && (stdin.tool_name === "Bash" || stdin.tool_name === "PowerShell")
+        && isPlainObject(tool) && typeof tool.command === "string" && tool.run_in_background !== true) {
+        input.command = tool.command.slice(0, 1000);
+    }
+    if (input.hook_event_name === "StopFailure" && typeof stdin.error === "string") input.error = stdin.error;
     const approval = claudeApproval(stdin);
     if (approval) {
         input.approval = approval;

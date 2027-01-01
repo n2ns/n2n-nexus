@@ -8,10 +8,11 @@ import { HOOK_REQUEST_TIMEOUT_MS, SESSION_PULSE_MS, isHookClient, type HookClien
 import { processAlive } from "./client-process.js";
 import { SUCCESSOR_MS, codexSuccessor } from "./codex-daemon.js";
 import { processStamps } from "./process-stamp.js";
+import { capabilities, listTerminals, perform, type Action, type Capabilities } from "./stall-actions.js";
 
 /** `daemon`: the file that names the Codex daemon, when the process is one (codex-daemon.ts). */
-export type Watch = { client: HookClient; session: string; token: string; pid: number; stamp?: string; daemon?: string };
-type Entry = Watch & { active: boolean; shared: boolean; next: number; pending: boolean; goneAt?: number; restarted?: boolean };
+export type Watch = { client: HookClient; session: string; token: string; pid: number; stamp?: string; daemon?: string; tmux?: string };
+type Entry = Watch & { active: boolean; shared: boolean; next: number; pending: boolean; goneAt?: number; restarted?: boolean; can?: Capabilities; listTerminals?: boolean };
 
 // Each worker has one fixed destination. A local registration cannot redirect its requests.
 function address(endpoint: string): string {
@@ -79,7 +80,8 @@ export async function monitorSession(endpoint: string, first: Watch): Promise<vo
                 if (!isHookClient(w.client) || typeof w.session !== "string" || typeof w.token !== "string"
                     || !Number.isSafeInteger(w.pid) || w.pid <= 0 || w.pid > 0x7fffffff
                     || (w.stamp !== undefined && typeof w.stamp !== "string")
-                    || (w.daemon !== undefined && typeof w.daemon !== "string")) return socket.destroy();
+                    || (w.daemon !== undefined && typeof w.daemon !== "string")
+                    || (w.tmux !== undefined && typeof w.tmux !== "string")) return socket.destroy();
                 add(w);
                 socket.end("ok");
                 void tick();
@@ -104,14 +106,42 @@ export async function monitorSession(endpoint: string, first: Watch): Promise<vo
         }
     }
 
+    /** Carry out what the host asks for a stalled session, then report how it went. */
+    async function act(w: Entry, actions: Action[]): Promise<void> {
+        const results: Array<{ id: string; ok: boolean; error?: string }> = [];
+        for (const action of actions) {
+            try {
+                await perform(w, action);
+                results.push({ id: action.id, ok: true });
+            } catch (error) {
+                results.push({ id: action.id, ok: false, error: (error as Error).message });
+            }
+        }
+        // Its own request: the session may be gone by now, and its entry with it.
+        try {
+            const { output } = await host.hook({ client: w.client, input: { hook_event_name: "SessionPulse", session_id: w.session, monitor_id: w.token, results, can: w.can } }, HOOK_REQUEST_TIMEOUT_MS);
+            if (Array.isArray(output?.actions)) await act(w, output.actions as Action[]);
+        } catch { /* The host asks again when the session stays silent. */ }
+    }
+
     async function report(w: Entry, exited: boolean): Promise<void> {
         w.pending = true;
         try {
+            if (!exited) w.can = capabilities(w);
+            // The host takes what is not said for impossible.
+            const can = !exited && w.can && Object.values(w.can).some(Boolean) ? { can: w.can } : {};
+            let terminals;
+            try {
+                if (!exited && w.listTerminals) terminals = await listTerminals(w.session);
+            } catch { /* The daemon may be restarting. */ }
             const input = { hook_event_name: "SessionPulse", session_id: w.session, monitor_id: w.token, exited,
+                ...can, ...(terminals ? { terminals } : {}),
                 ...(w.active ? { resume: true } : {}), ...(w.shared ? { shared: true } : {}),
                 ...(w.restarted ? { restarted: true } : {}) };
             const { output } = await host.hook({ client: w.client, input }, HOOK_REQUEST_TIMEOUT_MS);
             w.restarted = false;
+            w.listTerminals = output?.listTerminals === true;
+            if (Array.isArray(output?.actions)) void act(w, output.actions as Action[]);
             if (!entries.has(w.token)) return;
             if (output?.active === true) {
                 w.active = true;
