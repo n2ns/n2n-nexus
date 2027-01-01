@@ -318,6 +318,7 @@ type Server struct {
 	watchApprovals WatchFunc
 	watchStalls    WatchFunc
 	answerStall    AnswerStallFunc
+	usage          UsageFunc
 	approve        ApproveFunc
 	instances      *RateLimiter
 	addresses      *RateLimiter

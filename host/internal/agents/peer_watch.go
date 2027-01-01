@@ -68,6 +68,9 @@ func askedFor(w *api.PeerWatch, previous, current map[string]profile) []string {
 // Publish the final state of each event, never its intermediate writes.
 func (a *Agents) unlockAndNotifyPeers() {
 	defer a.mu.Unlock()
+	if !a.closed {
+		a.logErr("work time", a.trackWork())
+	}
 	if !a.closed && len(a.peers.links) > 0 {
 		if err := a.publishPeers(nil); err != nil {
 			a.logErr("watch peers", err)

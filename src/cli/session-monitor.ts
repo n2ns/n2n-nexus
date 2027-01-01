@@ -7,12 +7,21 @@ import { NexusClient } from "../client/nexus-client.js";
 import { HOOK_REQUEST_TIMEOUT_MS, SESSION_PULSE_MS, isHookClient, type HookClient } from "../contract.js";
 import { processAlive } from "./client-process.js";
 import { SUCCESSOR_MS, codexSuccessor } from "./codex-daemon.js";
+import { machineInfo } from "./machine.js";
 import { processStamps } from "./process-stamp.js";
 import { capabilities, claudeInterrupted, daemonState, endedCommands, perform, type Action, type Capabilities } from "./stall-actions.js";
+import { UsageReader } from "./usage.js";
 
 /** `daemon`: the file that names the Codex daemon, when the process is one (codex-daemon.ts). */
 export type Watch = { client: HookClient; session: string; token: string; pid: number; stamp?: string; daemon?: string; tmux?: string };
 type Entry = Watch & { active: boolean; shared: boolean; next: number; pending: boolean; goneAt?: number; restarted?: boolean; can?: Capabilities; listTerminals?: boolean; check?: Array<{ id: string; command: string }> };
+
+/** How often the record files are looked at, and how long to wait when the host does not take the reports. */
+const USAGE_MS = 30_000;
+const USAGE_RETRY_MS = 10 * 60_000;
+const USAGE_BATCH = 500;
+/** Antigravity writes a response when it is over, with the time at which it began. */
+const USAGE_LATE_MS = 10 * 60_000;
 
 // Each worker has one fixed destination. A local registration cannot redirect its requests.
 function address(endpoint: string): string {
@@ -162,12 +171,32 @@ export async function monitorSession(endpoint: string, first: Watch): Promise<vo
         }
     }
 
+    const reader = new UsageReader();
+    let usageNext = 0;
+    let usagePass: Promise<void> | undefined;
+    /** What the models used on this computer since the host last heard of it. */
+    async function reportUsage(): Promise<void> {
+        const send = async (usage: unknown[]) => {
+            const { output } = await host.hook({ client: first.client, input: { hook_event_name: "UsageReport", machine: machineInfo(), usage } }, HOOK_REQUEST_TIMEOUT_MS);
+            return typeof output?.after === "number" ? output.after : undefined;
+        };
+        try {
+            const after = await send([]);
+            usageNext = performance.now() + (after === undefined ? USAGE_RETRY_MS : USAGE_MS);
+            if (after === undefined) return;
+            const { usage, done } = await reader.read(after - USAGE_LATE_MS);
+            for (let i = 0; i < usage.length; i += USAGE_BATCH) await send(usage.slice(i, i + USAGE_BATCH));
+            done();
+        } catch { usageNext = performance.now() + USAGE_MS; }
+    }
+
     let checking = false;
     async function tick(): Promise<void> {
         if (checking) return;
         checking = true;
         try {
             const now = performance.now();
+            if (!usagePass && usageNext <= now) usagePass = reportUsage().finally(() => { usagePass = undefined; });
             const ready = [...entries.values()].filter(w => !w.pending);
             const stamps = await processStamps(ready.filter(w => w.next <= now).map(w => w.pid));
             for (const w of ready) {
@@ -200,4 +229,7 @@ export async function monitorSession(endpoint: string, first: Watch): Promise<vo
     const closed = new Promise<void>(resolve => server.once("close", resolve));
     await tick();
     await closed;
+    // The last session may have ended since the last report.
+    await usagePass;
+    await reportUsage();
 }

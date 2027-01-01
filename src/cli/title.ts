@@ -71,7 +71,7 @@ async function claudeTitle(transcriptPath: unknown): Promise<string | undefined>
 }
 
 /** node:sqlite without the ExperimentalWarning older Node versions print on stderr when it loads. */
-async function loadSqlite(): Promise<typeof import("node:sqlite")> {
+export async function loadSqlite(): Promise<typeof import("node:sqlite")> {
     const emitWarning = process.emitWarning;
     process.emitWarning = function (warning: string | Error, ...args: unknown[]) {
         const type = typeof args[0] === "string" ? args[0] : (args[0] as { type?: string } | undefined)?.type ?? (warning instanceof Error ? warning.name : undefined);

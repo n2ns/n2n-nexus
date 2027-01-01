@@ -55,6 +55,7 @@ type linkRequest struct {
 	Approve        json.RawMessage `json:"approve"`
 	WatchStalls    json.RawMessage `json:"watchStalls"`
 	AnswerStall    json.RawMessage `json:"answerStall"`
+	Usage          json.RawMessage `json:"usage"`
 	Relays         bool            `json:"relays"`
 	Paired         json.RawMessage `json:"paired"`
 	// Tools asks for the body of GET /api/tools.
@@ -355,6 +356,8 @@ func (l *Link) Receive(raw []byte) error {
 		l.subscribe(req.ID, req.WatchStalls, "stallDelta", fn, &l.stopStalls)
 	case req.AnswerStall != nil:
 		l.answerStall(req.ID, req.AnswerStall)
+	case req.Usage != nil:
+		l.usage(req.ID, req.Usage)
 	case req.Hook != nil:
 		var hook struct {
 			Client string `json:"client"`
@@ -392,9 +395,49 @@ func (l *Link) Receive(raw []byte) error {
 	case req.Data != nil:
 		l.data(req.ID, req.Data)
 	default:
-		l.send(linkAnswer{req.ID, http.StatusBadRequest, errorBody("Expected one of hook, call, data, recentProjects, openProject, launcher, launchFailed, watchPeers, watchTasks, watchMeetings, watchCalls, callAction, watchChat, watchTurns, watchApprovals, approve, watchStalls, answerStall, relays, paired, tools and beat")})
+		l.send(linkAnswer{req.ID, http.StatusBadRequest, errorBody("Expected one of hook, call, data, recentProjects, openProject, launcher, launchFailed, watchPeers, watchTasks, watchMeetings, watchCalls, callAction, watchChat, watchTurns, watchApprovals, approve, watchStalls, answerStall, usage, relays, paired, tools and beat")})
 	}
 	return nil
+}
+
+// UsageQuery asks what the work cost and how long it took: of all projects when
+// it is empty, of one project by day, of tasks, or of one turn.
+type UsageQuery struct {
+	Project *string  `json:"project"`
+	Tasks   []string `json:"tasks"`
+	Turn    string   `json:"turn"`
+}
+
+// UsageFunc answers a UsageQuery.
+type UsageFunc func(UsageQuery) (map[string]any, error)
+
+func (s *Server) SetUsage(fn UsageFunc) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.usage = fn
+}
+
+func (l *Link) usage(id int64, raw json.RawMessage) {
+	l.s.mu.RLock()
+	fn := l.s.usage
+	l.s.mu.RUnlock()
+	var q UsageQuery
+	strict := json.NewDecoder(bytes.NewReader(raw))
+	strict.DisallowUnknownFields()
+	switch {
+	case fn == nil:
+		l.push(linkAnswer{id, 501, errorBody("Usage unavailable")})
+	case !bytes.HasPrefix(raw, []byte("{")) || strict.Decode(&q) != nil || len(q.Tasks) > 100:
+		l.push(linkAnswer{id, 400, errorBody("usage expects an object with project, tasks (at most 100) or turn, or an empty one")})
+	default:
+		l.run(id, func() (map[string]any, *httpError) {
+			body, err := fn(q)
+			if err != nil {
+				return nil, &httpError{status: http.StatusInternalServerError, message: "Could not read the usage"}
+			}
+			return body, nil
+		})
+	}
 }
 
 func (l *Link) paired(id int64, raw json.RawMessage) {

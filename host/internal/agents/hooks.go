@@ -79,6 +79,10 @@ func (a *Agents) Hook(ctx context.Context, client string, input map[string]any) 
 		input["images"] = images
 	}
 	a.mu.Lock()
+	if input["hook_event_name"] == "UsageReport" {
+		defer a.mu.Unlock()
+		return a.takeUsage(client, input)
+	}
 	if input["hook_event_name"] == "SessionPulse" {
 		session, _ := input["session_id"].(string)
 		id := sessionKey(client, session)

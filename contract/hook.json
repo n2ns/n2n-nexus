@@ -258,6 +258,29 @@
               "type": "boolean",
               "description": "Claude Code PostToolUse of a command that goes on in the background."
             },
+            "usage": {
+              "type": "array",
+              "description": "UsageReport, which the session monitor sends without session_id for its whole computer: what each response of a model used, never what it said. The same id can come again, the largest values count. project is the repository name as on SessionStart, missing when the client does not record a directory. began is when the model got to work, at when the response ended (ms since 1970). input is without what came from the cache (cacheRead) or went into it (cacheWrite for minutes, cacheWriteLong for hours).",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": { "type": "string" },
+                  "client": { "$ref": "#/schemas/clientName" },
+                  "session": { "type": "string" },
+                  "model": { "type": "string" },
+                  "fast": { "type": "boolean" },
+                  "project": { "type": "string" },
+                  "began": { "type": "integer" },
+                  "at": { "type": "integer" },
+                  "input": { "type": "integer" },
+                  "cacheRead": { "type": "integer" },
+                  "cacheWrite": { "type": "integer" },
+                  "cacheWriteLong": { "type": "integer" },
+                  "output": { "type": "integer" }
+                },
+                "required": ["id", "client", "session", "model", "began", "at", "input", "cacheRead", "cacheWrite", "cacheWriteLong", "output"]
+              }
+            },
             "running": {
               "type": "array",
               "description": "Claude Code Stop: what the session left running in the background, the command of a shell or else an empty string. Empty when nothing runs.",
@@ -343,6 +366,10 @@
                 },
                 "required": ["id", "type", "text"]
               }
+            },
+            "after": {
+              "type": "integer",
+              "description": "UsageReport: the newest response the host has from this computer, or when it began to count (ms since 1970). Older ones need not be sent."
             },
             "listTerminals": {
               "type": "boolean",

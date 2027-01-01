@@ -72,6 +72,7 @@ type Agents struct {
 	peers     peerWatches
 	calls     callQueue
 	stalls    stallState
+	usage     usageState
 	// turns: the links that watch what sessions say at the end of a turn.
 	chat  map[*api.Watch]bool
 	turns map[*api.Watch]bool
@@ -114,6 +115,9 @@ func New(o Options) (*Agents, error) {
 	if err := a.approvals.restoreQuestions(); err != nil {
 		return nil, err
 	}
+	if err := a.startUsage(); err != nil {
+		return nil, err
+	}
 	return a, a.delivery.restoreInterruptions()
 }
 
@@ -141,6 +145,7 @@ func (a *Agents) Register(srv *api.Server) {
 	srv.SetApprove(a.approve)
 	srv.SetStallWatch(a.watchStalls)
 	srv.SetAnswerStall(a.answerStall)
+	srv.SetUsage(a.usageOf)
 }
 
 func (a *Agents) locked(fn api.ToolFunc) api.ToolFunc {
