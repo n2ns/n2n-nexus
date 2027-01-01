@@ -167,7 +167,7 @@ host 将原件保存在数据目录的 `attachments/` 下，将协作数据和�
 - **表结构**：嵌入 host 的编号迁移脚本（`host/internal/store/migrations/0001_core.sql` 到 `0039_calls.sql`）在启动时按序执行，每个文件一个事务；版本号存在 `PRAGMA user_version`。版本高于 host 的数据库会被拒绝，提示升级 host，或在版本说明要求时删除 `nexus.db`。前两个文件各包含一个模块的初始表结构（`0001_core.sql`：internal/core；`0002_agents.sql`：internal/agents）；之后每次改表结构都新增一个编号文件，当前表结构是它们合在一起的结果。
 - **未确认的送达**：`unconfirmed_deliveries` 保存直连客户端的每次唤醒，以及它要求确认（`confirm`）的每个应答，直到收到 `WakeResult`。它和“消息、通知、会议新内容已送达”的标记、或会议和全局聊天已读位置的移动，在同一个事务里写入。送达所用的连接断开或会话重新登记时，host 撤销这些标记并重新送达。各请求同时执行，旧连接上的帧可能在新连接的 `SessionStart` 之后才处理：早于会话最近一次 `SessionStart` 的帧，以及比会话现用连接更早的连接上的帧，其中的事件和 `read` 既不改变会话也不送达任何内容（`internal/agents/web.go` 的 `late`）。撤销一次应答时，会议里在它之后读过的部分记在 `meeting_read_ranges`，仍算已读；全局聊天只有一个已读位置，之后读过的也会再来一次。host 被强制结束时（Windows 上安装新版本和停止服务都是这样）来不及做，由下一个 host 在启动时完成。
 - **中断**：`interruptions` 按会话保存用户停止一轮时积压的内容，直到用户的下一条输入。
-- **表**：`projects`（manifest 的标量字段各占一列，结构化字段存 JSON，内部文档存文本）、`project_relations`（随项目改名、删除级联）、`global_strategy`、`global_docs`、`meetings`（带 `status`、`is_default` 和用户席位）、`meeting_messages`（用 `seq` 按会议编号）、`meeting_agenda`（各项议题、最新草案和表决结果）、`meeting_members`（谁参加、以什么方式、已提醒到哪里）、`meeting_approvers`（会议当前稿的必需认可人）、`meeting_stances`（每个成员对提案的表态）、`decisions`、`global_messages`、`events`、`tasks` 和 `task_dispatches`（派工、接手方当时的状态与回报，以及是否已因超时未接告知负责人；`tasks.request_id` 是建任务时的 `requestId`，同一建任务的会话里不重复；`tasks.writes` 是登记的写入范围，没写时为 NULL）、`handoffs`（按项目和事项交给以后对话的工作，不在 `tasks` 里，所以任务列表和订阅都不显示）、`read_cursors`（每个读者在全局聊天和各会议里读到哪里，以及它上一次在会议里发言是否因未读被拒），以及对话用的 `agent_sessions`、`agent_messages`（`request_id` 是 `send` 的 `requestId`，同一发送方里不重复；接手方发给任务负责人的告知 `wake` 为 0，不叫醒负责人、不拦它的 Stop）、`broadcasts` 和 `broadcast_deliveries`（每次广播一行、每个收件方一行；`agent_inbox` 视图把直接消息和送达记录合成一个收件箱）、`session_turns`（最近回复和本轮已发消息编号）、`chat_events`（可补读的输入和回复）、`agent_notices`、`agent_idle_subscriptions`，以及 `hooked_instances`（调用时解析出过对话的适配器实例，用于聊天和会议的身份识别）。
+- **表**：`projects`（manifest 的标量字段各占一列，结构化字段存 JSON，内部文档存文本）、`project_relations`（随项目改名、删除级联）、`global_strategy`、`global_docs`、`meetings`（带 `status`、`is_default` 和用户席位）、`meeting_messages`（用 `seq` 按会议编号）、`meeting_agenda`（各项议题、最新草案和表决结果）、`meeting_members`（谁参加、以什么方式、已提醒到哪里）、`meeting_approvers`（会议当前稿的必需认可人）、`meeting_stances`（每个成员对提案的表态）、`decisions`、`global_messages`、`events`、`tasks` 和 `task_dispatches`（派工、接手方当时的状态与回报，以及是否已因超时未接告知负责人；`tasks.request_id` 是建任务时的 `requestId`，同一建任务的会话里不重复；`tasks.writes` 是登记的写入范围，没写时为 NULL）、`stalls`（等用户拿主意的会话：命令跑太久或没反应）、`handoffs`（按项目和事项交给以后对话的工作，不在 `tasks` 里，所以任务列表和订阅都不显示）、`read_cursors`（每个读者在全局聊天和各会议里读到哪里，以及它上一次在会议里发言是否因未读被拒），以及对话用的 `agent_sessions`、`agent_messages`（`request_id` 是 `send` 的 `requestId`，同一发送方里不重复；接手方发给任务负责人的告知 `wake` 为 0，不叫醒负责人、不拦它的 Stop）、`broadcasts` 和 `broadcast_deliveries`（每次广播一行、每个收件方一行；`agent_inbox` 视图把直接消息和送达记录合成一个收件箱）、`session_turns`（最近回复和本轮已发消息编号）、`chat_events`（可补读的输入和回复）、`agent_notices`、`agent_idle_subscriptions`，以及 `hooked_instances`（调用时解析出过对话的适配器实例，用于聊天和会议的身份识别）。
 - **内存表**使用 SQLite `temp_store=MEMORY`。`tool_use_bindings`、`pi_client_pids`、`session_runtime`、`meeting_end_confirmations` 和 `interrupted_reads` 随连接销毁，所以请求被取消时不会中断正在执行的语句（`host/internal/store/conn.go`），否则驱动会丢掉这个连接。中断前的消息暂缓投递时，`current_read_cursors` 通过临时游标读取后续会议消息。持久表 `meeting_read_ranges` 记录这些已读区间，直到普通游标追上。`session_states` 将运行状态和持久资料关联。精确活动时间只在内存中维护，资料清理使用向上取整到小时的 `retained_at` 作为重启后的依据。
 - **事务**：每个写操作一个事务。会议状态和消息、项目改名、任务派工或回报及其私信等多行修改在同一事务内提交。数据库使用 WAL 模式，开启 `foreign_keys`，忙等超时 5 秒，只用一个连接。
 - **只有 host 打开数据库**。MCP 适配器和 hooks 都走 HTTP。
@@ -303,6 +303,25 @@ Claude Code 和 Codex 随 `Stop` 带来这段话。pi 扩展从 `agent_end` 取�
 
 - Claude Code：`PermissionRequest` hook 用 `approval` 发送工具名、工具参数（`send_file` 的路径仅保留文件名），`AskUserQuestion` 还带上问题（`src/cli/approval.ts`）。host 把请求留住 `listenWaitMs`，之后 hook 用同一个 `approval_id` 再问，最多一天（`waitHookTimeoutSec`）。host 重启后由新的 host 接着等。电脑上的框照样能用。用户在电脑上同意时，Claude Code 不通知 hook，所以 host 在 `PostToolUse` 或 `PostToolUseFailure` 报告这次调用时撤回请求，或者在 `PostToolBatch`、`Stop` 时撤回。用户在电脑上拒绝时，Claude Code 会结束 hook，连接随之断开。`claude -p` 没有人可问，hook 不等。
 - Codex：匹配 `request_user_input_async` 的 `PreToolUse` 带来问题。Codex 不等回答就接着干，所以用 `send` 回答（`via: "say"`）。AI 客户端以外的程序给这个会话发消息，就撤回这些问题。用户在电脑上回答时，会来一条带 `<send_user_message_question_reply>` 的 prompt，hook 从中取出调用和已回答的题号发给 host。终端只在这一轮结束前显示问题（Codex 0.180.0），所以这一轮结束后，用户说的下一句普通的话也会撤回这些问题。host 重启后没有 hook 会再带来它们，所以未答的存在 `open_questions` 里；重启后过了 `staleSessionMs` 仍没有动静的会话，它的问题会撤回。
+
+**卡住的会话**。host 只在需要用户时打电话（`host/internal/agents/stalls.go`）。它在会话监控进程每次 `SessionPulse` 时判断，所以只看有监控进程的会话。
+
+- 只打电话、不进列表的两种：审批已经等了 `stallQuietMs`（10 分钟；经守护进程的 Codex 对话在自己窗口里等审批或回答也算），以及额度用完（Claude Code 的 `StopFailure` 带 `rate_limit` 或 `billing_error`；其他客户端不报告）。
+- 一条命令跑满 `stallCommandMs`（30 分钟）时打一次电话，成为一条 `command` 项。Claude Code 在 `PreToolUse` 里给出命令；转到后台继续跑的，到客户端的进程里去找。Codex 守护进程会列出命令（`thread/backgroundTerminals/list`）。用户不答复就什么都不停。
+- 没反应：一轮进行中、`stallQuietMs` 内没有任何事件且没有命令在跑的会话，或者空闲但还欠一件已接受任务的报告的会话（每次派工只问一次）。空闲会话用一条通知叫它，送达后才算叫过。之后每再过一个 `stallQuietMs` 依次：打断卡住的那一步、重新打开原对话、打电话给用户并生成 `no_response` 项。监控进程做不到的步骤跳过；一轮进行中又够不着的会话直接打电话。会话一有事件（自动唤醒的输入不算），上述全部撤销。
+
+要在会话所在电脑上做的事由监控进程完成（`src/cli/stall-actions.ts`）：pulse 带上它能做什么（`can`），应答带回 `actions`，下一次请求带上 `results`。
+
+| 客户端与窗口 | 打断 | 重新打开 | 停命令 | 换新 |
+| --- | --- | --- | --- | --- |
+| tmux 窗格里的 Claude Code | Esc 后发消息 | 结束客户端，在原窗格 `claude --resume` | 结束该命令的进程 | 可以 |
+| 其他地方的 Claude Code（VS Code、普通终端） | 不能 | 不能 | 结束该命令的进程 | 有 tmux 时可以 |
+| 经守护进程的 Codex | `turn/interrupt`、`turn/start` | 不能 | `backgroundTerminals/terminate` | 有 tmux 时可以 |
+| 不经守护进程的 Codex、pi、Antigravity | 不能 | 不能 | 不能 | 不能 |
+
+从不向守护进程发信号。原生 Windows 上不提供换新。换新时 host 先撤回旧会话的审批，把自己知道的内容存成一份交接（任务、用户最近的话、没跑完的命令、对话记录的位置）。监控进程先结束旧会话，之后才在同一目录启动同一种客户端，放在 tmux 服务器 `nexus-replace-<id>` 里。新会话接手这份交接时，旧会话的任务按原 taskId 重新派给它。
+
+手机用连接上的 `watchStalls` 和 `answerStall`（`contract/errors.json`）。
 
 **发现**：`host` 不是回环地址的 host 在 UDP `discoveryPort` 上应答 `n2n-nexus/discover`，回复 `{"service":"n2n-nexus","version","host","port","hostId","name"}`。查询用空格补齐到 `discoveryQueryBytes`（512 字节），host 只应答正好这样的数据报，回复也从不比它长：源地址未经验证，回复更长就会让伪造的查询把更多字节引向另一台机器。`NEXUS_ENDPOINT=discover` 的客户端在 `NEXUS_DISCOVERY_PORT` 上广播查询，也逐个发给本网段的地址（最多是自己周围的 254 个），因为 WSL 这类防火墙会丢掉对广播的应答。客户端让用户从应答的 host 里选一台（`src/cli/discover.ts`），把编号、名字和地址记在 `~/.n2n-nexus/chosen-host.json`。只有在记下的地址连不上时才按编号重新查找，不用别的 host。每个请求用 `X-Nexus-Host` 带上编号：选定的 host 原来的地址换成了另一台时，那一台什么也不做，直接答 HTTP 421，客户端按连接被拒绝处理。
 
