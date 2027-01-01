@@ -332,6 +332,7 @@ func (a *Agents) toolReply(c api.Call, args replyArgs) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	delete(a.delivery.meetingTurns, self.ID)
 	// Answered: a message shown in a notification needs no read, and Stop no longer holds the turn for it.
 	at := store.ISO(a.o.Clock.Now())
 	if err := updateItem(a.storage.db(), self.ID, original.ID, "status = 'read', read_at = ?, notified_at = COALESCE(notified_at, ?)", "status = 'unread'", at, at); err != nil {
@@ -370,6 +371,9 @@ func (a *Agents) toolRead(c api.Call, args readArgs) (any, error) {
 	}, keep)
 	if err != nil {
 		return nil, err
+	}
+	if len(messages) > 0 {
+		delete(a.delivery.meetingTurns, self.ID)
 	}
 	type from struct {
 		ID   string `json:"id"`

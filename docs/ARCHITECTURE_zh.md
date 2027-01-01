@@ -164,7 +164,7 @@ Antigravity 没有能在后台等待的 hook，所以它的等待器是一条由
 
 host 将原件保存在数据目录的 `attachments/` 下，将协作数据和文件信息保存在 `nexus.db` 中，同一目录下还有 `settings.json` 和 `host.lock`（各系统的位置见[使用手册](USER_GUIDE_zh.md#数据和日志)）。
 
-- **表结构**：嵌入 host 的编号迁移脚本（`host/internal/store/migrations/0001_core.sql` 到 `0034_task_writes.sql`）在启动时按序执行，每个文件一个事务；版本号存在 `PRAGMA user_version`。版本高于 host 的数据库会被拒绝，提示升级 host，或在版本说明要求时删除 `nexus.db`。前两个文件各包含一个模块的初始表结构（`0001_core.sql`：internal/core；`0002_agents.sql`：internal/agents）；之后每次改表结构都新增一个编号文件，当前表结构是它们合在一起的结果。
+- **表结构**：嵌入 host 的编号迁移脚本（`host/internal/store/migrations/0001_core.sql` 到 `0035_meeting_turn.sql`）在启动时按序执行，每个文件一个事务；版本号存在 `PRAGMA user_version`。版本高于 host 的数据库会被拒绝，提示升级 host，或在版本说明要求时删除 `nexus.db`。前两个文件各包含一个模块的初始表结构（`0001_core.sql`：internal/core；`0002_agents.sql`：internal/agents）；之后每次改表结构都新增一个编号文件，当前表结构是它们合在一起的结果。
 - **未确认的送达**：`unconfirmed_deliveries` 保存直连客户端的每次唤醒，以及它要求确认（`confirm`）的每个应答，直到收到 `WakeResult`。它和“消息、通知、会议新内容已送达”的标记、或会议和全局聊天已读位置的移动，在同一个事务里写入。送达所用的连接断开或会话重新登记时，host 撤销这些标记并重新送达。各请求同时执行，旧连接上的帧可能在新连接的 `SessionStart` 之后才处理：早于会话最近一次 `SessionStart` 的帧，以及比会话现用连接更早的连接上的帧，其中的事件和 `read` 既不改变会话也不送达任何内容（`internal/agents/web.go` 的 `late`）。撤销一次应答时，会议里在它之后读过的部分记在 `meeting_read_ranges`，仍算已读；全局聊天只有一个已读位置，之后读过的也会再来一次。host 被强制结束时（Windows 上安装新版本和停止服务都是这样）来不及做，由下一个 host 在启动时完成。
 - **中断**：`interruptions` 按会话保存用户停止一轮时积压的内容，直到用户的下一条输入。
 - **表**：`projects`（manifest 的标量字段各占一列，结构化字段存 JSON，内部文档存文本）、`project_relations`（随项目改名、删除级联）、`global_strategy`、`global_docs`、`meetings`（带 `status`、`is_default` 和用户席位）、`meeting_messages`（用 `seq` 按会议编号）、`meeting_members`（谁参加、以什么方式、已提醒到哪里）、`meeting_approvers`（会议当前稿的必需认可人）、`meeting_stances`（每个成员对提案的表态）、`decisions`、`global_messages`、`events`、`tasks` 和 `task_dispatches`（派工、接手方当时的状态与回报，以及是否已因超时未接告知负责人；`tasks.request_id` 是建任务时的 `requestId`，同一建任务的会话里不重复；`tasks.writes` 是登记的写入范围，没写时为 NULL）、`read_cursors`（每个读者在全局聊天和各会议里读到哪里，以及它上一次在会议里发言是否因未读被拒），以及对话用的 `agent_sessions`、`agent_messages`（`request_id` 是 `send` 的 `requestId`，同一发送方里不重复；接手方发给任务负责人的告知 `wake` 为 0，不叫醒负责人、不拦它的 Stop）、`broadcasts` 和 `broadcast_deliveries`（每次广播一行、每个收件方一行；`agent_inbox` 视图把直接消息和送达记录合成一个收件箱）、`agent_notices`、`agent_idle_subscriptions`，以及 `hooked_instances`（调用时解析出过对话的适配器实例，用于聊天和会议的身份识别）。
@@ -278,7 +278,11 @@ Go 模块是仓库根目录的 `nexus`，所以 host 直接嵌入 `contract/`。
 
 **任务变化**。在连接上发一次 `{ id, watchTasks: { limit } }`，先收到同样 `limit`（可省略）的 `list_tasks` 所返回的任务，之后收到 `{ taskDelta: { upsert, removed } }`。逐条应用并按 `created_at` 从新到旧排列，得到的列表始终与 `list_tasks` 一致，所以被新任务挤出上限的任务也会出现在 `removed` 里。列表所显示的行每次写入都由数据库连接报告（`Store.OnTaskChange`），不论来源是哪个客户端的工具调用还是每小时的清理。随后 `internal/core/task_watch.go` 为所有连接查询一次，只发送有差异的部分。短时间内的多次写入可合并成一条增量。已派出的任务到期后不经写入就显示为失败，由定时器在最近的截止时间处理。host 不定期查询，变化也不唤醒模型。任何连接都能订阅，收到的任务相同：除连接本身的规则外，不另做认证，也不按身份过滤。重连后要重新订阅。
 
-**停下时说的话**。在连接上发一次 `{ id, watchTurns: {} }`，先收到每个 Claude Code、Codex、pi 和 Antigravity 会话最近一轮结束时说的话（`contract/errors.json` 的 `Turn`）。之后每有一轮结束收到 `{ turnDelta: { turn } }`，用户在那个会话说了新的话则收到 `{ turnDelta: { gone } }`。`host/internal/agents/turns.go` 把它存在 `session_turns` 里，每个会话只留一份，host 重启后仍在。因消息被拦下的 Stop 不算结束，用户自己停止的一轮也不算。由消息开始的一轮，在结束前保留上一轮的内容。Claude Code 和 Codex 随 `Stop` 带来这段话。pi 扩展从 `agent_end` 取得，等整轮停下才发送。Antigravity 给 hook 的记录文件会截断长回答，所以 hook 读它旁边的 `transcript_full.jsonl` 的末尾（`src/cli/turn-text.ts`）。
+**停下时说的话**。在连接上发一次 `{ id, watchTurns: {} }`，先收到每个 Claude Code、Codex、pi 和 Antigravity 会话最近一轮结束时说的话（`contract/errors.json` 的 `Turn`）。之后每有一轮结束收到 `{ turnDelta: { turn } }`，用户在那个会话说了新的话则收到 `{ turnDelta: { gone } }`。`host/internal/agents/turns.go` 把每个会话最近的回复存在 `session_turns` 里，host 重启后仍在。消息唤醒的新一轮结束前保留上一轮的回复。用户主动中断时不推送。若 Stop 只因会议而被拦下，先单独推送此前的回复。其他被拦下的 Stop 仍算同一轮。
+
+只有会议单独唤醒或接续的一轮才带 `meetingRole`。会话在触发它的任一会议中代表用户主持时为 `seat`，其余为 `member`。同一轮中收到私信就清除标记。客户端只跳过 `member` 回复的选项识别。为保留仍待回答的问题，快照用 `priorTurns` 附带这些回复之前最近的普通或主持人回复。先处理它，再处理 `turns`。用户新输入会清除两者。
+
+Claude Code 和 Codex 随 `Stop` 带来这段话。pi 扩展从 `agent_end` 取得，等整轮停下才发送。Antigravity 给 hook 的记录文件会截断长回答，所以 hook 读它旁边的 `transcript_full.jsonl` 的末尾（`src/cli/turn-text.ts`）。
 
 **等用户答复的请求**。在连接上发 `{ id, watchApprovals: {} }` 订阅 Claude Code 和 Codex 的未答请求（`contract/errors.json` 的 `Approval`）。首次收到完整列表，随后收到 `{ approvalDelta: { upsert, removed } }`。`via: "approve"` 用 `{ id, approve }` 回答，先到的决定生效，之后再答得到 410。`via: "say"` 以消息回复。`host/internal/agents/approvals.go` 在内存里维护列表，并将 Codex 的未答问题保存到 `open_questions`，供 Host 重启后恢复。
 

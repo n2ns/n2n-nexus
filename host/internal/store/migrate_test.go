@@ -670,3 +670,19 @@ func TestMigrationAddsRequestIDs(t *testing.T) {
 		t.Fatalf("task_report_requests did not cascade on task delete: %d (%v)", n, err)
 	}
 }
+
+func TestMigrationKeepsOrdinaryTurns(t *testing.T) {
+	dir := historicalDatabase(t, 34,
+		`INSERT INTO session_turns (session_id, started_at, turn_id, text) VALUES ('codex:1','start','t1','Keep it?')`)
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	assertLatestVersion(t, s)
+	var text string
+	if err := s.DB.QueryRow(`SELECT text FROM session_turns
+		WHERE session_id='codex:1' AND turn_id='t1' AND meeting_role='' AND prior_turn IS NULL`).Scan(&text); err != nil || text != "Keep it?" {
+		t.Fatalf("ordinary turn after migration: %q, %v", text, err)
+	}
+}

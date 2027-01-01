@@ -12,7 +12,7 @@ import (
 
 type turnFrame struct {
 	Status    int
-	Body      struct{ Turns []endedTurn }
+	Body      struct{ Turns, PriorTurns []endedTurn }
 	TurnDelta struct {
 		Turn *endedTurn
 		Gone string
@@ -21,6 +21,11 @@ type turnFrame struct {
 
 // watchTurns opens a link and returns the snapshot and what reads the next frame.
 func watchTurns(t *testing.T, h *harness) ([]endedTurn, func() turnFrame) {
+	first, next := openTurnStream(t, h)
+	return first.Body.Turns, next
+}
+
+func openTurnStream(t *testing.T, h *harness) (turnFrame, func() turnFrame) {
 	t.Helper()
 	frames := make(chan turnFrame, 16)
 	l := h.srv.Config.Handler.(*api.Server).OpenLink("device:turns", func(_ context.Context, frame any) error {
@@ -51,7 +56,7 @@ func watchTurns(t *testing.T, h *harness) ([]endedTurn, func() turnFrame) {
 	}
 	first := next()
 	eq(t, first.Status, 200)
-	return first.Body.Turns, next
+	return first, next
 }
 
 func said(text string) map[string]any {
@@ -165,4 +170,104 @@ func TestTurnOfALostStop(t *testing.T) {
 	eq(t, got.Session, "claude:r")
 	eq(t, got.Outcome, "stopped")
 	eq(t, got.Text, "")
+}
+
+// A meeting wake can reach Stop directly (Claude) or start a new prompt (Codex).
+func TestMeetingTurnRole(t *testing.T) {
+	for _, test := range []struct {
+		client, role string
+		submit       bool
+	}{
+		{"claude", "member", false}, {"codex", "member", true}, {"codex", "seat", true},
+	} {
+		t.Run(test.client+"/"+test.role, func(t *testing.T) {
+			h := start(t)
+			id := test.client + ":r"
+			h.hook(test.client, "SessionStart", "r")
+			h.meeting("m", map[string]string{id: "active"})
+			if test.role == "seat" {
+				h.exec("UPDATE meetings SET seat_member_id=? WHERE id='m'", id)
+			}
+			_, next := watchTurns(t, h)
+			h.postInMeeting("m", "codex:s", "issue")
+			contains(t, h.openHook(test.client, texts0BackgroundWait(), "r").wait(t).str("wake"), "Topic m")
+			if test.submit {
+				h.hook(test.client, "UserPromptSubmit", "r")
+			}
+			h.hook(test.client, "Stop", "r", said("Choose A or B?"))
+			got := next().TurnDelta.Turn
+			eq(t, got.MeetingRole, test.role)
+			h.hook(test.client, "UserPromptSubmit", "r")
+			eq(t, next().TurnDelta.Gone, id)
+			h.hook(test.client, "Stop", "r", said("private question"))
+			turns, _ := watchTurns(t, h)
+			eq(t, turns[0].MeetingRole, "")
+			eq(t, turns[0].Text, "private question")
+		})
+	}
+}
+
+func TestMeetingHeldStopPreservesQuestion(t *testing.T) {
+	h := start(t)
+	h.hook("claude", "SessionStart", "r")
+	h.meeting("m", map[string]string{"claude:r": "active"})
+	_, next := watchTurns(t, h)
+	h.hook("claude", "UserPromptSubmit", "r")
+	h.postInMeeting("m", "codex:s", "discuss")
+	eq(t, h.hook("claude", "Stop", "r", said("Keep this change?")).str("decision"), "block")
+	h.hook("claude", "Stop", "r", map[string]any{"stop_hook_active": true, "last_assistant_message": "No comment"})
+	question := next().TurnDelta.Turn
+	eq(t, question.Text, "Keep this change?")
+	eq(t, question.MeetingRole, "")
+	eq(t, next().TurnDelta.Turn.MeetingRole, "member")
+	h.postInMeeting("m", "codex:s", "more")
+	h.openHook("claude", texts0BackgroundWait(), "r").wait(t)
+	h.hook("claude", "Stop", "r", said("Another reply"))
+	h.restart()
+	first, next := openTurnStream(t, h)
+	eq(t, len(first.Body.Turns), 1)
+	eq(t, first.Body.Turns[0].Text, "Another reply")
+	eq(t, first.Body.Turns[0].MeetingRole, "member")
+	eq(t, len(first.Body.PriorTurns), 1)
+	eq(t, first.Body.PriorTurns[0].ID, question.ID)
+	eq(t, first.Body.PriorTurns[0].Text, question.Text)
+	eq(t, first.Body.PriorTurns[0].MeetingRole, "")
+	eq(t, first.Body.PriorTurns[0].EndedAt, question.EndedAt)
+	h.hook("claude", "UserPromptSubmit", "r")
+	eq(t, next().TurnDelta.Gone, "claude:r")
+	after, _ := openTurnStream(t, h)
+	eq(t, len(after.Body.PriorTurns)+len(after.Body.Turns), 0)
+}
+
+func TestMeetingTurnWithDirectMessage(t *testing.T) {
+	for _, when := range []string{"wake", "during", "read", "hold"} {
+		t.Run(when, func(t *testing.T) {
+			h := start(t)
+			h.hook("claude", "SessionStart", "r")
+			h.hook("codex", "SessionStart", "s")
+			h.meeting("m", map[string]string{"claude:r": "active"})
+			h.postInMeeting("m", "codex:s", "news")
+			send := func() { h.send("s", "claude:r", "private", false) }
+			if when == "wake" {
+				send()
+			}
+			h.openHook("claude", texts0BackgroundWait(), "r").wait(t)
+			h.hook("claude", "UserPromptSubmit", "r")
+			if when != "wake" {
+				send()
+			}
+			switch when {
+			case "during":
+				h.hook("claude", "PostToolUse", "r")
+			case "read":
+				h.claude("r", "read", nil)
+			case "hold":
+				eq(t, h.hook("claude", "Stop", "r", said("meeting")).str("decision"), "block")
+			}
+			h.hook("claude", "Stop", "r", map[string]any{"stop_hook_active": true, "last_assistant_message": "private answer"})
+			turns, _ := watchTurns(t, h)
+			eq(t, turns[0].Text, "private answer")
+			eq(t, turns[0].MeetingRole, "")
+		})
+	}
 }

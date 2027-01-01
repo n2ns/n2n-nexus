@@ -20,6 +20,9 @@ type deliveryState struct {
 	// Automatic turns since the user's last prompt and the last wake.
 	autoTurns map[string]int
 	wokenAt   map[string]wakeMark
+	// Meeting roles for turns started or continued solely by a meeting.
+	// A direct message delivered during the turn makes it an ordinary reply.
+	meetingTurns map[string]string
 	// Unconfirmed deliveries in order, oldest first.
 	dispatches map[string][]*dispatch
 	// An announcement at a tool call might reach only a sub-agent.
@@ -29,17 +32,19 @@ type deliveryState struct {
 func newDeliveryState(o *Options, storage *conversationStore) deliveryState {
 	return deliveryState{
 		o: o, storage: storage,
-		interrupted: map[string]*interruption{},
-		autoTurns:   map[string]int{},
-		wokenAt:     map[string]wakeMark{},
-		dispatches:  map[string][]*dispatch{},
-		tools:       map[string]toolAnnouncements{},
+		interrupted:  map[string]*interruption{},
+		autoTurns:    map[string]int{},
+		wokenAt:      map[string]wakeMark{},
+		meetingTurns: map[string]string{},
+		dispatches:   map[string][]*dispatch{},
+		tools:        map[string]toolAnnouncements{},
 	}
 }
 
 // remove is for permanent deletion, not SessionEnd: a session can resume.
 func (a *deliveryState) remove(id string) {
 	delete(a.interrupted, id)
+	delete(a.meetingTurns, id)
 	delete(a.autoTurns, id)
 	delete(a.wokenAt, id)
 	delete(a.dispatches, id)
@@ -89,6 +94,7 @@ func (a *deliveryState) userPrompted(sessionID string, now time.Time) (bool, wak
 	delete(a.wokenAt, sessionID)
 	if !ok || now.Sub(wake.at) > ms(a.o.Contract.Hook.Timing.WakePromptWindowMs) {
 		delete(a.autoTurns, sessionID)
+		delete(a.meetingTurns, sessionID)
 		return false, wakeMark{}
 	}
 	return true, wake
@@ -96,6 +102,7 @@ func (a *deliveryState) userPrompted(sessionID string, now time.Time) (bool, wak
 
 // undoTurn takes back the turn that the undelivered wake d counted as begun (mu held).
 func (a *deliveryState) undoTurn(sessionID string, d *dispatch) {
+	delete(a.meetingTurns, sessionID)
 	if d.counted {
 		if n := a.autoTurns[sessionID] - 1; n > 0 {
 			a.autoTurns[sessionID] = n
@@ -506,6 +513,9 @@ func (a *deliveryState) notifyFresh(sessionID string, wake wakeMark, closing str
 	if err != nil || b.empty() {
 		return "", err
 	}
+	if b.counts() {
+		delete(a.meetingTurns, sessionID)
+	}
 	return a.announce(sessionID, b, "new", closing, mark, d)
 }
 
@@ -531,6 +541,10 @@ func (a *deliveryState) prepareWake(s *session, link int64) (map[string]any, *di
 	if err != nil || !b.wakes() {
 		return nil, nil, err
 	}
+	role, err := a.meetingRole(s.Client, s.ID, b)
+	if err != nil {
+		return nil, nil, err
+	}
 	d := &dispatch{
 		id: newDispatchID(), prevWokenAt: a.wokenAt[s.ID], counted: b.counts(),
 		turn: true, kept: a.o.Contract.Hook.DirectClient(s.Client), link: link,
@@ -538,6 +552,11 @@ func (a *deliveryState) prepareWake(s *session, link int64) (map[string]any, *di
 	text, err := a.wakeWith(s.Client, s.ID, b, d)
 	if err != nil {
 		return nil, nil, err
+	}
+	if role != "" {
+		a.meetingTurns[s.ID] = role
+	} else {
+		delete(a.meetingTurns, s.ID)
 	}
 	out := a.handOver(s.ID, d, map[string]any{"wake": text})
 	return out, d, nil
@@ -585,4 +604,45 @@ func (a *deliveryState) continueTurn(sessionID string, b batch, d *dispatch, bui
 		text = a.autoTurn(sessionID, text)
 	}
 	return text, nil
+}
+
+// meetingRole classifies only a batch that actually wakes or continues the
+// session. Membership or a meeting mentioned by a normal prompt is not enough.
+func (a *deliveryState) meetingRole(client, id string, b batch) (string, error) {
+	if b.counts() || !slices.Contains(a.o.Contract.Hook.Clients, client) {
+		return "", nil
+	}
+	var ids []string
+	for _, n := range b.news {
+		if n.active {
+			ids = append(ids, n.meetingID)
+		}
+	}
+	for _, n := range b.earlierNews {
+		if n.active {
+			ids = append(ids, n.meetingID)
+		}
+	}
+	for _, n := range b.notices {
+		if n.Wakes {
+			ids = append(ids, n.MeetingID)
+		}
+	}
+	if len(ids) == 0 {
+		return "", nil
+	}
+	raw, err := json.Marshal(ids)
+	if err != nil {
+		return "", err
+	}
+	var seat bool
+	err = a.storage.db().QueryRowContext(bg, `SELECT EXISTS (SELECT 1 FROM meetings
+		WHERE id IN (SELECT value FROM json_each(?)) AND seat_member_id = ?)`, string(raw), id).Scan(&seat)
+	if err != nil {
+		return "", err
+	}
+	if seat {
+		return meetingSeat, nil
+	}
+	return meetingMember, nil
 }

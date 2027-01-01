@@ -13,22 +13,25 @@ import (
 
 // The outcome of a turn: it ended, or a request to the model failed.
 const (
-	turnStopped = "stopped"
-	turnFailed  = "failed"
+	turnStopped   = "stopped"
+	turnFailed    = "failed"
+	meetingMember = "member"
+	meetingSeat   = "seat"
 )
 
 // endedTurn is what a session said at the end of its last turn (Turn in contract/errors.json).
 type endedTurn struct {
-	ID      string      `json:"id"`
-	Session string      `json:"session"`
-	Name    string      `json:"name"`
-	Title   string      `json:"title"`
-	Machine turnMachine `json:"machine"`
-	Cwd     string      `json:"cwd"`
-	EndedAt string      `json:"endedAt"`
-	Outcome string      `json:"outcome"`
-	Text    string      `json:"text"`
-	Sent    []string    `json:"sent"`
+	ID          string      `json:"id"`
+	Session     string      `json:"session"`
+	Name        string      `json:"name"`
+	Title       string      `json:"title"`
+	Machine     turnMachine `json:"machine"`
+	Cwd         string      `json:"cwd"`
+	EndedAt     string      `json:"endedAt"`
+	Outcome     string      `json:"outcome"`
+	Text        string      `json:"text"`
+	Sent        []string    `json:"sent"`
+	MeetingRole string      `json:"meetingRole,omitempty"`
 }
 
 type turnMachine struct {
@@ -41,11 +44,11 @@ type turnMachine struct {
 func (a *Agents) watchTurns(w *api.Watch) (func(), error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	turns, err := a.storage.keptTurns("")
+	snapshot, err := a.storage.keptTurns("")
 	if err != nil {
 		return nil, err
 	}
-	w.Snapshot(map[string]any{"turns": turns})
+	w.Snapshot(snapshot)
 	a.turns[w] = true
 	return func() {
 		a.mu.Lock()
@@ -84,15 +87,20 @@ func (a *Agents) endTurn(client, id string, input map[string]any, outcome string
 	if r := []rune(text); len(r) > a.o.Contract.Hook.Limits.MaxTurnTextChars {
 		text = string(r[len(r)-a.o.Contract.Hook.Limits.MaxTurnTextChars:])
 	}
-	err := a.storage.endTurn(id, text, outcome, a.o.Clock.Now())
-	var turns []endedTurn
+	// A wake can reach Stop without UserPromptSubmit. Its next prompt
+	// belongs to a new turn, even inside the wake window.
+	delete(a.delivery.wokenAt, id)
+	role := a.delivery.meetingTurns[id]
+	delete(a.delivery.meetingTurns, id)
+	err := a.storage.endTurn(id, text, outcome, role, a.o.Clock.Now())
+	var snapshot turnSnapshot
 	if err == nil && len(a.turns) > 0 {
-		turns, err = a.storage.keptTurns(id)
+		snapshot, err = a.storage.keptTurns(id)
 	}
 	if err != nil {
 		a.logErr("end of a turn", err)
 	}
-	for _, t := range turns {
+	for _, t := range snapshot.Turns {
 		a.publishTurn(map[string]any{"turn": t})
 	}
 }
@@ -110,40 +118,61 @@ func (a *conversationStore) beginTurn(id string, woken bool, now time.Time) (boo
 	return gone > 0, err
 }
 
-func (a *conversationStore) endTurn(id, text, outcome string, now time.Time) error {
+func (a *conversationStore) endTurn(id, text, outcome, role string, now time.Time) error {
 	_, err := a.db().ExecContext(bg, `
-		INSERT INTO session_turns (session_id, started_at, turn_id, ended_at, outcome, text) VALUES (?1, '', ?2, ?3, ?4, ?5)
-		ON CONFLICT (session_id) DO UPDATE SET turn_id = ?2, ended_at = ?3, outcome = ?4, text = ?5,
+		INSERT INTO session_turns (session_id, started_at, turn_id, ended_at, outcome, text, meeting_role) VALUES (?1, '', ?2, ?3, ?4, ?5, ?6)
+		ON CONFLICT (session_id) DO UPDATE SET turn_id = ?2, ended_at = ?3, outcome = ?4, text = ?5, meeting_role = ?6,
+			prior_turn = CASE
+				WHEN ?6 != 'member' OR turn_id = '' THEN NULL
+				WHEN meeting_role = 'member' THEN prior_turn
+				ELSE json_object('id',turn_id,'endedAt',ended_at,'outcome',outcome,'text',text,
+				                 'sent',json(sent),'meetingRole',meeting_role) END,
 			sent = CASE started_at WHEN '' THEN '[]' ELSE (SELECT json_group_array(id) FROM (
 				SELECT id, created_at FROM agent_messages WHERE from_id = ?1 AND created_at >= started_at
 				UNION ALL SELECT id, created_at FROM broadcasts WHERE from_id = ?1 AND created_at >= started_at
 				ORDER BY created_at)) END`,
-		id, uuid.NewString(), store.ISO(now), outcome, text)
+		id, uuid.NewString(), store.ISO(now), outcome, text, role)
 	return err
 }
 
+type turnSnapshot struct {
+	Turns      []endedTurn `json:"turns"`
+	PriorTurns []endedTurn `json:"priorTurns,omitempty"`
+}
+
 // keptTurns lists the ended turns, oldest first, of one session or, with "", of all.
-func (a *conversationStore) keptTurns(id string) ([]endedTurn, error) {
+func (a *conversationStore) keptTurns(id string) (turnSnapshot, error) {
+	snapshot := turnSnapshot{Turns: []endedTurn{}}
 	rows, err := a.db().QueryContext(bg, `
-		SELECT t.turn_id, s.id, s.name, s.title, s.hostname, s.platform, s.environment, s.cwd, t.ended_at, t.outcome, t.text, t.sent
+		SELECT t.turn_id, s.id, s.name, s.title, s.hostname, s.platform, s.environment, s.cwd, t.ended_at, t.outcome, t.text, t.sent, t.meeting_role,
+			CASE WHEN ?1 = '' THEN COALESCE(t.prior_turn, '') ELSE '' END
 		FROM session_turns t JOIN session_states s ON s.id = t.session_id
 		WHERE t.turn_id != '' AND (?1 = '' OR t.session_id = ?1) ORDER BY t.ended_at, t.rowid`, id)
 	if err != nil {
-		return nil, err
+		return turnSnapshot{}, err
 	}
 	defer rows.Close()
-	turns := []endedTurn{}
 	for rows.Next() {
 		var t endedTurn
-		var sent string
-		if err := rows.Scan(&t.ID, &t.Session, &t.Name, &t.Title, &t.Machine.Hostname, &t.Machine.Platform, &t.Machine.Environment, &t.Cwd, &t.EndedAt, &t.Outcome, &t.Text, &sent); err != nil {
-			return nil, err
+		var sent, prior string
+		if err := rows.Scan(&t.ID, &t.Session, &t.Name, &t.Title, &t.Machine.Hostname, &t.Machine.Platform, &t.Machine.Environment, &t.Cwd, &t.EndedAt, &t.Outcome, &t.Text, &sent, &t.MeetingRole, &prior); err != nil {
+			return turnSnapshot{}, err
 		}
 		if err := json.Unmarshal([]byte(sent), &t.Sent); err != nil {
-			return nil, err
+			return turnSnapshot{}, err
 		}
 		t.EndedAt = store.Local(t.EndedAt)
-		turns = append(turns, t)
+		snapshot.Turns = append(snapshot.Turns, t)
+		if prior != "" {
+			// Both turns have the same session profile. Decode sent into its own slice.
+			previous := t
+			previous.Sent = nil
+			if err := json.Unmarshal([]byte(prior), &previous); err != nil {
+				return turnSnapshot{}, err
+			}
+			previous.EndedAt = store.Local(previous.EndedAt)
+			snapshot.PriorTurns = append(snapshot.PriorTurns, previous)
+		}
 	}
-	return turns, rows.Err()
+	return snapshot, rows.Err()
 }
