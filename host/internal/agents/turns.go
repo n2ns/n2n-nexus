@@ -139,9 +139,7 @@ func (a *Agents) endTurn(client, id string, input map[string]any, outcome string
 	delete(a.delivery.meetingTurns, id)
 	r := a.delivery.run(id)
 	delete(a.delivery.runs, id)
-	if len(r.Sources) == 0 {
-		r.source("unknown")
-	}
+	a.logErr("words of the user", a.storage.keepUserTurn(id, r))
 	err := a.storage.endTurn(id, text, images, outcome, role, r, a.o.Clock.Now())
 	var snapshot turnSnapshot
 	if err == nil {
@@ -181,7 +179,11 @@ func (a *conversationStore) endTurn(id, text string, images []turnImage, outcome
 	if err != nil {
 		return err
 	}
-	origins, err := json.Marshal(r.turnOrigins)
+	causes, err := a.origins(id, r)
+	if err != nil {
+		return err
+	}
+	origins, err := json.Marshal(causes)
 	if err != nil {
 		return err
 	}
@@ -191,9 +193,8 @@ func (a *conversationStore) endTurn(id, text string, images []turnImage, outcome
 			prior_turn = CASE
 				WHEN ?6 = '' OR turn_id = '' THEN NULL
 				WHEN meeting_role != '' THEN prior_turn
-				ELSE json_object('id',turn_id,'endedAt',ended_at,'outcome',outcome,'text',text,'images',json(images),
-				                 'sent',json(sent),'meetingRole',meeting_role,
-				                 'sources',json_extract(origins,'$.sources'),'received',json_extract(origins,'$.received')) END,
+				ELSE json_patch(origins, json_object('id',turn_id,'endedAt',ended_at,'outcome',outcome,'text',text,'images',json(images),
+				                 'sent',json(sent),'meetingRole',meeting_role)) END,
 			sent = pending_sent, pending_sent = '[]', started_at = ''`,
 		id, r.id, store.ISO(now), outcome, text, role, string(origins), string(pictures))
 	return err

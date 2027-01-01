@@ -1299,6 +1299,35 @@
             "default": true,
             "description": "false: tell the recipient no reply is needed (for results and notices)."
           },
+          "said": {
+            "type": "object",
+            "description": "For a direct chat client sending the user’s own words: how the user gave them.",
+            "properties": {
+              "input": {
+                "type": "string",
+                "enum": [
+                  "typed",
+                  "spoken",
+                  "button"
+                ]
+              },
+              "answers": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "description": "ID of the turn, message or request answered"
+              },
+              "callId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "description": "ID of the voice call they belong to"
+              }
+            },
+            "required": [
+              "input"
+            ]
+          },
           "replyInWindow": {
             "type": "boolean",
             "description": "For a direct chat client sending the user’s own words to hook sessions. With requestId, request a normal final answer in the recipient window, delivered by watchChat instead of reply. Overrides expectsReply for hook sessions."
@@ -1599,6 +1628,35 @@
             "type": "boolean",
             "default": false,
             "description": "true: ask every recipient to answer you with reply."
+          },
+          "said": {
+            "type": "object",
+            "description": "For a direct chat client sending the user’s own words: how the user gave them.",
+            "properties": {
+              "input": {
+                "type": "string",
+                "enum": [
+                  "typed",
+                  "spoken",
+                  "button"
+                ]
+              },
+              "answers": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "description": "ID of the turn, message or request answered"
+              },
+              "callId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "description": "ID of the voice call they belong to"
+              }
+            },
+            "required": [
+              "input"
+            ]
           },
           "replyInWindow": {
             "type": "boolean",

@@ -101,20 +101,24 @@ func (a *Agents) resolve(c api.Call) (*session, error) {
 // (no reply wanted, not a reply) from a session that holds an unfinished task the
 // recipient assigned to it, which waits for the recipient's next prompt, tool
 // call or wake. requestID is the one of send, "" for none.
-func (a *Agents) deliver(from, to *session, text, requestID string, replyTo *message, notifyWhenIdle, expectsReply, window bool) (any, error) {
+func (a *Agents) deliver(from, to *session, text, requestID string, replyTo *message, notifyWhenIdle, expectsReply bool, extra messageExtra) (any, error) {
 	if to.ID == from.ID {
 		return nil, api.Errorf("You cannot send a message to yourself.")
 	}
 	now := a.o.Clock.Now()
 	wake := true
-	if !expectsReply && replyTo == nil && !window {
+	if !expectsReply && replyTo == nil && !extra.window {
 		held, err := a.storage.holdsTaskFrom(from.ID, to.ID, now)
 		if err != nil {
 			return nil, err
 		}
 		wake = !held
 	}
-	id, err := a.storage.addMessage(from.ID, to.ID, text, requestID, replyTo, expectsReply, wake, window, now)
+	var err error
+	if extra.turn, err = a.turnOfMessage(from, to); err != nil {
+		return nil, err
+	}
+	id, err := a.storage.addMessage(from.ID, to.ID, text, requestID, replyTo, expectsReply, wake, extra, now)
 	if err != nil {
 		return nil, err
 	}
@@ -193,13 +197,14 @@ func (a *Agents) toolPeers(c api.Call, args peersArgs) (any, error) {
 }
 
 type sendArgs struct {
-	ReplyInWindow  bool   `json:"replyInWindow"`
-	KeepQuestions  bool   `json:"keepQuestions"`
-	To             string `json:"to"`
-	Text           string `json:"text"`
-	RequestID      string `json:"requestId"`
-	NotifyWhenIdle bool   `json:"notifyWhenIdle"`
-	ExpectsReply   bool   `json:"expectsReply"`
+	ReplyInWindow  bool     `json:"replyInWindow"`
+	Said           *howSaid `json:"said"`
+	KeepQuestions  bool     `json:"keepQuestions"`
+	To             string   `json:"to"`
+	Text           string   `json:"text"`
+	RequestID      string   `json:"requestId"`
+	NotifyWhenIdle bool     `json:"notifyWhenIdle"`
+	ExpectsReply   bool     `json:"expectsReply"`
 }
 
 func (a *Agents) toolSend(c api.Call, args sendArgs) (any, error) {
@@ -209,6 +214,9 @@ func (a *Agents) toolSend(c api.Call, args sendArgs) (any, error) {
 	}
 	if args.ReplyInWindow && (!a.isDirect(self.Client) || args.RequestID == "") {
 		return nil, api.Errorf("replyInWindow requires a direct client and requestId.")
+	}
+	if args.Said != nil && !a.isDirect(self.Client) {
+		return nil, api.Errorf("said requires a direct client.")
 	}
 	if args.RequestID != "" {
 		// Every tool call here holds a.mu, so of two that arrive together the second finds the message.
@@ -224,7 +232,7 @@ func (a *Agents) toolSend(c api.Call, args sendArgs) (any, error) {
 		return nil, noRecipient(args.To, "Unknown recipient '"+args.To+"'. Call peers for session ids and names.")
 	}
 	window := args.ReplyInWindow && slices.Contains(a.o.Contract.Hook.Clients, to.Client)
-	out, err := a.deliver(self, to, args.Text, args.RequestID, nil, args.NotifyWhenIdle, args.ExpectsReply && !window, window)
+	out, err := a.deliver(self, to, args.Text, args.RequestID, nil, args.NotifyWhenIdle, args.ExpectsReply && !window, messageExtra{window: window, said: args.Said})
 	if err == nil && !args.KeepQuestions {
 		a.approvals.saidTo(self, to.ID)
 		if a.isDirect(self.Client) && self.Client != web {
@@ -235,11 +243,12 @@ func (a *Agents) toolSend(c api.Call, args sendArgs) (any, error) {
 }
 
 type broadcastArgs struct {
-	ReplyInWindow bool    `json:"replyInWindow"`
-	Text          string  `json:"text"`
-	Project       *string `json:"project"`
-	RequestID     string  `json:"requestId"`
-	ExpectsReply  bool    `json:"expectsReply"`
+	ReplyInWindow bool     `json:"replyInWindow"`
+	Said          *howSaid `json:"said"`
+	Text          string   `json:"text"`
+	Project       *string  `json:"project"`
+	RequestID     string   `json:"requestId"`
+	ExpectsReply  bool     `json:"expectsReply"`
 }
 
 // inProject: cwd is dir or lies below it (whole path components, either separator).
@@ -269,6 +278,9 @@ func (a *Agents) toolBroadcast(c api.Call, args broadcastArgs) (any, error) {
 	if args.ReplyInWindow && (!a.isDirect(self.Client) || args.RequestID == "") {
 		return nil, api.Errorf("replyInWindow requires a direct client and requestId.")
 	}
+	if args.Said != nil && !a.isDirect(self.Client) {
+		return nil, api.Errorf("said requires a direct client.")
+	}
 	if args.RequestID != "" {
 		// Every tool call here holds a.mu, so of two that arrive together the second finds the broadcast.
 		if first, err := a.storage.requestedBroadcast(self.ID, args.RequestID); first != nil || err != nil {
@@ -285,7 +297,11 @@ func (a *Agents) toolBroadcast(c api.Call, args broadcastArgs) (any, error) {
 			to = append(to, s)
 		}
 	}
-	receipt, err := a.storage.addBroadcast(self.ID, to, args.Text, args.Project, args.RequestID, args.ExpectsReply, args.ReplyInWindow, a.o.Clock.Now())
+	turn, err := a.turnOfMessage(self, to...)
+	if err != nil {
+		return nil, err
+	}
+	receipt, err := a.storage.addBroadcast(self.ID, to, args.Text, args.Project, args.RequestID, args.ExpectsReply, messageExtra{args.ReplyInWindow, args.Said, turn}, a.o.Clock.Now())
 	if err != nil {
 		return nil, err
 	}
@@ -341,7 +357,7 @@ func (a *Agents) toolReply(c api.Call, args replyArgs) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	out, err := a.deliver(self, sender, args.Text, args.RequestID, original, false, args.ExpectsReply, false)
+	out, err := a.deliver(self, sender, args.Text, args.RequestID, original, false, args.ExpectsReply, messageExtra{})
 	if err != nil {
 		return nil, err
 	}

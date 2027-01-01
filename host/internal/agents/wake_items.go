@@ -28,6 +28,8 @@ type wakeMessage struct {
 	Cut        bool            `json:"cut"`
 	Report     *taskReport     `json:"report,omitempty"`
 	Assignment *wakeAssignment `json:"assignment,omitempty"`
+	// Turn is the sentTurn of the sender.
+	Turn json.RawMessage `json:"turn,omitempty"`
 }
 
 // taskReport is the report a message brings to the owner of a task, as
@@ -83,6 +85,9 @@ func (a *deliveryState) addWakeItems(d *dispatch, b batch, shown announcement) e
 			ExpectsReply: m.ExpectsReply, Broadcast: m.Kind == "broadcast", Cut: !slices.Contains(shown.whole, m.ID)}
 		if m.ReplyTo != nil {
 			item.Answers = *m.ReplyTo
+		}
+		if m.Turn != nil {
+			item.Turn = json.RawMessage(*m.Turn)
 		}
 		if m.Report != nil {
 			if err := json.Unmarshal([]byte(*m.Report), &item.Report); err != nil {

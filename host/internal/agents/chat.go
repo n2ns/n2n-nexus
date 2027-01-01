@@ -3,6 +3,7 @@ package agents
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 
@@ -12,16 +13,39 @@ import (
 )
 
 type chatInput struct {
-	MessageID     string `json:"messageId"`
-	Kind          string `json:"kind"`
-	From          string `json:"from"`
-	RequestID     string `json:"requestId,omitempty"`
-	ReplyInWindow bool   `json:"replyInWindow,omitempty"`
+	MessageID     string   `json:"messageId"`
+	Kind          string   `json:"kind"`
+	From          string   `json:"from"`
+	RequestID     string   `json:"requestId,omitempty"`
+	ReplyInWindow bool     `json:"replyInWindow,omitempty"`
+	Said          *howSaid `json:"said,omitempty"`
+}
+
+// howSaid is how the user said the words of a message, and what they belong to. A program of the user gives it.
+type howSaid struct {
+	Input   string `json:"input"`
+	Answers string `json:"answers,omitempty"`
+	CallID  string `json:"callId,omitempty"`
 }
 
 type turnOrigins struct {
 	Sources  []string    `json:"sources"`
 	Received []chatInput `json:"received"`
+	// UserTurn is there when the user has said nothing in this turn.
+	UserTurn *userTurn `json:"userTurn,omitempty"`
+}
+
+// userTurn is the last turn before in which the user said something to the session.
+type userTurn struct {
+	ID       string      `json:"id"`
+	Sources  []string    `json:"sources"`
+	Received []chatInput `json:"received"`
+}
+
+// sentTurn is the turn in which a message to a direct client was written, as far as it had come.
+type sentTurn struct {
+	ID string `json:"id"`
+	turnOrigins
 }
 
 type chatRun struct {
@@ -68,12 +92,55 @@ func (d *deliveryState) observe(id string, b batch) {
 			} else {
 				r.source("agent")
 			}
-			input := chatInput{m.ID, m.Kind, m.FromID, m.RequestID, m.ReplyInWindow}
-			if !slices.Contains(r.Received, input) {
-				r.Received = append(r.Received, input)
+			if !slices.ContainsFunc(r.Received, func(in chatInput) bool { return in.MessageID == m.ID }) {
+				r.Received = append(r.Received, chatInput{m.ID, m.Kind, m.FromID, m.RequestID, m.ReplyInWindow, m.Said})
 			}
 		}
 	}
+}
+
+// origins is what caused the turn r of id, with the user's last turn when the user has no part in this one.
+func (a *conversationStore) origins(id string, r *chatRun) (turnOrigins, error) {
+	o := turnOrigins{Sources: r.Sources, Received: r.Received}
+	if len(o.Sources) == 0 {
+		o.Sources = []string{"unknown"}
+	}
+	if userSources(o.Sources) {
+		return o, nil
+	}
+	var raw string
+	err := a.db().QueryRowContext(bg, "SELECT turn FROM user_turns WHERE session_id=?", id).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return o, nil
+	}
+	if err != nil {
+		return o, err
+	}
+	return o, json.Unmarshal([]byte(raw), &o.UserTurn)
+}
+
+// keepUserTurn keeps what the user said in the turn r of id for the turns that go on with it.
+func (a *conversationStore) keepUserTurn(id string, r *chatRun) error {
+	if r == nil || !userSources(r.Sources) {
+		return nil
+	}
+	received := slices.DeleteFunc(slices.Clone(r.Received), func(in chatInput) bool { return !in.ReplyInWindow })
+	raw, err := json.Marshal(userTurn{r.id, r.Sources, received})
+	if err != nil {
+		return err
+	}
+	_, err = a.db().ExecContext(bg, "INSERT INTO user_turns(session_id,turn) VALUES(?,?) ON CONFLICT(session_id) DO UPDATE SET turn=excluded.turn", id, string(raw))
+	return err
+}
+
+// turnOfMessage is the turn in which from writes to the direct clients among to, nil when there is none to tell.
+func (a *Agents) turnOfMessage(from *session, to ...*session) (*sentTurn, error) {
+	r := a.delivery.runs[from.ID]
+	if r == nil || !slices.ContainsFunc(to, func(s *session) bool { return a.isDirect(s.Client) }) {
+		return nil, nil
+	}
+	o, err := a.storage.origins(from.ID, r)
+	return &sentTurn{r.id, o}, err
 }
 
 type chatPrompt struct {

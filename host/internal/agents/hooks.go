@@ -320,6 +320,7 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		if event == "StopFailure" {
 			a.endTurn(client, id, input, turnFailed, false)
 		}
+		a.logErr("words of the user", a.storage.keepUserTurn(id, a.delivery.runs[id]))
 		delete(a.delivery.runs, id)
 		delete(a.delivery.meetingTurns, id)
 		a.inEvent = ""

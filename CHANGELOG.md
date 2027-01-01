@@ -4,6 +4,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+- Clients can tell how you gave each sentence: typed, spoken or with a button, what it answers and which voice call it belongs to (`said` in `send` and `broadcast`). The Host returns it with that sentence in live turns, in the chat history and after reconnecting. A turn that background work began names your last words in `userTurn`, and a message an AI writes to your phone names its turn. Host migration 0045.
+
 ## [Host 0.25.1 / Client 0.25.1] - 2027-01-01
 
 - Upgrade the Host by hand: this version adds database migrations 0034 to 0044, so the automatic update leaves it to you. Back up the data directory first; going back to 0.25.0 needs that backup. Then update the npm adapter, run `n2n-nexus install` for your clients and start new conversations.

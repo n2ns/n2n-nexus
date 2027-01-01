@@ -497,6 +497,36 @@
                   "resultUri"
                 ]
               },
+              "turn": {
+                "description": "The turn in which the sender, a hook session, wrote it, as far as it had come: id, sources, received and userTurn as in Turn of errors.json. The message can come before that turn ends",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "sources": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "received": {
+                    "type": "array",
+                    "items": {
+                      "type": "object"
+                    }
+                  },
+                  "userTurn": {
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "id",
+                  "sources",
+                  "received"
+                ]
+              },
               "assignment": {
                 "description": "With a task assigned to this session",
                 "type": "object",
