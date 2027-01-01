@@ -67,8 +67,12 @@ function claudeFields(input: Record<string, unknown>, stdin: Record<string, unkn
     // The host names a command that runs too long, and calls the user when the quota is used up.
     const tool = stdin.tool_input;
     if (input.hook_event_name === "PreToolUse" && (stdin.tool_name === "Bash" || stdin.tool_name === "PowerShell")
-        && isPlainObject(tool) && typeof tool.command === "string" && tool.run_in_background !== true) {
+        && isPlainObject(tool) && typeof tool.command === "string") {
         input.command = tool.command.slice(0, 1000);
+    }
+    // The call returned, and the command goes on in the background.
+    if (input.hook_event_name === "PostToolUse" && isPlainObject(stdin.tool_response) && typeof stdin.tool_response.backgroundTaskId === "string") {
+        input.background = true;
     }
     if (input.hook_event_name === "StopFailure" && typeof stdin.error === "string") input.error = stdin.error;
     const approval = claudeApproval(stdin);

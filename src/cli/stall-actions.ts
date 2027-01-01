@@ -104,11 +104,23 @@ async function end(pids: number[]): Promise<void> {
 // Shells quote the command they are given in their own ways.
 const bare = (text: string) => text.replace(/['"\\\s]/g, "");
 
+/** The topmost shell below the client that runs `command`. */
+function shellOf(all: Proc[], clientPid: number, command: string): Proc | undefined {
+    const wanted = bare(command);
+    return descendants(all, clientPid).find(p => SHELL_NAMES.includes(p.name.replace(/\.exe$/i, "").toLowerCase()) && bare(commandLine(p)).includes(wanted));
+}
+
+/** Which of these background commands of the session run no more. */
+export function endedCommands(clientPid: number, commands: Array<{ id: string; command: string }>): string[] {
+    const all = processes();
+    // A list without the client itself could not be read.
+    return all.some(p => p.pid === clientPid) ? commands.filter(c => !shellOf(all, clientPid, c.command)).map(c => c.id) : [];
+}
+
 /** End the shell of the session's client that runs `command`, with what it started; the client stays. */
 export async function stopCommand(clientPid: number, command: string): Promise<void> {
     const all = processes();
-    const wanted = bare(command);
-    const shell = descendants(all, clientPid).find(p => SHELL_NAMES.includes(p.name.replace(/\.exe$/i, "").toLowerCase()) && bare(commandLine(p)).includes(wanted));
+    const shell = shellOf(all, clientPid, command);
     if (!shell) throw new Error("no process of this session runs that command");
     const tree = [shell, ...descendants(all, shell.pid)].map(p => p.pid);
     await end(tree);
@@ -277,7 +289,11 @@ async function terminals(call: Call, threadId: string): Promise<Terminal[]> {
     return (data ?? []).map(t => ({ id: t.processId, command: t.command.slice(0, 1000) }));
 }
 
-export const listTerminals = (session: string): Promise<Terminal[]> => withDaemon(call => terminals(call, session));
+/** The commands the daemon runs for a conversation, and whether it waits for the user in its window. */
+export const daemonState = (session: string): Promise<{ terminals: Terminal[]; awaiting: boolean }> => withDaemon(async call => {
+    const { thread } = await call("thread/read", { threadId: session }) as { thread?: { status?: { activeFlags?: string[] } } };
+    return { terminals: await terminals(call, session), awaiting: !!thread?.status?.activeFlags?.length };
+});
 
 /** Add to the running turn, or start one. */
 async function say(call: Call, threadId: string, text: string, turnId?: string): Promise<void> {

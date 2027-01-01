@@ -171,3 +171,17 @@ func TestWaitingApprovalAndQuotaCall(t *testing.T) {
 	h.hook("claude", "StopFailure", "b", map[string]any{"error": "rate_limit"})
 	eq(t, h.calls(), 2)
 }
+
+func TestStalledBackgroundCommand(t *testing.T) {
+	h := start(t)
+	h.hook("claude", "SessionStart", "a", map[string]any{"monitor_id": "m"})
+	h.hook("claude", "UserPromptSubmit", "a")
+	h.hook("claude", "PreToolUse", "a", map[string]any{"tool_name": "Bash", "tool_use_id": "t1", "command": "make all"})
+	h.hook("claude", "PostToolUse", "a", map[string]any{"tool_name": "Bash", "tool_use_id": "t1", "background": true})
+	h.hook("claude", "Stop", "a")
+	h.pulses("a", 0, 31*time.Minute, nil)
+	eq(t, len(h.stalls()), 1)
+	h.pulses("a", 31*time.Minute, 31*time.Minute, map[string]any{"ended": []any{"t1"}})
+	eq(t, len(h.stalls()), 0)
+	eq(t, h.calls(), 0)
+}

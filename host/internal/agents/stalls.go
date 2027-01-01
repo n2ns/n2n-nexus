@@ -54,6 +54,8 @@ type stallSession struct {
 	quota    string // the call about used up quota
 	approval map[string]bool
 	commands map[string]*stallCommand
+	// awaiting is since when a Codex session waits for an approval or an answer in its window.
+	awaiting time.Time
 	// can is what the session monitor can do for this session.
 	can     stallCan
 	actions []map[string]any
@@ -62,6 +64,8 @@ type stallSession struct {
 type stallCommand struct {
 	text, agent, terminal string
 	since                 time.Time
+	// background: its call has returned and the command goes on; only the monitor sees it end.
+	background bool
 }
 
 type stallCan struct{ Rescue, Reopen, Stop, Replace, Terminals bool }
@@ -100,7 +104,7 @@ func (a *Agents) stallEvent(client string, input map[string]any) {
 	agent, _ := input["agent_id"].(string)
 	call, _ := input["tool_use_id"].(string)
 	clearCommands := func() {
-		maps.DeleteFunc(s.commands, func(_ string, c *stallCommand) bool { return c.terminal == "" && c.agent == agent })
+		maps.DeleteFunc(s.commands, func(_ string, c *stallCommand) bool { return c.terminal == "" && !c.background && c.agent == agent })
 	}
 	responded := false
 	switch event {
@@ -109,7 +113,8 @@ func (a *Agents) stallEvent(client string, input map[string]any) {
 			clear(s.commands)
 		}
 	case "Interrupt":
-		clearCommands()
+		// It ends the turn of every sub-agent too.
+		maps.DeleteFunc(s.commands, func(_ string, c *stallCommand) bool { return c.terminal == "" && !c.background })
 	case "UserPromptSubmit":
 		clearCommands()
 		// A prompt without the user's words is a wake or the host's own poke.
@@ -121,7 +126,11 @@ func (a *Agents) stallEvent(client string, input map[string]any) {
 		}
 		responded = true
 	case "PostToolUse", "PostToolUseFailure":
-		delete(s.commands, call)
+		if background, _ := input["background"].(bool); background && s.commands[call] != nil {
+			s.commands[call].background = true
+		} else {
+			delete(s.commands, call)
+		}
 		responded = true
 	case "PostToolBatch", "Stop":
 		clearCommands()
@@ -398,8 +407,22 @@ func (a *Agents) stallPulse(id string, input, out map[string]any) error {
 	s.can = stallCan{flag("rescue"), flag("reopen"), flag("stop"), flag("replace"), flag("terminals")}
 	if list, ok := input["terminals"].([]any); ok {
 		a.stallTerminals(s, list, now)
-		a.dropEndedCommands(id, s)
+		if awaiting, _ := input["awaiting"].(bool); !awaiting {
+			s.awaiting = time.Time{}
+		} else if s.awaiting.IsZero() {
+			s.awaiting = now
+		}
 	}
+	if session.Status != "working" {
+		s.awaiting = time.Time{}
+	}
+	ended, _ := input["ended"].([]any)
+	for _, key := range ended {
+		if key, ok := key.(string); ok {
+			delete(s.commands, key)
+		}
+	}
+	a.dropEndedCommands(id, s)
 	if err := a.stallDecide(id, session, s, now); err != nil {
 		return err
 	}
@@ -407,8 +430,19 @@ func (a *Agents) stallPulse(id string, input, out map[string]any) error {
 		out["actions"] = s.actions
 		s.actions = nil
 	}
-	if s.can.Terminals && session.Status == "working" {
+	terminals := false
+	var check []map[string]any
+	for key, c := range s.commands {
+		terminals = terminals || c.terminal != ""
+		if c.background {
+			check = append(check, map[string]any{"id": key, "command": c.text})
+		}
+	}
+	if s.can.Terminals && (session.Status == "working" || terminals) {
 		out["listTerminals"] = true
+	}
+	if check != nil {
+		out["checkCommands"] = check
 	}
 	return nil
 }
@@ -448,6 +482,14 @@ func (a *Agents) stallDecide(id string, session *session, s *stallSession, now t
 			a.stallCall(key, id, texts.StallApprovalCall, now)
 		}
 	}
+	if !s.awaiting.IsZero() {
+		key := "stall:" + id + ":approval:codex"
+		asked[key] = true
+		if !s.approval[key] && now.Sub(s.awaiting) >= quiet {
+			s.approval[key] = true
+			a.stallCall(key, id, texts.StallApprovalCall, now)
+		}
+	}
 	for key := range s.approval {
 		if !asked[key] {
 			a.withdrawCall(key)
@@ -473,8 +515,13 @@ func (a *Agents) stallDecide(id string, session *session, s *stallSession, now t
 				a.addStall(id, stallCommandKind, c.text, key, c.since, texts.StallCommandCall, int(now.Sub(c.since).Minutes()), c.text)
 			}
 		}
-		s.active = now
-		return nil
+		// Only a command the turn waits for explains the silence.
+		for _, c := range s.commands {
+			if !c.background {
+				s.active = now
+				return nil
+			}
+		}
 	}
 	if s.step == stallReported || s.quota != "" {
 		return nil

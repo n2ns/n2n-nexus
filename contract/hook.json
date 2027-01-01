@@ -221,6 +221,19 @@
               "description": "SessionPulse after listTerminals: the commands the Codex daemon runs for the conversation.",
               "items": { "type": "object", "properties": { "id": { "type": "string" }, "command": { "type": "string" } }, "required": ["id", "command"] }
             },
+            "background": {
+              "type": "boolean",
+              "description": "Claude Code PostToolUse of a command that goes on in the background."
+            },
+            "awaiting": {
+              "type": "boolean",
+              "description": "SessionPulse with terminals: the Codex conversation waits for an approval or an answer in its window."
+            },
+            "ended": {
+              "type": "array",
+              "description": "SessionPulse after checkCommands: the ids of those that run no more.",
+              "items": { "type": "string" }
+            },
             "results": {
               "type": "array",
               "description": "SessionPulse: the outcome of the actions of an earlier answer.",
@@ -290,7 +303,13 @@
               }
             },
             "listTerminals": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "SessionPulse: send terminals and awaiting with the next one."
+            },
+            "checkCommands": {
+              "type": "array",
+              "description": "SessionPulse: background commands to look for; answer with ended.",
+              "items": { "type": "object", "properties": { "id": { "type": "string" }, "command": { "type": "string" } }, "required": ["id", "command"] }
             },
             "timeout": {
               "type": "boolean"

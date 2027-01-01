@@ -8,11 +8,11 @@ import { HOOK_REQUEST_TIMEOUT_MS, SESSION_PULSE_MS, isHookClient, type HookClien
 import { processAlive } from "./client-process.js";
 import { SUCCESSOR_MS, codexSuccessor } from "./codex-daemon.js";
 import { processStamps } from "./process-stamp.js";
-import { capabilities, listTerminals, perform, type Action, type Capabilities } from "./stall-actions.js";
+import { capabilities, daemonState, endedCommands, perform, type Action, type Capabilities } from "./stall-actions.js";
 
 /** `daemon`: the file that names the Codex daemon, when the process is one (codex-daemon.ts). */
 export type Watch = { client: HookClient; session: string; token: string; pid: number; stamp?: string; daemon?: string; tmux?: string };
-type Entry = Watch & { active: boolean; shared: boolean; next: number; pending: boolean; goneAt?: number; restarted?: boolean; can?: Capabilities; listTerminals?: boolean };
+type Entry = Watch & { active: boolean; shared: boolean; next: number; pending: boolean; goneAt?: number; restarted?: boolean; can?: Capabilities; listTerminals?: boolean; check?: Array<{ id: string; command: string }> };
 
 // Each worker has one fixed destination. A local registration cannot redirect its requests.
 function address(endpoint: string): string {
@@ -130,17 +130,19 @@ export async function monitorSession(endpoint: string, first: Watch): Promise<vo
             if (!exited) w.can = capabilities(w);
             // The host takes what is not said for impossible.
             const can = !exited && w.can && Object.values(w.can).some(Boolean) ? { can: w.can } : {};
-            let terminals;
+            let daemon;
             try {
-                if (!exited && w.listTerminals) terminals = await listTerminals(w.session);
+                if (!exited && w.listTerminals) daemon = await daemonState(w.session);
             } catch { /* The daemon may be restarting. */ }
+            const ended = !exited && w.check ? endedCommands(w.pid, w.check) : [];
             const input = { hook_event_name: "SessionPulse", session_id: w.session, monitor_id: w.token, exited,
-                ...can, ...(terminals ? { terminals } : {}),
+                ...can, ...daemon, ...(ended.length ? { ended } : {}),
                 ...(w.active ? { resume: true } : {}), ...(w.shared ? { shared: true } : {}),
                 ...(w.restarted ? { restarted: true } : {}) };
             const { output } = await host.hook({ client: w.client, input }, HOOK_REQUEST_TIMEOUT_MS);
             w.restarted = false;
             w.listTerminals = output?.listTerminals === true;
+            w.check = Array.isArray(output?.checkCommands) ? output.checkCommands as Entry["check"] : undefined;
             if (Array.isArray(output?.actions)) void act(w, output.actions as Action[]);
             if (!entries.has(w.token)) return;
             if (output?.active === true) {
