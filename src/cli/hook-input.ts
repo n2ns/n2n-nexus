@@ -118,12 +118,13 @@ export async function hookInput(client: HookClient, argv: string[], stdin: Recor
         }
     }
     const event = input.hook_event_name;
-    // Automatic follow-ups can enter the client through its ordinary prompt event.
+    // Automatic follow-ups can enter the client through its ordinary prompt event. Claude Code wraps a wake and the
+    // end of a background command in <task-notification>.
     // Never copy tool payloads or structured answers into the user's chat.
     if (event === "UserPromptSubmit" && !input.agent_id && !input.answered_questions) {
         const prompt = client === "antigravity" ? stdin.lastUserInput ?? await lastPrompt(stdin.transcriptPath) : stdin.prompt;
         if (typeof prompt === "string" && prompt.trim() && !prompt.trimStart().startsWith(NOTICE_PREFIX)
-            && !/^\s*<(?:hook_prompt|send_user_message_question_reply)\b/.test(prompt)) {
+            && !/^\s*<(?:hook_prompt|send_user_message_question_reply|task-notification)\b/.test(prompt)) {
             input.user_prompt = prompt;
         }
     }

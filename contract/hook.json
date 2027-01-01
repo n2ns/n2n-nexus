@@ -97,7 +97,7 @@
     "broadcastToAll": "every online session",
     "broadcastToProject": "the online sessions working in %s",
     "messageCut": "[Cut at %d of %d characters; read returns the whole message.]",
-    "windowReplyInstruction": "The user asked from a chat client. Answer directly in your normal final response in this window. The client receives it automatically. Do not call reply or send for this message.",
+    "windowReplyInstruction": "The user asked from a chat client. Answer directly in your normal final response in this window. The client receives it automatically. Do not call reply or send for this message. To give the user an image or another file, use send_file.",
     "replyInstruction": "Answer it with reply (messageId %s; expectsReply false for a result, true for a question).",
     "readRest": "read returns the messages that are cut or not shown here.",
     "replyTool": "The reply tool is %s.",

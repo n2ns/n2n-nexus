@@ -290,6 +290,9 @@ describe("n2n-nexus hook, forwarding", () => {
         expect(answered).not.toHaveProperty("user_prompt");
         expect((await send({ hook_event_name: "UserPromptSubmit", prompt: "  下一步？" })).user_prompt).toBe("  下一步？");
         expect(await send({ hook_event_name: "UserPromptSubmit", prompt: "[n2n-nexus] New: 1 message" })).not.toHaveProperty("user_prompt");
+        // As Claude Code 2.1.358 submits the output of an asyncRewake hook.
+        const wake = "<task-notification>\n<summary>Stop hook feedback</summary>\n</task-notification>\n<system-reminder>\nStop hook blocking error from command \"Stop\": [n2n-nexus] 1 new direct message";
+        expect(await send({ hook_event_name: "UserPromptSubmit", prompt: wake })).not.toHaveProperty("user_prompt");
     });
 
     it.each(["PostToolUse", "PostToolUseFailure", "PostToolBatch"])("keeps %s tool payloads out of the host request", async event => {
