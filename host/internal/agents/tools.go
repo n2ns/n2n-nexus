@@ -227,6 +227,9 @@ func (a *Agents) toolSend(c api.Call, args sendArgs) (any, error) {
 	out, err := a.deliver(self, to, args.Text, args.RequestID, nil, args.NotifyWhenIdle, args.ExpectsReply && !window, window)
 	if err == nil && !args.KeepQuestions {
 		a.approvals.saidTo(self, to.ID)
+		if a.isDirect(self.Client) && self.Client != web {
+			a.userSpoke(to.ID)
+		}
 	}
 	return out, err
 }

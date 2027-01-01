@@ -147,6 +147,8 @@ cancel_task(taskId)                                  → 取消待处理或运�
 
 用户说“写交接提示词”时，用 `save_handoff({ topic, content })` 存；说“读交接记录”时，用 `read_handoff()` 读，和现状核对后汇报。用户说继续，才用 `save_handoff({ handoffId, status: "taken" })` 接手，做完用 `status: "done"` 收尾。新对话开始时会看到所在仓库里还没人接的交接。写什么、怎么核对，见 [`nexus-handoff` skill](../skills/nexus-handoff/SKILL.md)（英文），`n2n-nexus install` 会为每个客户端复制一份。
 
+用户交代“做完打给我”时，当场调用 `call_user({ whenDone: true })`。干到一半、没有用户决定就做不下去时，调用 `call_user({ question })`，写明有哪些选择和你的建议。别的情况不要打：结果、失败和受阻的任务会自己送到用户那里。
+
 ### 7. 维护工具
 
 ```

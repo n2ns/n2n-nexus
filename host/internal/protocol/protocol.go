@@ -205,6 +205,13 @@ type Hook struct {
 		SubagentError           string `json:"subagentError"`
 		ApprovalDenied          string `json:"approvalDenied"`
 		ApprovalDeniedWith      string `json:"approvalDeniedWith"`
+		CallUserCalling         string `json:"callUserCalling"`
+		CallUserAlready         string `json:"callUserAlready"`
+		CallUserRegistered      string `json:"callUserRegistered"`
+		CallUserForTask         string `json:"callUserForTask"`
+		CallUserInMeeting       string `json:"callUserInMeeting"`
+		CallDoneNoText          string `json:"callDoneNoText"`
+		CallStillRunning        string `json:"callStillRunning"`
 		StallPoke               string `json:"stallPoke"`
 		StallRescue             string `json:"stallRescue"`
 		StallStopped            string `json:"stallStopped"`

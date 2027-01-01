@@ -15,8 +15,8 @@ type phoneView struct {
 	Busy  bool
 	Items []struct{ ID, Session, Name, Title, Computer, Client, State, Text, Reason, TurnID, TaskID, At, DueAt string }
 	Call  *struct {
-		ID, DeviceID, State, Session, Title, Text string
-		ItemIDs                                   []string
+		ID, DeviceID, State, Session, Title, Reason, Text string
+		ItemIDs                                           []string
 	}
 }
 type testPhone struct {

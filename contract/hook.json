@@ -135,6 +135,13 @@
     "subagentError": "This call comes from a sub-agent. Direct messages are addressed to the conversation that started you: a sub-agent cannot read or answer them. Leave them to that conversation and go on with your task.",
     "approvalDeniedWith": "The user refused this on their phone and said to you: %s",
     "approvalDenied": "The user refused this on their phone and gave no reason. Do not try it again another way; ask what they want instead.",
+    "callUserCalling": "Your user's phone rings with this question as soon as the line is free; without a phone connected, once one connects. Go on with what does not depend on the answer. If nothing is left, end your turn with the same question: it does not ring a second time.",
+    "callUserAlready": "You have already called your user in this turn and they have not answered yet, so the phone does not ring again. Put what you need at the end of your answer.",
+    "callUserRegistered": "n2n-nexus calls your user when you stop with the work done or failed, also without any further step of yours. It waits while tasks you assigned or things you started in the background go on, at most 30 minutes for the latter. Say the result at the start of your last answer: it is read aloud.",
+    "callUserForTask": "You work on a task of another session, which speaks with the user. Report what you need with report_task (status blocked); n2n-nexus calls the user for it.",
+    "callUserInMeeting": "Only the meeting brought you here. What a meeting needs from the user is put to them by the holder of the user's seat as a draft.",
+    "callDoneNoText": "The work you wanted a call for has ended. The session gave no closing words.",
+    "callStillRunning": "Not finished: something it started is still running after 30 minutes. It calls again at the end. The last thing it said: ",
     "stallPoke": "[n2n-nexus] This conversation has shown no activity for a while. If you are waiting for something, say in one line for what; if a step hangs, drop it and go on with your task.",
     "stallRescue": "[n2n-nexus] Your last step hung and was interrupted. Go on with your task, and do not repeat the hanging step the same way.",
     "stallStopped": "[n2n-nexus] Your user stopped this command after %[2]d minutes: %[1]s\nOnly that command ended. Go on without its result and do not start it again as it was.",
@@ -167,6 +174,10 @@
             "user_prompt": {
               "type": "string",
               "description": "Desktop user text on UserPromptSubmit only. Excludes automatic Nexus wakes, sub-agents and structured approval responses."
+            },
+            "background_prompt": {
+              "type": "boolean",
+              "description": "UserPromptSubmit: background work has ended or a wake came and the client goes on by itself. Its text is not sent."
             },
             "last_assistant_message": {
               "type": "string"
@@ -246,6 +257,11 @@
             "background": {
               "type": "boolean",
               "description": "Claude Code PostToolUse of a command that goes on in the background."
+            },
+            "running": {
+              "type": "array",
+              "description": "Claude Code Stop: what the session left running in the background, the command of a shell or else an empty string. Empty when nothing runs.",
+              "items": { "type": "string" }
             },
             "interrupted": {
               "type": "boolean",

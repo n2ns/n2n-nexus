@@ -74,6 +74,12 @@ function claudeFields(input: Record<string, unknown>, stdin: Record<string, unkn
     if (input.hook_event_name === "PostToolUse" && isPlainObject(stdin.tool_response) && typeof stdin.tool_response.backgroundTaskId === "string") {
         input.background = true;
     }
+    // A session that waits for these has not finished its work. An older Claude Code does not list them.
+    if (input.hook_event_name === "Stop" && Array.isArray(stdin.background_tasks)) {
+        const wakeups = Array.isArray(stdin.session_crons) ? stdin.session_crons.filter(cron => isPlainObject(cron) && cron.recurring === false) : [];
+        input.running = [...stdin.background_tasks, ...wakeups]
+            .map(task => isPlainObject(task) && task.type === "shell" && typeof task.command === "string" ? task.command.slice(0, 1000) : "");
+    }
     if (input.hook_event_name === "StopFailure" && typeof stdin.error === "string") input.error = stdin.error;
     const approval = claudeApproval(stdin);
     if (approval) {
@@ -123,8 +129,10 @@ export async function hookInput(client: HookClient, argv: string[], stdin: Recor
     // Never copy tool payloads or structured answers into the user's chat.
     if (event === "UserPromptSubmit" && !input.agent_id && !input.answered_questions) {
         const prompt = client === "antigravity" ? stdin.lastUserInput ?? await lastPrompt(stdin.transcriptPath) : stdin.prompt;
-        if (typeof prompt === "string" && prompt.trim() && !prompt.trimStart().startsWith(NOTICE_PREFIX)
-            && !/^\s*<(?:hook_prompt|send_user_message_question_reply|task-notification)\b/.test(prompt)) {
+        // The host tells its own wake from the end of background work.
+        if (typeof prompt === "string" && /^\s*<task-notification\b/.test(prompt)) input.background_prompt = true;
+        else if (typeof prompt === "string" && prompt.trim() && !prompt.trimStart().startsWith(NOTICE_PREFIX)
+            && !/^\s*<(?:hook_prompt|send_user_message_question_reply)\b/.test(prompt)) {
             input.user_prompt = prompt;
         }
     }

@@ -269,7 +269,7 @@ func (a *conversationStore) assignTask(owner, assignee *session, args assignTask
 			owner.ID, cmp.Or(owner.Title, owner.Name), assignee.ID, assignee.Name, assignee.Status, args.Brief, receipt.MessageID, store.ISO(now)); err != nil {
 			return err
 		}
-		if err := registerCallWork(tx, args.TaskID, owner, assignee, run, now, a.hook.DirectClient(owner.Client)); err != nil {
+		if err := a.registerCallWork(tx, args.TaskID, owner, assignee, run, now, a.hook.DirectClient(owner.Client)); err != nil {
 			return err
 		}
 		if messageID != "" {
@@ -435,7 +435,7 @@ func (a *conversationStore) reportTask(sessionID string, args reportTaskArgs, no
 		if err := recordRequest(); err != nil {
 			return err
 		}
-		if err := taskCallResult(tx, args.TaskID, now); err != nil {
+		if err := a.taskCallResult(tx, args.TaskID, now); err != nil {
 			return err
 		}
 		// Accepting changes only the task's state, which get_task, list_tasks and peers show:

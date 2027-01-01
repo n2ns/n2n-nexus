@@ -314,7 +314,7 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 			return nil, nil, err
 		}
 		if event == "StopFailure" {
-			a.endTurn(client, id, input, turnFailed)
+			a.endTurn(client, id, input, turnFailed, false)
 		}
 		delete(a.delivery.runs, id)
 		delete(a.delivery.meetingTurns, id)
@@ -373,6 +373,9 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 			if err := a.desktopPrompt(id, userText); err != nil {
 				return nil, nil, err
 			}
+		}
+		if background, _ := input["background_prompt"].(bool); background && !woken {
+			a.delivery.run(id).source("system")
 		}
 		if err := a.beginTurn(client, id, woken, now); err != nil {
 			return nil, nil, err
@@ -445,7 +448,7 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 	case "Stop":
 		// go_offline: the turn ends here and so does the session, as with SessionEnd.
 		if a.goingOffline[id] {
-			a.endTurn(client, id, input, turnStopped)
+			a.endTurn(client, id, input, turnStopped, false)
 			return nil, nil, a.endSession(client, id, now)
 		}
 		a.setHeldStop(id, false)
@@ -525,7 +528,7 @@ func (a *Agents) stop(client, id string, input map[string]any, answer *dispatch)
 			}
 			// A held Stop continues without a new prompt. Record each segment
 			// before delivering the next set of inputs.
-			a.endTurn(client, id, input, turnStopped)
+			a.endTurn(client, id, input, turnStopped, true)
 			if err := a.beginTurn(client, id, true, now); err != nil {
 				return nil, err
 			}
@@ -548,7 +551,7 @@ func (a *Agents) stop(client, id string, input map[string]any, answer *dispatch)
 	// only once the turn really ends.
 	a.waiters.endTurnWait(id)
 	if !stopped {
-		a.endTurn(client, id, input, turnStopped)
+		a.endTurn(client, id, input, turnStopped, false)
 	}
 	return nil, a.idle(id, now)
 }

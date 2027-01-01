@@ -137,6 +137,8 @@ describe("tool results", () => {
         expect((await call("read_handoff", { project: "web_a" }, "peer")).handoffs).toMatchObject([{ content: "Next: the button.", status: "open" }]);
         await call("save_handoff", { handoffId: handoff.handoffId, status: "taken" }, "peer");
         await call("read_handoff", { handoffId: handoff.handoffId });
+        expect((await call("call_user", { whenDone: true })).status).toBe("registered");
+        expect((await call("call_user", { question: "Keep the old form?" })).status).toBe("calling");
         await call("list_events", { limit: 50 });
         await call("rename_project", { oldId: "web_b", newId: "web_c" });
         await call("host_maintenance", { action: "prune", count: 1 });

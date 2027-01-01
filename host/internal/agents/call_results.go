@@ -19,7 +19,7 @@ func userSources(s []string) bool {
 
 // Sibling assignments share the originating user turn. Work delegated by
 // an assignee without a fresh user request only reports to its parent.
-func registerCallWork(tx *sql.Tx, task string, owner, worker *session, run *chatRun, now time.Time, direct bool) error {
+func (a *conversationStore) registerCallWork(tx *sql.Tx, task string, owner, worker *session, run *chatRun, now time.Time, direct bool) error {
 	key, caller := "task:"+task, owner.ID
 	if direct {
 		caller = worker.ID
@@ -41,12 +41,12 @@ func registerCallWork(tx *sql.Tx, task string, owner, worker *session, run *chat
 		ON CONFLICT(task_id) DO UPDATE SET session_id=excluded.session_id`, task, key, caller); err != nil {
 		return err
 	}
-	return taskCallResult(tx, task, now)
+	return a.taskCallResult(tx, task, now)
 }
 
 // A report and its queue entry commit together. Wait for the entire group
 // unless a worker needs a decision now. Reassignment retires stale results.
-func taskCallResult(tx *sql.Tx, task string, now time.Time) error {
+func (a *conversationStore) taskCallResult(tx *sql.Tx, task string, now time.Time) error {
 	var key, session string
 	err := tx.QueryRow("SELECT work_id,session_id FROM call_work WHERE task_id=?", task).Scan(&key, &session)
 	if err != nil || key == "" {
@@ -91,7 +91,14 @@ func taskCallResult(tx *sql.Tx, task string, now time.Time) error {
 	if strings.HasPrefix(key, "turn:") {
 		turn = strings.TrimPrefix(key, "turn:")
 	}
-	return enqueueResult(tx, key, session, task, turn, reason, strings.Join(reports, "\n\n"), now, 0)
+	text := strings.Join(reports, "\n\n")
+	if since, _, err := callRequest(tx, session); err != nil {
+		return err
+	} else if since != 0 && reason != "blocked" {
+		// The reports wake the session, which goes on with them: the user asked for a call at its end.
+		return a.requestedCall(tx, key, session, task, turn, reason, text, callGoesOn, now, now.Add(callNextTurn))
+	}
+	return enqueueResult(tx, key, session, task, turn, reason, text, now, 0)
 }
 
 func enqueueResult(tx *sql.Tx, key, session, task, turn, reason, text string, at time.Time, after int64) error {
@@ -145,11 +152,11 @@ func markImmediate(tx *sql.Tx, turn, session string, now time.Time) error {
 		return err
 	}
 	_, err := tx.Exec(`UPDATE call_items SET state='queued',due=? WHERE turn_id=? AND state IN ('waiting','banner')
-		AND snoozed=0 AND reason!='banner'`, now.UnixMilli(), turn)
+		AND snoozed=0 AND held=0 AND reason!='banner'`, now.UnixMilli(), turn)
 	return err
 }
 
-func offerCall(tx *sql.Tx, r api.CallAction, now time.Time) error {
+func (a *Agents) offerCall(tx *sql.Tx, r api.CallAction, now time.Time) error {
 	if r.TurnID == "" {
 		return errCallInput
 	}
@@ -198,6 +205,26 @@ func offerCall(tx *sql.Tx, r api.CallAction, now time.Time) error {
 	}
 	if assigned || strings.TrimSpace(t.Text) == "" {
 		return nil
+	}
+	// The Host has called for this turn by itself, or the session has with a question.
+	var called bool
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM call_items WHERE turn_id=? AND (asked=1 OR id!=? AND id NOT LIKE 'ask:%') AND held=0)", t.ID, key).Scan(&called); err != nil || called {
+		return err
+	}
+	// A call the user asked for is the Host's. The judgement only ends the wait for what still runs.
+	if since, _, err := callRequest(tx, t.Session); err != nil {
+		return err
+	} else if since != 0 {
+		var held bool
+		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM call_items WHERE turn_id=? AND held!=0)", t.ID).Scan(&held); err != nil {
+			return err
+		}
+		if held && r.Reason != "banner" {
+			return a.storage.requestedCall(tx, key, t.Session, "", root, r.Reason, t.Text, callRings, now, now)
+		}
+		if held {
+			return nil
+		}
 	}
 	// A progress banner can precede a separate background completion.
 	if root != t.ID && r.Reason != "banner" {

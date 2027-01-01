@@ -2344,6 +2344,56 @@
       "publishOutputSchema": true
     },
     {
+      "name": "call_user",
+      "title": "Call User",
+      "description": "Ring your user's phone through n2n-nexus. whenDone: true as soon as your user asks for a call once the work is done (做完打给我): call it right then, not at the end, and n2n-nexus rings when you stop. question when you are in the middle of their work and it cannot go on without a decision only they can make, and waiting for your answer to end would cost time. Not for progress, results or questions at the end of your turn: n2n-nexus sees those by itself. One call per matter. In an assigned task report blocked with report_task instead; in a meeting the holder of the user's seat asks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "question": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "description": "Read aloud to a user who does not see your window: what the work is about, what has to be decided, the choices and the one you recommend. In your user's language, without paths, code or keys. Not with whenDone."
+          },
+          "whenDone": {
+            "type": "boolean",
+            "default": false,
+            "description": "Your user asked for a call when this work is done. Not with question."
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "calling",
+              "already_called",
+              "registered"
+            ]
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "note"
+        ],
+        "additionalProperties": false
+      },
+      "publishOutputSchema": false
+    },
+    {
       "name": "get_global_strategy",
       "title": "Read Strategy",
       "description": "Read the strategy document: the one shared Markdown document all sessions treat as the overall plan.",

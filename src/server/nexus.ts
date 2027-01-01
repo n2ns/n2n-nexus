@@ -47,6 +47,8 @@ const INSTRUCTIONS =
     "work, read the nexus-launch-worker skill first: it says which work to do yourself and which to hand out, how to " +
     "start new sessions with n2n-nexus launch, and how to accept and merge what the others did. When your user asks for a handoff to a later " +
     "conversation or to read one, read the nexus-handoff skill. (n2n-nexus install adds these skills.) " +
+    "When your user asks for a call once the work is done (做完打给我), register it right then with call_user({ whenDone: true }); " +
+    "when you cannot go on in the middle of their work without their decision, ring them with call_user({ question }). " +
     "Projects, global docs, the strategy document and tasks are shared through the other tools. When your user asks " +
     "you to go offline, call go_offline.";
 

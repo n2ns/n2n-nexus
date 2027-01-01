@@ -121,8 +121,8 @@ func (a *Agents) publishImages(ctx context.Context, client string, input map[str
 }
 
 // endTurn keeps what the session said last and tells those who watch (mu held). A failure
-// is only logged: the turn has ended all the same.
-func (a *Agents) endTurn(client, id string, input map[string]any, outcome string) {
+// is only logged: the turn has ended all the same. goesOn: a held Stop begins the next one.
+func (a *Agents) endTurn(client, id string, input map[string]any, outcome string, goesOn bool) {
 	if !slices.Contains(a.o.Contract.Hook.Clients, client) {
 		return
 	}
@@ -153,6 +153,8 @@ func (a *Agents) endTurn(client, id string, input map[string]any, outcome string
 	for _, t := range snapshot.Turns {
 		a.logErr("chat history", a.appendChat(id, chatEvent{Turn: &t}))
 		a.publishTurn(map[string]any{"turn": t})
+		running, known := input["running"].([]any)
+		a.stoppedWork(&t, running, known, goesOn)
 	}
 }
 

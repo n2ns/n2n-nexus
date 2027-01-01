@@ -329,7 +329,7 @@ func (a *Agents) stopWasLost(s *session) error {
 	a.setHeldStop(s.ID, false)
 	a.approvals.endBatch(s.ID)
 	if a.goingOffline[s.ID] {
-		a.endTurn(s.Client, s.ID, nil, turnStopped)
+		a.endTurn(s.Client, s.ID, nil, turnStopped, false)
 		return a.endSession(s.Client, s.ID, a.o.Clock.Now())
 	}
 	_, err := a.stop(s.Client, s.ID, map[string]any{"stop_hook_active": true}, nil)

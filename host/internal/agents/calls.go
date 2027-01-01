@@ -73,7 +73,7 @@ func (a *Agents) watchCalls(w *api.Watch, id string, busy bool) (*api.CallConnec
 	// If this was the last link, no timer ran during its absence. Expire
 	// disconnected conversations before this device counts as present again.
 	if len(q.devices) == 0 {
-		if err := a.storage.tx(func(tx *sql.Tx) error { return q.advance(tx, a.o.Clock.Now().UnixMilli()) }); err != nil {
+		if err := a.storage.tx(func(tx *sql.Tx) error { return a.advanceCalls(tx, a.o.Clock.Now().UnixMilli()) }); err != nil {
 			return nil, err
 		}
 	}
@@ -159,8 +159,12 @@ func finishCall(tx *sql.Tx, state string) error {
 
 // Advance persisted deadlines on every connection and before every claim.
 // An unconfirmed claim must never count as a missed call.
-func (q *callQueue) advance(tx *sql.Tx, now int64) error {
-	if _, err := tx.Exec("UPDATE call_items SET state='queued' WHERE state='waiting' AND due<=?", now); err != nil {
+func (a *Agents) advanceCalls(tx *sql.Tx, now int64) error {
+	q := &a.calls
+	if err := a.releaseHeld(tx, now); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("UPDATE call_items SET state='queued' WHERE state='waiting' AND held=0 AND due<=?", now); err != nil {
 		return err
 	}
 	c, err := currentCall(tx)
@@ -194,7 +198,7 @@ func (a *Agents) updateCalls(joining *callDevice) error {
 	}
 	state := callState{Busy: q.busy()}
 	err := a.storage.tx(func(tx *sql.Tx) error {
-		if err := q.advance(tx, now.UnixMilli()); err != nil {
+		if err := a.advanceCalls(tx, now.UnixMilli()); err != nil {
 			return err
 		}
 		c, err := currentCall(tx)
@@ -221,6 +225,10 @@ func (a *Agents) updateCalls(joining *callDevice) error {
 			}
 			i.At, i.DueAt = callTime(at), callTime(due)
 			if i.State == "waiting" {
+				// A call held back past its time waits for its session to stop.
+				if due <= now.UnixMilli() {
+					due = now.Add(15 * time.Second).UnixMilli()
+				}
 				schedule(due)
 			}
 			if i.State == "active" && c != nil {
@@ -267,7 +275,7 @@ func (a *Agents) actOnCall(id string, d *callDevice, r api.CallAction, reply fun
 	q := &a.calls
 	now := a.o.Clock.Now()
 	err := a.storage.tx(func(tx *sql.Tx) error {
-		if err := q.advance(tx, now.UnixMilli()); err != nil {
+		if err := a.advanceCalls(tx, now.UnixMilli()); err != nil {
 			return err
 		}
 		switch r.Action {
@@ -308,7 +316,7 @@ func (a *Agents) actOnCall(id string, d *callDevice, r api.CallAction, reply fun
 			}
 			return nil
 		case "offer", "immediate":
-			return offerCall(tx, r, now)
+			return a.offerCall(tx, r, now)
 		case "ringing", "answered", "return", "missed", "ended", "snooze":
 			return acknowledgeCall(tx, id, r, now)
 		default:

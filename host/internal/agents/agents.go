@@ -128,6 +128,7 @@ func (a *Agents) Register(srv *api.Server) {
 	srv.Register("report_task", a.locked(api.Tool(reportTaskArgs{}, a.toolReportTask)))
 	srv.Register("save_handoff", a.locked(api.Tool(saveHandoffArgs{}, a.toolSaveHandoff)))
 	srv.Register("read_handoff", a.locked(api.Tool(readHandoffArgs{}, a.toolReadHandoff)))
+	srv.Register("call_user", a.locked(api.Tool(callUserArgs{}, a.toolCallUser)))
 	srv.SetHook(a.Hook)
 	srv.SetPeerWatch(a.watchPeers)
 	srv.SetChatWatch(a.watchChat)

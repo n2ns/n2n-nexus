@@ -444,6 +444,7 @@ func (a *Agents) stallPulse(id string, input, out map[string]any) error {
 	flag := func(name string) bool { v, _ := can[name].(bool); return v }
 	s.can = stallCan{flag("rescue"), flag("reopen"), flag("stop"), flag("replace"), flag("terminals")}
 	s.interrupted, _ = input["interrupted"].(bool)
+	ran := len(s.commands) > 0
 	if list, ok := input["terminals"].([]any); ok {
 		a.stallTerminals(s, list, now)
 		if awaiting, _ := input["awaiting"].(bool); !awaiting {
@@ -460,6 +461,9 @@ func (a *Agents) stallPulse(id string, input, out map[string]any) error {
 		if key, ok := key.(string); ok {
 			delete(s.commands, key)
 		}
+	}
+	if ran && len(s.commands) == 0 {
+		a.commandsEnded(id)
 	}
 	a.dropEndedCommands(id, s)
 	if err := a.stallDecide(id, session, s, now); err != nil {

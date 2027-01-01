@@ -289,6 +289,8 @@ Go 模块是仓库根目录的 `nexus`，所以 host 直接嵌入 `contract/`。
 
 设备通过 `watchCalls` 同步完整状态，通过 `presence` 报告占线。任一在线设备占线时不能领取呼叫。空闲时 `claim` 在事务中领取最早到期会话的全部到期事项。`call_line` 在一台 Host 上只允许一通。手机拿到成功响应才响铃，随后报告已响、接听、结束或未接。响铃中占线用 `return` 退回。挂断或未接只留未读。选“稍后”用 `snooze` 保存 5、10 或 30 分钟后重拨，到时仍占线就继续等。`seen` 可撤回待拨事项。断线和重启后从 SQLite 恢复。各状态的超时和重连语义见 `contract/errors.json` 的 `ActiveCall`。
 
+会话自己用 `call_user` 打电话（`host/internal/agents/call_user.go`）。`question` 立即入队，并带 `asked` 标记，直到用户对这个会话说话才清除；在那之前，同一轮不会再加一通。`whenDone` 把会话记入 `call_done`，之后由 host 在它每次停下时判断，不需要手机上的模型。派出的任务没完时不响。因为有新输入而被留住的停止，以及还有东西在跑的停止，先放入一条压着的事项（`held`），等下一次停下，最多分别等一分钟和 `stallCommandMs`（30 分钟）。还有什么在跑，Claude Code 看 `Stop` 的 `running` 列表（来自 `background_tasks` 和一次性的 `session_crons`），其他客户端看会话监控进程见到的命令；交代之前已经跑满 30 分钟的命令（如开发服务器）不算。满 30 分钟时会打，并说明还有东西在跑，登记保留到真正做完。手机对压着的一轮作出的判断只能提前结束等待。
+
 **聊天记录**。桌面 hook 在 `UserPromptSubmit` 时把用户文字放进 `user_prompt`。自动唤醒、子代理输入和结构化审批答复不进聊天。Host 从升级起把输入和每段结束时的回复写入 SQLite。多次补充输入各有编号，`turnId` 指向同一段回复。用户中断后输入仍在，未结束的轮次在 Host 重启时可能失去来源关联。
 
 在连接上发送 `{ id, watchChat: { after } }`，首次从 0 开始。每页最多 16 条，保存后用 `through` 取下一页，直到 `more` 为假，原连接随后推送 `chatDelta.event`。断线后从本机已保存的最新序号补读，按 Host 和 `seq` 去重。每台 Host 的所有会话合计保留最近 4096 条事件，删除会话时一并删除其记录。游标过旧或超前会收到 `gap: true` 和仍可读取的记录。协议见 `contract/errors.json`。

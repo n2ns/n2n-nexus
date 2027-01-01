@@ -295,6 +295,24 @@ describe("n2n-nexus hook, forwarding", () => {
         expect(await send({ hook_event_name: "UserPromptSubmit", prompt: wake })).not.toHaveProperty("user_prompt");
     });
 
+    it("says what a Claude session left running and that a prompt is not the user's", async () => {
+        const send = async (event: object) => {
+            fake.requests.length = 0;
+            await runHook(["claude", "--endpoint", fake.endpoint], JSON.stringify({ session_id: "s1", cwd: "/work", ...event }));
+            return (fake.requests[0].body as { input: Record<string, unknown> }).input;
+        };
+        const stop = { hook_event_name: "Stop", last_assistant_message: "Compiling" };
+        expect((await send({
+            ...stop, background_tasks: [{ id: "b1", type: "shell", status: "running", command: "make all" }, { id: "a1", type: "subagent", status: "running" }],
+            session_crons: [{ id: "c1", recurring: false, prompt: "look again" }, { id: "c2", recurring: true, prompt: "daily" }]
+        })).running).toEqual(["make all", "", ""]);
+        expect((await send({ ...stop, background_tasks: [] })).running).toEqual([]);
+        expect(await send(stop)).not.toHaveProperty("running");
+        const notice = await send({ hook_event_name: "UserPromptSubmit", prompt: "<task-notification>\n<task-id>b1</task-id>" });
+        expect(notice.background_prompt).toBe(true);
+        expect(notice).not.toHaveProperty("user_prompt");
+    });
+
     it.each(["PostToolUse", "PostToolUseFailure", "PostToolBatch"])("keeps %s tool payloads out of the host request", async event => {
         const input = { hook_event_name: event, session_id: "s1", cwd: "/work" };
         const payload = { tool_input: { command: "private" }, tool_input_digest: "a".repeat(64), error: "private", tool_calls: [{ tool_response: "private" }] };

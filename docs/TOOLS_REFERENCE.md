@@ -622,6 +622,21 @@ Read handoffs. Reading changes nothing and takes nothing over.
 
 Returns `{ project?, handoffs }`: without `handoffId` the unfinished ones of the project, last changed first, with `content` only when there is exactly one. When no project is given or known, those of all projects without their content.
 
+## Calling the user
+
+### `call_user`
+
+Ring the phone of your user. Finished, failed and blocked work reaches the user without it; give exactly one of the parameters.
+
+| Parameter | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `question` | string | no | What only the user can decide while you are in the middle of their work, read aloud to them. At most 2000 characters. |
+| `whenDone` | boolean | no | `true` as soon as the user asks for a call once the work is done. |
+
+Returns `{ status, note }`. `calling`: the question rings as soon as the line is free. `already_called`: this turn has already called the user, who has not answered; one matter rings once. `registered`: the host calls when the conversation stops with the work done or failed. It waits for tasks the conversation assigned and for things it started in the background, for the latter at most 30 minutes, and then says that they still run.
+
+Refused in a turn that only a meeting began, and for work on a task of another session: report `blocked` there.
+
 ## Maintenance
 
 ### `host_maintenance`
