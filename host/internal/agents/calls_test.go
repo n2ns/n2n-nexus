@@ -13,10 +13,10 @@ import (
 
 type phoneView struct {
 	Busy  bool
-	Items []struct{ ID, Session, Name, Computer, Client, State, Text, Reason, TurnID, TaskID, At, DueAt string }
+	Items []struct{ ID, Session, Name, Title, Computer, Client, State, Text, Reason, TurnID, TaskID, At, DueAt string }
 	Call  *struct {
-		ID, DeviceID, State, Session, Text string
-		ItemIDs                            []string
+		ID, DeviceID, State, Session, Title, Text string
+		ItemIDs                                   []string
 	}
 }
 type testPhone struct {
@@ -280,6 +280,23 @@ func TestCallLease(t *testing.T) {
 	p.action("ringing", "callId", second.ID)
 	h.at(92 * time.Second)
 	eq(t, p.action("presence", "busy", false).Items[0].State, "missed")
+}
+
+func TestCallTitle(t *testing.T) {
+	for _, tc := range []struct{ sessionTitle, want string }{
+		{"", "Check worker"},
+		{"Review", "Review"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			h := start(t)
+			h.hook("codex", "SessionStart", "worker")
+			h.hook("codex", "SessionStart", "owner", map[string]any{"title": tc.sessionTitle})
+			dispatchForCall(t, h, "owner", "worker")("blocked")
+			p, v := dialPhone(t, h, "p", false)
+			eq(t, v.Items[0].Title, tc.want)
+			eq(t, p.action("claim", "busy", false).Call.Title, tc.want)
+		})
+	}
 }
 
 func TestCallBlocked(t *testing.T) {

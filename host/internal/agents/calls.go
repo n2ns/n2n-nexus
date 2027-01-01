@@ -208,8 +208,11 @@ func (a *Agents) updateCalls(joining *callDevice) error {
 				schedule(c.expires)
 			}
 		}
-		rows, err := tx.Query(`SELECT i.id,i.session_id,s.name,s.title,s.hostname,s.client,i.reason,i.text,i.at,i.due,i.state,i.turn_id,i.task_id
-			FROM call_items i JOIN agent_sessions s ON s.id=i.session_id WHERE i.state!='seen' ORDER BY i.due,i.rowid`)
+		rows, err := tx.Query(`SELECT i.id,i.session_id,s.name,
+			CASE WHEN s.title='' AND json_valid(t.metadata) THEN COALESCE(json_extract(t.metadata,'$.title'),'') ELSE s.title END,
+			s.hostname,s.client,i.reason,i.text,i.at,i.due,i.state,i.turn_id,i.task_id
+			FROM call_items i JOIN agent_sessions s ON s.id=i.session_id
+			LEFT JOIN tasks t ON t.id=i.task_id WHERE i.state!='seen' ORDER BY i.due,i.rowid`)
 		state.Items, err = store.Append([]callItem{}, rows, err, func(rows *sql.Rows) (callItem, error) {
 			var i callItem
 			var at, due int64
