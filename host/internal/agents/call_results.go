@@ -88,6 +88,12 @@ func (a *conversationStore) taskCallResult(tx *sql.Tx, task string, now time.Tim
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	if reason != "blocked" {
+		// The phone may still be ringing about the block that is over.
+		if _, err := tx.Exec("UPDATE call_items SET state='banner' WHERE id=? AND reason='blocked' AND "+unanswered, key); err != nil {
+			return err
+		}
+	}
 	if pending && reason != "blocked" || len(reports) == 0 {
 		_, err = tx.Exec("DELETE FROM call_items WHERE id=? AND (state IN ('waiting','queued','banner') OR state='missed' AND reason='blocked')", key)
 		return err

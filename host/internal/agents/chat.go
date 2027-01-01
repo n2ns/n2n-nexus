@@ -19,6 +19,8 @@ type chatInput struct {
 	RequestID     string   `json:"requestId,omitempty"`
 	ReplyInWindow bool     `json:"replyInWindow,omitempty"`
 	Said          *howSaid `json:"said,omitempty"`
+	// Report: the message is the report of a task this session gave out.
+	Report bool `json:"report,omitempty"`
 }
 
 // howSaid is how the user said the words of a message, and what they belong to. A program of the user gives it.
@@ -101,7 +103,7 @@ func (d *deliveryState) observe(id string, b batch) {
 				r.source("agent")
 			}
 			if !slices.ContainsFunc(r.Received, func(in chatInput) bool { return in.MessageID == m.ID }) {
-				r.Received = append(r.Received, chatInput{m.ID, m.Kind, m.FromID, m.RequestID, m.ReplyInWindow, m.Said})
+				r.Received = append(r.Received, chatInput{m.ID, m.Kind, m.FromID, m.RequestID, m.ReplyInWindow, m.Said, m.Report != nil})
 			}
 		}
 	}

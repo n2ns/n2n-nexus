@@ -376,7 +376,7 @@ func (a *approvalState) settle(id, agentID, event string, input map[string]any) 
 }
 
 // approve answers an approval from a link (approve in contract/errors.json).
-func (a *Agents) approve(id string, allow bool, message string, answers map[string]string) (int, any) {
+func (a *Agents) approve(phone bool, id string, allow bool, message string, answers map[string]string) (int, any) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	refuse := func(status int, text string) (int, any) {
@@ -391,7 +391,9 @@ func (a *Agents) approve(id string, allow bool, message string, answers map[stri
 	case p.Kind == "question" && allow && len(answers) == 0:
 		return refuse(400, "A question needs answers")
 	}
-	a.usedPhone()
+	if phone {
+		a.usedPhone()
+	}
 	// The session sees it as the result of its call, so it has to say who refused and whose words these are.
 	if !allow && message != "" {
 		message = fmt.Sprintf(a.o.Contract.Hook.Texts.ApprovalDeniedWith, message)
@@ -406,6 +408,7 @@ func (a *Agents) approve(id string, allow bool, message string, answers map[stri
 		answer["answers"] = answers
 	}
 	a.approvals.closeApproval(p, goneAnswered, map[string]any{"approval": answer})
+	a.withdrawApprovals(p.Session)
 	return 200, map[string]any{"ok": true}
 }
 

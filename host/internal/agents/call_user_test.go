@@ -204,7 +204,7 @@ func TestCallAnswerByMatter(t *testing.T) {
 	h.direct("phone", "send", map[string]any{"to": "claude:a", "text": "Go on", "requestId": "2"})
 	eq(t, len(p.action("presence", "busy", false).Items), 0)
 	prompt(h, "claude", "a", "Typed")
-	h.direct("phone", "send", map[string]any{"to": "claude:a", "text": "Spoken", "requestId": "3"})
+	say(p, "phone", "claude:a")
 	callUser(t, h, "claude", "a", map[string]any{"question": "Three?"}, "calling")
 	eq(t, p.action("claim", "busy", false).Call.Text, "Three?")
 }

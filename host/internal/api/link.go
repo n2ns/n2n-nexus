@@ -113,7 +113,7 @@ func (s *Server) SetTaskWatch(fn TaskWatchFunc) {
 type WatchFunc func(*Watch) (func(), error)
 
 // AnswerStallFunc takes the user's choice about a stalled session and returns the status and body.
-type AnswerStallFunc func(stall, action, client string) (int, any)
+type AnswerStallFunc func(phone bool, stall, action, client string) (int, any)
 
 func (s *Server) SetStallWatch(fn WatchFunc) {
 	s.mu.Lock()
@@ -128,7 +128,7 @@ func (s *Server) SetAnswerStall(fn AnswerStallFunc) {
 }
 
 // ApproveFunc answers a pending request and returns the status and body.
-type ApproveFunc func(approval string, allow bool, message string, answers map[string]string) (int, any)
+type ApproveFunc func(phone bool, approval string, allow bool, message string, answers map[string]string) (int, any)
 
 func (s *Server) SetMeetingWatch(fn WatchFunc) {
 	s.mu.Lock()
@@ -164,8 +164,12 @@ func (s *Server) SetApprove(fn ApproveFunc) {
 }
 
 // Frame says which frame of which link a request came in: links count up as
-// they open, frames as they arrive. Zero: a request over HTTP.
-type Frame struct{ Link, N int64 }
+// they open, frames as they arrive. Zero: a request over HTTP. Phone: the link
+// watches the calls, which only a phone does. A computer's own client does not.
+type Frame struct {
+	Link, N int64
+	Phone   bool
+}
 
 type frameKey struct{}
 
@@ -285,7 +289,7 @@ func (l *Link) Receive(raw []byte) error {
 	}
 	s := l.s
 	l.frames++
-	ctx := WithFrame(l.ctx, Frame{l.id, l.frames})
+	ctx := WithFrame(l.ctx, Frame{l.id, l.frames, l.calls != nil})
 	var req linkRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return err
@@ -494,7 +498,7 @@ func (l *Link) approve(id int64, raw json.RawMessage) {
 		l.push(linkAnswer{id, 501, errorBody("Approval unavailable")})
 		return
 	}
-	status, body := fn(req.Approval, *req.Allow, req.Message, req.Answers)
+	status, body := fn(l.calls != nil, req.Approval, *req.Allow, req.Message, req.Answers)
 	l.push(linkAnswer{id, status, body})
 }
 
@@ -517,7 +521,7 @@ func (l *Link) answerStall(id int64, raw json.RawMessage) {
 		l.push(linkAnswer{id, 501, errorBody("Stalls unavailable")})
 		return
 	}
-	status, body := fn(req.Stall, req.Action, req.Client)
+	status, body := fn(l.calls != nil, req.Stall, req.Action, req.Client)
 	l.push(linkAnswer{id, status, body})
 }
 

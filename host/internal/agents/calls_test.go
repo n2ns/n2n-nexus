@@ -361,9 +361,14 @@ func TestCallAnsweredLease(t *testing.T) {
 	p.conn.CloseNow()
 	h.restart()
 	h.at(2 * time.Minute)
-	_, view := dialPhone(t, h, "p", false)
+	p, view := dialPhone(t, h, "p", false)
 	eq(t, view.Busy, false)
-	eq(t, len(view.Items), 0)
+	// The line broke before the phone could say what the user has heard.
+	eq(t, len(view.Items), 1)
+	eq(t, view.Items[0].State, "banner")
+	eq(t, view.Items[0].Rung, true)
+	h.at(time.Hour)
+	p.send("callAction", noClaim, 409)
 }
 
 func TestCallTimer(t *testing.T) {

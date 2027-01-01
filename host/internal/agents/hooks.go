@@ -102,6 +102,8 @@ func (a *Agents) Hook(ctx context.Context, client string, input map[string]any) 
 	out, w, err := a.hook(ctx, client, input)
 	if err == nil {
 		a.stallEvent(client, input)
+		session, _ := input["session_id"].(string)
+		a.withdrawApprovals(sessionKey(client, session))
 	}
 	if err == nil && w == nil {
 		out = a.offerMonitor(client, input, out)

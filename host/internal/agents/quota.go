@@ -103,7 +103,7 @@ func (a *Agents) quotaOver(id, why string) {
 		if !slices.Contains(q.sessions, id) {
 			continue
 		}
-		n, err := store.Affected(a.storage.db().ExecContext(bg, "UPDATE call_items SET state='seen' WHERE id=? AND state NOT IN ('active','seen')", q.key()))
+		n, err := store.Affected(a.storage.db().ExecContext(bg, "UPDATE call_items SET state='seen' WHERE id=? AND state!='seen' AND "+takeable, q.key()))
 		a.logErr("quota call", err)
 		if n > 0 {
 			a.storage.logCall(q.key(), "taken back: %s", why)
@@ -112,9 +112,9 @@ func (a *Agents) quotaOver(id, why string) {
 	}
 }
 
-// expireQuota takes back the calls that no phone took before the quota came back.
+// expireQuota takes back the calls that the user has not answered when the quota comes back.
 func (a *Agents) expireQuota(tx *sql.Tx, now int64) error {
-	_, err := tx.Exec(`UPDATE call_items SET state='seen' WHERE id LIKE 'quota:%' AND state IN ('waiting','queued')
+	_, err := tx.Exec(`UPDATE call_items SET state='seen' WHERE id LIKE 'quota:%' AND (state IN ('waiting','queued') OR `+unanswered+`)
 		AND CAST(replace(id, rtrim(id,'0123456789'), '') AS INTEGER)*1000<=?`, now)
 	return err
 }

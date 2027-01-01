@@ -64,7 +64,7 @@ func TestStalledCommand(t *testing.T) {
 	eq(t, h.calls(), 1)
 	// A banner: a long command does not ring.
 	eq(t, h.count("SELECT COUNT(*) FROM call_items WHERE id LIKE 'stall:%' AND state = 'banner'"), 1)
-	status, _ := h.ag.answerStall(items[0].ID, "stop", "")
+	status, _ := h.ag.answerStall(false, items[0].ID, "stop", "")
 	eq(t, status, 200)
 	eq(t, h.calls(), 0)
 	actions := h.pulses("a", 31*time.Minute, 31*time.Minute, can)
@@ -133,9 +133,9 @@ func TestStalledSessionWithoutRescueIsCalledAndReplaced(t *testing.T) {
 	eq(t, len(items), 1)
 	// The kind of the session first, and only what its computer has.
 	eq(t, strings.Join(items[0].Clients, ","), "claude,codex")
-	status, _ := h.ag.answerStall(items[0].ID, "replace", "pi")
+	status, _ := h.ag.answerStall(false, items[0].ID, "replace", "pi")
 	eq(t, status, 400)
-	status, _ = h.ag.answerStall(items[0].ID, "replace", "codex")
+	status, _ = h.ag.answerStall(false, items[0].ID, "replace", "codex")
 	eq(t, status, 200)
 	actions := h.pulses("a", 11*time.Minute, 11*time.Minute, can)
 	eq(t, len(actions), 1)

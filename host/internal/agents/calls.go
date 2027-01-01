@@ -222,6 +222,10 @@ func (a *Agents) advanceCalls(tx *sql.Tx, now int64) error {
 	if _, err := tx.Exec("UPDATE call_items SET state='queued' WHERE state='waiting' AND held=0 AND due<=?", now); err != nil {
 		return err
 	}
+	// What it was about was answered elsewhere, or is over.
+	if _, err := tx.Exec("DELETE FROM call_line WHERE state!='answered' AND NOT EXISTS(SELECT 1 FROM call_items WHERE state='active')"); err != nil {
+		return err
+	}
 	c, err := currentCall(tx)
 	if err != nil || c == nil || now < c.expires {
 		return err
@@ -233,7 +237,8 @@ func (a *Agents) advanceCalls(tx *sql.Tx, now int64) error {
 		return finishCall(tx, "missed")
 	case "answered":
 		if q.devices[c.DeviceID] == nil {
-			return finishCall(tx, "seen")
+			// What the user has heard is not known.
+			return finishCall(tx, "banner")
 		}
 	}
 	return nil
@@ -403,7 +408,9 @@ func (a *Agents) actOnCall(id string, d *callDevice, r api.CallAction, reply fun
 	}
 	switch r.Action {
 	case "answered", "snooze", "seen":
-		a.usedPhone()
+		if !r.Auto {
+			a.usedPhone()
+		}
 	}
 	switch r.Action {
 	case "seen":

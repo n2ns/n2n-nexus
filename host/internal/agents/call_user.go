@@ -183,12 +183,19 @@ const pendingCheck = "session_id=? AND notified_at IS NULL AND json_extract(data
 
 // settle removes what the user has decided; an item of the call that goes on stays until its end.
 func settle(tx *sql.Tx, where string, args ...any) error {
-	if _, err := tx.Exec("UPDATE call_items SET asked=4 WHERE state='active' AND "+where, args...); err != nil {
+	if _, err := tx.Exec("UPDATE call_items SET asked=4 WHERE NOT "+takeable+" AND "+where, args...); err != nil {
 		return err
 	}
-	_, err := tx.Exec("DELETE FROM call_items WHERE state!='active' AND "+where, args...)
+	_, err := tx.Exec("DELETE FROM call_items WHERE "+takeable+" AND "+where, args...)
 	return err
 }
+
+// unanswered: the item is in a call that the user has not answered yet. It can still be taken out, and
+// advanceCalls ends a call that has lost its last item. takeable: no call the user has answered is about it.
+const (
+	unanswered = "(state='active' AND EXISTS(SELECT 1 FROM call_line WHERE state!='answered'))"
+	takeable   = "(state!='active' OR " + unanswered + ")"
+)
 
 // undecided: the user has to answer the item; having seen or heard it is no answer.
 const undecided = "(asked=1 OR asked=0 AND held=0 AND task_id!='' AND reason='blocked')"
@@ -251,7 +258,7 @@ func (a *Agents) userSpoke(id, answers string) {
 			return err
 		}
 		rows, err := tx.Query(`SELECT id FROM call_items WHERE session_id=?1 AND (?2='' OR id=?2 OR turn_id=?2) AND (asked BETWEEN 1 AND 3 OR `+undecided+`
-			OR held=0 AND snoozed=0 AND state IN ('waiting','queued') AND id NOT LIKE 'stall:%' AND id NOT LIKE 'quota:%')`, id, answers)
+			OR held=0 AND (snoozed=0 AND state IN ('waiting','queued') OR `+unanswered+`) AND id NOT LIKE 'stall:%' AND id NOT LIKE 'quota:%')`, id, answers)
 		keys, err := store.Append([]string{}, rows, err, store.ScanString)
 		if err != nil {
 			return err
@@ -264,7 +271,8 @@ func (a *Agents) userSpoke(id, answers string) {
 				return err
 			}
 			if _, err := tx.Exec(`UPDATE call_items SET asked=CASE WHEN asked IN (1,3) THEN 2 ELSE asked END,
-				state=CASE WHEN state='active' THEN state ELSE 'seen' END WHERE id=?`, key); err != nil {
+				rung=MAX(rung,state='active' AND EXISTS(SELECT 1 FROM call_line WHERE state='ringing')),
+				state=CASE WHEN `+takeable+` THEN 'seen' ELSE state END WHERE id=?`, key); err != nil {
 				return err
 			}
 		}
@@ -532,10 +540,12 @@ func (a *Agents) commandsEnded(id string) {
 }
 
 // releaseHeld rings for the calls whose session did not go on, and says once, without ringing, that
-// something still runs after the limit. A working session's next stop decides instead.
+// something still runs after the limit. A working session's next stop decides instead, also when its
+// connection was lost or the host has started anew: it comes back, or its end is reported (exitCall).
 func (a *Agents) releaseHeld(tx *sql.Tx, now int64) error {
 	rows, err := tx.Query(`SELECT id,session_id,held FROM call_items WHERE held!=0 AND due<=?
-		AND session_id NOT IN (SELECT id FROM session_states WHERE status='working')`, now)
+		AND (id='exit:'||session_id OR session_id NOT IN (
+			SELECT id FROM session_states WHERE status='working' OR stale_from='working' OR NOT has_runtime))`, now)
 	type heldCall struct {
 		id, session string
 		held        int

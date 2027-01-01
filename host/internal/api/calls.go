@@ -18,6 +18,8 @@ type CallAction struct {
 	Reason       string   `json:"reason"`
 	Immediate    bool     `json:"immediate"`
 	Merge        bool     `json:"merge"`
+	// Auto: an open page reported it by itself; the user has not touched the phone.
+	Auto bool `json:"auto"`
 }
 
 type CallConnection struct {

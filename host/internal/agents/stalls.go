@@ -200,12 +200,12 @@ func (a *Agents) stallCall(reason, key, id, text string, now time.Time, args ...
 	a.notifyCalls()
 }
 
-// withdrawCall takes back a call that has not rung yet.
+// withdrawCall takes back a call that the user has not answered.
 func (a *Agents) withdrawCall(key string) {
 	if key == "" {
 		return
 	}
-	n, err := store.Affected(a.storage.db().ExecContext(bg, "DELETE FROM call_items WHERE id = ? AND state IN ('waiting','queued','banner')", key))
+	n, err := store.Affected(a.storage.db().ExecContext(bg, "DELETE FROM call_items WHERE id = ? AND (state IN ('waiting','queued','banner') OR "+unanswered+")", key))
 	a.logErr("stall call", err)
 	if n > 0 {
 		a.storage.logCall(key, "taken back: it is over")
@@ -377,7 +377,7 @@ func (a *Agents) stallWork(id string) (string, error) {
 }
 
 // answerStall takes what the user chose on the phone (answerStall in contract/errors.json).
-func (a *Agents) answerStall(stall, action, client string) (int, any) {
+func (a *Agents) answerStall(phone bool, stall, action, client string) (int, any) {
 	a.mu.Lock()
 	defer a.unlockAndNotifyPeers()
 	refuse := func(status int, text string) (int, any) {
@@ -398,7 +398,9 @@ func (a *Agents) answerStall(stall, action, client string) (int, any) {
 	if client != "" && (action != "replace" || !slices.Contains(i.Clients, client)) {
 		return refuse(400, "This item cannot be taken over by that client")
 	}
-	a.usedPhone()
+	if phone {
+		a.usedPhone()
+	}
 	s := a.stallOf(i.Session)
 	state := ""
 	switch action {
@@ -547,6 +549,22 @@ func (a *Agents) stallTerminals(s *stallSession, list []any, now time.Time) {
 	maps.DeleteFunc(s.commands, func(key string, c *stallCommand) bool { return c.terminal != "" && !seen[key] })
 }
 
+// withdrawApprovals takes back the calls about approvals of the session that are answered or gone (mu held).
+func (a *Agents) withdrawApprovals(id string) {
+	s := a.stalls.sessions[id]
+	if s == nil {
+		return
+	}
+	for key := range s.approval {
+		approval := strings.TrimPrefix(key, "stall:"+id+":approval:")
+		if approval == "codex" && !s.awaiting.IsZero() || a.approvals.findApproval(approval) != nil {
+			continue
+		}
+		a.withdrawCall(key)
+		delete(s.approval, key)
+	}
+}
+
 func (a *Agents) stallDecide(id string, session *session, s *stallSession, now time.Time) error {
 	texts := a.o.Contract.Hook.Texts
 	quiet := ms(a.o.Contract.Hook.Timing.StallQuietMs)
@@ -571,12 +589,7 @@ func (a *Agents) stallDecide(id string, session *session, s *stallSession, now t
 			a.stallCall("blocked", key, id, texts.StallApprovalCall, now)
 		}
 	}
-	for key := range s.approval {
-		if !asked[key] {
-			a.withdrawCall(key)
-			delete(s.approval, key)
-		}
-	}
+	a.withdrawApprovals(id)
 	if len(asked) > 0 {
 		s.active = now
 		return nil

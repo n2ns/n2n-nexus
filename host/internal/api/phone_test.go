@@ -86,7 +86,7 @@ func TestPhoneLink(t *testing.T) {
 		}
 		ask(`"`+tc.name+`":{}`, 400, "")
 	}
-	s.SetApprove(func(id string, allow bool, message string, answers map[string]string) (int, any) {
+	s.SetApprove(func(_ bool, id string, allow bool, message string, answers map[string]string) (int, any) {
 		if id == "gone" {
 			return 410, errorBody("gone")
 		}

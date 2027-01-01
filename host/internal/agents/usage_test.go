@@ -90,7 +90,7 @@ func TestUsageLeavesOutWaitingForTheUser(t *testing.T) {
 		"approval": map[string]any{"kind": "tool", "via": "approve", "tool": "Bash", "input": map[string]any{}, "truncated": false, "questions": []any{}}})
 	h.until("the request", func() bool { h.ag.mu.Lock(); defer h.ag.mu.Unlock(); return len(h.ag.approvals.asked) == 1 })
 	h.at(31 * time.Minute)
-	h.ag.approve("x", true, "", nil)
+	h.ag.approve(false, "x", true, "", nil)
 	ask.wait(t)
 	h.hook("claude", "PostToolUse", "a", map[string]any{"tool_name": "Bash"})
 	h.at(33 * time.Minute)
