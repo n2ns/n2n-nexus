@@ -64,6 +64,12 @@ async function startFakeDaemon(): Promise<FakeDaemon> {
         req.setEncoding("utf8").on("data", (chunk) => { raw += chunk; });
         req.on("end", () => {
             const body = JSON.parse(raw) as Record<string, unknown>;
+            // A monitor also reports the usage of the models, at times of its own: usage.test.ts has that.
+            if ((body.input as { hook_event_name?: string } | undefined)?.hook_event_name === "UsageReport") {
+                res.writeHead(200, { "Content-Type": "application/json" });
+                res.end(JSON.stringify({ output: null }));
+                return;
+            }
             fake.requests!.push({ url: req.url ?? "", body });
             const reply = fake.respond!(body);
             const timer = setTimeout(() => {
