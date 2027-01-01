@@ -153,7 +153,7 @@ func (a *Agents) stallEvent(client string, input map[string]any) {
 		clearCommands()
 		if kind, _ := input["error"].(string); agent == "" && (kind == "rate_limit" || kind == "billing_error") && s.quota == "" {
 			s.quota = "stall:" + id + ":quota:" + uuid.NewString()
-			a.stallCall("blocked", s.quota, id, a.o.Contract.Hook.Texts.StallQuotaCall, now)
+			a.stallCall(s.quota, id, a.o.Contract.Hook.Texts.StallQuotaCall, now)
 		}
 	}
 	s.active = now
@@ -181,8 +181,8 @@ func (a *Agents) stallEnded(id string) {
 	a.dropStalls("session_id = ? AND state != 'replacing'", id)
 }
 
-// stallCall queues the call ("blocked") or banner about a stalled session; %s in text is its name.
-func (a *Agents) stallCall(reason, key, id, text string, now time.Time, args ...any) {
+// stallCall queues the call about a stalled session; %s in text is its name.
+func (a *Agents) stallCall(key, id, text string, now time.Time, args ...any) {
 	s, err := getSession(a.storage.db(), id)
 	if err != nil || s == nil {
 		a.logErr("stall call", err)
@@ -190,12 +190,8 @@ func (a *Agents) stallCall(reason, key, id, text string, now time.Time, args ...
 	}
 	text = fmt.Sprintf(text, append([]any{cmp.Or(s.Title, s.Name)}, args...)...)
 	a.logErr("stall call", a.storage.tx(func(tx *sql.Tx) error {
-		state := "queued"
-		if reason == "banner" {
-			state = "banner"
-		}
-		a.storage.logCall(key, "%s for %s", state, id)
-		return enqueueResult(tx, key, id, "", "", reason, text, now, now, state)
+		a.storage.logCall(key, "queued for %s", id)
+		return enqueueResult(tx, key, id, "", "", "blocked", text, now, now, "queued")
 	}))
 	a.notifyCalls()
 }
@@ -354,12 +350,8 @@ func (a *Agents) addStall(id, kind string, command, commandID string, since time
 		return
 	}
 	a.publishStall(stall)
-	// A long command does not need the user, a session that does not respond does.
-	reason := "blocked"
-	if kind == stallCommandKind {
-		reason = "banner"
-	}
-	a.stallCall(reason, "stall:"+stall, id, text, a.o.Clock.Now(), args...)
+	// A command that hangs is found no other way, so it rings like a session that does not respond.
+	a.stallCall("stall:"+stall, id, text, a.o.Clock.Now(), args...)
 }
 
 // stallWork is what the session was doing: its accepted task, else the user's last words to it.
@@ -578,7 +570,7 @@ func (a *Agents) stallDecide(id string, session *session, s *stallSession, now t
 		asked[key] = true
 		if !s.approval[key] && now.Sub(p.asked) >= quiet {
 			s.approval[key] = true
-			a.stallCall("blocked", key, id, texts.StallApprovalCall, now)
+			a.stallCall(key, id, texts.StallApprovalCall, now)
 		}
 	}
 	if !s.awaiting.IsZero() {
@@ -586,7 +578,7 @@ func (a *Agents) stallDecide(id string, session *session, s *stallSession, now t
 		asked[key] = true
 		if !s.approval[key] && now.Sub(s.awaiting) >= quiet {
 			s.approval[key] = true
-			a.stallCall("blocked", key, id, texts.StallApprovalCall, now)
+			a.stallCall(key, id, texts.StallApprovalCall, now)
 		}
 	}
 	a.withdrawApprovals(id)

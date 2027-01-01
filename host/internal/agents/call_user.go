@@ -457,7 +457,7 @@ func (a *Agents) stoppedWork(t *endedTurn, background []any, known, goesOn, quot
 			wait("tasks it gave out are open")
 		case len(running) > 0:
 			wait("something it started still runs")
-			held, due = callStillRunning, now.Add(ms(a.o.Contract.Hook.Timing.StallCommandMs))
+			held, due = callStillRunning, now.Add(ms(a.o.Contract.Hook.Timing.CallRunningMs))
 			// The limit counts from the first stop, or a session that looks in now and then would never reach it.
 			var first sql.NullInt64
 			if err := tx.QueryRow("SELECT MIN(due) FROM call_items WHERE held=? AND session_id=?", callStillRunning, t.Session).Scan(&first); err != nil {
@@ -526,7 +526,7 @@ func (a *conversationStore) requestedCall(tx *sql.Tx, key, session, task, turn, 
 // than a command may before the user asked for the call, such as a development server, is not what the
 // work waits for; a younger one can be the work itself.
 func (a *Agents) stillRuns(id string, background []any, known bool, since int64) []string {
-	since -= int64(a.o.Contract.Hook.Timing.StallCommandMs)
+	since -= int64(a.o.Contract.Hook.Timing.CallRunningMs)
 	commands := map[string]*stallCommand{}
 	if s := a.stalls.sessions[id]; s != nil {
 		commands = s.commands
@@ -607,7 +607,7 @@ func (a *Agents) releaseHeld(tx *sql.Tx, now int64) error {
 			}
 			continue
 		}
-		limit := a.o.Contract.Hook.Timing.StallCommandMs
+		limit := a.o.Contract.Hook.Timing.CallRunningMs
 		n, err := store.Affected(tx.Exec(`INSERT OR REPLACE INTO call_items(id,session_id,task_id,turn_id,reason,text,at,due,state)
 			SELECT ?,i.session_id,'',i.turn_id,'banner',? || i.text,?,?,'banner' FROM call_items i JOIN call_done d ON d.session_id=i.session_id
 			WHERE i.id=? AND d.told=0`, "running:"+c.session, a.o.Contract.Hook.Texts.CallStillRunning, now, now, c.id))

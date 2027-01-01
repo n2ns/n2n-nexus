@@ -59,7 +59,8 @@
     "staleSessionMs": 1800000,
     "assignmentAcceptMs": 120000,
     "stallQuietMs": 600000,
-    "stallCommandMs": 1800000
+    "stallCommandMs": 900000,
+    "callRunningMs": 1800000
   },
   "limits": {
     "maxMessageChars": 32000,

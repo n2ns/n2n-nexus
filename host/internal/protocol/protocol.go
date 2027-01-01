@@ -136,6 +136,7 @@ type Hook struct {
 		AssignmentAcceptMs    int64 `json:"assignmentAcceptMs"`
 		StallQuietMs          int64 `json:"stallQuietMs"`
 		StallCommandMs        int64 `json:"stallCommandMs"`
+		CallRunningMs         int64 `json:"callRunningMs"`
 	} `json:"timing"`
 	Limits struct {
 		MaxMessageChars  int `json:"maxMessageChars"`

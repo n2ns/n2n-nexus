@@ -54,16 +54,16 @@ func TestStalledCommand(t *testing.T) {
 	h.hook("claude", "UserPromptSubmit", "a", map[string]any{"user_prompt": "build"})
 	h.hook("claude", "PreToolUse", "a", map[string]any{"tool_name": "Bash", "tool_use_id": "t1", "command": "make all"})
 	can := map[string]any{"can": map[string]any{"stop": true}}
-	h.pulses("a", 0, 29*time.Minute, can)
+	h.pulses("a", 0, 14*time.Minute, can)
 	eq(t, len(h.stalls()), 0)
-	h.pulses("a", 29*time.Minute, 31*time.Minute, can)
+	h.pulses("a", 14*time.Minute, 31*time.Minute, can)
 	items := h.stalls()
 	eq(t, len(items), 1)
 	eq(t, items[0].Command, "make all")
 	eq(t, len(items[0].Actions), 2)
 	eq(t, h.calls(), 1)
-	// A banner: a long command does not ring.
-	eq(t, h.count("SELECT COUNT(*) FROM call_items WHERE id LIKE 'stall:%' AND state = 'banner'"), 1)
+	// It rings.
+	eq(t, h.count("SELECT COUNT(*) FROM call_items WHERE id LIKE 'stall:%' AND state = 'queued'"), 1)
 	status, _ := h.ag.answerStall(false, items[0].ID, "stop", "")
 	eq(t, status, 200)
 	eq(t, h.calls(), 0)
