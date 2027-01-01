@@ -14,6 +14,7 @@ import (
 type phoneItem struct {
 	ID, Session, Name, Title, Computer, Client, State, Text, Reason, TurnID, TaskID, At, DueAt string
 	Open, Rung, Seen                                                                           bool
+	Options                                                                                    []string
 }
 type phoneView struct {
 	Busy  bool

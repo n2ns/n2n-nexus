@@ -1,0 +1,98 @@
+package agents
+
+import (
+	"encoding/json"
+	"slices"
+	"testing"
+	"time"
+)
+
+// offered are the options of the only item, in the list and in the call.
+func offered(t *testing.T, v phoneView) []string {
+	t.Helper()
+	eq(t, len(v.Items), 1)
+	if v.Call != nil {
+		eq(t, slices.Equal(v.Call.Items[0].Options, v.Items[0].Options), true)
+	}
+	return v.Items[0].Options
+}
+
+func choose(text string, options ...string) map[string]any {
+	return map[string]any{"question": text, "options": options}
+}
+
+// The user gets the words of the session on the buttons, and the session gets the words on the one they tap.
+func TestQuestionOptions(t *testing.T) {
+	h := start(t)
+	h.hook(direct, "SessionStart", "phone")
+	p, _ := dialPhone(t, h, "p", false)
+	options := []string{"1 直接删（推荐）", "2 先备份 \"a\" & <b>,\n再删"}
+	prompt(h, "codex", "a", "Move it")
+	callUser(t, h, "codex", "a", choose("Delete it?", options...), "calling")
+	h.hook("codex", "Stop", "a", said("Delete it?"))
+	h.restart()
+	p, v := dialPhone(t, h, "p", false)
+	eq(t, slices.Equal(offered(t, v), options), true)
+	h.at(5 * time.Minute)
+	v = p.action("claim", "busy", false)
+	eq(t, slices.Equal(offered(t, v), options), true)
+	p.action("answered", "callId", v.Call.ID)
+	h.direct("phone", "send", map[string]any{"to": "codex:a", "text": options[1], "requestId": "1", "replyInWindow": true, "said": map[string]any{"input": "button", "answers": v.Items[0].ID}})
+	eq(t, len(p.action("ended", "callId", v.Call.ID).Items), 0)
+	contains(t, h.wokenText("a", h.openHook("codex", texts0BackgroundWait(), "a").wait(t)), "\n"+options[1]+"\n")
+}
+
+// A question that is asked again keeps its options unless the session gives others.
+func TestQuestionOptionsAgain(t *testing.T) {
+	h := start(t)
+	p, _ := dialPhone(t, h, "p", false)
+	prompt(h, "claude", "a", "Move it")
+	callUser(t, h, "claude", "a", choose("Delete it?", "Yes", "No"), "calling")
+	h.hook("claude", "Stop", "a", finished("Delete it?"))
+	id := p.action("presence", "busy", false).Items[0].ID
+	for _, c := range []struct {
+		given any
+		want  []string
+	}{{nil, []string{"Yes", "No"}}, {[]string{"Keep", "Drop"}, []string{"Keep", "Drop"}}, {[]string{}, nil}} {
+		prompt(h, "claude", "a", "Why?")
+		stopAsked(t, h, "a", "Nobody reads it", "elete it")
+		args := again("Shall I delete it?")
+		if c.given != nil {
+			args["options"] = c.given
+		}
+		callUser(t, h, "claude", "a", args, "calling")
+		stopHeld(h, "a", "Asked")
+		v := p.action("presence", "busy", false)
+		eq(t, v.Items[0].ID, id)
+		if got := offered(t, v); !slices.Equal(got, c.want) {
+			t.Fatalf("got %q, want %q", got, c.want)
+		}
+	}
+}
+
+// Other words in the same turn are the question now: the options of the earlier words do not fit them.
+func TestQuestionOptionsOfNewWords(t *testing.T) {
+	h := start(t)
+	p, _ := dialPhone(t, h, "p", false)
+	prompt(h, "claude", "a", "Move it")
+	callUser(t, h, "claude", "a", choose("Delete it?", "Yes", "No"), "calling")
+	callUser(t, h, "claude", "a", choose("Which one?", "Old", "New"), "calling")
+	eq(t, slices.Equal(offered(t, p.action("presence", "busy", false)), []string{"Old", "New"}), true)
+	callUser(t, h, "claude", "a", ask("What name?"), "calling")
+	eq(t, len(offered(t, p.action("presence", "busy", false))), 0)
+	// A phone that knows no options sees what it saw before.
+	raw, err := json.Marshal(h.ag.calls.previous.Items[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	notContains(t, string(raw), "options")
+}
+
+func TestOptionsNeedAQuestion(t *testing.T) {
+	h := start(t)
+	prompt(h, "claude", "a", "Move it")
+	eq(t, h.claude("a", "call_user", map[string]any{"whenDone": true, "options": []string{"Yes"}}).status, 400)
+	for _, bad := range [][]string{{" "}, {""}, {"Yes", "Yes"}} {
+		eq(t, h.claude("a", "call_user", choose("Delete it?", bad...)).status, 400)
+	}
+}

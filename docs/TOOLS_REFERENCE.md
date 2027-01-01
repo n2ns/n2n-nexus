@@ -626,11 +626,12 @@ Returns `{ project?, handoffs }`: without `handoffId` the unfinished ones of the
 
 ### `call_user`
 
-Ring the phone of your user. Finished and failed work is there for the user to read without it; give exactly one of the parameters (`again` goes with `question`).
+Ring the phone of your user. Finished and failed work is there for the user to read without it; give exactly one of the parameters (`options` and `again` go with `question`).
 
 | Parameter | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `question` | string | no | What the work cannot go on without, a decision or the go-ahead of the user, asked before you stop; read aloud to them. At most 2000 characters. |
+| `options` | string[] | no | With `question`: 1 to 10 answers the user can tap, at most 200 characters each, all different. The phone shows each unchanged on a button and sends the tapped one back word for word. With `again`, left out keeps the earlier ones and `[]` removes them. Write the numbered choices in the question and in your answer all the same. |
 | `again` | boolean | no | With `question`: one asked before that the user has not decided yet, also in other words. |
 | `whenDone` | boolean | no | `true` as soon as the user asks for a call once the work is done. |
 | `done` | boolean | no | `true` when that work is done although a command or task goes on, such as a development server. The host then calls at the next stop. |

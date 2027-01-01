@@ -3,6 +3,7 @@ package agents
 import (
 	"cmp"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -18,9 +19,11 @@ import (
 
 type callUserArgs struct {
 	Question string `json:"question"`
-	WhenDone bool   `json:"whenDone"`
-	Done     bool   `json:"done"`
-	Again    bool   `json:"again"`
+	// Options is nil when they are left out, which keeps those of a question asked again.
+	Options  []string `json:"options"`
+	WhenDone bool     `json:"whenDone"`
+	Done     bool     `json:"done"`
+	Again    bool     `json:"again"`
 }
 
 type callUserReceipt struct {
@@ -42,8 +45,8 @@ func (a *Agents) toolCallUser(c api.Call, args callUserArgs) (any, error) {
 			given++
 		}
 	}
-	if given != 1 || args.Again && args.Question == "" {
-		return nil, api.Errorf("Give one of question, whenDone: true and done: true; again goes with question.")
+	if given != 1 || (args.Again || args.Options != nil) && args.Question == "" {
+		return nil, api.Errorf("Give one of question, whenDone: true and done: true; again and options go with question.")
 	}
 	texts := a.o.Contract.Hook.Texts
 	now := a.o.Clock.Now()
@@ -71,6 +74,14 @@ func (a *Agents) toolCallUser(c api.Call, args callUserArgs) (any, error) {
 			return nil, api.Errorf("%s", texts.CallUserForTask)
 		}
 	}
+	options := ""
+	if len(args.Options) > 0 {
+		raw, err := json.Marshal(args.Options)
+		if err != nil {
+			return nil, err
+		}
+		options = string(raw)
+	}
 	receipt := callUserReceipt{Status: "registered", Note: texts.CallUserRegistered}
 	err = a.storage.tx(func(tx *sql.Tx) error {
 		if args.WhenDone {
@@ -87,7 +98,7 @@ func (a *Agents) toolCallUser(c api.Call, args callUserArgs) (any, error) {
 				return err
 			}
 		}
-		found, rings, err := a.storage.askAgain(tx, self.ID, turn, args.Question, args.Again || run.check, now)
+		found, rings, err := a.storage.askAgain(tx, self.ID, turn, args.Question, options, args.Options != nil, args.Again || run.check, now)
 		if err != nil || found {
 			if !rings {
 				receipt = already
@@ -101,12 +112,12 @@ func (a *Agents) toolCallUser(c api.Call, args callUserArgs) (any, error) {
 		if !asked {
 			key := "ask:" + uuid.NewString()
 			due, state := a.storage.ringAt(key, now)
-			_, err := tx.Exec(`INSERT INTO call_items(id,session_id,task_id,turn_id,reason,text,at,due,state,asked) VALUES(?,?,'',?,'blocked',?,?,?,?,1)`,
-				key, self.ID, turn, args.Question, now.UnixMilli(), due.UnixMilli(), state)
+			_, err := tx.Exec(`INSERT INTO call_items(id,session_id,task_id,turn_id,reason,text,options,at,due,state,asked) VALUES(?,?,'',?,'blocked',?,?,?,?,?,1)`,
+				key, self.ID, turn, args.Question, options, now.UnixMilli(), due.UnixMilli(), state)
 			return err
 		}
 		// One call for one matter: until the user answers, a question that has not rung takes the new words.
-		n, err := store.Affected(tx.Exec("UPDATE call_items SET text=? WHERE asked=1 AND turn_id=? AND state IN ('waiting','queued')", args.Question, turn))
+		n, err := store.Affected(tx.Exec("UPDATE call_items SET text=?,options=? WHERE asked=1 AND turn_id=? AND state IN ('waiting','queued')", args.Question, options, turn))
 		if err == nil && n == 0 {
 			receipt = already
 		}
@@ -121,8 +132,9 @@ func (a *Agents) toolCallUser(c api.Call, args callUserArgs) (any, error) {
 
 // askAgain puts a question to the user again under the same item, when the session has one that is not
 // settled: the one with these words, or with again the last. What has rung stays silent in the list. What
-// the user wanted later keeps that time, and the rest waits for an answer from now on.
-func (a *conversationStore) askAgain(tx *sql.Tx, session, turn, text string, again bool, now time.Time) (found, rings bool, err error) {
+// the user wanted later keeps that time, and the rest waits for an answer from now on. Its options stay
+// unless the session gives others.
+func (a *conversationStore) askAgain(tx *sql.Tx, session, turn, text, options string, given, again bool, now time.Time) (found, rings bool, err error) {
 	var id, state string
 	var asked int
 	var due int64
@@ -147,8 +159,8 @@ func (a *conversationStore) askAgain(tx *sql.Tx, session, turn, text string, aga
 		}
 		a.logCall(id, "asked again after the user spoke: %s", state)
 	}
-	_, err = tx.Exec("UPDATE call_items SET asked=1,text=?,turn_id=?,state=?,due=?,at=CASE WHEN asked>1 THEN ? ELSE at END,viewed=CASE WHEN asked>1 THEN 0 ELSE viewed END WHERE id=?",
-		text, turn, state, due, now.UnixMilli(), id)
+	_, err = tx.Exec("UPDATE call_items SET asked=1,text=?,options=CASE WHEN ? THEN ? ELSE options END,turn_id=?,state=?,due=?,at=CASE WHEN asked>1 THEN ? ELSE at END,viewed=CASE WHEN asked>1 THEN 0 ELSE viewed END WHERE id=?",
+		text, given, options, turn, state, due, now.UnixMilli(), id)
 	return true, state == "waiting" || state == "queued", err
 }
 
