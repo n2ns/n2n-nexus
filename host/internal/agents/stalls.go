@@ -58,6 +58,8 @@ type stallSession struct {
 	awaiting time.Time
 	// interrupted: the user stopped the turn at the computer, which Claude Code reports by no hook.
 	interrupted bool
+	// tried is what the host did about the silence: poke, interrupt, reopen.
+	tried []string
 	// can is what the session monitor can do for this session.
 	can     stallCan
 	actions []map[string]any
@@ -153,7 +155,7 @@ func (a *Agents) stallEvent(client string, input map[string]any) {
 	s.active = now
 	if responded {
 		s.step, s.notice, s.stepAt = stallQuiet, 0, time.Time{}
-		s.actions = nil
+		s.actions, s.tried = nil, nil
 		a.withdrawCall(s.quota)
 		s.quota = ""
 		a.dropStalls("session_id = ? AND kind = ? AND state != 'replacing'", id, stallSilentKind)
@@ -203,19 +205,22 @@ func (a *Agents) withdrawCall(key string) {
 
 // stallItem is a stalled session as the phone gets it (watchStalls in contract/errors.json).
 type stallItem struct {
-	ID       string   `json:"id"`
-	Kind     string   `json:"kind"`
-	State    string   `json:"state"`
-	Session  string   `json:"session"`
-	Name     string   `json:"name"`
-	Title    string   `json:"title"`
-	Computer string   `json:"computer"`
-	Client   string   `json:"client"`
-	Cwd      string   `json:"cwd"`
-	Command  string   `json:"command,omitempty"`
-	Since    string   `json:"since"`
-	Actions  []string `json:"actions"`
-	Error    string   `json:"error,omitempty"`
+	ID       string `json:"id"`
+	Kind     string `json:"kind"`
+	State    string `json:"state"`
+	Session  string `json:"session"`
+	Name     string `json:"name"`
+	Title    string `json:"title"`
+	Computer string `json:"computer"`
+	Client   string `json:"client"`
+	Cwd      string `json:"cwd"`
+	Command  string `json:"command,omitempty"`
+	Since    string `json:"since"`
+	// Work is what the session was doing, Tried what the host did about its silence.
+	Work    string   `json:"work,omitempty"`
+	Tried   []string `json:"tried,omitempty"`
+	Actions []string `json:"actions"`
+	Error   string   `json:"error,omitempty"`
 
 	commandID string
 	since     int64
@@ -223,10 +228,12 @@ type stallItem struct {
 
 func (a *Agents) stallItems(cond string, args ...any) ([]stallItem, error) {
 	rows, err := a.storage.db().QueryContext(bg, `SELECT t.id, t.kind, t.state, t.session_id, s.name, s.title, s.hostname, s.client, s.cwd,
-		t.command, t.command_id, t.since, t.error FROM stalls t JOIN agent_sessions s ON s.id = t.session_id WHERE `+cond+` ORDER BY t.since, t.rowid`, args...)
+		t.command, t.command_id, t.since, t.error, t.work, t.tried FROM stalls t JOIN agent_sessions s ON s.id = t.session_id WHERE `+cond+` ORDER BY t.since, t.rowid`, args...)
 	return store.Append([]stallItem{}, rows, err, func(rows *sql.Rows) (stallItem, error) {
 		var i stallItem
-		err := rows.Scan(&i.ID, &i.Kind, &i.State, &i.Session, &i.Name, &i.Title, &i.Computer, &i.Client, &i.Cwd, &i.Command, &i.commandID, &i.since, &i.Error)
+		var tried string
+		err := rows.Scan(&i.ID, &i.Kind, &i.State, &i.Session, &i.Name, &i.Title, &i.Computer, &i.Client, &i.Cwd, &i.Command, &i.commandID, &i.since, &i.Error, &i.Work, &tried)
+		i.Tried = strings.FieldsFunc(tried, func(r rune) bool { return r == ',' })
 		i.Since = callTime(i.since)
 		i.Actions = []string{}
 		var can stallCan
@@ -315,8 +322,14 @@ func (a *Agents) dropEndedCommands(id string, s *stallSession) {
 
 func (a *Agents) addStall(id, kind string, command, commandID string, since time.Time, text string, args ...any) {
 	stall := uuid.NewString()
-	if _, err := a.storage.db().ExecContext(bg, "INSERT INTO stalls (id, session_id, kind, state, command, command_id, since) VALUES (?, ?, ?, 'open', ?, ?, ?)",
-		stall, id, kind, command, commandID, since.UnixMilli()); err != nil {
+	var tried []string
+	if kind == stallSilentKind {
+		tried = a.stallOf(id).tried
+	}
+	work, err := a.stallWork(id)
+	a.logErr("stall", err)
+	if _, err := a.storage.db().ExecContext(bg, "INSERT INTO stalls (id, session_id, kind, state, command, command_id, since, work, tried) VALUES (?, ?, ?, 'open', ?, ?, ?, ?, ?)",
+		stall, id, kind, command, commandID, since.UnixMilli(), work, strings.Join(tried, ",")); err != nil {
 		a.logErr("stall", err)
 		return
 	}
@@ -327,6 +340,20 @@ func (a *Agents) addStall(id, kind string, command, commandID string, since time
 		reason = "banner"
 	}
 	a.stallCall(reason, "stall:"+stall, id, text, a.o.Clock.Now(), args...)
+}
+
+// stallWork is what the session was doing: its accepted task, else the user's last words to it.
+func (a *Agents) stallWork(id string) (string, error) {
+	var work string
+	err := a.storage.db().QueryRowContext(bg, `SELECT COALESCE(
+		(SELECT d.brief FROM tasks t JOIN task_dispatches d ON `+taskdispatch.Current+`
+			WHERE d.assignee_id = ?1 AND d.status IN ('accepted','blocked') AND t.status IN ('pending','running') ORDER BY d.seq DESC LIMIT 1),
+		(SELECT json_extract(payload,'$.prompt.text') FROM chat_events
+			WHERE session_id = ?1 AND json_extract(payload,'$.prompt.text') IS NOT NULL ORDER BY seq DESC LIMIT 1), '')`, id).Scan(&work)
+	if r := []rune(work); len(r) > 1000 {
+		work = string(r[:1000])
+	}
+	return work, err
 }
 
 // answerStall takes what the user chose on the phone (answerStall in contract/errors.json).
@@ -567,6 +594,7 @@ func (a *Agents) stallDecide(id string, session *session, s *stallSession, now t
 			return err
 		}
 		s.poked, s.step, s.stepAt = dispatch, stallPoked, time.Time{}
+		s.tried = []string{"poke"}
 		a.waiters.wake(id)
 		return nil
 	}
@@ -613,6 +641,7 @@ func (a *Agents) stallAct(id string, s *stallSession, kind, text string, now tim
 	case "reopen":
 		s.step = stallReopened
 	}
+	s.tried = append(s.tried, map[string]string{"say": "poke", "rescue": "interrupt", "reopen": "reopen"}[kind])
 	s.stepAt, s.notice = time.Time{}, 0
 	s.actions = append(s.actions, map[string]any{"id": kind, "type": kind, "text": text, "turnId": a.stallTurn(id)})
 }

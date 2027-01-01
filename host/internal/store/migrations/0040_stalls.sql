@@ -8,6 +8,8 @@ CREATE TABLE stalls (
 	command TEXT NOT NULL DEFAULT '',
 	command_id TEXT NOT NULL DEFAULT '',
 	since INTEGER NOT NULL,
+	work TEXT NOT NULL DEFAULT '',
+	tried TEXT NOT NULL DEFAULT '',
 	handoff_id TEXT NOT NULL DEFAULT '',
 	error TEXT NOT NULL DEFAULT ''
 );

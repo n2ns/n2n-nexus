@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -100,6 +101,8 @@ func TestStalledSessionIsRescuedBeforeTheUserIsCalled(t *testing.T) {
 	h.pulses("a", at, at+11*time.Minute, can)
 	items := h.stalls()
 	eq(t, len(items), 1)
+	eq(t, strings.Join(items[0].Tried, ","), "poke,interrupt,reopen")
+	eq(t, items[0].Work, "work")
 	eq(t, items[0].Kind, stallSilentKind)
 	eq(t, h.calls(), 1)
 	// A sign of life takes it all back.
