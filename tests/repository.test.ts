@@ -8,7 +8,7 @@ import { hookInput } from "../src/cli/hook-input.js";
 import { repositoryName, repositoryRoot } from "../src/cli/repository.js";
 
 let dir: string;
-beforeEach(() => { dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "nexus-repository-"))); });
+beforeEach(() => { dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "nexus-repository-"))); });
 afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
 
 it("names the main checkout from a subdirectory and a linked worktree, and nothing outside a repository", async () => {
