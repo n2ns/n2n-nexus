@@ -38,6 +38,8 @@ afterAll(() => {
 it("reads what each response used from the records of all clients, each once", async () => {
     const main = write(".claude/projects/shop/s.jsonl", [
         answer("old", 1), { type: "user", timestamp: at(10), message: { content: "private" } },
+        // After a compaction Claude Code writes an earlier message again, with its own time.
+        { type: "user", timestamp: at(3), message: { content: "private" } },
         answer("m1", 14), answer("m1", 15), { ...answer("none", 16), message: { model: "<synthetic>", id: "x", usage: {} } }
     ]);
     write(".claude/projects/shop/s/subagents/agent-1.jsonl", [

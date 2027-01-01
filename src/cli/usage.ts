@@ -46,6 +46,8 @@ function claudeLine(file: RecordFile, text: string): Usage | undefined {
     if (!at) return undefined;
     if (line.type === "user") {
         const content = line.message?.content;
+        // After a compaction it writes an earlier message again, with its own time.
+        if (file.given !== undefined && at < file.given) return undefined;
         file.given = at;
         file.tool = Array.isArray(content) && content.some(block => block?.type === "tool_result");
         return undefined;
