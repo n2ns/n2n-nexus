@@ -7,7 +7,9 @@ import (
 
 var noClaim = map[string]any{"action": "claim", "busy": false}
 
-func ask(text string) map[string]any   { return map[string]any{"question": text, "options": []string{}} }
+func ask(text string) map[string]any {
+	return map[string]any{"question": text, "options": []string{"Yes"}}
+}
 func again(text string) map[string]any { return map[string]any{"question": text, "again": true} }
 
 // stopAsked ends the turn of a Claude session, which the host holds to ask about its question.

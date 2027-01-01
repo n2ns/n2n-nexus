@@ -2433,7 +2433,7 @@
               "maxLength": 200,
               "pattern": "\\S"
             },
-            "description": "Required with a new question: the answers your user can tap, the recommended one first. Each is shown on its button as you write it, and comes back to you word for word as what they said: short, and clear by itself. Give [] when only their own words can answer. Choices written only in question have no button. With again, leave it out to keep the earlier ones, give new ones when the choices have changed, or [] for none."
+            "description": "Required with a new question: the answers your user can tap, the recommended one first. Each is shown on its button as you write it, and comes back to you word for word as what they said: short, and clear by itself. Every choice the question names goes in here, and a question for a go-ahead has choices too: one written only in question has no button. An empty list is refused at first: it is only for a question that nobody could give choices for, such as what a name should be. With again, leave it out to keep the earlier ones, or give new ones when the choices have changed."
           },
           "again": {
             "type": "boolean",

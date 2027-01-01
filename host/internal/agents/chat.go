@@ -55,6 +55,8 @@ type chatRun struct {
 	started bool
 	// check: only the host's question whether the user has decided began the turn. Nobody is shown it.
 	check bool
+	// noOptions: the session was told once that its question to the user has no choices.
+	noOptions bool
 	turnOrigins
 }
 

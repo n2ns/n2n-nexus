@@ -108,6 +108,10 @@ func (a *Agents) toolCallUser(c api.Call, args callUserArgs) (any, error) {
 		if args.Options == nil {
 			return api.Errorf("%s", texts.CallUserOptions)
 		}
+		if options == "" && !run.noOptions {
+			run.noOptions = true
+			return api.Errorf("%s", texts.CallUserNoOptions)
+		}
 		asked, err := askedIn(tx, turn)
 		if err != nil {
 			return err

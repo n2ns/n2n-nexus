@@ -78,7 +78,9 @@ func TestQuestionOptionsOfNewWords(t *testing.T) {
 	callUser(t, h, "claude", "a", choose("Delete it?", "Yes", "No"), "calling")
 	callUser(t, h, "claude", "a", choose("Which one?", "Old", "New"), "calling")
 	eq(t, slices.Equal(offered(t, p.action("presence", "busy", false)), []string{"Old", "New"}), true)
-	callUser(t, h, "claude", "a", ask("What name?"), "calling")
+	eq(t, h.claude("a", "call_user", map[string]any{"question": "What name?", "options": []string{}}).status, 400)
+	eq(t, slices.Equal(offered(t, p.action("presence", "busy", false)), []string{"Old", "New"}), true)
+	callUser(t, h, "claude", "a", map[string]any{"question": "What name?", "options": []string{}}, "calling")
 	eq(t, len(offered(t, p.action("presence", "busy", false))), 0)
 	// A phone that knows no options sees what it saw before.
 	raw, err := json.Marshal(h.ag.calls.previous.Items[0])
@@ -95,7 +97,7 @@ func TestNewQuestionNeedsOptions(t *testing.T) {
 	for _, args := range []map[string]any{{"question": "1 delete, 2 keep?"}, again("1 delete, 2 keep?")} {
 		r := h.claude("a", "call_user", args)
 		eq(t, r.status, 400)
-		contains(t, r.error, "options: []")
+		contains(t, r.error, testContract.Hook.Texts.CallUserOptions)
 	}
 	eq(t, h.count("SELECT COUNT(*) FROM call_items"), 0)
 	for _, args := range []map[string]any{choose("Delete it?", "Yes", "No"), {"question": "Delete it?"}, again("Shall I delete it?")} {
@@ -104,8 +106,30 @@ func TestNewQuestionNeedsOptions(t *testing.T) {
 	eq(t, h.count(`SELECT COUNT(*) FROM call_items WHERE options='["Yes","No"]'`), 1)
 	// Other words without again are another question.
 	eq(t, h.claude("a", "call_user", map[string]any{"question": "Which one?"}).status, 400)
-	eq(t, h.claude("a", "call_user", map[string]any{"question": "What name?", "options": []string{}}).status, 200)
-	eq(t, h.count("SELECT COUNT(*) FROM call_items WHERE options=''"), 1)
+}
+
+// A question said to have no choices comes back once in a turn, before anything is kept or rings.
+func TestQuestionWithoutChoicesIsConfirmed(t *testing.T) {
+	h := start(t)
+	p, _ := dialPhone(t, h, "p", false)
+	none := map[string]any{"question": "1 delete, 2 keep?", "options": []string{}}
+	for range 2 {
+		prompt(h, "claude", "a", "Move it")
+		r := h.claude("a", "call_user", none)
+		eq(t, r.status, 400)
+		contains(t, r.error, testContract.Hook.Texts.CallUserNoOptions)
+		eq(t, len(p.action("presence", "busy", false).Items), 0)
+		callUser(t, h, "claude", "a", none, "calling")
+		eq(t, len(offered(t, p.action("presence", "busy", false))), 0)
+		prompt(h, "claude", "a", "Keep")
+		stopAsked(t, h, "a", "Kept", "1 delete, 2 keep?")
+		stopHeld(h, "a", "Yes")
+	}
+	// With the choices in it, it is taken at once.
+	prompt(h, "claude", "a", "Move it")
+	eq(t, h.claude("a", "call_user", none).status, 400)
+	callUser(t, h, "claude", "a", choose("1 delete, 2 keep?", "1 delete", "2 keep"), "calling")
+	eq(t, len(offered(t, p.action("presence", "busy", false))), 2)
 }
 
 func TestOptionsNeedAQuestion(t *testing.T) {

@@ -268,7 +268,7 @@ func TestCallLease(t *testing.T) {
 	h.hook("codex", "SessionStart", "worker")
 	p, _ := dialPhone(t, h, "p", false)
 	h.hook("codex", "UserPromptSubmit", "worker")
-	callUser(t, h, "codex", "worker", map[string]any{"question": "Which?", "options": []string{}}, "calling")
+	callUser(t, h, "codex", "worker", map[string]any{"question": "Which?", "options": []string{"Yes"}}, "calling")
 	eq(t, p.send("", nil, 0).Items[0].State, "queued")
 	first := p.action("claim", "busy", false).Call
 	p.conn.CloseNow()
@@ -375,7 +375,7 @@ func TestCallAnsweredLease(t *testing.T) {
 func TestCallTimer(t *testing.T) {
 	h := start(t)
 	prompt(h, "codex", "s", "Please work")
-	callUser(t, h, "codex", "s", map[string]any{"question": "Which?", "options": []string{}}, "calling")
+	callUser(t, h, "codex", "s", map[string]any{"question": "Which?", "options": []string{"Yes"}}, "calling")
 	p, v := dialPhone(t, h, "p", false)
 	eq(t, v.Items[0].State, "waiting")
 	h.at(5*time.Minute - 150*time.Millisecond)

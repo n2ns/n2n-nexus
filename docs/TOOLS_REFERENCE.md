@@ -631,7 +631,7 @@ Ring the phone of your user. Finished and failed work is there for the user to r
 | Parameter | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `question` | string | no | What the work cannot go on without, a decision or the go-ahead of the user, asked before you stop; read aloud to them. At most 2000 characters. |
-| `options` | string[] | with a new `question` | The answers the user can tap, up to 10, at most 200 characters each, all different. The phone shows each unchanged on a button and sends the tapped one back word for word. `[]` when only the words of the user can answer. A new question without `options` is refused. With `again`, left out keeps the earlier ones and `[]` removes them. Write the numbered choices in the question and in your answer all the same. |
+| `options` | string[] | with a new `question` | The answers the user can tap, up to 10, at most 200 characters each, all different. The phone shows each unchanged on a button and sends the tapped one back word for word. A new question without `options` is refused. So is the first one in a turn with `[]`, which is only for a question nobody could give choices for: the same call again is taken. With `again`, left out keeps the earlier ones and `[]` removes them. Write the numbered choices in the question and in your answer all the same. |
 | `again` | boolean | no | With `question`: one asked before that the user has not decided yet, also in other words. |
 | `whenDone` | boolean | no | `true` as soon as the user asks for a call once the work is done. |
 | `done` | boolean | no | `true` when that work is done although a command or task goes on, such as a development server. The host then calls at the next stop. |

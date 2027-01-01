@@ -210,6 +210,7 @@ type Hook struct {
 		ApprovalDeniedWith      string `json:"approvalDeniedWith"`
 		CallUserCalling         string `json:"callUserCalling"`
 		CallUserOptions         string `json:"callUserOptions"`
+		CallUserNoOptions       string `json:"callUserNoOptions"`
 		CallUserAlready         string `json:"callUserAlready"`
 		CallUserRegistered      string `json:"callUserRegistered"`
 		CallUserForTask         string `json:"callUserForTask"`

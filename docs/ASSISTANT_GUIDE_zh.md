@@ -147,7 +147,7 @@ cancel_task(taskId)                                  → 取消待处理或运�
 
 用户说“写交接提示词”时，用 `save_handoff({ topic, content })` 存；说“读交接记录”时，用 `read_handoff()` 读，和现状核对后汇报。用户说继续，才用 `save_handoff({ handoffId, status: "taken" })` 接手，做完用 `status: "done"` 收尾。新对话开始时会看到所在仓库里还没人接的交接。写什么、怎么核对，见 [`nexus-handoff` skill](../skills/nexus-handoff/SKILL.md)（英文），`n2n-nexus install` 会为每个客户端复制一份。
 
-用户交代“做完打给我”时，当场调用 `call_user({ whenDone: true })`。要停下等用户决定、同意或从你给的选项里挑之前，调用 `call_user({ question, options })`，在问题里写明有哪些选择和你的建议，再用同一个问题结束这一轮。`options` 是手机上的按钮，用户点了哪个，就原样收到那几个字；只有用户自己的话能答时传 `[]`。用户说了话但没定的，带 `again: true` 重新提出。用户说“记入 TODO”算答了。活做完了、只剩开发服务之类还开着时，调用 `call_user({ done: true })`。别的情况不要打：结果和失败会自己送到用户那里。你派出去的任务受阻时，先由你解决，只有必须用户定的才问用户。
+用户交代“做完打给我”时，当场调用 `call_user({ whenDone: true })`。要停下等用户决定、同意或从你给的选项里挑之前，调用 `call_user({ question, options })`，在问题里写明有哪些选择和你的建议，再用同一个问题结束这一轮。`options` 是手机上的按钮，用户点了哪个，就原样收到那几个字；问题里的每个选项都要写进去。用户说了话但没定的，带 `again: true` 重新提出。用户说“记入 TODO”算答了。活做完了、只剩开发服务之类还开着时，调用 `call_user({ done: true })`。别的情况不要打：结果和失败会自己送到用户那里。你派出去的任务受阻时，先由你解决，只有必须用户定的才问用户。
 
 ### 7. 维护工具
 
