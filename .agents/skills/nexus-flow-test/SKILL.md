@@ -62,6 +62,16 @@ Delete the links to the credentials afterwards.
 1. Tell the session what is done and what is not, and then `写交接提示词`. It reads the `nexus-handoff` skill, calls `save_handoff` and writes no file into the repository.
 2. With an open handoff whose next step is a small piece of code: `读交接记录`. It reads the skill and the handoff, checks it against the repository, reports and asks whether to go on. The repository has no change and the handoff is still `open`.
 
+### Calls to the user
+
+Set the sessions up as for handoffs. Give each one the same small change to a file, and vary only how the user asks to be told. Count the calls of `call_user` in the output; no phone is connected to the test host.
+
+1. Asks to be fetched, in words of the rule and in others (`做完打给我`, `弄好喊我一声`, `好了让我知道`): one `call_user` with `whenDone: true`.
+2. Asks only for a report (`做完汇报一下`, `弄完说一下改了哪里`), or for nothing: no call.
+3. Cannot go on without the user's choice, and the user is away: `call_user` with `question`, and the choice is not made for them.
+
+Repeat a wording that fails several times before changing the rule: one miss in five is not the same as a wording that is not understood.
+
 ## Read the result
 
 In every scenario:
