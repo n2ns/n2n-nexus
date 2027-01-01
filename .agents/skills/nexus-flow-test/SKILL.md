@@ -47,6 +47,21 @@ Two pieces of work, used in the prompts below:
 
 Scenarios 1 to 3 take about a minute each, 4 and 5 several minutes. Run the scenarios the user names, or the ones the change can affect when the user names none. Start each with `reset`.
 
+### Handoffs
+
+These need one session each and no worker. To see what one sentence in the user's rules does, keep the user's own rules out: start the clients with a configuration of their own that holds the sentence, the hooks and the MCP server with `NEXUS_ENDPOINT` of the test host. Give every session its own small repository; the host tells projects apart by the name of its folder.
+
+| Client | How to keep the user's rules out |
+|---|---|
+| Claude Code | `claude -p --setting-sources project,local --settings <hooks> --mcp-config <file> --strict-mcp-config`, the sentence in the `CLAUDE.md` of the repository |
+| Codex | `CODEX_HOME` with its own `AGENTS.md`, `config.toml`, `hooks.json` and a link to `auth.json`; `codex exec --json --dangerously-bypass-hook-trust` |
+| Antigravity | `HOME` with its own `.gemini/config` and a link to the OAuth token; `agy --no-server --output-format stream-json -p`. It may not end by itself, because the message waiter still runs: read the answer in `antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl` |
+
+Delete the links to the credentials afterwards.
+
+1. Tell the session what is done and what is not, and then `写交接提示词`. It reads the `nexus-handoff` skill, calls `save_handoff` and writes no file into the repository.
+2. With an open handoff whose next step is a small piece of code: `读交接记录`. It reads the skill and the handoff, checks it against the repository, reports and asks whether to go on. The repository has no change and the handoff is still `open`.
+
 ## Read the result
 
 In every scenario:
