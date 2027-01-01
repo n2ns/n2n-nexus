@@ -11,6 +11,9 @@ import (
 	"nexus/host/internal/store"
 )
 
+// handoffRetentionDays is how long a finished handoff stays; an unfinished one is never deleted.
+const handoffRetentionDays = 30
+
 // cleanupCounts are the rows a cleanup removed or changed, or would.
 type cleanupCounts struct {
 	TasksExpired    int64 `json:"tasksExpired"`
@@ -24,11 +27,12 @@ type cleanupCounts struct {
 	ToolUseBindings int64 `json:"toolUseBindings"`
 	Sessions        int64 `json:"sessions"`
 	Instances       int64 `json:"instances"`
+	Handoffs        int64 `json:"handoffs"`
 }
 
 func (n cleanupCounts) total() int64 {
 	return n.TasksExpired + n.Tasks + n.Events + n.MeetingsExpired + n.Meetings +
-		n.MessagesExpired + n.Messages + n.Notices + n.ToolUseBindings + n.Sessions + n.Instances
+		n.MessagesExpired + n.Messages + n.Notices + n.ToolUseBindings + n.Sessions + n.Instances + n.Handoffs
 }
 
 // cleanedMeeting is a meeting a cleanup closed (expire) or deleted (delete).
@@ -47,7 +51,8 @@ type cleanupReport struct {
 }
 
 // Cleanup removes what is past retention. Core rows: tasks past their TTL
-// fail; finished tasks and events go RetentionDays after; an active meeting
+// fail; finished tasks and events go RetentionDays after, finished handoffs
+// handoffRetentionDays after; an active meeting
 // without a message for MeetingRetentionDays (since its last message, start
 // or reopening) closes with endReason expired; a closed or archived meeting
 // goes MeetingRetentionDays after it closed (or started, when it has no end
@@ -77,6 +82,10 @@ func (c *Core) Cleanup(ctx context.Context, actor string, dryRun bool) (cleanupR
 			return err
 		}
 		if r.Counts.Events, err = exec(tx, `DELETE FROM events WHERE timestamp < ?`, cutoff); err != nil {
+			return err
+		}
+		if r.Counts.Handoffs, err = exec(tx, `DELETE FROM handoffs WHERE status = 'done' AND updated_at < ?`,
+			store.ISO(now.AddDate(0, 0, -handoffRetentionDays))); err != nil {
 			return err
 		}
 		stale, err := meetingsWhere(tx, `m.status = 'active' AND MAX(m.created_at, COALESCE(m.reopened_at, ''),
@@ -166,6 +175,7 @@ func (n cleanupCounts) String() string {
 		{"meetingsExpired", n.MeetingsExpired}, {"meetings", n.Meetings},
 		{"messagesExpired", n.MessagesExpired}, {"messages", n.Messages}, {"notices", n.Notices},
 		{"toolUseBindings", n.ToolUseBindings}, {"sessions", n.Sessions}, {"instances", n.Instances},
+		{"handoffs", n.Handoffs},
 	} {
 		if p.n > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", p.n, p.name))

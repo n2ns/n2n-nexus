@@ -3,7 +3,7 @@ import fs from "node:fs";
 const file = (name) => new URL(name, import.meta.url);
 const read = (name) => fs.readFileSync(file(name), "utf8");
 const models = JSON.parse(read("tool-source/models.json"));
-const groups = ["projects", "conversations", "messages", "documents", "meetings", "tasks", "maintenance"];
+const groups = ["projects", "conversations", "messages", "documents", "meetings", "tasks", "handoffs", "maintenance"];
 
 // Inline shared models so each tool keeps an independently usable public schema.
 function expandModel(_key, value) {

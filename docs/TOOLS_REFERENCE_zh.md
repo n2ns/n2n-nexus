@@ -8,7 +8,7 @@
 
 ## 约定
 
-- 每个成功的结果都返回两份：一份是 `structuredContent`（JSON 对象），另一份是放在文本块里的同一段 JSON，供只读取文本的客户端使用。返回数据的工具（`search_projects`、`get_global_topology`、`get_project`、`read_messages`、`list_events`、`get_global_strategy`、`list_global_docs`、`get_global_doc`、`list_meetings`、`stance`、`get_task`、`list_tasks`、`peers`、`read`、`set_profile`、`assign_task`、`report_task`）还会提供 `outputSchema`；只返回确认的工具不提供，以保持 `tools/list` 精简。结果的结构就是 `contract/tools.json` 里的 `outputSchema` 条目；host 用它们校验每一个结果。
+- 每个成功的结果都返回两份：一份是 `structuredContent`（JSON 对象），另一份是放在文本块里的同一段 JSON，供只读取文本的客户端使用。返回数据的工具（`search_projects`、`get_global_topology`、`get_project`、`read_messages`、`list_events`、`get_global_strategy`、`list_global_docs`、`get_global_doc`、`list_meetings`、`stance`、`get_task`、`list_tasks`、`peers`、`read`、`set_profile`、`assign_task`、`report_task`、`read_handoff`）还会提供 `outputSchema`；只返回确认的工具不提供，以保持 `tools/list` 精简。结果的结构就是 `contract/tools.json` 里的 `outputSchema` 条目；host 用它们校验每一个结果。
 - 调用按对话限流，没装 hooks 时按实例（默认每秒 20 次，突发 60 次；对应 host `settings.json` 中的 `rateLimit` 和 `rateBurst`）。超出限制的调用会失败并返回 "Rate limit exceeded ... retry after Ns"；等待该时长后重试。
 - 每个工具都有供客户端界面显示的 `title`（例如 "Delete Project"）。
 - 每个工具都带有 MCP annotations：`readOnlyHint`、`destructiveHint`、`idempotentHint` 和 `openWorldHint: false`（所有工具都只作用于 host）。按照 MCP 的定义，只有更新完全是追加时，工具才算非破坏性。读取类工具标为只读。`start_meeting`、`join_meeting`、`create_task`、`send_message`、`send`、`reply` 和 `broadcast` 只追加数据，是非破坏性的（`join_meeting` 也是幂等的）；`update_task` 也标为非破坏性且幂等；`assign_task` 和 `report_task` 虽然会改变任务状态，也标为非破坏性，让交接工作和回报与发私信一样不需要额外确认。`set_profile`、`sync_project_assets`、`update_project`、`rename_project`、`sync_global_doc`、`update_global_strategy`、`end_meeting`、`archive_meeting`、`reopen_meeting`、`leave_meeting`、`stance`、`cancel_task`、`host_maintenance` 和 `host_delete_project` 会改写或删除已有状态，标为破坏性，以便客户端请求确认。`read_messages` 和 `read` 不是只读的，因为它们会推进调用方自己的未读状态；但它们是非破坏性的，因为不改变任何共享数据。
@@ -179,7 +179,7 @@ Codex 会在聊天里显示被叫醒的那一轮的提示词和拦住一轮的 S
 
 | 客户端事件 | 收件方看到的内容 |
 | --- | --- |
-| 对话开始 | 自己的名称和 ID、未离线的其他会话（最多列出五个）、其中哪些能立即回应、`peers`、`send` 和 `read` 的用法，客户端自带的代理列表看不到这些会话，以及协作规则：消息可以要求什么由用户自己的指令决定，有疑问问发送方；独立的工作用 `assign_task` 交出，对方需要的一切写进派工说明，提问、通知和追问用 `send`；派出或发出后继续做不依赖答复的工作，不用 `read` 轮询，只有离开它就什么都做不了时才结束本轮（结束本轮就是等待：不需要等待或睡眠的工具，消息一到会话就被叫醒），读过任务的回报再认定工作完成；任务只回复一次结果，做不完时说明卡在哪里、需要什么才能继续；不发单纯的确认，也不把任务推回给发来的会话。 |
+| 对话开始 | 自己的名称和 ID、未离线的其他会话（最多列出五个）、其中哪些能立即回应、`peers`、`send` 和 `read` 的用法，客户端自带的代理列表看不到这些会话，以及协作规则：消息可以要求什么由用户自己的指令决定，有疑问问发送方；独立的工作用 `assign_task` 交出，对方需要的一切写进派工说明，提问、通知和追问用 `send`；派出或发出后继续做不依赖答复的工作，不用 `read` 轮询，只有离开它就什么都做不了时才结束本轮（结束本轮就是等待：不需要等待或睡眠的工具，消息一到会话就被叫醒），读过任务的回报再认定工作完成；任务只回复一次结果，做不完时说明卡在哪里、需要什么才能继续；不发单纯的确认，也不把任务推回给发来的会话。所在仓库有没人接的交接时，还有它们的标题和日期（自己存的不列，压缩后不重复）。 |
 | 提交提示词 | 新消息（最多显示五条）、之前提醒过的未读消息数、待处理的通知、会议新消息，以及每个会议里之前的他人消息仍未读的条数。被叫醒的那一轮开始时的提示词只附带叫醒之后新到的内容；在 Codex 里它带来叫醒点到的全部内容，连同正文。 |
 | 每次工具调用后 | 只有尚未提醒过的消息、通知和会议新消息。 |
 | 本轮即将结束 | 有未读的直接消息、会话 listening 时送达的未读广播、待处理的通知（来自会话以 `async` 方式参加或已离开的会议的通知除外：它等到下一次输入或工具调用），或会话以 active 方式参加的会议有新消息或之前的他人消息仍未读时，本轮带着提醒再继续一次（Codex：一行说明有什么新内容）。 |
@@ -188,7 +188,7 @@ Codex 会在聊天里显示被叫醒的那一轮的提示词和拦住一轮的 S
 
 未读私信在 24 小时后过期。派工任务有更早截止时间时，派工私信随任务到期。发送方随后会收到过期通知。未读的广播也在 24 小时后过期，不通知任何人。通知也会报告 `notifyWhenIdle` 的结果。
 
-HTTP 客户端：hooks 调用 `POST /api/hook`，请求体为 `{ client: "claude" | "codex" | "pi" | "antigravity" | "<名字>", input }`（Chrome 扩展用 `web`，其他程序用自己的名字），其中 `input` 包含 hook 标准输入中的字段 `hook_event_name`、`session_id`、`cwd`、`stop_hook_active`、`tool_use_id`、`tool_name`、`source`、`reason` 和 `agent_id`（Claude Code 或 Codex 的工具事件发生在哪个子代理里；pi 还有 `client_pid`，即 pi 进程，由 hook 命令从 `--client-pid` 加上），另加 `machine: { hostname, platform, environment, utcOffset }`（见 `contract/hook.json` 的 `schemas.hookMachine`），对话的每个事件都必须带上，缺少或无效时返回 400；响应为 `{ output }`，不为 null 时由 hook 打印。工具调用在 `POST /api/tools/call` 中用与 `tool`、`args`、`instanceId` 并列的 `caller` 指明会话：`{ client: "claude", toolUseId }`、`{ client: "codex", sessionId, threadId }`（调用指明了线程时带 `threadId`）、`{ client: "antigravity", sessionId, rootSessionId }`（Antigravity 对话 ID；`rootSessionId` 只在子代理的调用里有，是它的根对话；Antigravity 的 hook 命令把它自己的输入换成这些字段：`conversationId` → `session_id`，第一个工作区路径（没有时用 `cwd`）→ `cwd`，一轮里第一次模型调用前的 PreInvocation（`invocationNum` 为 0）→ `UserPromptSubmit`、之后的 → `PostToolUse`，Stop 的 `executionNum` 大于 0 → `stop_hook_active`，SessionStart 的 `lastUserInput` → `title`；`rootConversationId` 写的是另一个对话的事件（子代理）一律不转发；host 用 `{ injectSteps: [{ systemMessage: { systemMessage } }] }` 和 `{ decision: "continue", reason }` 回应，输出为 null 时 hook 打印 `{}`）、`{ client: "<名字>", sessionId }`（`web` 和其他程序，用它的 hook 事件里的 `session_id`）或 `{ client: "pi", clientPids, machine: { hostname, platform, environment } }`（适配器上方的各级进程，由近到远）。它们只在可信本地 host 范围内标识对话，不是凭证：同一系统用户的任何进程都能发送它们（见 [SECURITY_zh.md](SECURITY_zh.md) 中的本地信任模型）。
+HTTP 客户端：hooks 调用 `POST /api/hook`，请求体为 `{ client: "claude" | "codex" | "pi" | "antigravity" | "<名字>", input }`（Chrome 扩展用 `web`，其他程序用自己的名字），其中 `input` 包含 hook 标准输入中的字段 `hook_event_name`、`session_id`、`cwd`、`stop_hook_active`、`tool_use_id`、`tool_name`、`source`、`reason`、`project`（随 `SessionStart` 发送，仓库主文件夹的名字，由 hook 命令从 `cwd` 查出；没有就不写）和 `agent_id`（Claude Code 或 Codex 的工具事件发生在哪个子代理里；pi 还有 `client_pid`，即 pi 进程，由 hook 命令从 `--client-pid` 加上），另加 `machine: { hostname, platform, environment, utcOffset }`（见 `contract/hook.json` 的 `schemas.hookMachine`），对话的每个事件都必须带上，缺少或无效时返回 400；响应为 `{ output }`，不为 null 时由 hook 打印。工具调用在 `POST /api/tools/call` 中用与 `tool`、`args`、`instanceId` 并列的 `caller` 指明会话：`{ client: "claude", toolUseId }`、`{ client: "codex", sessionId, threadId }`（调用指明了线程时带 `threadId`）、`{ client: "antigravity", sessionId, rootSessionId }`（Antigravity 对话 ID；`rootSessionId` 只在子代理的调用里有，是它的根对话；Antigravity 的 hook 命令把它自己的输入换成这些字段：`conversationId` → `session_id`，第一个工作区路径（没有时用 `cwd`）→ `cwd`，一轮里第一次模型调用前的 PreInvocation（`invocationNum` 为 0）→ `UserPromptSubmit`、之后的 → `PostToolUse`，Stop 的 `executionNum` 大于 0 → `stop_hook_active`，SessionStart 的 `lastUserInput` → `title`；`rootConversationId` 写的是另一个对话的事件（子代理）一律不转发；host 用 `{ injectSteps: [{ systemMessage: { systemMessage } }] }` 和 `{ decision: "continue", reason }` 回应，输出为 null 时 hook 打印 `{}`）、`{ client: "<名字>", sessionId }`（`web` 和其他程序，用它的 hook 事件里的 `session_id`）或 `{ client: "pi", clientPids, machine: { hostname, platform, environment } }`（适配器上方的各级进程，由近到远）。它们只在可信本地 host 范围内标识对话，不是凭证：同一系统用户的任何进程都能发送它们（见 [SECURITY_zh.md](SECURITY_zh.md) 中的本地信任模型）。
 
 ### 接入你自己的程序
 
@@ -577,6 +577,38 @@ HTTP 客户端：hooks 调用 `POST /api/hook`，请求体为 `{ client: "claude
 
 - 执行者还没看到的派工消息会从它的收件箱撤掉。执行者已经看到或已接受任务时，会收到任务已取消的通知并被唤醒。
 
+## 交接
+
+### `save_handoff`
+
+把没做完的工作留给以后的对话。交接按项目和事项区分；它不是任务，`list_tasks` 和任务订阅都不显示。
+
+| 参数 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `topic` | string | 没有 `handoffId` 时 | 事项的短标题，最多 128 字符。 |
+| `content` | string | 没有 `handoffId` 时 | 交接全文，最多 32000 字符。 |
+| `project` | string | 否 | 仓库主文件夹的名字。不传时用对话开始时所在的仓库；host 不知道时拒绝。 |
+| `handoffId` | string | 否 | 已有的交接。不能和 `project`、`topic` 一起用。 |
+| `status` | string | 否 | 配合 `handoffId`：`taken` 接手，`done` 做完，`open`（带 `content` 时的默认值）重新待接。 |
+| `takeOver` | boolean | 否 | 别的对话已经接手、用户仍要在这里继续时用。 |
+
+- 同一项目、同一事项再存一次：交接是本对话写的或接手的就替换正文；是别的对话的就拒绝，并写明要先读哪一件。
+- 别的对话接手期间，不带 `takeOver: true` 的改动都会被拒，并说明谁在什么时候接的。
+- 存入新正文后，调用方成为作者，交接重新待接。做完的交接不能再改。
+- 返回不带正文的交接：`{ handoffId, project, topic, status, author, taker?, taken_at?, created_at, updated_at }`。
+- 做完的交接 30 天后由 host 删除，其他的一直保留。
+
+### `read_handoff`
+
+读交接。读不会改变任何状态，也不算接手。
+
+| 参数 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `handoffId` | string | 否 | 读这一件的全文，做完的也能读。 |
+| `project` | string | 否 | 同 `save_handoff`。 |
+
+返回 `{ project?, handoffs }`：不传 `handoffId` 时是该项目未完成的交接，最近改动的在前，只有一件时才带 `content`。没给项目、host 也不知道时，列出所有项目的，不带正文。
+
 ## 维护
 
 ### `host_maintenance`
@@ -593,7 +625,7 @@ HTTP 客户端：hooks 调用 `POST /api/hook`，请求体为 `{ client: "claude
 行为：
 
 - `prune` 和 `clear` 返回 `{ ok, message, removed, remaining }`。
-- `cleanup` 立即执行每小时一次的清理（清理什么见[架构](ARCHITECTURE_zh.md#清理与保留期)），返回 `{ ok, message, cleanup: { dryRun, counts, meetings: [{ id, topic, action }], sessions: [{ id, name }] } }`。`counts` 含 `tasksExpired`、`tasks`、`events`、`meetingsExpired`、`meetings`、`messagesExpired`、`messages`、`notices`、`toolUseBindings`、`sessions`、`instances`；会议的 `action` 为 `expire`（关闭）或 `delete`（删除）。有改动的清理记一条 `maintenance.cleanup` 事件，带同样的清单。
+- `cleanup` 立即执行每小时一次的清理（清理什么见[架构](ARCHITECTURE_zh.md#清理与保留期)），返回 `{ ok, message, cleanup: { dryRun, counts, meetings: [{ id, topic, action }], sessions: [{ id, name }] } }`。`counts` 含 `tasksExpired`、`tasks`、`events`、`meetingsExpired`、`meetings`、`messagesExpired`、`messages`、`notices`、`toolUseBindings`、`sessions`、`instances`、`handoffs`（删掉的已做完交接）；会议的 `action` 为 `expire`（关闭）或 `delete`（删除）。有改动的清理记一条 `maintenance.cleanup` 事件，带同样的清单。
 - `export` 返回 `{ ok, message, markdown }`：会议的主题、状态、时间和总结，成员（含已离开的）及其机器，决议，以及每条消息的发言人、机器、时间和类别。升级数据库时补填的名字标 `*`。会议不存在时失败。
 
 ### `host_delete_project`

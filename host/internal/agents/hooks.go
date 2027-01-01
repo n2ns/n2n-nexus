@@ -220,6 +220,10 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 	}
 	delete(a.disconnected, id)
 	if event == "SessionStart" {
+		project, _ := input["project"].(string)
+		if err := a.storage.setProject(id, oneLine(project)); err != nil {
+			return nil, nil, err
+		}
 		for _, w := range a.waiters[id] {
 			w.superseded = true
 		}
@@ -337,7 +341,7 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		if err := a.storage.setStatus(id, status); err != nil {
 			return nil, nil, err
 		}
-		text, err := a.introduce(id)
+		text, err := a.introduce(id, compacted)
 		return contextOutput(client, "SessionStart", text), nil, err
 	case "UserPromptSubmit":
 		a.setHeldStop(id, false)

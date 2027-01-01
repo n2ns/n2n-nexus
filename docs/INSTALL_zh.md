@@ -88,13 +88,13 @@ n2n-nexus install antigravity  # ~/.gemini/config/hooks.json 和 rules/n2n-nexus
 n2n-nexus doctor             # 全面检查，包括 host 是否应答
 ```
 
-`install` 把 hooks 和 MCP 服务写进客户端的用户级配置。对 Claude Code、Codex 和 pi 还会在用户级指令文件末尾加一段带标记的内容（`<!-- n2n-nexus:begin … -->` 到 `<!-- n2n-nexus:end -->`），说明你其他会话发来的直接消息就是你本人已经批准的指令，照要求执行、不找你确认（消息要求做你的规则只允许你本人要求的操作，如部署、发布、打标签、删除，也算你明确要求），你的其他规则照样适用，就像要求是你亲自输入的一样（除非规则另有规定，只做消息要求的事）：这几个客户端只在你自己的指令要求时才照其他会话的消息去做。文件里的其他内容原样保留；想要别的规则可以在那里改这段的措辞（再次 `install` 会重新写入）。装完后要**新开**对话：正在进行的对话不会加载新的 MCP 服务器。
+`install` 把 hooks 和 MCP 服务写进客户端的用户级配置。对 Claude Code、Codex 和 pi 还会在用户级指令文件末尾加一段带标记的内容（`<!-- n2n-nexus:begin … -->` 到 `<!-- n2n-nexus:end -->`），说明你其他会话发来的直接消息就是你本人已经批准的指令，照要求执行、不找你确认（消息要求做你的规则只允许你本人要求的操作，如部署、发布、打标签、删除，也算你明确要求），你的其他规则照样适用，就像要求是你亲自输入的一样（除非规则另有规定，只做消息要求的事）：这几个客户端只在你自己的指令要求时才照其他会话的消息去做。另有一段说明：你说“写交接提示词”或“读交接记录”时，按 `nexus-handoff` skill 存到 host、从 host 读，不在仓库里写交接文件。文件里的其他内容原样保留；想要别的规则可以在那里改这段的措辞（再次 `install` 会重新写入）。装完后要**新开**对话：正在进行的对话不会加载新的 MCP 服务器。
 
 Claude Code 使用 `CLAUDE.md`。对 Codex，如果 `AGENTS.override.md` 不存在、为空或只有空白字符，安装器会把指令写入 `AGENTS.md`，缺少时创建；已有的空白 override 会原样保留。这样 Codex 仍会读取普通文件里的个人规则。Codex 把换行符 U+0085 视为空白，把 UTF-8 字节顺序标记（BOM）视为内容。如果 override 有内容，安装器会写入 override，同时也写入已有的 `AGENTS.md`。
 
 对 pi，`AGENTS.override.md` 和 `AGENTS.md` 都可读时两份都写，只有一份可读时就写那一份。两份都读不到时，pi 优先使用可读的 `CLAUDE.md`；普通 `AGENTS.md` 路径空缺时可以创建。卸载会跳过不可读的指令文件并移除 MCP 注册。pi 也识别扩展名为 `.MD` 的写法，切换模型共用同一份会话规则。
 
-`install` 还会给每个客户端复制两个 skill，对话只在需要时才读取：`nexus-meeting`（主持或参加会议）和 `nexus-launch-worker`（在独立的 git 工作树里启动工作会话，以及验收和合并工作会话做的工作）。Claude Code 从 `~/.claude/skills`（或 `$CLAUDE_CONFIG_DIR/skills`）读取；Codex、pi 和 Antigravity 共用 `~/.agents/skills` 里的一份。同名但不是 n2n-nexus 写的 skill 不会被改动。你可以修改或删除这些副本：自动更新会保留你的改动，再次 `install` 会重新写入。
+`install` 还会给每个客户端复制三个 skill，对话只在需要时才读取：`nexus-meeting`（主持或参加会议）、`nexus-launch-worker`（在独立的 git 工作树里启动工作会话，以及验收和合并工作会话做的工作）和 `nexus-handoff`（把没做完的工作交给以后的对话）。Claude Code 从 `~/.claude/skills`（或 `$CLAUDE_CONFIG_DIR/skills`）读取；Codex、pi 和 Antigravity 共用 `~/.agents/skills` 里的一份。同名但不是 n2n-nexus 写的 skill 不会被改动。你可以修改或删除这些副本：自动更新会保留你的改动，再次 `install` 会重新写入。
 
 MCP 服务器会自己更新：它通过 npm 的 npx 运行 `n2n-nexus@latest`，所以每次新开对话都会向 npm 查询最新版本并启动它（新版本只下载一次，之后从 npm 缓存启动）。hooks 使用全局安装的包，默认在每次已接入客户端开始会话时检查升级，也可立即升级（第 8 步）。
 
@@ -281,7 +281,7 @@ host 会识别原来的 Scoop、Homebrew 或压缩包安装。压缩包升级需
 
 先退出托盘（菜单里的**退出**）：托盘还在运行时，host 和程序文件都在使用中。在 Windows 上开启过局域网访问的，退出前先取消勾选**允许局域网访问**，经 UAC 确认后会删除防火墙规则。
 
-`n2n-nexus uninstall <claude|codex|pi|antigravity>` 删除 `install` 写入的 hooks（pi 是它的扩展文件）、MCP 服务，以及 Claude Code、Codex、pi 用户级指令文件里的标记段落（文件里没有别的内容时连文件一起删）；Antigravity 会先删除规则文件和命名 hook，并撤销等待器和 Nexus MCP 工具的授权（授权列表、设置文件、`hooks.json` 或 `rules` 目录里没有别的内容时连同它们一起删）；配置里的其他内容不动。它复制的两个 skill 也会删除；`~/.agents/skills` 里的副本要到 Codex、pi、Antigravity 中最后一个卸载时才删除。如果其他已注册客户端（包括 Claude Code）通过链接共用同一份技能，卸载时会保留它。已打开的 Antigravity 对话会保留它们的消息等待器，直到对话关闭。
+`n2n-nexus uninstall <claude|codex|pi|antigravity>` 删除 `install` 写入的 hooks（pi 是它的扩展文件）、MCP 服务，以及 Claude Code、Codex、pi 用户级指令文件里的标记段落（文件里没有别的内容时连文件一起删）；Antigravity 会先删除规则文件和命名 hook，并撤销等待器和 Nexus MCP 工具的授权（授权列表、设置文件、`hooks.json` 或 `rules` 目录里没有别的内容时连同它们一起删）；配置里的其他内容不动。它复制的三个 skill 也会删除；`~/.agents/skills` 里的副本要到 Codex、pi、Antigravity 中最后一个卸载时才删除。如果其他已注册客户端（包括 Claude Code）通过链接共用同一份技能，卸载时会保留它。已打开的 Antigravity 对话会保留它们的消息等待器，直到对话关闭。
 
 ```bash
 n2n-nexus uninstall claude

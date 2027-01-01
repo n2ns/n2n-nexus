@@ -126,6 +126,10 @@ describe("tool results", () => {
         await call("assign_task", { to: "codex:peer", brief: "Check the price list", title: "Price list", project: "web_a", writes: ["prices"] });
         const related = await call("assign_task", { to: "codex:peer", brief: "Check the whole site", project: "web_a" });
         expect(related.related).toMatchObject([{ title: "Price list", writes: ["prices"] }]);
+        const handoff = await call("save_handoff", { project: "web_a", topic: "Login form", content: "Next: the button." });
+        expect((await call("read_handoff", { project: "web_a" }, "peer")).handoffs).toMatchObject([{ content: "Next: the button.", status: "open" }]);
+        await call("save_handoff", { handoffId: handoff.handoffId, status: "taken" }, "peer");
+        await call("read_handoff", { handoffId: handoff.handoffId });
         await call("list_events", { limit: 50 });
         await call("rename_project", { oldId: "web_b", newId: "web_c" });
         await call("host_maintenance", { action: "prune", count: 1 });

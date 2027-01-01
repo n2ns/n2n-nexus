@@ -5,6 +5,7 @@ import { claudeApproval, codexAnswered, codexApproval } from "./approval.js";
 import { parsePid } from "./client-process.js";
 import { argValue, isPlainObject } from "./hook-io.js";
 import { machineInfo } from "./machine.js";
+import { repositoryName } from "./repository.js";
 import { cleanTitle, readTitle } from "./title.js";
 import { lastAnswer } from "./turn-text.js";
 
@@ -112,6 +113,10 @@ export async function hookInput(client: HookClient, argv: string[], stdin: Recor
     if (client === "pi") {
         const pid = parsePid(argValue(argv, "--client-pid"));
         if (pid !== undefined) input.client_pid = pid;
+    }
+    if (event === "SessionStart" && typeof input.cwd === "string" && input.cwd) {
+        const project = repositoryName(input.cwd);
+        if (project !== undefined) input.project = project;
     }
     const offer = (event === "SessionStart" || event === "UserPromptSubmit") && !input.agent_id && input.session_id;
     if (offer) input.monitor_id = randomUUID();

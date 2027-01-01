@@ -141,6 +141,10 @@ Hand independent work to another conversation with `assign_task({ to, brief, tit
 
 Work an online conversation can do goes to it with `assign_task({ to, brief })`, without a launch. Only when the work needs its own git worktree does a lead start a worker with `n2n-nexus launch` and end it with `n2n-nexus end`. The steps are in the [`nexus-launch-worker` skill](../skills/nexus-launch-worker/SKILL.md), which `n2n-nexus install` copies for each client. It also says how the lead accepts the work of a conversation that was already online and has it merged. The skill calls the lead the orchestrator (负责人): one sentence of the user that makes a conversation the orchestrator is enough for it to read the skill. It then does small pieces itself and hands out large ones and those that can be done at the same time; "hand it out" (派出去) and "do it yourself" (你自己做) from the user settle it either way.
 
+#### Handing work to a later conversation
+
+When your user asks for a handoff (写交接提示词), save it with `save_handoff({ topic, content })`; when they ask to read one (读交接记录), use `read_handoff()`, check it against the present state and report. Take it over with `save_handoff({ handoffId, status: "taken" })` only when your user says to go on, and finish it with `status: "done"`. A new conversation is told of the handoffs of its repository that nobody has taken. What to write and how to check is in the [`nexus-handoff` skill](../skills/nexus-handoff/SKILL.md), which `n2n-nexus install` copies for each client.
+
 ### 7. Maintenance
 
 ```

@@ -45,7 +45,8 @@ const INSTRUCTIONS =
     "global chat and meetings, not direct messages. Before you start or join a meeting, or when a notification shows " +
     "meeting messages, read the nexus-meeting skill. When your user makes you the orchestrator (负责人, the lead) of " +
     "work, read the nexus-launch-worker skill first: it says which work to do yourself and which to hand out, how to " +
-    "start new sessions with n2n-nexus launch, and how to accept and merge what the others did. (n2n-nexus install adds both skills.) " +
+    "start new sessions with n2n-nexus launch, and how to accept and merge what the others did. When your user asks for a handoff to a later " +
+    "conversation or to read one, read the nexus-handoff skill. (n2n-nexus install adds these skills.) " +
     "Projects, global docs, the strategy document and tasks are shared through the other tools. When your user asks " +
     "you to go offline, call go_offline.";
 

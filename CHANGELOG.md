@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file.
 - Read and approve long Claude Code requests on the phone. File approvals for `send_file` show the file name without its directory. You can also stop tasks assigned on the computer from another device on the same Host.
 - `assign_task` compares new work with the unfinished tasks of the same project. Give the files it may change in `writes`. When another task writes the same files, nothing is sent until you have checked it and name it in `checkedTaskIds`. When the files are not given, sender and recipient both see the work that may touch the same files. The Host adds database migration 0034.
 - The `nexus-launch-worker` skill no longer asks a worker to rerun all checks before it merges, only those that the merged changes affect or that are missing or failed.
+- Hand unfinished work to a later conversation with `save_handoff` and `read_handoff`. Say 写交接提示词 in the old window and 读交接记录 in the new one. The text stays on the Host, by project and topic, outside the task lists and the repository. A new conversation is told of handoffs in its repository that nobody has taken. The Host deletes finished ones after 30 days. `n2n-nexus install` adds the `nexus-handoff` skill and a paragraph to the user-level instructions. The Host adds database migration 0036.
 
 ## [Host 0.25.0 / Client 0.25.0] - 2026-12-31
 

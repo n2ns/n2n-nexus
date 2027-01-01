@@ -63,7 +63,7 @@
           "description": "prune and clear: global messages left."
         },
         "cleanup": {
-          "description": "cleanup: what was removed or changed, or with dryRun would be. counts: tasksExpired (failed for their TTL), tasks, events, meetingsExpired (closed), meetings (deleted), messagesExpired (unread direct messages and broadcast deliveries marked expired), messages (direct messages and broadcast deliveries deleted), notices, toolUseBindings, sessions, instances.",
+          "description": "cleanup: what was removed or changed, or with dryRun would be. counts: tasksExpired (failed for their TTL), tasks, events, meetingsExpired (closed), meetings (deleted), messagesExpired (unread direct messages and broadcast deliveries marked expired), messages (direct messages and broadcast deliveries deleted), notices, toolUseBindings, sessions, instances, handoffs (finished ones deleted).",
           "type": "object",
           "properties": {
             "dryRun": {
@@ -126,6 +126,11 @@
                   "type": "integer",
                   "minimum": -9007199254740991,
                   "maximum": 9007199254740991
+                },
+                "handoffs": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
                 }
               },
               "required": [
@@ -139,7 +144,8 @@
                 "notices",
                 "toolUseBindings",
                 "sessions",
-                "instances"
+                "instances",
+                "handoffs"
               ],
               "additionalProperties": false
             },

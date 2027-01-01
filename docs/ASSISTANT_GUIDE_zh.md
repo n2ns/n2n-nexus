@@ -140,6 +140,10 @@ cancel_task(taskId)                                  → 取消待处理或运�
 
 在线对话能做的工作，用 `assign_task({ to, brief })` 直接派给它，不需要 launch。只有工作需要独立的 git 工作树时，负责人才用 `n2n-nexus launch` 启动工作会话，用 `n2n-nexus end` 结束它。步骤见 [`nexus-launch-worker` skill](../skills/nexus-launch-worker/SKILL.md)（英文），`n2n-nexus install` 会为每个客户端复制一份。负责人怎样验收已经在线的对话做的工作、让它合并，也写在这个 skill 里。skill 里把负责人叫作 orchestrator：用户说一句“你是负责人”，对话就会先读这个 skill。之后小活它自己做，大的和能同时做的才派给别的对话；用户说“派出去”或“你自己做”，就照用户说的办。
 
+#### 把工作交给以后的对话
+
+用户说“写交接提示词”时，用 `save_handoff({ topic, content })` 存；说“读交接记录”时，用 `read_handoff()` 读，和现状核对后汇报。用户说继续，才用 `save_handoff({ handoffId, status: "taken" })` 接手，做完用 `status: "done"` 收尾。新对话开始时会看到所在仓库里还没人接的交接。写什么、怎么核对，见 [`nexus-handoff` skill](../skills/nexus-handoff/SKILL.md)（英文），`n2n-nexus install` 会为每个客户端复制一份。
+
 ### 7. 维护工具
 
 ```

@@ -16,7 +16,7 @@ import { claudeConfigDir } from "./client-dirs.js";
 import { linkTarget, removeEmptyDir, replaceFile } from "./hook-config.js";
 import { hasRegistration } from "./registered-hooks.js";
 
-export const SKILLS = ["nexus-meeting", "nexus-launch-worker"] as const;
+export const SKILLS = ["nexus-meeting", "nexus-launch-worker", "nexus-handoff"] as const;
 /** In every skill file install writes. */
 const SKILL_MARK = `<!-- Written by "n2n-nexus install"`;
 const SHARED_CLIENTS: HookClient[] = ["codex", "pi", "antigravity"];

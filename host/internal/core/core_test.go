@@ -217,7 +217,7 @@ func TestRegistersEveryCoreTool(t *testing.T) {
 	missing := h.srv.Missing()
 	slices.Sort(missing)
 	// What is left belongs to internal/agents.
-	if want := []string{"assign_task", "broadcast", "go_offline", "peers", "read", "reply", "report_task", "send", "set_profile"}; !slices.Equal(missing, want) {
+	if want := []string{"assign_task", "broadcast", "go_offline", "peers", "read", "read_handoff", "reply", "report_task", "save_handoff", "send", "set_profile"}; !slices.Equal(missing, want) {
 		t.Fatalf("tools without a handler: %v, want %v", missing, want)
 	}
 }

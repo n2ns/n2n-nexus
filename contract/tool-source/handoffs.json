@@ -1,0 +1,250 @@
+[
+  {
+    "name": "save_handoff",
+    "title": "Save Handoff",
+    "description": "Keep a handoff of unfinished work on the host for a later conversation of your user, by project and topic. Read the nexus-handoff skill first: it says what to write. Without handoffId it saves a new one (topic, content), or replaces the one this conversation saved on the topic. With handoffId: content replaces the text and opens it again, status taken takes it over once your user wants to go on, status done finishes it. It is no task and is in no task list. The host deletes a finished one after 30 days and keeps the others.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "handoffId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "An existing handoff, from read_handoff or save_handoff. Not with project or topic."
+        },
+        "project": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Name of the repository's main folder. Without it: the repository this conversation started in."
+        },
+        "topic": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Short title of the matter, for a new handoff."
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32000,
+          "description": "The whole handoff, for a reader who knows nothing of this conversation. No keys or passwords."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "open",
+            "taken",
+            "done"
+          ],
+          "description": "With handoffId: taken when you go on with the work, done when it is finished. Without it new content is open."
+        },
+        "takeOver": {
+          "type": "boolean",
+          "default": false,
+          "description": "Only after a refusal because another conversation has taken it, and your user wants it here all the same."
+        }
+      },
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "handoffId": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "topic": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "open",
+            "taken",
+            "done"
+          ]
+        },
+        "author": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ],
+          "additionalProperties": false
+        },
+        "taker": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ],
+          "additionalProperties": false
+        },
+        "taken_at": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "handoffId",
+        "project",
+        "topic",
+        "status",
+        "author",
+        "created_at",
+        "updated_at"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": false
+  },
+  {
+    "name": "read_handoff",
+    "title": "Read Handoff",
+    "description": "Read the handoffs that earlier conversations of your user saved with save_handoff. With handoffId it returns that one. Without it, the unfinished ones of the project, newest first: with the whole content when there is only one, else without it. When the project is not known it lists those of all projects. Reading changes nothing and takes nothing over. Check what it says against the present state and report to your user before you go on, as the nexus-handoff skill says.",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "handoffId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The handoff to read whole."
+        },
+        "project": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Name of the repository's main folder. Without it: the repository this conversation started in."
+        }
+      },
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string"
+        },
+        "handoffs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "handoffId": {
+                "type": "string"
+              },
+              "project": {
+                "type": "string"
+              },
+              "topic": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "open",
+                  "taken",
+                  "done"
+                ]
+              },
+              "author": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "additionalProperties": false
+              },
+              "taker": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "additionalProperties": false
+              },
+              "taken_at": {
+                "type": "string"
+              },
+              "created_at": {
+                "type": "string"
+              },
+              "updated_at": {
+                "type": "string"
+              },
+              "content": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "handoffId",
+              "project",
+              "topic",
+              "status",
+              "author",
+              "created_at",
+              "updated_at"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "handoffs"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": true
+  }
+]

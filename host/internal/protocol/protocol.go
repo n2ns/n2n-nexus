@@ -147,6 +147,7 @@ type Hook struct {
 		WebInstructions         string `json:"webInstructions"`
 		SessionStartClosing     string `json:"sessionStartClosing"`
 		CollaborationRules      string `json:"collaborationRules"`
+		HandoffsWaiting         string `json:"handoffsWaiting"`
 		MessageTrustNote        string `json:"messageTrustNote"`
 		MessageInfoNote         string `json:"messageInfoNote"`
 		TaskAssignmentNote      string `json:"taskAssignmentNote"`

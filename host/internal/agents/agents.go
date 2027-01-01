@@ -117,6 +117,8 @@ func (a *Agents) Register(srv *api.Server) {
 	srv.Register("go_offline", a.locked(api.Tool(goOfflineArgs{}, a.toolGoOffline)))
 	srv.Register("assign_task", a.locked(api.Tool(assignTaskArgs{}, a.toolAssignTask)))
 	srv.Register("report_task", a.locked(api.Tool(reportTaskArgs{}, a.toolReportTask)))
+	srv.Register("save_handoff", a.locked(api.Tool(saveHandoffArgs{}, a.toolSaveHandoff)))
+	srv.Register("read_handoff", a.locked(api.Tool(readHandoffArgs{}, a.toolReadHandoff)))
 	srv.SetHook(a.Hook)
 	srv.SetPeerWatch(a.watchPeers)
 	srv.SetTurnWatch(a.watchTurns)
@@ -179,7 +181,7 @@ func (a *Agents) logErr(what string, err error) {
 }
 
 // introduce: the SessionStart introduction, who this session is and which other sessions are online now.
-func (a *Agents) introduce(sessionID string) (string, error) {
+func (a *Agents) introduce(sessionID string, compacted bool) (string, error) {
 	h := a.o.Contract.Hook
 	self, err := getSession(a.storage.db(), sessionID)
 	if err != nil {
@@ -220,6 +222,16 @@ func (a *Agents) introduce(sessionID string) (string, error) {
 		lines = append(lines, h.Texts.WebInstructions)
 	} else {
 		lines = append(lines, h.Texts.SessionStartClosing, h.Texts.CollaborationRules)
+		// A compacted conversation has told its user already.
+		if !compacted {
+			waiting, err := a.storage.waitingHandoffs(sessionID)
+			if err != nil {
+				return "", err
+			}
+			if waiting != "" {
+				lines = append(lines, waiting)
+			}
+		}
 	}
 	return strings.Join(lines, "\n"), nil
 }
