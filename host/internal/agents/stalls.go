@@ -115,6 +115,10 @@ func (a *Agents) stallEvent(client string, input map[string]any) {
 	case "Interrupt":
 		// It ends the turn of every sub-agent too.
 		maps.DeleteFunc(s.commands, func(_ string, c *stallCommand) bool { return c.terminal == "" && !c.background })
+		// Before the host has interrupted anything, it was the user at the computer.
+		if s.step == stallPoked {
+			s.step, s.notice, s.stepAt, s.actions = stallQuiet, 0, time.Time{}, nil
+		}
 	case "UserPromptSubmit":
 		clearCommands()
 		// A prompt without the user's words is a wake or the host's own poke.
