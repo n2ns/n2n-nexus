@@ -287,6 +287,9 @@ describe("n2n-nexus hook, forwarding", () => {
         const answered = await send({ hook_event_name: "UserPromptSubmit", prompt });
         expect(answered.answered_questions).toEqual([{ tool_use_id: "c1", question: 0 }]);
         expect(answered).not.toHaveProperty("prompt");
+        expect(answered).not.toHaveProperty("user_prompt");
+        expect((await send({ hook_event_name: "UserPromptSubmit", prompt: "  下一步？" })).user_prompt).toBe("  下一步？");
+        expect(await send({ hook_event_name: "UserPromptSubmit", prompt: "[n2n-nexus] New: 1 message" })).not.toHaveProperty("user_prompt");
     });
 
     it.each(["PostToolUse", "PostToolUseFailure", "PostToolBatch"])("keeps %s tool payloads out of the host request", async event => {
@@ -434,6 +437,9 @@ describe("n2n-nexus hook antigravity, forwarding", () => {
             fs.writeFileSync(full, lines(...before, { type: "USER_INPUT", content: "next" }, answer()));
             fs.rmSync(transcriptPath);
             expect(await stop()).toBeUndefined();
+            fs.writeFileSync(full, lines(...before, { type: "USER_INPUT", content: "again" }));
+            const prompt = await hook(["PreInvocation"], { ...base, transcriptPath, invocationNum: 0 });
+            expect(prompt.input?.user_prompt).toBe("again");
         } finally {
             fs.rmSync(dir, { recursive: true, force: true });
         }
@@ -720,7 +726,7 @@ describe("n2n-nexus hook, conversation title", () => {
             { type: "ai-title", aiTitle: "Later auto title", sessionId: "s" }
         ], 300 * 1024);
         const input = await forwarded("claude", { hook_event_name: "UserPromptSubmit", session_id: "s", transcript_path: file, prompt: "hi" });
-        expect(input).toEqual({ hook_event_name: "UserPromptSubmit", session_id: "s", title: "Renamed", machine: machineInfo(), monitor_id: expect.any(String) });
+        expect(input).toEqual({ hook_event_name: "UserPromptSubmit", session_id: "s", user_prompt: "hi", title: "Renamed", machine: machineInfo(), monitor_id: expect.any(String) });
     });
 
     it("forwards the automatic title when the transcript has no custom one", async () => {

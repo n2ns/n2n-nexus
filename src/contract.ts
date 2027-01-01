@@ -57,7 +57,7 @@ export const ANTIGRAVITY_ROOT_CONVERSATION_META_KEY: string = contract.meta.anti
 
 /**
  * Hook stdin fields the host uses. The hook command forwards only these (plus
- * `title` on SessionStart, UserPromptSubmit and Stop, see cli/title.ts):
+ * user text on a manual UserPromptSubmit and `title` on SessionStart, UserPromptSubmit and Stop, see cli/title.ts):
  * PostToolUse stdin also carries the whole tool input and response, which can
  * be large and runs on every tool call.
  */
@@ -115,6 +115,7 @@ export const WAKE_RETRY_MAX_DELAY_MS: number = contract.timing.wakeRetryMaxDelay
  * the input it forwards as `title` (at most this many characters).
  */
 export const MAX_TITLE_CHARS: number = contract.limits.maxTitleChars;
+export const NOTICE_PREFIX: string = contract.texts.noticePrefix;
 export const MAX_TURN_TEXT_CHARS: number = contract.limits.maxTurnTextChars;
 
 /** Name the MCP server is installed under. */

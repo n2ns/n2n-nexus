@@ -1,13 +1,13 @@
 /** Map a client's hook input to the fields that the host expects. */
 import { createHash, randomUUID } from "node:crypto";
-import { HOOK_INPUT_FIELDS, type HookClient } from "../contract.js";
+import { HOOK_INPUT_FIELDS, NOTICE_PREFIX, type HookClient } from "../contract.js";
 import { claudeApproval, codexAnswered, codexApproval } from "./approval.js";
 import { parsePid } from "./client-process.js";
 import { argValue, isPlainObject } from "./hook-io.js";
 import { machineInfo } from "./machine.js";
 import { repositoryName } from "./repository.js";
 import { cleanTitle, readTitle } from "./title.js";
-import { lastAnswer } from "./turn-text.js";
+import { lastAnswer, lastPrompt } from "./turn-text.js";
 
 /** Events whose forwarded input carries the conversation's title. */
 const TITLE_EVENTS = new Set(["SessionStart", "UserPromptSubmit", "Stop"]);
@@ -107,6 +107,15 @@ export async function hookInput(client: HookClient, argv: string[], stdin: Recor
         }
     }
     const event = input.hook_event_name;
+    // Automatic follow-ups can enter the client through its ordinary prompt event.
+    // Never copy tool payloads or structured answers into the user's chat.
+    if (event === "UserPromptSubmit" && !input.agent_id && !input.answered_questions) {
+        const prompt = client === "antigravity" ? stdin.lastUserInput ?? await lastPrompt(stdin.transcriptPath) : stdin.prompt;
+        if (typeof prompt === "string" && prompt.trim() && !prompt.trimStart().startsWith(NOTICE_PREFIX)
+            && !/^\s*<(?:hook_prompt|send_user_message_question_reply)\b/.test(prompt)) {
+            input.user_prompt = prompt;
+        }
+    }
     // Every event says where the conversation runs; the host refuses one without it.
     input.machine = machineInfo();
     // A pi process names itself (--client-pid, its extension passes it): tool calls from it find the session.

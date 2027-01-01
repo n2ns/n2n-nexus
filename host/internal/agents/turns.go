@@ -5,8 +5,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/google/uuid"
-
 	"nexus/host/internal/api"
 	"nexus/host/internal/store"
 )
@@ -21,6 +19,7 @@ const (
 
 // endedTurn is what a session said at the end of its last turn (Turn in contract/errors.json).
 type endedTurn struct {
+	turnOrigins
 	ID          string      `json:"id"`
 	Session     string      `json:"session"`
 	Name        string      `json:"name"`
@@ -69,7 +68,11 @@ func (a *Agents) beginTurn(client, id string, woken bool, now time.Time) error {
 	if !slices.Contains(a.o.Contract.Hook.Clients, client) {
 		return nil
 	}
-	gone, err := a.storage.beginTurn(id, woken, now)
+	r := a.delivery.run(id)
+	gone, err := a.storage.beginTurn(id, woken, r.started, now)
+	if err == nil {
+		r.started = true
+	}
 	if err == nil && gone {
 		a.publishTurn(map[string]any{"gone": id})
 	}
@@ -92,21 +95,27 @@ func (a *Agents) endTurn(client, id string, input map[string]any, outcome string
 	delete(a.delivery.wokenAt, id)
 	role := a.delivery.meetingTurns[id]
 	delete(a.delivery.meetingTurns, id)
-	err := a.storage.endTurn(id, text, outcome, role, a.o.Clock.Now())
+	r := a.delivery.run(id)
+	delete(a.delivery.runs, id)
+	if len(r.Sources) == 0 {
+		r.source("unknown")
+	}
+	err := a.storage.endTurn(id, text, outcome, role, r, a.o.Clock.Now())
 	var snapshot turnSnapshot
-	if err == nil && len(a.turns) > 0 {
+	if err == nil {
 		snapshot, err = a.storage.keptTurns(id)
 	}
 	if err != nil {
 		a.logErr("end of a turn", err)
 	}
 	for _, t := range snapshot.Turns {
+		a.logErr("chat history", a.appendChat(id, chatEvent{Turn: &t}))
 		a.publishTurn(map[string]any{"turn": t})
 	}
 }
 
 // beginTurn reports whether it dropped a kept turn.
-func (a *conversationStore) beginTurn(id string, woken bool, now time.Time) (bool, error) {
+func (a *conversationStore) beginTurn(id string, woken, continuing bool, now time.Time) (bool, error) {
 	var gone int64
 	if !woken {
 		var err error
@@ -114,24 +123,28 @@ func (a *conversationStore) beginTurn(id string, woken bool, now time.Time) (boo
 			return false, err
 		}
 	}
-	_, err := a.db().ExecContext(bg, "INSERT INTO session_turns (session_id, started_at) VALUES (?1, ?2) ON CONFLICT (session_id) DO UPDATE SET started_at = ?2", id, store.ISO(now))
+	_, err := a.db().ExecContext(bg, `INSERT INTO session_turns (session_id, started_at) VALUES (?1, ?2)
+        ON CONFLICT (session_id) DO UPDATE SET started_at = ?2,
+        pending_sent = CASE WHEN ?3 THEN pending_sent ELSE '[]' END`, id, store.ISO(now), continuing)
 	return gone > 0, err
 }
 
-func (a *conversationStore) endTurn(id, text, outcome, role string, now time.Time) error {
-	_, err := a.db().ExecContext(bg, `
-		INSERT INTO session_turns (session_id, started_at, turn_id, ended_at, outcome, text, meeting_role) VALUES (?1, '', ?2, ?3, ?4, ?5, ?6)
-		ON CONFLICT (session_id) DO UPDATE SET turn_id = ?2, ended_at = ?3, outcome = ?4, text = ?5, meeting_role = ?6,
+func (a *conversationStore) endTurn(id, text, outcome, role string, r *chatRun, now time.Time) error {
+	origins, err := json.Marshal(r.turnOrigins)
+	if err != nil {
+		return err
+	}
+	_, err = a.db().ExecContext(bg, `
+		INSERT INTO session_turns (session_id, started_at, turn_id, ended_at, outcome, text, meeting_role, origins) VALUES (?1, '', ?2, ?3, ?4, ?5, ?6, ?7)
+		ON CONFLICT (session_id) DO UPDATE SET turn_id = ?2, ended_at = ?3, outcome = ?4, text = ?5, meeting_role = ?6, origins = ?7,
 			prior_turn = CASE
 				WHEN ?6 = '' OR turn_id = '' THEN NULL
 				WHEN meeting_role != '' THEN prior_turn
 				ELSE json_object('id',turn_id,'endedAt',ended_at,'outcome',outcome,'text',text,
-				                 'sent',json(sent),'meetingRole',meeting_role) END,
-			sent = CASE started_at WHEN '' THEN '[]' ELSE (SELECT json_group_array(id) FROM (
-				SELECT id, created_at FROM agent_messages WHERE from_id = ?1 AND created_at >= started_at
-				UNION ALL SELECT id, created_at FROM broadcasts WHERE from_id = ?1 AND created_at >= started_at
-				ORDER BY created_at)) END`,
-		id, uuid.NewString(), store.ISO(now), outcome, text, role)
+				                 'sent',json(sent),'meetingRole',meeting_role,
+				                 'sources',json_extract(origins,'$.sources'),'received',json_extract(origins,'$.received')) END,
+			sent = pending_sent, pending_sent = '[]', started_at = ''`,
+		id, r.id, store.ISO(now), outcome, text, role, string(origins))
 	return err
 }
 
@@ -144,7 +157,7 @@ type turnSnapshot struct {
 func (a *conversationStore) keptTurns(id string) (turnSnapshot, error) {
 	snapshot := turnSnapshot{Turns: []endedTurn{}}
 	rows, err := a.db().QueryContext(bg, `
-		SELECT t.turn_id, s.id, s.name, s.title, s.hostname, s.platform, s.environment, s.cwd, t.ended_at, t.outcome, t.text, t.sent, t.meeting_role,
+		SELECT t.turn_id, s.id, s.name, s.title, s.hostname, s.platform, s.environment, s.cwd, t.ended_at, t.outcome, t.text, t.sent, t.meeting_role, t.origins,
 			CASE WHEN ?1 = '' THEN COALESCE(t.prior_turn, '') ELSE '' END
 		FROM session_turns t JOIN session_states s ON s.id = t.session_id
 		WHERE t.turn_id != '' AND (?1 = '' OR t.session_id = ?1) ORDER BY t.ended_at, t.rowid`, id)
@@ -154,11 +167,14 @@ func (a *conversationStore) keptTurns(id string) (turnSnapshot, error) {
 	defer rows.Close()
 	for rows.Next() {
 		var t endedTurn
-		var sent, prior string
-		if err := rows.Scan(&t.ID, &t.Session, &t.Name, &t.Title, &t.Machine.Hostname, &t.Machine.Platform, &t.Machine.Environment, &t.Cwd, &t.EndedAt, &t.Outcome, &t.Text, &sent, &t.MeetingRole, &prior); err != nil {
+		var sent, prior, origins string
+		if err := rows.Scan(&t.ID, &t.Session, &t.Name, &t.Title, &t.Machine.Hostname, &t.Machine.Platform, &t.Machine.Environment, &t.Cwd, &t.EndedAt, &t.Outcome, &t.Text, &sent, &t.MeetingRole, &origins, &prior); err != nil {
 			return turnSnapshot{}, err
 		}
 		if err := json.Unmarshal([]byte(sent), &t.Sent); err != nil {
+			return turnSnapshot{}, err
+		}
+		if err := json.Unmarshal([]byte(origins), &t.turnOrigins); err != nil {
 			return turnSnapshot{}, err
 		}
 		t.EndedAt = store.Local(t.EndedAt)
@@ -167,6 +183,7 @@ func (a *conversationStore) keptTurns(id string) (turnSnapshot, error) {
 			// Both turns have the same session profile. Decode sent into its own slice.
 			previous := t
 			previous.Sent = nil
+			previous.turnOrigins = turnOrigins{Sources: []string{"unknown"}, Received: []chatInput{}}
 			if err := json.Unmarshal([]byte(prior), &previous); err != nil {
 				return turnSnapshot{}, err
 			}

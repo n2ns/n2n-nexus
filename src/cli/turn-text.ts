@@ -15,11 +15,19 @@ const FIRST_CHUNK_BYTES = 256 * 1024;
 const MAX_CHUNK_BYTES = 16 * 1024 * 1024;
 
 export async function lastAnswer(transcriptPath: unknown): Promise<string | undefined> {
-    if (typeof transcriptPath !== "string" || !transcriptPath) return undefined;
-    return await answerIn(path.join(path.dirname(transcriptPath), "transcript_full.jsonl")) ?? await answerIn(transcriptPath);
+    return lastText(transcriptPath, "answer");
 }
 
-async function answerIn(transcript: string): Promise<string | undefined> {
+export async function lastPrompt(transcriptPath: unknown): Promise<string | undefined> {
+    return lastText(transcriptPath, "prompt");
+}
+
+async function lastText(transcriptPath: unknown, kind: "answer" | "prompt"): Promise<string | undefined> {
+    if (typeof transcriptPath !== "string" || !transcriptPath) return undefined;
+    return await textIn(path.join(path.dirname(transcriptPath), "transcript_full.jsonl"), kind) ?? await textIn(transcriptPath, kind);
+}
+
+async function textIn(transcript: string, kind: "answer" | "prompt"): Promise<string | undefined> {
     try {
         const file = await open(transcript, "r");
         try {
@@ -33,7 +41,8 @@ async function answerIn(transcript: string): Promise<string | undefined> {
                 for (const line of lines.reverse()) {
                     if (!line.includes("USER_INPUT") && !line.includes("PLANNER_RESPONSE")) continue;
                     const { type, content } = JSON.parse(line) as { type?: unknown; content?: unknown };
-                    if (type === "USER_INPUT") return undefined;
+                    if (type === "USER_INPUT") return kind === "prompt" && typeof content === "string" ? content : undefined;
+                    if (kind === "prompt" && type === "PLANNER_RESPONSE") return undefined;
                     if (type === "PLANNER_RESPONSE" && typeof content === "string" && content.trim()) return content;
                 }
                 if (start === 0 || length >= MAX_CHUNK_BYTES) return undefined;

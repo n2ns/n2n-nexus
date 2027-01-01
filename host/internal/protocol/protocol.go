@@ -165,6 +165,7 @@ type Hook struct {
 		BroadcastToAll          string `json:"broadcastToAll"`
 		BroadcastToProject      string `json:"broadcastToProject"`
 		MessageCut              string `json:"messageCut"`
+		WindowReplyInstruction  string `json:"windowReplyInstruction"`
 		ReplyInstruction        string `json:"replyInstruction"`
 		ReadRest                string `json:"readRest"`
 		ReplyTool               string `json:"replyTool"`

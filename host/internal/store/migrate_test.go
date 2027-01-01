@@ -704,3 +704,18 @@ func TestMigrationKeepsPendingDraft(t *testing.T) {
 		t.Fatalf("pending draft: %d, %v", n, err)
 	}
 }
+
+func TestMigrationChatHistory(t *testing.T) {
+	dir := historicalDatabase(t, 37, `INSERT INTO session_turns(session_id,started_at,turn_id,text,sent) VALUES ('codex:1','start','t1','old','["sent"]')`)
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	assertLatestVersion(t, s)
+	var text string
+	if err := s.DB.QueryRow(`SELECT text FROM session_turns WHERE session_id='codex:1' AND turn_id='t1' AND sent='["sent"]'
+ AND pending_sent='[]' AND origins='{"sources":["unknown"],"received":[]}'`).Scan(&text); err != nil || text != "old" {
+		t.Fatalf("legacy turn after migration: %q, %v", text, err)
+	}
+}

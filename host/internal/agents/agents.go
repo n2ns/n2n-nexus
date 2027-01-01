@@ -66,6 +66,7 @@ type Agents struct {
 	inEvent string
 	peers   peerWatches
 	// turns: the links that watch what sessions say at the end of a turn.
+	chat  map[*api.Watch]bool
 	turns map[*api.Watch]bool
 	// frames: for each session with a link, the frame of its last SessionStart there, or the link alone (late).
 	frames map[string]api.Frame
@@ -92,6 +93,7 @@ func New(o Options) (*Agents, error) {
 		monitors:      map[string]*sessionMonitor{},
 		monitorOwners: map[string]*sessionMonitor{},
 		goingOffline:  map[string]bool{},
+		chat:          map[*api.Watch]bool{},
 		turns:         map[*api.Watch]bool{},
 		heldStop:      map[string]bool{},
 	}
@@ -121,6 +123,7 @@ func (a *Agents) Register(srv *api.Server) {
 	srv.Register("read_handoff", a.locked(api.Tool(readHandoffArgs{}, a.toolReadHandoff)))
 	srv.SetHook(a.Hook)
 	srv.SetPeerWatch(a.watchPeers)
+	srv.SetChatWatch(a.watchChat)
 	srv.SetTurnWatch(a.watchTurns)
 	srv.SetApprovalWatch(a.watchApprovals)
 	srv.SetApprove(a.approve)

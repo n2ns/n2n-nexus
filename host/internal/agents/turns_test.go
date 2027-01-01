@@ -136,9 +136,13 @@ func TestTurnOfAHeldStop(t *testing.T) {
 	eq(t, h.hook("claude", "Stop", "s", said("not the end")).str("decision"), "block")
 	h.hook("claude", "Stop", "s", map[string]any{"stop_hook_active": true, "last_assistant_message": "the end"})
 	first := next().TurnDelta.Turn
-	eq(t, first.Text, "the end")
+	eq(t, first.Text, "not the end")
 	eq(t, len(first.Sent), 1)
 	eq(t, first.Sent[0], message)
+	first = next().TurnDelta.Turn
+	eq(t, first.Text, "the end")
+	eq(t, len(first.Sent), 0)
+	eq(t, first.Sources[0], "agent")
 
 	// A message begins the next turn: nothing the user said, so the last text stays until that turn ends.
 	waiting := h.openHook("claude", texts0BackgroundWait(), "s")
@@ -212,7 +216,7 @@ func TestMeetingHeldStopPreservesQuestion(t *testing.T) {
 	h.hook("claude", "SessionStart", "r")
 	h.meeting("m", map[string]string{"claude:r": "active"})
 	_, next := watchTurns(t, h)
-	h.hook("claude", "UserPromptSubmit", "r")
+	h.hook("claude", "UserPromptSubmit", "r", map[string]any{"user_prompt": "Review"})
 	h.postInMeeting("m", "codex:s", "discuss")
 	eq(t, h.hook("claude", "Stop", "r", said("Keep this change?")).str("decision"), "block")
 	h.hook("claude", "Stop", "r", map[string]any{"stop_hook_active": true, "last_assistant_message": "No comment"})
@@ -232,6 +236,8 @@ func TestMeetingHeldStopPreservesQuestion(t *testing.T) {
 	eq(t, first.Body.Turns[0].MeetingRole, "seat")
 	eq(t, len(first.Body.PriorTurns), 1)
 	eq(t, first.Body.PriorTurns[0].ID, question.ID)
+	eq(t, first.Body.PriorTurns[0].Sources[0], "desktop")
+	eq(t, first.Body.Turns[0].Sources[0], "meeting")
 	eq(t, first.Body.PriorTurns[0].Text, question.Text)
 	eq(t, first.Body.PriorTurns[0].MeetingRole, "")
 	eq(t, first.Body.PriorTurns[0].EndedAt, question.EndedAt)

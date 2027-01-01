@@ -43,6 +43,7 @@ type linkRequest struct {
 	WatchPeers     json.RawMessage `json:"watchPeers"`
 	WatchTasks     json.RawMessage `json:"watchTasks"`
 	WatchMeetings  json.RawMessage `json:"watchMeetings"`
+	WatchChat      json.RawMessage `json:"watchChat"`
 	WatchTurns     json.RawMessage `json:"watchTurns"`
 	WatchApprovals json.RawMessage `json:"watchApprovals"`
 	Approve        json.RawMessage `json:"approve"`
@@ -111,6 +112,15 @@ func (s *Server) SetMeetingWatch(fn WatchFunc) {
 	s.watchMeetings = fn
 }
 
+// ChatWatchFunc returns a stop function only for the page that goes live.
+type ChatWatchFunc func(*Watch, int64) (func(), error)
+
+func (s *Server) SetChatWatch(fn ChatWatchFunc) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.watchChat = fn
+}
+
 func (s *Server) SetTurnWatch(fn WatchFunc) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -157,6 +167,7 @@ type Link struct {
 	watcher       *modules.Watcher
 	stopPeers     func()
 	stopMeetings  func()
+	stopChat      func()
 	stopTurns     func()
 	stopApprovals func()
 	stopTasks     func()
@@ -272,6 +283,27 @@ func (l *Link) Receive(raw []byte) error {
 		fn := s.watchMeetings
 		s.mu.RUnlock()
 		l.subscribe(req.ID, req.WatchMeetings, "meetingDelta", fn, &l.stopMeetings)
+	case req.WatchChat != nil:
+		s.mu.RLock()
+		fn := s.watchChat
+		s.mu.RUnlock()
+		var params struct {
+			After int64 `json:"after"`
+		}
+		strict := json.NewDecoder(bytes.NewReader(req.WatchChat))
+		strict.DisallowUnknownFields()
+		switch {
+		case fn == nil:
+			l.push(linkAnswer{req.ID, 501, errorBody("Chat unavailable")})
+		case l.stopChat != nil:
+			l.push(linkAnswer{req.ID, 400, errorBody("Already watching chat on this link")})
+		case !bytes.HasPrefix(req.WatchChat, []byte("{")) || strict.Decode(&params) != nil || params.After < 0:
+			l.push(linkAnswer{req.ID, 400, errorBody("watchChat expects an object with an optional non-negative after cursor")})
+		default:
+			w := l.watch(req.ID, "chatDelta")
+			stop, err := fn(&w, params.After)
+			l.stopChat = l.watching(req.ID, stop, err)
+		}
 	case req.WatchTurns != nil:
 		s.mu.RLock()
 		fn := s.watchTurns
@@ -321,7 +353,7 @@ func (l *Link) Receive(raw []byte) error {
 	case req.Data != nil:
 		l.data(req.ID, req.Data)
 	default:
-		l.send(linkAnswer{req.ID, http.StatusBadRequest, errorBody("Expected one of hook, call, data, watchPeers, watchTasks, watchMeetings, watchTurns, watchApprovals, approve, relays, paired, tools and beat")})
+		l.send(linkAnswer{req.ID, http.StatusBadRequest, errorBody("Expected one of hook, call, data, watchPeers, watchTasks, watchMeetings, watchChat, watchTurns, watchApprovals, approve, relays, paired, tools and beat")})
 	}
 	return nil
 }
@@ -474,6 +506,9 @@ func (l *Link) Close() {
 	}
 	if l.stopMeetings != nil {
 		l.stopMeetings()
+	}
+	if l.stopChat != nil {
+		l.stopChat()
 	}
 	if l.stopTurns != nil {
 		l.stopTurns()

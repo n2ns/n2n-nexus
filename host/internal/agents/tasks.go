@@ -257,7 +257,7 @@ func (a *conversationStore) assignTask(owner, assignee *session, args assignTask
 			"A report holds at most 2400 characters: put a longer result into a file and its path into result_uri. "+
 			"Use reply only to ask the sender a question.\n\n%s%s",
 			args.TaskID, receipt.DispatchID, revision, revision, args.Brief, scope.note())
-		receipt.MessageID, err = a.insertMessage(tx, owner.ID, assignee.ID, text, "", nil, false, true, now, expiresAt)
+		receipt.MessageID, err = a.insertMessage(tx, owner.ID, assignee.ID, text, "", nil, false, true, false, now, expiresAt)
 		if err != nil {
 			return err
 		}
@@ -439,7 +439,7 @@ func (a *conversationStore) reportTask(sessionID string, args reportTaskArgs, no
 		if args.ResultURI != "" {
 			text += "\n\nEvidence: " + args.ResultURI
 		}
-		id, err := a.insertMessage(tx, sessionID, owner, text, "", nil, false, true, now, a.messageDeadline(now))
+		id, err := a.insertMessage(tx, sessionID, owner, text, "", nil, false, true, false, now, a.messageDeadline(now))
 		if err != nil {
 			return err
 		}

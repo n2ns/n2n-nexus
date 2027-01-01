@@ -294,8 +294,8 @@ func (a *Agents) backgroundWait(ctx context.Context, sessionID string, turnWait 
 		}
 		a.logErr("background wait", a.storage.setStatus(sessionID, "working"))
 		// Some clients go straight from a wake to Stop without reporting a prompt.
-		if a.delivery.meetingTurns[sessionID] != "" {
-			a.logErr("meeting turn", a.beginTurn(s.Client, sessionID, true, a.o.Clock.Now()))
+		if a.delivery.runs[sessionID] != nil {
+			a.logErr("wake turn", a.beginTurn(s.Client, sessionID, true, a.o.Clock.Now()))
 		}
 		a.delivery.recordWake(s, d)
 		finish(out)

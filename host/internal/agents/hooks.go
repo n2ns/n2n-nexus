@@ -2,6 +2,7 @@ package agents
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -244,6 +245,7 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 	// Claude Code compacts an idle conversation on its own (SessionStart, source compact)
 	// with no Stop after it to start a new wait: that is not activity of the conversation.
 	if event == "SessionStart" && !compacted {
+		delete(a.delivery.runs, id)
 		delete(a.delivery.meetingTurns, id)
 		if err := a.delivery.clearInterruption(id); err != nil {
 			return nil, nil, err
@@ -302,6 +304,7 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		if event == "StopFailure" {
 			a.endTurn(client, id, input, turnFailed)
 		}
+		delete(a.delivery.runs, id)
 		delete(a.delivery.meetingTurns, id)
 		a.inEvent = ""
 		return holds, nil, a.idle(id, now)
@@ -346,9 +349,18 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 	case "UserPromptSubmit":
 		a.setHeldStop(id, false)
 		delete(a.goingOffline, id)
+		userText, _ := input["user_prompt"].(string)
+		if userText != "" {
+			delete(a.delivery.wokenAt, id)
+		}
 		woken, wake := a.delivery.userPrompted(id, now)
 		if err := a.approvals.answeredAtComputer(id, woken, input); err != nil {
 			return nil, nil, err
+		}
+		if !woken && agentID == "" && slices.Contains(a.o.Contract.Hook.Clients, client) {
+			if err := a.desktopPrompt(id, userText); err != nil {
+				return nil, nil, err
+			}
 		}
 		if err := a.beginTurn(client, id, woken, now); err != nil {
 			return nil, nil, err
@@ -458,6 +470,7 @@ func (a *Agents) endSession(client, id string, now time.Time) error {
 	}
 	delete(a.prompts, id)
 	delete(a.heldStop, id)
+	delete(a.delivery.runs, id)
 	delete(a.delivery.meetingTurns, id)
 	a.approvals.dropApprovals(id)
 	if client == "pi" {
@@ -497,17 +510,16 @@ func (a *Agents) stop(client, id string, input map[string]any, answer *dispatch)
 			if err := a.storage.setStatus(id, "working"); err != nil {
 				return nil, err
 			}
-			if role != "" {
-				// Publish the preceding reply before the meeting takes over, even
-				// though the continued turn has no new UserPromptSubmit.
-				a.endTurn(client, id, input, turnStopped)
-				if err := a.beginTurn(client, id, true, now); err != nil {
-					return nil, err
-				}
-				a.delivery.meetingTurns[id] = role
-			} else {
-				delete(a.delivery.meetingTurns, id)
+			// A held Stop continues without a new prompt. Record each segment
+			// before delivering the next set of inputs.
+			a.endTurn(client, id, input, turnStopped)
+			if err := a.beginTurn(client, id, true, now); err != nil {
+				return nil, err
 			}
+			if role != "" {
+				a.delivery.meetingTurns[id] = role
+			}
+			a.delivery.observe(id, b)
 			a.setHeldStop(id, true)
 			return blockOutput(client, text), nil
 		}

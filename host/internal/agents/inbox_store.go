@@ -32,8 +32,10 @@ type message struct {
 	NotifiedAt, ReadAt           *string
 	// ExpectsReply: the sender wants an answer; Wake: the item may wake the
 	// recipient (every direct message but an assignee's notice to its task's
-	// owner; a broadcast delivered while it was listening).
+	// owner; a broadcast delivered while listening or asking for a window reply).
 	ExpectsReply, Wake bool
+	RequestID          string
+	ReplyInWindow      bool
 	// Assignment: the message is a task assignment, reported with report_task.
 	Assignment bool
 	// Report is the taskReport of a report from the assignee of a task, as JSON, nil for none.
@@ -53,8 +55,8 @@ type notice struct {
 // addMessage adds an unread direct message and returns its id; replyTo is
 // the inbox item it answers, nil for none; wake false: it never wakes the
 // recipient or holds its Stop. requestID is the one of send, "" for none.
-func (a *conversationStore) addMessage(fromID, toID, text, requestID string, replyTo *message, expectsReply, wake bool, now time.Time) (string, error) {
-	return a.insertMessage(a.db(), fromID, toID, text, requestID, replyTo, expectsReply, wake, now, a.messageDeadline(now))
+func (a *conversationStore) addMessage(fromID, toID, text, requestID string, replyTo *message, expectsReply, wake, window bool, now time.Time) (string, error) {
+	return a.insertMessage(a.db(), fromID, toID, text, requestID, replyTo, expectsReply, wake, window, now, a.messageDeadline(now))
 }
 
 // requestedMessage is what send answered when the session sent a message with
@@ -75,7 +77,7 @@ func (a *conversationStore) messageDeadline(now time.Time) time.Time {
 	return now.Add(ms(a.hook.Timing.MessageTtlMs))
 }
 
-func (a *conversationStore) insertMessage(q querier, fromID, toID, text, requestID string, replyTo *message, expectsReply, wake bool, now, expiresAt time.Time) (string, error) {
+func (a *conversationStore) insertMessage(q querier, fromID, toID, text, requestID string, replyTo *message, expectsReply, wake, window bool, now, expiresAt time.Time) (string, error) {
 	var direct, broadcast *string
 	if replyTo != nil {
 		if replyTo.Kind == "broadcast" {
@@ -86,8 +88,8 @@ func (a *conversationStore) insertMessage(q querier, fromID, toID, text, request
 	}
 	id := uuid.NewString()
 	_, err := q.ExecContext(bg,
-		"INSERT INTO agent_messages (id, from_id, to_id, text, reply_to, reply_to_broadcast, status, created_at, expires_at, expects_reply, wake, request_id) VALUES (?, ?, ?, ?, ?, ?, 'unread', ?, ?, ?, ?, ?)",
-		id, fromID, toID, text, direct, broadcast, store.ISO(now), store.ISO(expiresAt), expectsReply, wake, requestID)
+		"INSERT INTO agent_messages (id, from_id, to_id, text, reply_to, reply_to_broadcast, status, created_at, expires_at, expects_reply, wake, request_id,reply_in_window) VALUES (?, ?, ?, ?, ?, ?, 'unread', ?, ?, ?, ?, ?,?)",
+		id, fromID, toID, text, direct, broadcast, store.ISO(now), store.ISO(expiresAt), expectsReply, wake, requestID, window)
 	return id, err
 }
 
@@ -120,9 +122,8 @@ func (a *conversationStore) requestedBroadcast(fromID, requestID string) (*broad
 }
 
 // addBroadcast writes a broadcast and its delivery to each recipient in one
-// transaction and returns its receipt. A delivery may wake its recipient only when
-// that one is listening now.
-func (a *conversationStore) addBroadcast(fromID string, to []*session, text string, project *string, requestID string, expectsReply bool, now time.Time) (*broadcastReceipt, error) {
+// transaction and returns its receipt. Only a window question or a delivery to a listening recipient wakes it.
+func (a *conversationStore) addBroadcast(fromID string, to []*session, text string, project *string, requestID string, expectsReply, window bool, now time.Time) (*broadcastReceipt, error) {
 	receipt := &broadcastReceipt{ID: uuid.NewString(), Recipients: make([]broadcastRecipient, len(to))}
 	for i, s := range to {
 		receipt.Recipients[i] = broadcastRecipient{ID: s.ID, Name: s.Name}
@@ -137,7 +138,8 @@ func (a *conversationStore) addBroadcast(fromID string, to []*session, text stri
 			return err
 		}
 		for _, s := range to {
-			if _, err := tx.ExecContext(bg, "INSERT INTO broadcast_deliveries (broadcast_id, to_id, status, wake) VALUES (?, ?, 'unread', ?)", receipt.ID, s.ID, s.Status == "listening"); err != nil {
+			inline := window && slices.Contains(a.hook.Clients, s.Client)
+			if _, err := tx.ExecContext(bg, "INSERT INTO broadcast_deliveries (broadcast_id, to_id, status, wake, reply_in_window) VALUES (?, ?, 'unread', ?, ?)", receipt.ID, s.ID, s.Status == "listening" || inline, inline); err != nil {
 				return err
 			}
 		}
@@ -149,7 +151,7 @@ func (a *conversationStore) addBroadcast(fromID string, to []*session, text stri
 const messageSelect = `
     SELECT m.kind, m.id, m.from_id, s.name AS from_name, s.title AS from_title, s.hostname, s.platform, s.environment, s.label, m.to_id, m.text,
            m.reply_to, m.reply_kind, m.scope, m.status, m.created_at, m.expires_at, m.notified_at, m.read_at, m.expects_reply, m.wake,
-           EXISTS (SELECT 1 FROM task_dispatches d WHERE d.message_id = m.id) AS assignment, m.report
+           EXISTS (SELECT 1 FROM task_dispatches d WHERE d.message_id = m.id) AS assignment, m.report,m.request_id,m.reply_in_window
     FROM agent_inbox m JOIN agent_sessions s ON s.id = m.from_id`
 
 func queryMessages(q querier, query string, args ...any) ([]*message, error) {
@@ -158,7 +160,7 @@ func queryMessages(q querier, query string, args ...any) ([]*message, error) {
 		var m message
 		var from session
 		err := rows.Scan(&m.Kind, &m.ID, &m.FromID, &m.FromName, &m.FromTitle, &from.Hostname, &from.Platform, &from.Environment, &from.Label, &m.ToID, &m.Text,
-			&m.ReplyTo, &m.ReplyKind, &m.Scope, &m.Status, &m.CreatedAt, &m.ExpiresAt, &m.NotifiedAt, &m.ReadAt, &m.ExpectsReply, &m.Wake, &m.Assignment, &m.Report)
+			&m.ReplyTo, &m.ReplyKind, &m.Scope, &m.Status, &m.CreatedAt, &m.ExpiresAt, &m.NotifiedAt, &m.ReadAt, &m.ExpectsReply, &m.Wake, &m.Assignment, &m.Report, &m.RequestID, &m.ReplyInWindow)
 		m.FromMachine = from.machineName()
 		return &m, err
 	})

@@ -175,7 +175,7 @@ export default function (pi: ExtensionAPI) {
         epoch++;
         stopPendingStop();
         promptId = randomUUID();
-        const result = await run(hookArgs(), event("UserPromptSubmit", { prompt_id: promptId }), HOOK_TIMEOUT_MS);
+        const result = await run(hookArgs(), event("UserPromptSubmit", { prompt_id: promptId, prompt: startEvent.prompt }), HOOK_TIMEOUT_MS);
         const text = contextOf(result);
         if (text) return { message: { customType: CUSTOM_TYPE, content: text, display: false } };
     });

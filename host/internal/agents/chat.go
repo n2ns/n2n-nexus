@@ -1,0 +1,179 @@
+package agents
+
+import (
+	"database/sql"
+	"encoding/json"
+	"slices"
+	"strings"
+
+	"github.com/google/uuid"
+	"nexus/host/internal/api"
+	"nexus/host/internal/store"
+)
+
+type chatInput struct {
+	MessageID     string `json:"messageId"`
+	Kind          string `json:"kind"`
+	From          string `json:"from"`
+	RequestID     string `json:"requestId,omitempty"`
+	ReplyInWindow bool   `json:"replyInWindow,omitempty"`
+}
+
+type turnOrigins struct {
+	Sources  []string    `json:"sources"`
+	Received []chatInput `json:"received"`
+}
+
+type chatRun struct {
+	id      string
+	started bool
+	turnOrigins
+}
+
+func (d *deliveryState) run(id string) *chatRun {
+	if d.runs[id] == nil {
+		d.runs[id] = &chatRun{id: uuid.NewString(), turnOrigins: turnOrigins{Received: []chatInput{}}}
+	}
+	return d.runs[id]
+}
+
+func (r *chatRun) source(s string) {
+	if !slices.Contains(r.Sources, s) {
+		r.Sources = append(r.Sources, s)
+	}
+}
+
+// Capture inputs at delivery, never by looking for messages with similar times.
+// A notification, a prompt and read can all refer to the same message.
+func (d *deliveryState) observe(id string, b batch) {
+	client, _, _ := strings.Cut(id, ":")
+	if b.empty() || !slices.Contains(d.o.Contract.Hook.Clients, client) {
+		return
+	}
+	r := d.run(id)
+	if len(b.news)+len(b.earlierNews) > 0 {
+		r.source("meeting")
+	}
+	for _, n := range b.notices {
+		if n.MeetingID != "" {
+			r.source("meeting")
+		} else {
+			r.source("system")
+		}
+	}
+	for _, list := range [][]*message{b.messages, b.earlier} {
+		for _, m := range list {
+			if m.ReplyInWindow {
+				r.source("phone")
+			} else {
+				r.source("agent")
+			}
+			input := chatInput{m.ID, m.Kind, m.FromID, m.RequestID, m.ReplyInWindow}
+			if !slices.Contains(r.Received, input) {
+				r.Received = append(r.Received, input)
+			}
+		}
+	}
+}
+
+type chatPrompt struct {
+	ID      string      `json:"id"`
+	TurnID  string      `json:"turnId"`
+	Session string      `json:"session"`
+	Name    string      `json:"name"`
+	Title   string      `json:"title"`
+	Machine turnMachine `json:"machine"`
+	Cwd     string      `json:"cwd"`
+	At      string      `json:"at"`
+	Text    string      `json:"text"`
+}
+
+type chatEvent struct {
+	Seq    int64       `json:"seq"`
+	Prompt *chatPrompt `json:"prompt,omitempty"`
+	Turn   *endedTurn  `json:"turn,omitempty"`
+}
+
+func (a *Agents) desktopPrompt(id, text string) error {
+	if text == "" {
+		return nil
+	}
+	r := a.delivery.run(id)
+	r.source("desktop")
+	s, err := getSession(a.storage.db(), id)
+	if err != nil || s == nil {
+		return err
+	}
+	p := chatPrompt{ID: uuid.NewString(), TurnID: r.id, Session: id, Name: s.Name, Title: s.Title, Cwd: s.Cwd,
+		Machine: turnMachine{s.Hostname, s.Platform, s.Environment}, Text: text, At: store.Local(store.ISO(a.o.Clock.Now()))}
+	return a.appendChat(id, chatEvent{Prompt: &p})
+}
+
+const chatPageSize = 16
+const chatHistorySize = 4096
+
+func (a *Agents) appendChat(id string, event chatEvent) error {
+	raw, err := json.Marshal(event)
+	if err != nil {
+		return err
+	}
+	err = a.storage.tx(func(tx *sql.Tx) error {
+		res, err := tx.Exec("INSERT INTO chat_events(session_id,payload) VALUES (?,?)", id, string(raw))
+		if err != nil {
+			return err
+		}
+		if event.Seq, err = res.LastInsertId(); err != nil {
+			return err
+		}
+		_, err = tx.Exec("DELETE FROM chat_events WHERE seq<=?", event.Seq-chatHistorySize)
+		return err
+	})
+	if err == nil {
+		for w := range a.chat {
+			w.Delta(map[string]any{"event": event})
+		}
+	}
+	return err
+}
+
+// The same lock orders event inserts, the last page and live registration.
+func (a *Agents) watchChat(w *api.Watch, after int64) (func(), error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	db := a.storage.db()
+	var lo, hi int64
+	if err := db.QueryRowContext(bg, `SELECT COALESCE((SELECT MIN(seq) FROM chat_events),0),COALESCE((SELECT MAX(seq) FROM chat_events),0)`).Scan(&lo, &hi); err != nil {
+		return nil, err
+	}
+	gap := after < lo-1 || after > hi
+	if gap {
+		after = 0
+	}
+	rows, err := db.QueryContext(bg, "SELECT seq,payload FROM chat_events WHERE seq>? ORDER BY seq LIMIT ?", after, chatPageSize)
+	events, err := store.Append([]chatEvent{}, rows, err, func(rows *sql.Rows) (chatEvent, error) {
+		var seq int64
+		var raw []byte
+		var e chatEvent
+		if err := rows.Scan(&seq, &raw); err != nil {
+			return e, err
+		}
+		if err := json.Unmarshal(raw, &e); err != nil {
+			return e, err
+		}
+		e.Seq = seq
+		return e, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(events) > 0 {
+		after = events[len(events)-1].Seq
+	}
+	more := after < hi
+	w.Snapshot(map[string]any{"events": events, "through": after, "more": more, "gap": gap})
+	if more {
+		return nil, nil
+	}
+	a.chat[w] = true
+	return func() { a.mu.Lock(); defer a.mu.Unlock(); delete(a.chat, w) }, nil
+}

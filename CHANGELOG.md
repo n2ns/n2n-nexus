@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- Update the Host and npm adapter to stream desktop prompts and answers with `watchChat` and replay them after reconnecting. Host migration 0038 stores the latest 4096 events. `watchTurns` also identifies sources and incoming messages. Chat programs can ask for answers in the conversation window with `replyInWindow` and match broadcast answers by session.
 - Follow active meetings with `watchMeetings`, inspect individual agenda items and full drafts with `list_meetings`, and use `decide_draft` to take the seat and decide exactly the version the user confirmed. A changed seat or draft cancels the operation.
 - `watchTurns` marks replies prompted solely by meetings. Clients watching formal drafts can skip choice cards for both participants and the chair. Reconnecting clients also receive the preceding ordinary reply when available.
 

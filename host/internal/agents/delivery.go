@@ -23,6 +23,7 @@ type deliveryState struct {
 	// Meeting roles for turns started or continued solely by a meeting.
 	// A direct message delivered during the turn makes it an ordinary reply.
 	meetingTurns map[string]string
+	runs         map[string]*chatRun
 	// Unconfirmed deliveries in order, oldest first.
 	dispatches map[string][]*dispatch
 	// An announcement at a tool call might reach only a sub-agent.
@@ -36,6 +37,7 @@ func newDeliveryState(o *Options, storage *conversationStore) deliveryState {
 		autoTurns:    map[string]int{},
 		wokenAt:      map[string]wakeMark{},
 		meetingTurns: map[string]string{},
+		runs:         map[string]*chatRun{},
 		dispatches:   map[string][]*dispatch{},
 		tools:        map[string]toolAnnouncements{},
 	}
@@ -44,6 +46,7 @@ func newDeliveryState(o *Options, storage *conversationStore) deliveryState {
 // remove is for permanent deletion, not SessionEnd: a session can resume.
 func (a *deliveryState) remove(id string) {
 	delete(a.interrupted, id)
+	delete(a.runs, id)
 	delete(a.meetingTurns, id)
 	delete(a.autoTurns, id)
 	delete(a.wokenAt, id)
@@ -102,6 +105,7 @@ func (a *deliveryState) userPrompted(sessionID string, now time.Time) (bool, wak
 
 // undoTurn takes back the turn that the undelivered wake d counted as begun (mu held).
 func (a *deliveryState) undoTurn(sessionID string, d *dispatch) {
+	delete(a.runs, sessionID)
 	delete(a.meetingTurns, sessionID)
 	if d.counted {
 		if n := a.autoTurns[sessionID] - 1; n > 0 {
@@ -500,12 +504,18 @@ func (a *deliveryState) notifyAll(sessionID, closing string, mark readMark, d *d
 	if err != nil || b.empty() {
 		return "", err
 	}
+	a.observe(sessionID, b)
 	return a.announce(sessionID, b, "unread", closing, mark, d)
 }
 
 // notifyFresh: for a tool call, or the prompt of a woken turn, what was not announced yet, or "" when nothing is new.
 func (a *deliveryState) notifyFresh(sessionID string, wake wakeMark, closing string, mark readMark, d *dispatch) (string, error) {
 	b, err := a.gather(sessionID, false, false)
+	// Leave a new window question for Stop, where it starts its own answer.
+	// A tool notification could reach only a sub-agent and be shown again.
+	if mark == markNone || mark == markToolNoReply {
+		b.messages = slices.DeleteFunc(b.messages, func(m *message) bool { return m.ReplyInWindow && m.Wake })
+	}
 	if !a.autoTurnAllowed(sessionID) {
 		b.messages = slices.DeleteFunc(b.messages, func(m *message) bool { return !slices.Contains(wake.messageIDs, m.ID) })
 		b.notices = slices.DeleteFunc(b.notices, func(n notice) bool { return n.MeetingID == "" && !slices.Contains(wake.noticeIDs, n.ID) })
@@ -516,6 +526,7 @@ func (a *deliveryState) notifyFresh(sessionID string, wake wakeMark, closing str
 	if b.counts() {
 		delete(a.meetingTurns, sessionID)
 	}
+	a.observe(sessionID, b)
 	return a.announce(sessionID, b, "new", closing, mark, d)
 }
 
@@ -553,6 +564,8 @@ func (a *deliveryState) prepareWake(s *session, link int64) (map[string]any, *di
 	if err != nil {
 		return nil, nil, err
 	}
+	delete(a.runs, s.ID)
+	a.observe(s.ID, b)
 	if role != "" {
 		a.meetingTurns[s.ID] = role
 	} else {

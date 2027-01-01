@@ -101,20 +101,20 @@ func (a *Agents) resolve(c api.Call) (*session, error) {
 // (no reply wanted, not a reply) from a session that holds an unfinished task the
 // recipient assigned to it, which waits for the recipient's next prompt, tool
 // call or wake. requestID is the one of send, "" for none.
-func (a *Agents) deliver(from, to *session, text, requestID string, replyTo *message, notifyWhenIdle, expectsReply bool) (any, error) {
+func (a *Agents) deliver(from, to *session, text, requestID string, replyTo *message, notifyWhenIdle, expectsReply, window bool) (any, error) {
 	if to.ID == from.ID {
 		return nil, api.Errorf("You cannot send a message to yourself.")
 	}
 	now := a.o.Clock.Now()
 	wake := true
-	if !expectsReply && replyTo == nil {
+	if !expectsReply && replyTo == nil && !window {
 		held, err := a.storage.holdsTaskFrom(from.ID, to.ID, now)
 		if err != nil {
 			return nil, err
 		}
 		wake = !held
 	}
-	id, err := a.storage.addMessage(from.ID, to.ID, text, requestID, replyTo, expectsReply, wake, now)
+	id, err := a.storage.addMessage(from.ID, to.ID, text, requestID, replyTo, expectsReply, wake, window, now)
 	if err != nil {
 		return nil, err
 	}
@@ -193,6 +193,7 @@ func (a *Agents) toolPeers(c api.Call, args peersArgs) (any, error) {
 }
 
 type sendArgs struct {
+	ReplyInWindow  bool   `json:"replyInWindow"`
 	To             string `json:"to"`
 	Text           string `json:"text"`
 	RequestID      string `json:"requestId"`
@@ -204,6 +205,9 @@ func (a *Agents) toolSend(c api.Call, args sendArgs) (any, error) {
 	self, err := a.resolve(c)
 	if err != nil {
 		return nil, err
+	}
+	if args.ReplyInWindow && (!a.isDirect(self.Client) || args.RequestID == "") {
+		return nil, api.Errorf("replyInWindow requires a direct client and requestId.")
 	}
 	if args.RequestID != "" {
 		// Every tool call here holds a.mu, so of two that arrive together the second finds the message.
@@ -218,7 +222,8 @@ func (a *Agents) toolSend(c api.Call, args sendArgs) (any, error) {
 	if to == nil {
 		return nil, noRecipient(args.To, "Unknown recipient '"+args.To+"'. Call peers for session ids and names.")
 	}
-	out, err := a.deliver(self, to, args.Text, args.RequestID, nil, args.NotifyWhenIdle, args.ExpectsReply)
+	window := args.ReplyInWindow && slices.Contains(a.o.Contract.Hook.Clients, to.Client)
+	out, err := a.deliver(self, to, args.Text, args.RequestID, nil, args.NotifyWhenIdle, args.ExpectsReply && !window, window)
 	if err == nil {
 		a.approvals.saidTo(self, to.ID)
 	}
@@ -226,10 +231,11 @@ func (a *Agents) toolSend(c api.Call, args sendArgs) (any, error) {
 }
 
 type broadcastArgs struct {
-	Text         string  `json:"text"`
-	Project      *string `json:"project"`
-	RequestID    string  `json:"requestId"`
-	ExpectsReply bool    `json:"expectsReply"`
+	ReplyInWindow bool    `json:"replyInWindow"`
+	Text          string  `json:"text"`
+	Project       *string `json:"project"`
+	RequestID     string  `json:"requestId"`
+	ExpectsReply  bool    `json:"expectsReply"`
 }
 
 // inProject: cwd is dir or lies below it (whole path components, either separator).
@@ -249,12 +255,15 @@ type broadcastReceipt struct {
 }
 
 // toolBroadcast reports the selected recipients at send time, regardless of when they read it.
-// It wakes the recipients that are listening; a working or idle one is not
-// interrupted (its Stop is not held) and sees it at its next prompt or tool call.
+// Ordinary broadcasts wake only listening recipients. Window questions also
+// hold the Stop of a busy hook session.
 func (a *Agents) toolBroadcast(c api.Call, args broadcastArgs) (any, error) {
 	self, err := a.resolve(c)
 	if err != nil {
 		return nil, err
+	}
+	if args.ReplyInWindow && (!a.isDirect(self.Client) || args.RequestID == "") {
+		return nil, api.Errorf("replyInWindow requires a direct client and requestId.")
 	}
 	if args.RequestID != "" {
 		// Every tool call here holds a.mu, so of two that arrive together the second finds the broadcast.
@@ -272,7 +281,7 @@ func (a *Agents) toolBroadcast(c api.Call, args broadcastArgs) (any, error) {
 			to = append(to, s)
 		}
 	}
-	receipt, err := a.storage.addBroadcast(self.ID, to, args.Text, args.Project, args.RequestID, args.ExpectsReply, a.o.Clock.Now())
+	receipt, err := a.storage.addBroadcast(self.ID, to, args.Text, args.Project, args.RequestID, args.ExpectsReply, args.ReplyInWindow, a.o.Clock.Now())
 	if err != nil {
 		return nil, err
 	}
@@ -328,10 +337,11 @@ func (a *Agents) toolReply(c api.Call, args replyArgs) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	out, err := a.deliver(self, sender, args.Text, args.RequestID, original, false, args.ExpectsReply)
+	out, err := a.deliver(self, sender, args.Text, args.RequestID, original, false, args.ExpectsReply, false)
 	if err != nil {
 		return nil, err
 	}
+	a.delivery.observe(self.ID, batch{messages: []*message{original}})
 	delete(a.delivery.meetingTurns, self.ID)
 	// Answered: a message shown in a notification needs no read, and Stop no longer holds the turn for it.
 	at := store.ISO(a.o.Clock.Now())
@@ -373,6 +383,7 @@ func (a *Agents) toolRead(c api.Call, args readArgs) (any, error) {
 		return nil, err
 	}
 	if len(messages) > 0 {
+		a.delivery.observe(self.ID, batch{messages: messages})
 		delete(a.delivery.meetingTurns, self.ID)
 	}
 	type from struct {
@@ -380,19 +391,20 @@ func (a *Agents) toolRead(c api.Call, args readArgs) (any, error) {
 		Name string `json:"name"`
 	}
 	type item struct {
-		MessageID    string  `json:"messageId"`
-		Kind         string  `json:"kind"`
-		From         from    `json:"from"`
-		Scope        *string `json:"scope"`
-		ReplyTo      *string `json:"replyTo"`
-		ReplyToKind  *string `json:"replyToKind"`
-		Text         string  `json:"text"`
-		CreatedAt    string  `json:"createdAt"`
-		ExpectsReply bool    `json:"expectsReply"`
+		ReplyInWindow bool    `json:"replyInWindow,omitempty"`
+		MessageID     string  `json:"messageId"`
+		Kind          string  `json:"kind"`
+		From          from    `json:"from"`
+		Scope         *string `json:"scope"`
+		ReplyTo       *string `json:"replyTo"`
+		ReplyToKind   *string `json:"replyToKind"`
+		Text          string  `json:"text"`
+		CreatedAt     string  `json:"createdAt"`
+		ExpectsReply  bool    `json:"expectsReply"`
 	}
 	items := []item{}
 	for _, m := range messages {
-		items = append(items, item{MessageID: m.ID, Kind: m.Kind, From: from{m.FromID, m.FromName}, Scope: m.Scope, ReplyTo: m.ReplyTo, ReplyToKind: m.ReplyKind,
+		items = append(items, item{ReplyInWindow: m.ReplyInWindow, MessageID: m.ID, Kind: m.Kind, From: from{m.FromID, m.FromName}, Scope: m.Scope, ReplyTo: m.ReplyTo, ReplyToKind: m.ReplyKind,
 			Text: m.Text, CreatedAt: store.Local(m.CreatedAt), ExpectsReply: m.ExpectsReply})
 	}
 	return a.delivery.handOver(self.ID, answer, map[string]any{"messages": items, "remaining": remaining}), nil
