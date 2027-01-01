@@ -117,6 +117,7 @@ func (a *Agents) appendChat(id string, event chatEvent) error {
 	if err != nil {
 		return err
 	}
+	var summary bool
 	err = a.storage.tx(func(tx *sql.Tx) error {
 		res, err := tx.Exec("INSERT INTO chat_events(session_id,payload) VALUES (?,?)", id, string(raw))
 		if err != nil {
@@ -125,10 +126,21 @@ func (a *Agents) appendChat(id string, event chatEvent) error {
 		if event.Seq, err = res.LastInsertId(); err != nil {
 			return err
 		}
+		if event.Prompt != nil {
+			if _, err := tx.Exec("UPDATE call_items SET state='banner' WHERE state='waiting' AND snoozed=0 AND due>ROUND(unixepoch(?,'subsec')*1000)", event.Prompt.At); err != nil {
+				return err
+			}
+		}
+		if summary, err = ownerSummary(tx, event.Turn); err != nil {
+			return err
+		}
 		_, err = tx.Exec("DELETE FROM chat_events WHERE seq<=?", event.Seq-chatHistorySize)
 		return err
 	})
 	if err == nil {
+		if event.Prompt != nil || summary {
+			a.notifyCalls()
+		}
 		for w := range a.chat {
 			w.Delta(map[string]any{"event": event})
 		}

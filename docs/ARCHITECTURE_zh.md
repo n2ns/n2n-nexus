@@ -164,7 +164,7 @@ Antigravity 没有能在后台等待的 hook，所以它的等待器是一条由
 
 host 将原件保存在数据目录的 `attachments/` 下，将协作数据和文件信息保存在 `nexus.db` 中，同一目录下还有 `settings.json` 和 `host.lock`（各系统的位置见[使用手册](USER_GUIDE_zh.md#数据和日志)）。
 
-- **表结构**：嵌入 host 的编号迁移脚本（`host/internal/store/migrations/0001_core.sql` 到 `0038_chat.sql`）在启动时按序执行，每个文件一个事务；版本号存在 `PRAGMA user_version`。版本高于 host 的数据库会被拒绝，提示升级 host，或在版本说明要求时删除 `nexus.db`。前两个文件各包含一个模块的初始表结构（`0001_core.sql`：internal/core；`0002_agents.sql`：internal/agents）；之后每次改表结构都新增一个编号文件，当前表结构是它们合在一起的结果。
+- **表结构**：嵌入 host 的编号迁移脚本（`host/internal/store/migrations/0001_core.sql` 到 `0039_calls.sql`）在启动时按序执行，每个文件一个事务；版本号存在 `PRAGMA user_version`。版本高于 host 的数据库会被拒绝，提示升级 host，或在版本说明要求时删除 `nexus.db`。前两个文件各包含一个模块的初始表结构（`0001_core.sql`：internal/core；`0002_agents.sql`：internal/agents）；之后每次改表结构都新增一个编号文件，当前表结构是它们合在一起的结果。
 - **未确认的送达**：`unconfirmed_deliveries` 保存直连客户端的每次唤醒，以及它要求确认（`confirm`）的每个应答，直到收到 `WakeResult`。它和“消息、通知、会议新内容已送达”的标记、或会议和全局聊天已读位置的移动，在同一个事务里写入。送达所用的连接断开或会话重新登记时，host 撤销这些标记并重新送达。各请求同时执行，旧连接上的帧可能在新连接的 `SessionStart` 之后才处理：早于会话最近一次 `SessionStart` 的帧，以及比会话现用连接更早的连接上的帧，其中的事件和 `read` 既不改变会话也不送达任何内容（`internal/agents/web.go` 的 `late`）。撤销一次应答时，会议里在它之后读过的部分记在 `meeting_read_ranges`，仍算已读；全局聊天只有一个已读位置，之后读过的也会再来一次。host 被强制结束时（Windows 上安装新版本和停止服务都是这样）来不及做，由下一个 host 在启动时完成。
 - **中断**：`interruptions` 按会话保存用户停止一轮时积压的内容，直到用户的下一条输入。
 - **表**：`projects`（manifest 的标量字段各占一列，结构化字段存 JSON，内部文档存文本）、`project_relations`（随项目改名、删除级联）、`global_strategy`、`global_docs`、`meetings`（带 `status`、`is_default` 和用户席位）、`meeting_messages`（用 `seq` 按会议编号）、`meeting_agenda`（各项议题、最新草案和表决结果）、`meeting_members`（谁参加、以什么方式、已提醒到哪里）、`meeting_approvers`（会议当前稿的必需认可人）、`meeting_stances`（每个成员对提案的表态）、`decisions`、`global_messages`、`events`、`tasks` 和 `task_dispatches`（派工、接手方当时的状态与回报，以及是否已因超时未接告知负责人；`tasks.request_id` 是建任务时的 `requestId`，同一建任务的会话里不重复；`tasks.writes` 是登记的写入范围，没写时为 NULL）、`handoffs`（按项目和事项交给以后对话的工作，不在 `tasks` 里，所以任务列表和订阅都不显示）、`read_cursors`（每个读者在全局聊天和各会议里读到哪里，以及它上一次在会议里发言是否因未读被拒），以及对话用的 `agent_sessions`、`agent_messages`（`request_id` 是 `send` 的 `requestId`，同一发送方里不重复；接手方发给任务负责人的告知 `wake` 为 0，不叫醒负责人、不拦它的 Stop）、`broadcasts` 和 `broadcast_deliveries`（每次广播一行、每个收件方一行；`agent_inbox` 视图把直接消息和送达记录合成一个收件箱）、`session_turns`（最近回复和本轮已发消息编号）、`chat_events`（可补读的输入和回复）、`agent_notices`、`agent_idle_subscriptions`，以及 `hooked_instances`（调用时解析出过对话的适配器实例，用于聊天和会议的身份识别）。
@@ -181,7 +181,7 @@ host 将原件保存在数据目录的 `attachments/` 下，将协作数据和�
 
 - 把超过 TTL 的待处理或运行中任务标为 `failed`（每 15 秒的检查也会做这一步，并通知正在做它的会话），删除结束（`completed`、`failed`、`cancelled`）`retentionDays` 天后的任务及其派工历史，以及 `retentionDays` 天前的事件；
 - 让超过有效期的未读直接消息和广播送达记录过期，直接消息会通知发送方。有效期为 24 小时，派工任务有更早的截止时间时随之提前，删除 `retentionDays` 天前已读或已过期的直接消息、广播送达记录和已发出的通知，广播随最后一条送达记录删除；
-- 删除 `retentionDays` 天没有活动的会话，连同它的通知、空闲订阅、工具调用绑定和读取游标；保留仍被直接消息、广播或广播送达记录引用、拥有未完结派工、仍在参加进行中的会议或正挂着等待的会话；`retentionDays` 天没出现的适配器实例不再记录；
+- 删除 `retentionDays` 天没有活动的会话，连同它的通知、空闲订阅、工具调用绑定和读取游标；保留仍被直接消息、广播或广播送达记录引用、有未读或待处理呼叫、拥有未完结派工、仍在参加进行中的会议或正挂着等待的会话；`retentionDays` 天没出现的适配器实例不再记录；
 - 连续 `meetingRetentionDays` 天没有发言（从最后一条消息、开始或重新开启算起）的进行中会议以 `endReason: expired` 关闭并通知成员，不产生决议；
 - 删除结束已满 `meetingRetentionDays` 天的已关闭和已归档会议（归档不重新计时），连同消息、决议、表态、成员、认可人和读取游标；
 - 删除做完（状态 `done`）满 30 天的交接；没人接和已接手的交接不会被删；
@@ -282,6 +282,12 @@ Go 模块是仓库根目录的 `nexus`，所以 host 直接嵌入 `contract/`。
 **会议变化**。连接上发送 `{ id, watchMeetings: {} }`，先收 `body.meetings`，再用每次的 `meetingDelta.meetings` 完整替换。列表包括所有活跃会议的编号、总题、用户席位、当前正式草案号和消息数，无需先加入。重连后重新订阅，按 Host、会议和草案编号去重。SQLite 写入时通知 `host/internal/core/meeting_watch.go`，它等事务提交后再读，回滚不会推送中间状态。
 
 `list_meetings({ meetingId })` 在同一事务读取议题、当前草案全文和异议。开题消息号是议题编号，修订用 `agendaId`。切换到另一项时，原草案转为搁置。升级只为仍在进行的会补入其当前草案，旧讨论和决定仍可按发言历史查阅。`decide_draft` 在同一事务核对原席位和当前草案，移席、表决并保存请求回执。重试只返回原结果。
+
+**应用内呼叫**。`host/internal/agents/call_results.go` 在派工时用 `call_work` 记录负责会话和原始用户轮次。一次输入派出的几件工作等全部回报后合并，遇到需要用户决定的阻塞则立即排队。接手方继续拆出的任务只向上级回报。同一事务写入任务回报和 `call_items`，无需 AI 再调用工具。响铃前若负责人仅针对这件工作的回报作了总结，就用总结替代原始回报。没有用户轮次可供关联的独立派工按任务编号区分。
+
+窗口里的工作由手机根据 `watchChat` 判断，向 `callAction` 提交 `offer`。Host 核对本机历史里的轮次、来源、结束时间和原话，按用户轮次去重。会议、任务回报和无关通知不能发起新呼叫。后台结束通知须关联同一会话更早的用户轮次。无法判断时用 `banner` 留未读。完成或失败后等五分钟，这期间电脑上任一会话收到用户文字就只发横幅。用户明说做完打电话时，手机用 `immediate` 登记在 `call_immediate`，跳过等待。
+
+设备通过 `watchCalls` 同步完整状态，通过 `presence` 报告占线。任一在线设备占线时不能领取呼叫。空闲时 `claim` 在事务中领取最早到期会话的全部到期事项。`call_line` 在一台 Host 上只允许一通。手机拿到成功响应才响铃，随后报告已响、接听、结束或未接。响铃中占线用 `return` 退回。挂断或未接只留未读。选“稍后”用 `snooze` 保存 5、10 或 30 分钟后重拨，到时仍占线就继续等。`seen` 可撤回待拨事项。断线和重启后从 SQLite 恢复。各状态的超时和重连语义见 `contract/errors.json` 的 `ActiveCall`。
 
 **聊天记录**。桌面 hook 在 `UserPromptSubmit` 时把用户文字放进 `user_prompt`。自动唤醒、子代理输入和结构化审批答复不进聊天。Host 从升级起把输入和每段结束时的回复写入 SQLite。多次补充输入各有编号，`turnId` 指向同一段回复。用户中断后输入仍在，未结束的轮次在 Host 重启时可能失去来源关联。
 

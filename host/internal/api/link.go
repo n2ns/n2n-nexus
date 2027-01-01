@@ -43,6 +43,8 @@ type linkRequest struct {
 	WatchPeers     json.RawMessage `json:"watchPeers"`
 	WatchTasks     json.RawMessage `json:"watchTasks"`
 	WatchMeetings  json.RawMessage `json:"watchMeetings"`
+	WatchCalls     json.RawMessage `json:"watchCalls"`
+	CallAction     json.RawMessage `json:"callAction"`
 	WatchChat      json.RawMessage `json:"watchChat"`
 	WatchTurns     json.RawMessage `json:"watchTurns"`
 	WatchApprovals json.RawMessage `json:"watchApprovals"`
@@ -168,6 +170,7 @@ type Link struct {
 	stopPeers     func()
 	stopMeetings  func()
 	stopChat      func()
+	calls         *CallConnection
 	stopTurns     func()
 	stopApprovals func()
 	stopTasks     func()
@@ -283,6 +286,10 @@ func (l *Link) Receive(raw []byte) error {
 		fn := s.watchMeetings
 		s.mu.RUnlock()
 		l.subscribe(req.ID, req.WatchMeetings, "meetingDelta", fn, &l.stopMeetings)
+	case req.WatchCalls != nil:
+		l.startCalls(req.ID, req.WatchCalls)
+	case req.CallAction != nil:
+		l.actOnCall(req.ID, req.CallAction)
 	case req.WatchChat != nil:
 		s.mu.RLock()
 		fn := s.watchChat
@@ -353,7 +360,7 @@ func (l *Link) Receive(raw []byte) error {
 	case req.Data != nil:
 		l.data(req.ID, req.Data)
 	default:
-		l.send(linkAnswer{req.ID, http.StatusBadRequest, errorBody("Expected one of hook, call, data, watchPeers, watchTasks, watchMeetings, watchChat, watchTurns, watchApprovals, approve, relays, paired, tools and beat")})
+		l.send(linkAnswer{req.ID, http.StatusBadRequest, errorBody("Expected one of hook, call, data, watchPeers, watchTasks, watchMeetings, watchCalls, callAction, watchChat, watchTurns, watchApprovals, approve, relays, paired, tools and beat")})
 	}
 	return nil
 }
@@ -506,6 +513,9 @@ func (l *Link) Close() {
 	}
 	if l.stopMeetings != nil {
 		l.stopMeetings()
+	}
+	if l.calls != nil {
+		l.calls.Close()
 	}
 	if l.stopChat != nil {
 		l.stopChat()

@@ -65,6 +65,7 @@ type Agents struct {
 	// which an Antigravity event leaves open, deliver nothing meanwhile.
 	inEvent string
 	peers   peerWatches
+	calls   callQueue
 	// turns: the links that watch what sessions say at the end of a turn.
 	chat  map[*api.Watch]bool
 	turns map[*api.Watch]bool
@@ -124,6 +125,7 @@ func (a *Agents) Register(srv *api.Server) {
 	srv.SetHook(a.Hook)
 	srv.SetPeerWatch(a.watchPeers)
 	srv.SetChatWatch(a.watchChat)
+	srv.SetCallWatch(a.watchCalls)
 	srv.SetTurnWatch(a.watchTurns)
 	srv.SetApprovalWatch(a.watchApprovals)
 	srv.SetApprove(a.approve)
@@ -169,6 +171,7 @@ func (a *Agents) Close() {
 	defer a.mu.Unlock()
 	if !a.closed {
 		a.peers.stopTimer()
+		a.calls.stopTimer()
 		a.closed = true
 		for id := range a.monitors {
 			a.forgetMonitor(id)

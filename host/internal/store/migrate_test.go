@@ -719,3 +719,19 @@ func TestMigrationChatHistory(t *testing.T) {
 		t.Fatalf("legacy turn after migration: %q, %v", text, err)
 	}
 }
+
+func TestMigrationCalls(t *testing.T) {
+	dir := historicalDatabase(t, 38,
+		`INSERT INTO tasks(id,status,created_at,updated_at) VALUES ('parent','running','t','t'),('child','running','t','t')`,
+		`INSERT INTO task_dispatches(id,task_id,owner_id,assignee_id,assignee_name,brief,message_id,updated_at) VALUES ('d1','parent','codex:1','codex:2','b','work','m1','t'),('d2','child','codex:2','codex:3','c','part','m2','t')`)
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	assertLatestVersion(t, s)
+	var n int
+	if err := s.DB.QueryRow("SELECT count(*) FROM call_work WHERE (task_id='parent' AND work_id='task:parent') OR (task_id='child' AND work_id='')").Scan(&n); err != nil || n != 2 {
+		t.Fatalf("existing assignment routing: %d %v", n, err)
+	}
+}

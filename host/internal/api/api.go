@@ -310,6 +310,7 @@ type Server struct {
 	watchTasks     TaskWatchFunc
 	watchMeetings  WatchFunc
 	watchChat      ChatWatchFunc
+	watchCalls     CallWatchFunc
 	watchTurns     WatchFunc
 	watchApprovals WatchFunc
 	approve        ApproveFunc

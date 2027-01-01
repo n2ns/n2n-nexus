@@ -130,7 +130,7 @@ func (a *Agents) toolAssignTask(c api.Call, args assignTaskArgs) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	receipt, wake, err := a.storage.assignTask(owner, assignee, args, project, now)
+	receipt, wake, err := a.storage.assignTask(owner, assignee, args, project, now, a.delivery.runs[owner.ID])
 	if err != nil {
 		return nil, err
 	}
@@ -139,6 +139,7 @@ func (a *Agents) toolAssignTask(c api.Call, args assignTaskArgs) (any, error) {
 			return nil, err
 		}
 	}
+	a.notifyCalls()
 	a.waiters.wake(wake...)
 	receipt.Note = a.storage.notListeningNote(receipt.To)
 	return receipt, nil
@@ -146,7 +147,7 @@ func (a *Agents) toolAssignTask(c api.Call, args assignTaskArgs) (any, error) {
 
 // assignTask commits the dispatch with its message and any reassignment
 // notice. A retry returns the same receipt with no sessions to wake.
-func (a *conversationStore) assignTask(owner, assignee *session, args assignTaskArgs, project string, now time.Time) (assignmentReceipt, []string, error) {
+func (a *conversationStore) assignTask(owner, assignee *session, args assignTaskArgs, project string, now time.Time, run *chatRun) (assignmentReceipt, []string, error) {
 	newTask := args.TaskID == ""
 	if newTask {
 		args.TaskID = taskdispatch.NewTaskID(now)
@@ -268,6 +269,9 @@ func (a *conversationStore) assignTask(owner, assignee *session, args assignTask
 			owner.ID, cmp.Or(owner.Title, owner.Name), assignee.ID, assignee.Name, assignee.Status, args.Brief, receipt.MessageID, store.ISO(now)); err != nil {
 			return err
 		}
+		if err := registerCallWork(tx, args.TaskID, owner, assignee, run, now, a.hook.DirectClient(owner.Client)); err != nil {
+			return err
+		}
 		if messageID != "" {
 			if err := taskdispatch.InvalidateMessage(tx, messageID); err != nil {
 				return err
@@ -344,6 +348,7 @@ func (a *Agents) toolReportTask(c api.Call, args reportTaskArgs) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	a.notifyCalls()
 	if notify != "" {
 		a.waiters.wake(notify)
 	}
@@ -430,6 +435,9 @@ func (a *conversationStore) reportTask(sessionID string, args reportTaskArgs, no
 		if err := recordRequest(); err != nil {
 			return err
 		}
+		if err := taskCallResult(tx, args.TaskID, now); err != nil {
+			return err
+		}
 		// Accepting changes only the task's state, which get_task, list_tasks and peers show:
 		// the owner gets no message for it. Blocked and final reports reach the owner.
 		if args.Status == "accepted" {
@@ -512,6 +520,9 @@ func (a *conversationStore) assignmentReminders(now time.Time) ([]string, error)
 func (a *Agents) SessionNotice(sessionID, text string, data api.NoticeData) {
 	a.mu.Lock()
 	defer a.unlockAndNotifyPeers()
+	if data.Type == api.NoticeTaskCancelled {
+		a.notifyCalls()
+	}
 	s, err := getSession(a.storage.db(), sessionID)
 	if err != nil {
 		a.logErr("session notice", err)

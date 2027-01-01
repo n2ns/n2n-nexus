@@ -150,6 +150,7 @@ func (a *Agents) oldSessions(ctx context.Context, tx *sql.Tx, cutoff string) ([]
 		SELECT s.id, s.name FROM session_states s
 		WHERE s.last_active_at < ?
 			AND NOT EXISTS (SELECT 1 FROM agent_messages m WHERE m.from_id = s.id OR m.to_id = s.id)
+			AND NOT EXISTS (SELECT 1 FROM call_items i WHERE i.session_id = s.id AND i.state != 'seen')
 			AND NOT EXISTS (SELECT 1 FROM broadcasts b WHERE b.from_id = s.id)
 			AND NOT EXISTS (SELECT 1 FROM broadcast_deliveries d WHERE d.to_id = s.id)
 			AND NOT EXISTS (SELECT 1 FROM task_dispatches d JOIN tasks t ON t.id = d.task_id
