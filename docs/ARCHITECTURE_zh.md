@@ -328,7 +328,7 @@ Claude Code 和 Codex 随 `Stop` 带来这段话。pi 扩展从 `agent_end` 取�
 | 经守护进程的 Codex | `turn/interrupt`、`turn/start` | 不能 | `backgroundTerminals/terminate` | 有 tmux 时可以 |
 | 不经守护进程的 Codex、pi、Antigravity | 不能 | 不能 | 不能 | 不能 |
 
-从不向守护进程发信号。原生 Windows 上不提供换新。换新时 host 先撤回旧会话的审批，把自己知道的内容存成一份交接（任务、用户最近的话、没跑完的命令、对话记录的位置）。监控进程先结束旧会话，之后才在同一目录启动同一种客户端，放在 tmux 服务器 `nexus-replace-<id>` 里。新会话接手这份交接时，旧会话的任务按原 taskId 重新派给它。
+从不向守护进程发信号。原生 Windows 上不提供换新。换新时 host 先撤回旧会话的审批，把自己知道的内容存成一份交接（任务、用户最近的话、没跑完的命令、对话记录的位置）。监控进程先结束旧会话，之后才在同一目录启动新的客户端，放在 tmux 服务器 `nexus-replace-<id>` 里。用哪一种由用户从那台电脑装了的程序里选（`clients`），旧会话那一种排第一，也是默认。换成别的种类时按那种客户端自己的默认审批设置启动，同一种则沿用旧会话的启动设置。新会话接手这份交接时，旧会话的任务按原 taskId 重新派给它。
 
 手机用连接上的 `watchStalls` 和 `answerStall`（`contract/errors.json`）。
 

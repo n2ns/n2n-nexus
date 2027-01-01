@@ -72,7 +72,11 @@ type stallCommand struct {
 	background bool
 }
 
-type stallCan struct{ Rescue, Reopen, Stop, Replace, Terminals bool }
+type stallCan struct {
+	Rescue, Reopen, Stop, Replace, Terminals bool
+	// Clients are the AI programs of that computer that can replace a session.
+	Clients []string
+}
 
 func (a *Agents) stallOf(id string) *stallSession {
 	if a.stalls.sessions == nil {
@@ -220,6 +224,8 @@ type stallItem struct {
 	Work    string   `json:"work,omitempty"`
 	Tried   []string `json:"tried,omitempty"`
 	Actions []string `json:"actions"`
+	// Clients: what "replace" may start, the kind of the session first.
+	Clients []string `json:"clients,omitempty"`
 	Error   string   `json:"error,omitempty"`
 
 	commandID string
@@ -251,6 +257,14 @@ func (a *Agents) stallItems(cond string, args ...any) ([]stallItem, error) {
 		case i.Kind == stallSilentKind && i.State == "open":
 			if can.Replace {
 				i.Actions = append(i.Actions, "replace")
+				if slices.Contains(can.Clients, i.Client) {
+					i.Clients = append(i.Clients, i.Client)
+				}
+				for _, client := range can.Clients {
+					if client != i.Client {
+						i.Clients = append(i.Clients, client)
+					}
+				}
 			}
 			i.Actions = append(i.Actions, "leave")
 		}
@@ -357,7 +371,7 @@ func (a *Agents) stallWork(id string) (string, error) {
 }
 
 // answerStall takes what the user chose on the phone (answerStall in contract/errors.json).
-func (a *Agents) answerStall(stall, action string) (int, any) {
+func (a *Agents) answerStall(stall, action, client string) (int, any) {
 	a.mu.Lock()
 	defer a.unlockAndNotifyPeers()
 	refuse := func(status int, text string) (int, any) {
@@ -374,6 +388,9 @@ func (a *Agents) answerStall(stall, action string) (int, any) {
 	i := items[0]
 	if !slices.Contains(i.Actions, action) {
 		return refuse(400, "This item does not take that answer")
+	}
+	if client != "" && (action != "replace" || !slices.Contains(i.Clients, client)) {
+		return refuse(400, "This item cannot be taken over by that client")
 	}
 	s := a.stallOf(i.Session)
 	state := ""
@@ -395,6 +412,9 @@ func (a *Agents) answerStall(stall, action string) (int, any) {
 		a.withdrawCall("stall:" + i.ID)
 	case "replace":
 		action, err := a.replacement(i)
+		if err == nil {
+			action["client"] = cmp.Or(client, i.Client)
+		}
 		if err != nil {
 			a.logErr("stall replace", err)
 			return refuse(500, "The host could not prepare the replacement")
@@ -442,7 +462,14 @@ func (a *Agents) stallPulse(id string, input, out map[string]any) error {
 	}
 	can, _ := input["can"].(map[string]any)
 	flag := func(name string) bool { v, _ := can[name].(bool); return v }
-	s.can = stallCan{flag("rescue"), flag("reopen"), flag("stop"), flag("replace"), flag("terminals")}
+	var clients []string
+	list, _ := can["clients"].([]any)
+	for _, raw := range list {
+		if c, _ := raw.(string); slices.Contains(a.o.Contract.Hook.Clients, c) {
+			clients = append(clients, c)
+		}
+	}
+	s.can = stallCan{flag("rescue"), flag("reopen"), flag("stop"), flag("replace"), flag("terminals"), clients}
 	s.interrupted, _ = input["interrupted"].(bool)
 	ran := len(s.commands) > 0
 	if list, ok := input["terminals"].([]any); ok {

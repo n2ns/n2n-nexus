@@ -19,11 +19,14 @@ import { codexProgram } from "./codex-trust.js";
 import { readRecord } from "./launch-files.js";
 import { processStamps } from "./process-stamp.js";
 import { workerEnv } from "./session-launch.js";
+import { HOOK_CLIENTS, isHookClient } from "../contract.js";
+import { CLIENT_COMMANDS } from "./install.js";
 
 /** `tmux`: "&lt;socket&gt;,&lt;pane&gt;" as the hooks of a Claude Code conversation in a tmux pane see it. */
 export type Target = { client: HookClient; session: string; pid: number; daemon?: string; tmux?: string };
-export type Capabilities = { rescue: boolean; reopen: boolean; stop: boolean; replace: boolean; terminals: boolean };
-export type Action = { id: string; type: "say" | "rescue" | "reopen" | "stop" | "replace"; text: string; turnId?: string; command?: string; terminal?: string; cwd?: string };
+/** `clients`: with `replace`, the AI programs that are installed here and can take over. */
+export type Capabilities = { rescue: boolean; reopen: boolean; stop: boolean; replace: boolean; terminals: boolean; clients?: HookClient[] };
+export type Action = { id: string; type: "say" | "rescue" | "reopen" | "stop" | "replace"; text: string; turnId?: string; command?: string; terminal?: string; cwd?: string; client?: string };
 export type Terminal = { id: string; command: string };
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -352,6 +355,11 @@ async function interrupt(call: Call, threadId: string, turnId?: string): Promise
 // ---------------------------------------------------------------------------
 
 export function capabilities(target: Target): Capabilities {
+    const can = abilities(target);
+    return can.replace ? { ...can, clients: HOOK_CLIENTS.filter(c => onPath(CLIENT_COMMANDS[c])) } : can;
+}
+
+function abilities(target: Target): Capabilities {
     const unix = process.platform !== "win32";
     const replace = unix && !!onPath("tmux");
     if (target.client === "claude") {
@@ -362,16 +370,29 @@ export function capabilities(target: Target): Capabilities {
     return { rescue: daemon, reopen: false, stop: daemon, replace: daemon && replace, terminals: daemon };
 }
 
-/** A new client in `cwd`, in a tmux server of its own, as launch starts one. */
-function startReplacement(target: Target, cwd: string, text: string, flags: string[]): void {
-    let argv = ["claude", ...flags, "--", text];
-    if (target.client === "codex") {
-        // A worktree that launch made runs with launch's permissions again.
-        const launched = readRecord(path.basename(cwd))?.worktree === cwd;
-        argv = ["codex", ...(launched ? ["--dangerously-bypass-approvals-and-sandbox"] : []), "--", text];
-    }
+/**
+ * A new client in `cwd`, in a tmux server of its own, as launch starts one. A
+ * client of another kind than the old one starts with its own defaults.
+ */
+function startReplacement(target: Target, client: HookClient, cwd: string, text: string, flags: string[]): void {
+    const same = client === target.client;
+    // A Codex worktree that launch made runs with launch's permissions again.
+    const launched = same && client === "codex" && readRecord(path.basename(cwd))?.worktree === cwd;
+    const options = launched ? ["--dangerously-bypass-approvals-and-sandbox"] : same ? flags : [];
     const name = `nexus-replace-${target.session.replace(/[^A-Za-z0-9]/g, "").slice(-8)}`;
-    startDetachedClient(name, cwd, argv);
+    startDetachedClient(name, cwd, promptArgv(client, text, options), clientEnv(client));
+}
+
+/** An interactive start of a client that begins with `prompt`. */
+export function promptArgv(client: HookClient, prompt: string, options: string[] = []): string[] {
+    return [CLIENT_COMMANDS[client], ...options, client === "antigravity" ? "-i" : "--", prompt];
+}
+
+export function clientEnv(client: HookClient): NodeJS.ProcessEnv {
+    const env = workerEnv();
+    // Experimental Code Mode needs a confirmation at each interactive startup.
+    if (client === "claude") env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE = "0";
+    return env;
 }
 
 export function startDetachedClient(name: string, cwd: string, argv: string[], env = workerEnv()): void {
@@ -392,6 +413,8 @@ export async function perform(target: Target, action: Action): Promise<void> {
     } else if (action.type === "replace") {
         const cwd = action.cwd;
         if (!cwd || !fs.statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`no directory ${cwd}`);
+        const client = action.client || target.client;
+        if (!isHookClient(client) || !onPath(CLIENT_COMMANDS[client])) throw new Error(`${client} is not installed`);
         let flags: string[] = [];
         if (codex) {
             await withDaemon(async call => {
@@ -408,7 +431,7 @@ export async function perform(target: Target, action: Action): Promise<void> {
         } else {
             throw new Error(`cannot stop a ${target.client} session`);
         }
-        return startReplacement(target, cwd, action.text, flags);
+        return startReplacement(target, client, cwd, action.text, flags);
     } else if (codex && action.type !== "reopen") {
         return withDaemon(async call => {
             if (action.type === "rescue") await interrupt(call, target.session, action.turnId);

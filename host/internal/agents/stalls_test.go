@@ -64,7 +64,7 @@ func TestStalledCommand(t *testing.T) {
 	eq(t, h.calls(), 1)
 	// A banner: a long command does not ring.
 	eq(t, h.count("SELECT COUNT(*) FROM call_items WHERE id LIKE 'stall:%' AND state = 'banner'"), 1)
-	status, _ := h.ag.answerStall(items[0].ID, "stop")
+	status, _ := h.ag.answerStall(items[0].ID, "stop", "")
 	eq(t, status, 200)
 	eq(t, h.calls(), 0)
 	actions := h.pulses("a", 31*time.Minute, 31*time.Minute, can)
@@ -127,15 +127,20 @@ func TestStalledSessionWithoutRescueIsCalledAndReplaced(t *testing.T) {
 	h.hook("claude", "SessionStart", "lead")
 	task := h.claude("lead", "assign_task", map[string]any{"to": "claude:a", "brief": "Fix the form"}).result["taskId"].(string)
 	h.hook("claude", "UserPromptSubmit", "a", map[string]any{"user_prompt": "fix the login"})
-	can := map[string]any{"can": map[string]any{"replace": true}}
+	can := map[string]any{"can": map[string]any{"replace": true, "clients": []any{"codex", "claude", "nonsense"}}}
 	eq(t, len(h.pulses("a", 0, 11*time.Minute, can)), 0)
 	items := h.stalls()
 	eq(t, len(items), 1)
-	status, _ := h.ag.answerStall(items[0].ID, "replace")
+	// The kind of the session first, and only what its computer has.
+	eq(t, strings.Join(items[0].Clients, ","), "claude,codex")
+	status, _ := h.ag.answerStall(items[0].ID, "replace", "pi")
+	eq(t, status, 400)
+	status, _ = h.ag.answerStall(items[0].ID, "replace", "codex")
 	eq(t, status, 200)
 	actions := h.pulses("a", 11*time.Minute, 11*time.Minute, can)
 	eq(t, len(actions), 1)
 	eq(t, actions[0]["type"], any("replace"))
+	eq(t, actions[0]["client"], any("codex"))
 	var id, content string
 	if err := h.st.DB.QueryRow("SELECT id, content FROM handoffs").Scan(&id, &content); err != nil {
 		t.Fatal(err)

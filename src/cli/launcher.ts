@@ -9,8 +9,7 @@ import { onPath } from "./client-command.js";
 import { CLIENT_COMMANDS } from "./install.js";
 import { machineInfo } from "./machine.js";
 import { repositoryRoot } from "./repository.js";
-import { workerEnv } from "./session-launch.js";
-import { startDetachedClient } from "./stall-actions.js";
+import { clientEnv, promptArgv, startDetachedClient } from "./stall-actions.js";
 
 type Launch = { id: string; project: string; directories: string[]; client: string; prompt: string };
 
@@ -23,13 +22,9 @@ function start(job: Launch, endpoint: string): string | undefined {
         if (!path.isAbsolute(dir)) continue;
         const root = repositoryRoot(dir);
         if (!root || path.basename(root) !== job.project || !fs.statSync(path.join(root, ".git"), { throwIfNoEntry: false })?.isDirectory()) continue;
-        const command = CLIENT_COMMANDS[job.client];
-        const args = [command, job.client === "antigravity" ? "-i" : "--", job.prompt];
-        const env = workerEnv();
+        const env = clientEnv(job.client);
         env.NEXUS_ENDPOINT = endpoint;
-        // Experimental Code Mode needs a confirmation at each interactive startup.
-        if (job.client === "claude") env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE = "0";
-        startDetachedClient("nexus-phone-" + job.id, root, args, env);
+        startDetachedClient("nexus-phone-" + job.id, root, promptArgv(job.client, job.prompt), env);
         return;
     }
     return "project_missing";

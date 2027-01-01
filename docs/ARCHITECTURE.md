@@ -330,7 +330,7 @@ The monitor does what has to happen on the session's computer (`src/cli/stall-ac
 | Codex behind its daemon | `turn/interrupt`, `turn/start` | no | `backgroundTerminals/terminate` | yes, with tmux |
 | Codex without the daemon, pi, Antigravity | no | no | no | no |
 
-The daemon is never signalled. Replacing is not offered on native Windows. To replace a session the host first takes back its approvals and saves what it knows as a handoff (tasks, the user's last words, unfinished commands, where the transcript is). The monitor ends the old session, and only then starts a new client of the same kind in the same directory, in a tmux server `nexus-replace-<id>`. When the new session takes the handoff over, the tasks of the old one are dispatched to it under their IDs.
+The daemon is never signalled. Replacing is not offered on native Windows. To replace a session the host first takes back its approvals and saves what it knows as a handoff (tasks, the user's last words, unfinished commands, where the transcript is). The monitor ends the old session, and only then starts a new client in the same directory, in a tmux server `nexus-replace-<id>`. The user picks its kind from the programs installed on that computer (`clients`), the old one's kind first and the default. Another kind starts with its own approval defaults; the same kind keeps what the old session ran with. When the new session takes the handoff over, the tasks of the old one are dispatched to it under their IDs.
 
 Phones use `watchStalls` and `answerStall` on the link (`contract/errors.json`).
 

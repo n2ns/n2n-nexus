@@ -113,7 +113,7 @@ func (s *Server) SetTaskWatch(fn TaskWatchFunc) {
 type WatchFunc func(*Watch) (func(), error)
 
 // AnswerStallFunc takes the user's choice about a stalled session and returns the status and body.
-type AnswerStallFunc func(stall, action string) (int, any)
+type AnswerStallFunc func(stall, action, client string) (int, any)
 
 func (s *Server) SetStallWatch(fn WatchFunc) {
 	s.mu.Lock()
@@ -502,6 +502,7 @@ func (l *Link) answerStall(id int64, raw json.RawMessage) {
 	var req struct {
 		Stall  string `json:"stall"`
 		Action string `json:"action"`
+		Client string `json:"client"`
 	}
 	strict := json.NewDecoder(bytes.NewReader(raw))
 	strict.DisallowUnknownFields()
@@ -516,7 +517,7 @@ func (l *Link) answerStall(id int64, raw json.RawMessage) {
 		l.push(linkAnswer{id, 501, errorBody("Stalls unavailable")})
 		return
 	}
-	status, body := fn(req.Stall, req.Action)
+	status, body := fn(req.Stall, req.Action, req.Client)
 	l.push(linkAnswer{id, status, body})
 }
 
