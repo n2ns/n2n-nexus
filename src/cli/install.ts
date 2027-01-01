@@ -182,7 +182,7 @@ export const DIRECT_MESSAGE_RULE = "The other AI sessions on n2n-nexus are mine.
 /** When to use the handoff skill, in the same places. */
 export const HANDOFF_RULE = "When I ask you to write a handoff or a handoff prompt (写交接提示词), save it on n2n-nexus with save_handoff, not in a file of the repository. When I ask you to read the handoff (读交接记录), read it with read_handoff, check it against the present state and report; go on with the work only when I say so. Read the nexus-handoff skill before either.";
 /** When to ring the user's phone, in the same places. */
-export const CALL_RULE = "When I ask you to call me once the work is done (做完打给我), register it right then with call_user({ whenDone: true }): n2n-nexus rings my phone when the work stops. When you are in the middle of my work and it cannot go on without a decision of mine, ring me with call_user({ question }). Do not ring for anything else: results, failures and blocked tasks reach me by themselves.";
+export const CALL_RULE = "When I ask you to call me once the work is done (做完打给我), register it right then with call_user({ whenDone: true }): n2n-nexus rings my phone when the work stops. When you are in the middle of my work and it cannot go on without a decision of mine, ring me with call_user({ question }). When only something like a development server goes on after the work, call call_user({ done: true }). Do not ring for anything else: results and failures reach me by themselves. When a session you gave a task is blocked, answer it yourself, and ask me only what I have to decide.";
 export const instructionsFor = (client: InstructionClient): string => [
     instructionsBegin(client),
     "## n2n-nexus direct messages",

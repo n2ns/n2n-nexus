@@ -110,12 +110,14 @@ func TestCallOfflineTask(t *testing.T) {
 	h.restart()
 	p, v = dialPhone(t, h, "phone", true)
 	eq(t, len(v.Items), 1)
-	eq(t, v.Items[0].State, "queued")
+	eq(t, v.Items[0].State, "banner")
 	eq(t, v.Items[0].Session, "codex:lead")
 	eq(t, v.Items[0].Reason, "failed")
 	contains(t, v.Items[0].Text, "a completed")
 	contains(t, v.Items[0].Text, "b failed")
 	eq(t, v.Busy, true)
+	// What follows is a call that rings.
+	h.exec("UPDATE call_items SET state='queued'")
 	other, _ := dialPhone(t, h, "other", false)
 	claim := map[string]any{"action": "claim", "busy": false}
 	other.send("callAction", claim, 409)
@@ -136,21 +138,17 @@ func TestCallOfflineTask(t *testing.T) {
 	other.send("callAction", claim, 409)
 }
 
-func TestCallGrace(t *testing.T) {
+// Nobody asked for a call: an unread item, whatever happens at the computer.
+func TestCallResultIsUnread(t *testing.T) {
 	h := start(t)
 	h.hook("codex", "SessionStart", "worker")
 	h.hook("codex", "UserPromptSubmit", "lead", map[string]any{"user_prompt": "Check"})
 	p, _ := dialPhone(t, h, "phone", false)
 	done := dispatchForCall(t, h, "lead", "worker")
 	done("completed")
-	waiting := p.send("", nil, 0)
-	eq(t, waiting.Items[0].State, "waiting")
-	h.at(4 * time.Minute)
-	h.hook("claude", "UserPromptSubmit", "another", map[string]any{"user_prompt": "Different question"})
 	v := p.send("", nil, 0)
 	eq(t, v.Items[0].State, "banner")
 	h.at(6 * time.Minute)
-	h.hook("claude", "Stop", "another", said("Different answer"))
 	p.send("callAction", map[string]any{"action": "claim", "busy": false}, 409)
 	eq(t, len(p.action("seen", "itemIds", []string{v.Items[0].ID}).Items), 0)
 }
@@ -197,6 +195,9 @@ func TestCallSnooze(t *testing.T) {
 	for _, id := range []string{first, second, third} {
 		p.action("offer", "reason", "completed", "turnId", id, "immediate", true)
 	}
+	// An offer never rings.
+	p.send("callAction", map[string]any{"action": "claim", "busy": false}, 409)
+	h.exec("UPDATE call_items SET state='queued'")
 	c := p.action("claim", "busy", false).Call
 	eq(t, len(c.ItemIDs), 2)
 	eq(t, c.Text, "One\n\nTwo")
@@ -253,21 +254,15 @@ func TestCallSources(t *testing.T) {
 	v := p.action("offer", "reason", "completed", "originTurnId", root, "turnId", bg)
 	eq(t, len(v.Items), 1)
 	eq(t, v.Items[0].TurnID, root)
-	eq(t, v.Items[0].State, "waiting")
+	eq(t, v.Items[0].State, "banner")
 }
 
 func TestCallLease(t *testing.T) {
 	h := start(t)
 	h.hook("codex", "SessionStart", "worker")
-	h.hook("codex", "UserPromptSubmit", "owner", map[string]any{"user_prompt": "Call me when done"})
-	var turn string
-	if err := h.st.DB.QueryRow("SELECT json_extract(payload,'$.prompt.turnId') FROM chat_events").Scan(&turn); err != nil {
-		t.Fatal(err)
-	}
 	p, _ := dialPhone(t, h, "p", false)
-	p.action("immediate", "turnId", turn)
-	done := dispatchForCall(t, h, "owner", "worker")
-	done("completed")
+	h.hook("codex", "UserPromptSubmit", "worker")
+	callUser(t, h, "codex", "worker", map[string]any{"question": "Which?"}, "calling")
 	eq(t, p.send("", nil, 0).Items[0].State, "queued")
 	first := p.action("claim", "busy", false).Call
 	p.conn.CloseNow()
@@ -291,7 +286,9 @@ func TestCallTitle(t *testing.T) {
 			h := start(t)
 			h.hook("codex", "SessionStart", "worker")
 			h.hook("codex", "SessionStart", "owner", map[string]any{"title": tc.sessionTitle})
-			dispatchForCall(t, h, "owner", "worker")("blocked")
+			report := dispatchForCall(t, h, "owner", "worker")
+			h.hook("codex", "SessionEnd", "owner")
+			report("blocked")
 			p, v := dialPhone(t, h, "p", false)
 			eq(t, v.Items[0].Title, tc.want)
 			eq(t, p.action("claim", "busy", false).Call.Title, tc.want)
@@ -304,22 +301,31 @@ func TestCallBlocked(t *testing.T) {
 	h.hook("codex", "SessionStart", "worker")
 	h.hook("codex", "SessionStart", "owner")
 	report := dispatchForCall(t, h, "owner", "worker")
-	report("blocked")
 	p, v := dialPhone(t, h, "p", false)
+	// The session that gave the task out is asked first.
+	report("blocked")
+	eq(t, len(p.action("presence", "busy", false).Items), 0)
+	report("accepted")
+	h.hook("codex", "SessionEnd", "owner")
+	report("blocked")
+	v = p.send("", nil, 0)
 	eq(t, len(v.Items), 1)
 	eq(t, v.Items[0].State, "queued")
 	report("accepted")
 	eq(t, len(p.send("", nil, 0).Items), 0)
 	report("completed")
-	eq(t, p.send("", nil, 0).Items[0].State, "waiting")
+	eq(t, p.send("", nil, 0).Items[0].State, "banner")
 }
 
 func TestCallCancelled(t *testing.T) {
 	h := start(t)
 	h.hook("codex", "SessionStart", "owner")
 	h.hook("codex", "SessionStart", "worker")
-	dispatchForCall(t, h, "owner", "worker")("blocked")
+	report := dispatchForCall(t, h, "owner", "worker")
+	h.hook("codex", "SessionEnd", "owner")
+	report("blocked")
 	p, v := dialPhone(t, h, "p", false)
+	eq(t, len(v.Items), 1)
 	eq(t, h.codex("owner", "cancel_task", map[string]any{"taskId": v.Items[0].TaskID}).status, 200)
 	p.send("callAction", map[string]any{"action": "claim", "busy": false}, 409)
 }
@@ -344,6 +350,7 @@ func TestCallAnsweredLease(t *testing.T) {
 	id := windowTurn(t, h, "s", "Decision?")
 	p, _ := dialPhone(t, h, "p", false)
 	p.action("offer", "turnId", id, "reason", "blocked")
+	h.exec("UPDATE call_items SET state='queued'")
 	c := p.action("claim", "busy", false).Call
 	p.action("answered", "callId", c.ID)
 	p.conn.CloseNow()
@@ -356,11 +363,12 @@ func TestCallAnsweredLease(t *testing.T) {
 
 func TestCallTimer(t *testing.T) {
 	h := start(t)
-	id := windowTurn(t, h, "s", "Done")
-	p, _ := dialPhone(t, h, "p", false)
-	h.at(5*time.Minute - 150*time.Millisecond)
-	v := p.action("offer", "turnId", id, "reason", "completed")
+	prompt(h, "codex", "s", "Please work")
+	callUser(t, h, "codex", "s", map[string]any{"question": "Which?"}, "calling")
+	p, v := dialPhone(t, h, "p", false)
 	eq(t, v.Items[0].State, "waiting")
+	h.at(5*time.Minute - 150*time.Millisecond)
+	p.action("presence", "busy", false)
 	h.at(5 * time.Minute)
 	eq(t, p.send("", nil, 0).Items[0].State, "queued")
 }

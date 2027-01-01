@@ -190,7 +190,12 @@ func (a *Agents) stallCall(reason, key, id, text string, now time.Time, args ...
 	}
 	text = fmt.Sprintf(text, append([]any{cmp.Or(s.Title, s.Name)}, args...)...)
 	a.logErr("stall call", a.storage.tx(func(tx *sql.Tx) error {
-		return enqueueResult(tx, key, id, "", "", reason, text, now, 0)
+		state := "queued"
+		if reason == "banner" {
+			state = "banner"
+		}
+		a.storage.logCall(key, "%s for %s", state, id)
+		return enqueueResult(tx, key, id, "", "", reason, text, now, now, state)
 	}))
 	a.notifyCalls()
 }
@@ -203,6 +208,7 @@ func (a *Agents) withdrawCall(key string) {
 	n, err := store.Affected(a.storage.db().ExecContext(bg, "DELETE FROM call_items WHERE id = ? AND state IN ('waiting','queued','banner')", key))
 	a.logErr("stall call", err)
 	if n > 0 {
+		a.storage.logCall(key, "taken back: it is over")
 		a.notifyCalls()
 	}
 }
@@ -392,6 +398,7 @@ func (a *Agents) answerStall(stall, action, client string) (int, any) {
 	if client != "" && (action != "replace" || !slices.Contains(i.Clients, client)) {
 		return refuse(400, "This item cannot be taken over by that client")
 	}
+	a.usedPhone()
 	s := a.stallOf(i.Session)
 	state := ""
 	switch action {
@@ -470,7 +477,11 @@ func (a *Agents) stallPulse(id string, input, out map[string]any) error {
 		}
 	}
 	s.can = stallCan{flag("rescue"), flag("reopen"), flag("stop"), flag("replace"), flag("terminals"), clients}
-	s.interrupted, _ = input["interrupted"].(bool)
+	interrupted, _ := input["interrupted"].(bool)
+	if interrupted && !s.interrupted && s.step < stallRescued {
+		a.dropRequest(id, "the user stopped the turn")
+	}
+	s.interrupted = interrupted
 	ran := len(s.commands) > 0
 	if list, ok := input["terminals"].([]any); ok {
 		a.stallTerminals(s, list, now)
@@ -825,6 +836,9 @@ func (a *Agents) replacementTook(self *session, handoff string) error {
 			return err
 		}
 		a.waiters.wake(wake...)
+	}
+	if _, err := a.storage.db().ExecContext(bg, "UPDATE OR IGNORE call_done SET session_id=? WHERE session_id=?", self.ID, old); err != nil {
+		return err
 	}
 	a.dropStalls("id = ?", stall)
 	delete(a.stalls.sessions, old)

@@ -7,6 +7,10 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 - Clients can tell how you gave each sentence: typed, spoken or with a button, what it answers and which voice call it belongs to (`said` in `send` and `broadcast`). The Host returns it with that sentence in live turns, in the chat history and after reconnecting. A turn that background work began names your last words in `userTurn`, and a message an AI writes to your phone names its turn. Host migration 0045.
+- The phone rings only when it should. Results of work you handed out no longer ring; they are there to read. A blocked task goes to the AI that assigned it, which asks you only what you have to decide. Such a question rings at once, or after five minutes without an answer while you are at a computer, and your answer takes back only that one. A call for finished work (做完打给我) waits until the work is really done: the AI says when only something like a development server goes on (`done` in `call_user`), and after 30 minutes you get an unread item instead of a call. Interrupting the turn or `/clear` cancels it, and a session that exits without a result says so. A phone's own guess no longer rings. Host migration 0046. Update the Host and the npm adapter, run `n2n-nexus install` for your clients and start new conversations.
+- When Antigravity runs out of quota, your phone rings once per account and names the windows that stopped and when the quota comes back. Short rate limits do not ring.
+- Turns that a message, the end of a background command or n2n-nexus itself began no longer count as typed by you, in Antigravity too, and keep the last answer on your phone.
+- `host.log` says why each call rings, stays silent, is taken back or has not reached a phone, and what ended each turn, with IDs and reasons only.
 
 ## [Host 0.25.1 / Client 0.25.1] - 2027-01-01
 

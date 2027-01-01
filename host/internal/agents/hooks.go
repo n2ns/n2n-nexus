@@ -320,6 +320,9 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		if event == "StopFailure" {
 			a.endTurn(client, id, input, turnFailed, false)
 		}
+		if s := a.stalls.sessions[id]; event == "Interrupt" && (s == nil || s.step < stallRescued) {
+			a.dropRequest(id, "the user stopped the turn")
+		}
 		a.logErr("words of the user", a.storage.keepUserTurn(id, a.delivery.runs[id]))
 		delete(a.delivery.runs, id)
 		delete(a.delivery.meetingTurns, id)
@@ -344,6 +347,7 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 
 	switch event {
 	case "SessionStart":
+		a.requestBack(id)
 		// An Antigravity waiter's wait outlives the event: the session stays reachable.
 		status := "idle"
 		if a.hasActiveWait(id) {
@@ -367,14 +371,15 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		a.setHeldStop(id, false)
 		delete(a.goingOffline, id)
 		userText, _ := input["user_prompt"].(string)
+		background, _ := input["background_prompt"].(bool)
 		if agentID == "" && strings.HasPrefix(userText, launchPrompt) && a.receiveLaunch(strings.TrimPrefix(userText, launchPrompt), id, client, m) {
-			userText = ""
+			userText, background = "", true
 		}
 		if userText != "" {
 			delete(a.delivery.wokenAt, id)
 		}
-		woken, wake := a.delivery.userPrompted(id, now)
-		if err := a.approvals.answeredAtComputer(id, woken, input); err != nil {
+		woken, wake := a.delivery.userPrompted(id, background, now)
+		if err := a.approvals.answeredAtComputer(id, woken || background, input); err != nil {
 			return nil, nil, err
 		}
 		if !woken && agentID == "" && slices.Contains(a.o.Contract.Hook.Clients, client) {
@@ -382,13 +387,13 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 				return nil, nil, err
 			}
 		}
-		if background, _ := input["background_prompt"].(bool); background && !woken {
+		if background && !woken {
 			a.delivery.run(id).source("system")
 		}
-		if err := a.beginTurn(client, id, woken, now); err != nil {
+		if err := a.beginTurn(client, id, woken || background, now); err != nil {
 			return nil, nil, err
 		}
-		if err := a.delivery.resume(id, woken); err != nil {
+		if err := a.delivery.resume(id, woken || background); err != nil {
 			return nil, nil, err
 		}
 		if err := a.storage.setStatus(id, "working"); err != nil {
@@ -460,8 +465,13 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 			return nil, nil, a.endSession(client, id, now)
 		}
 		a.setHeldStop(id, false)
-		if ctx.Err() != nil && !a.isDirect(client) {
+		if input["ended_by"] == "user" {
+			a.dropRequest(id, "the user stopped the turn")
+		}
+		a.takeQuota(client, id, input)
+		if ctx.Err() != nil && !a.isDirect(client) || input["ended_by"] != nil {
 			// The hook is gone: nobody would get what holds the turn, so the background wait delivers it.
+			// A turn that failed or that the user stopped is not held either.
 			input["stop_hook_active"] = true
 		}
 		out, err := a.stop(client, id, input, answer)
@@ -472,6 +482,9 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		}
 		return a.delivery.handOver(id, answer, out), nil, err
 	case "SessionEnd":
+		if input["reason"] == "clear" {
+			a.dropRequest(id, "the user cleared the conversation")
+		}
 		if err := a.endSession(client, id, now); err != nil || !leaves {
 			return nil, nil, err
 		}
@@ -484,6 +497,7 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 // endSession sets a session offline as its SessionEnd does: its waits end and
 // those subscribed to it are told it went offline (mu held).
 func (a *Agents) endSession(client, id string, now time.Time) error {
+	a.requestExited(id)
 	a.forgetMonitor(id)
 	a.stallEnded(id)
 	delete(a.disconnected, id)
@@ -559,7 +573,11 @@ func (a *Agents) stop(client, id string, input map[string]any, answer *dispatch)
 	// only once the turn really ends.
 	a.waiters.endTurnWait(id)
 	if !stopped {
-		a.endTurn(client, id, input, turnStopped, false)
+		outcome := turnStopped
+		if input["ended_by"] == "error" {
+			outcome = turnFailed
+		}
+		a.endTurn(client, id, input, outcome, false)
 	}
 	return nil, a.idle(id, now)
 }

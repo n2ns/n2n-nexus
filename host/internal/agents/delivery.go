@@ -90,13 +90,15 @@ func (a *deliveryState) autoTurn(sessionID, text string) string {
 }
 
 // userPrompted: a prompt resets the count, unless it starts the turn a wake
-// just began; in that case return the wake.
-func (a *deliveryState) userPrompted(sessionID string, now time.Time) (bool, wakeMark) {
+// just began; in that case return the wake. One in the background is not the user's.
+func (a *deliveryState) userPrompted(sessionID string, background bool, now time.Time) (bool, wakeMark) {
 	delete(a.tools, sessionID)
 	wake, ok := a.wokenAt[sessionID]
 	delete(a.wokenAt, sessionID)
 	if !ok || now.Sub(wake.at) > ms(a.o.Contract.Hook.Timing.WakePromptWindowMs) {
-		delete(a.autoTurns, sessionID)
+		if !background {
+			delete(a.autoTurns, sessionID)
+		}
 		delete(a.meetingTurns, sessionID)
 		return false, wakeMark{}
 	}

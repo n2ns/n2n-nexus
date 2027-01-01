@@ -3,6 +3,7 @@ package agents
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -152,7 +153,17 @@ func (a *Agents) endTurn(client, id string, input map[string]any, outcome string
 		a.logErr("chat history", a.appendChat(id, chatEvent{Turn: &t}))
 		a.publishTurn(map[string]any{"turn": t})
 		running, known := input["running"].([]any)
-		a.stoppedWork(&t, running, known, goesOn)
+		by, _ := input["hook_event_name"].(string)
+		switch {
+		case input["ended_by"] != nil:
+			by = fmt.Sprintf("%s, ended by %v", by, input["ended_by"])
+		case by == "":
+			by = "a Stop that did not arrive"
+		case goesOn:
+			by += " held for new input"
+		}
+		a.o.Logger.Printf("agents: turn %s of %s %s by %s, caused by %s", t.ID, id, t.Outcome, by, strings.Join(t.Sources, "+"))
+		a.stoppedWork(&t, running, known, goesOn, usedUpQuota(input))
 	}
 }
 

@@ -173,7 +173,8 @@ func (a *Agents) desktopPrompt(id, text string) error {
 	}
 	p := chatPrompt{ID: uuid.NewString(), TurnID: r.id, Session: id, Name: s.Name, Title: s.Title, Cwd: s.Cwd,
 		Machine: turnMachine{s.Hostname, s.Platform, s.Environment}, Text: text, At: store.Local(store.ISO(a.o.Clock.Now()))}
-	a.userSpoke(id)
+	a.storage.typed = a.o.Clock.Now()
+	a.userSpoke(id, "")
 	return a.appendChat(id, chatEvent{Prompt: &p})
 }
 
@@ -194,11 +195,6 @@ func (a *Agents) appendChat(id string, event chatEvent) error {
 		if event.Seq, err = res.LastInsertId(); err != nil {
 			return err
 		}
-		if event.Prompt != nil {
-			if _, err := tx.Exec("UPDATE call_items SET state='banner' WHERE state='waiting' AND snoozed=0 AND held=0 AND due>ROUND(unixepoch(?,'subsec')*1000)", event.Prompt.At); err != nil {
-				return err
-			}
-		}
 		if summary, err = ownerSummary(tx, event.Turn); err != nil {
 			return err
 		}
@@ -206,7 +202,7 @@ func (a *Agents) appendChat(id string, event chatEvent) error {
 		return err
 	})
 	if err == nil {
-		if event.Prompt != nil || summary {
+		if summary {
 			a.notifyCalls()
 		}
 		for w := range a.chat {

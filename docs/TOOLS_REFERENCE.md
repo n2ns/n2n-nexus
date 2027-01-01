@@ -626,16 +626,17 @@ Returns `{ project?, handoffs }`: without `handoffId` the unfinished ones of the
 
 ### `call_user`
 
-Ring the phone of your user. Finished, failed and blocked work reaches the user without it; give exactly one of the parameters.
+Ring the phone of your user. Finished and failed work is there for the user to read without it; give exactly one of the parameters.
 
 | Parameter | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `question` | string | no | What only the user can decide while you are in the middle of their work, read aloud to them. At most 2000 characters. |
 | `whenDone` | boolean | no | `true` as soon as the user asks for a call once the work is done. |
+| `done` | boolean | no | `true` when that work is done although a command or task goes on, such as a development server. The host then calls at the next stop. |
 
-Returns `{ status, note }`. `calling`: the question rings as soon as the line is free. `already_called`: this turn has already called the user, who has not answered; one matter rings once. `registered`: the host calls when the conversation stops with the work done or failed. It waits for tasks the conversation assigned and for things it started in the background, for the latter at most 30 minutes, and then says that they still run.
+Returns `{ status, note }`. `calling`: the question rings as soon as the line is free, or after 5 minutes without an answer when the user has typed at a computer in the last 10 minutes and not used the phone since. `already_called`: this turn has already called the user, who has not answered; one matter rings once. `registered`: the host calls when the conversation stops with the work done or failed. It waits for tasks the conversation assigned and for things it started in the background, and asks the conversation once whether they belong to the work. After 30 minutes an unread item says that something still runs, without ringing. The user ends the request by interrupting the turn or with `/clear`. When the conversation ends before its result and is not back within a minute, the phone rings and says so.
 
-Refused in a turn that only a meeting began, and for work on a task of another session: report `blocked` there.
+Refused in a turn that only a meeting began, and for work on a task of another session: report `blocked` there. The session that assigned the task is woken and answers, or asks the user. The host rings for a blocked task itself only when the user assigned it from a device or that session is offline.
 
 ## Maintenance
 

@@ -72,6 +72,7 @@ type Agents struct {
 	peers     peerWatches
 	calls     callQueue
 	stalls    stallState
+	quotas    []*quotaStop
 	usage     usageState
 	// turns: the links that watch what sessions say at the end of a turn.
 	chat  map[*api.Watch]bool
@@ -92,7 +93,7 @@ func New(o Options) (*Agents, error) {
 	a := &Agents{
 		o:             o,
 		started:       o.Clock.Now(),
-		storage:       conversationStore{store: o.Store, hook: &o.Contract.Hook},
+		storage:       conversationStore{store: o.Store, hook: &o.Contract.Hook, logger: o.Logger},
 		closing:       make(chan struct{}),
 		waiters:       waitQueue{},
 		frames:        map[string]api.Frame{},

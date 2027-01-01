@@ -7,7 +7,9 @@ import { argValue, isPlainObject } from "./hook-io.js";
 import { machineInfo } from "./machine.js";
 import { repositoryName } from "./repository.js";
 import { cleanTitle, readTitle } from "./title.js";
-import { lastAnswer, lastPrompt } from "./turn-text.js";
+import { antigravityQuota } from "./quota.js";
+import { launchPrompted } from "./launch-files.js";
+import { lastAnswer, lastPrompt, promptBegins } from "./turn-text.js";
 
 /** Events whose forwarded input carries the conversation's title. */
 const TITLE_EVENTS = new Set(["SessionStart", "UserPromptSubmit", "Stop"]);
@@ -43,6 +45,8 @@ export function antigravityInput(argv: string[], stdin: Record<string, unknown>)
         case "Stop":
             input.hook_event_name = "Stop";
             input.stop_hook_active = typeof stdin.executionNum === "number" && stdin.executionNum > 0;
+            if (stdin.terminationReason === "ERROR") input.ended_by = "error";
+            if (stdin.terminationReason === "USER_CANCELED") input.ended_by = "user";
             return input;
     }
     return undefined;
@@ -108,8 +112,10 @@ export async function hookInput(client: HookClient, argv: string[], stdin: Recor
         if (!mapped) return undefined;
         input = mapped;
         if (input.hook_event_name === "Stop") {
-            const answer = await lastAnswer(stdin.transcriptPath);
+            const failed = input.ended_by === "error";
+            const [answer, resetsAt] = await Promise.all([lastAnswer(stdin.transcriptPath, failed), failed ? antigravityQuota(stdin.error, stdin.modelName) : undefined]);
             if (answer !== undefined) input.last_assistant_message = answer;
+            if (resetsAt) input.quota_resets_at = resetsAt.toISOString();
         }
     } else {
         for (const field of HOOK_INPUT_FIELDS) {
@@ -129,9 +135,12 @@ export async function hookInput(client: HookClient, argv: string[], stdin: Recor
     // Never copy tool payloads or structured answers into the user's chat.
     if (event === "UserPromptSubmit" && !input.agent_id && !input.answered_questions) {
         const prompt = client === "antigravity" ? stdin.lastUserInput ?? await lastPrompt(stdin.transcriptPath) : stdin.prompt;
-        // The host tells its own wake from the end of background work.
-        if (typeof prompt === "string" && /^\s*<task-notification\b/.test(prompt)) input.background_prompt = true;
-        else if (typeof prompt === "string" && prompt.trim() && !prompt.trimStart().startsWith(NOTICE_PREFIX)
+        // The host tells its own wake from the end of background work. Antigravity names the user's last words with
+        // every turn, whatever began it. What the host or launch typed is not the user's either.
+        const automatic = client === "antigravity" ? await promptBegins(stdin.transcriptPath, stdin.initialNumSteps) === false
+            : typeof prompt === "string" && /^\s*<task-notification\b/.test(prompt);
+        if (automatic || typeof prompt === "string" && (prompt.trimStart().startsWith(NOTICE_PREFIX) || launchPrompted(input.cwd, prompt))) input.background_prompt = true;
+        else if (typeof prompt === "string" && prompt.trim()
             && !/^\s*<(?:hook_prompt|send_user_message_question_reply)\b/.test(prompt)) {
             input.user_prompt = prompt;
         }

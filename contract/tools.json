@@ -2404,7 +2404,7 @@
     {
       "name": "call_user",
       "title": "Call User",
-      "description": "Ring your user's phone through n2n-nexus. whenDone: true as soon as your user asks for a call once the work is done (做完打给我): call it right then, not at the end, and n2n-nexus rings when you stop. question when you are in the middle of their work and it cannot go on without a decision only they can make, and waiting for your answer to end would cost time. Not for progress, results or questions at the end of your turn: n2n-nexus sees those by itself. One call per matter. In an assigned task report blocked with report_task instead; in a meeting the holder of the user's seat asks.",
+      "description": "Ring your user's phone through n2n-nexus. whenDone: true as soon as your user asks for a call once the work is done (做完打给我): call it right then, not at the end, and n2n-nexus rings when you stop. done: true when that work is done and what still runs, such as a development server, does not belong to it. question when you are in the middle of their work and it cannot go on without a decision only they can make, and waiting for your answer to end would cost time. Not for progress, results or questions at the end of your turn: your user finds those unread. When a session you gave a task reports blocked, decide it yourself, and ask only what your user has to decide. One call per matter. In an assigned task report blocked with report_task instead; in a meeting the holder of the user's seat asks.",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": false,
@@ -2424,6 +2424,11 @@
             "type": "boolean",
             "default": false,
             "description": "Your user asked for a call when this work is done. Not with question."
+          },
+          "done": {
+            "type": "boolean",
+            "default": false,
+            "description": "The work your user wants the call for is done, although a command or task you started goes on. Call it before your last answer. Not with the others."
           }
         },
         "additionalProperties": false

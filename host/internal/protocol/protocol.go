@@ -212,12 +212,18 @@ type Hook struct {
 		CallUserInMeeting       string `json:"callUserInMeeting"`
 		CallDoneNoText          string `json:"callDoneNoText"`
 		CallStillRunning        string `json:"callStillRunning"`
+		CallUserDone            string `json:"callUserDone"`
+		CallUserNotAsked        string `json:"callUserNotAsked"`
+		CallWaitsFor            string `json:"callWaitsFor"`
+		CallUnnamed             string `json:"callUnnamed"`
+		CallSessionExited       string `json:"callSessionExited"`
 		StallPoke               string `json:"stallPoke"`
 		StallRescue             string `json:"stallRescue"`
 		StallStopped            string `json:"stallStopped"`
 		StallReplace            string `json:"stallReplace"`
 		StallApprovalCall       string `json:"stallApprovalCall"`
 		StallQuotaCall          string `json:"stallQuotaCall"`
+		StallQuotaResetCall     string `json:"stallQuotaResetCall"`
 		StallCommandCall        string `json:"stallCommandCall"`
 		StallSilentCall         string `json:"stallSilentCall"`
 		WaiterReminder          string `json:"waiterReminder"`

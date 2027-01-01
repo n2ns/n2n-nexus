@@ -148,7 +148,7 @@ Work an online conversation can do goes to it with `assign_task({ to, brief })`,
 
 When your user asks for a handoff (写交接提示词), save it with `save_handoff({ topic, content })`; when they ask to read one (读交接记录), use `read_handoff()`, check it against the present state and report. Take it over with `save_handoff({ handoffId, status: "taken" })` only when your user says to go on, and finish it with `status: "done"`. A new conversation is told of the handoffs of its repository that nobody has taken. What to write and how to check is in the [`nexus-handoff` skill](../skills/nexus-handoff/SKILL.md), which `n2n-nexus install` copies for each client.
 
-When your user asks you to call them once the work is done (做完打给我), call `call_user({ whenDone: true })` right then. When you are in the middle of their work and cannot go on without a decision of theirs, call `call_user({ question })`, with the choices and your recommendation in it. Do not call for anything else: results, failures and blocked tasks reach your user by themselves.
+When your user asks you to call them once the work is done (做完打给我), call `call_user({ whenDone: true })` right then. When you are in the middle of their work and cannot go on without a decision of theirs, call `call_user({ question })`, with the choices and your recommendation in it. When the work is done and only something like a development server goes on, call `call_user({ done: true })`. Do not call for anything else: results and failures reach your user by themselves. When a session you gave a task is blocked, answer it yourself, and ask your user only what they have to decide.
 
 ### 7. Maintenance
 

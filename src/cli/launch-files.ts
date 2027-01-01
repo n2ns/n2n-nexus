@@ -3,6 +3,7 @@
  * (mode 0700): per launch name a record and a receipt. The SessionStart hook
  * writes the receipt, so this module loads only node built-ins.
  */
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -21,7 +22,22 @@ export type LaunchRecord = {
     worktree: string;
     tmuxSession: string;
     createdAt: string;
+    /** SHA-256 of the first prompt, which the one who launched it wrote. */
+    promptDigest?: string;
 };
+
+export const promptDigest = (prompt: string): string => createHash("sha256").update(prompt.trim()).digest("hex");
+
+/** Whether `prompt` is the one with which launch started the conversation in `cwd`. */
+export function launchPrompted(cwd: unknown, prompt: string): boolean {
+    if (typeof cwd !== "string" || !cwd) return false;
+    try {
+        const record = readRecord(path.basename(cwd));
+        return record?.promptDigest !== undefined && record.promptDigest === promptDigest(prompt);
+    } catch {
+        return false;
+    }
+}
 
 /** The record of `name`, or undefined when there is none. */
 export function readRecord(name: string): LaunchRecord | undefined {

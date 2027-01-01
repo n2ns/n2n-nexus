@@ -47,8 +47,13 @@ func (a *conversationStore) registerCallWork(tx *sql.Tx, task string, owner, wor
 // A report and its queue entry commit together. Wait for the entire group
 // unless a worker needs a decision now. Reassignment retires stale results.
 func (a *conversationStore) taskCallResult(tx *sql.Tx, task string, now time.Time) error {
-	var key, session string
-	err := tx.QueryRow("SELECT work_id,session_id FROM call_work WHERE task_id=?", task).Scan(&key, &session)
+	var key, session, owner, ownerClient, ownerStatus string
+	err := tx.QueryRow(`SELECT w.work_id,w.session_id,o.id,o.client,o.status FROM call_work w JOIN tasks t ON t.id=w.task_id
+		JOIN task_dispatches d ON `+taskdispatch.Current+` JOIN session_states o ON o.id=d.owner_id WHERE w.task_id=?`, task).
+		Scan(&key, &session, &owner, &ownerClient, &ownerStatus)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
 	if err != nil || key == "" {
 		return err
 	}
@@ -92,38 +97,32 @@ func (a *conversationStore) taskCallResult(tx *sql.Tx, task string, now time.Tim
 		turn = strings.TrimPrefix(key, "turn:")
 	}
 	text := strings.Join(reports, "\n\n")
-	if since, _, err := callRequest(tx, session); err != nil {
+	if reason == "blocked" {
+		// The session that gave the task out is woken by the report. It answers, or asks the user with call_user.
+		if !a.hook.DirectClient(ownerClient) && ownerStatus != "offline" {
+			a.logCall(key, "does not ring: task %s is blocked and %s is asked first", task, owner)
+			_, err := tx.Exec("DELETE FROM call_items WHERE id=? AND state IN ('waiting','queued','banner')", key)
+			return err
+		}
+		due, state := a.ringAt(key, now)
+		return enqueueResult(tx, key, session, task, turn, reason, text, now, due, state)
+	}
+	if since, err := callRequest(tx, session); err != nil {
 		return err
-	} else if since != 0 && reason != "blocked" {
+	} else if since != 0 {
 		// The reports wake the session, which goes on with them: the user asked for a call at its end.
+		if open, _, err := openTasks(tx, session, since, now); err != nil || open > 0 {
+			return err
+		}
+		a.logCall(key, "waits for %s to go on with the result", session)
 		return a.requestedCall(tx, key, session, task, turn, reason, text, callGoesOn, now, now.Add(callNextTurn))
 	}
-	return enqueueResult(tx, key, session, task, turn, reason, text, now, 0)
+	a.logCall(key, "does not ring: %s, and the user did not ask for a call", reason)
+	return enqueueResult(tx, key, session, task, turn, reason, text, now, now, "banner")
 }
 
-func enqueueResult(tx *sql.Tx, key, session, task, turn, reason, text string, at time.Time, after int64) error {
-	due, state := at, "queued"
-	var immediate bool
-	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM call_immediate WHERE turn_id=?)", turn).Scan(&immediate); err != nil {
-		return err
-	}
-	if reason == "banner" {
-		state = "banner"
-	} else if reason != "blocked" && !immediate {
-		due, state = at.Add(5*time.Minute), "waiting"
-		// The model can be offline for the whole grace period. Check submission
-		// order as well as the deadline, not when the next answer finished.
-		if after > 0 {
-			var active bool
-			if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM chat_events WHERE seq>? AND
-					unixepoch(json_extract(payload,'$.prompt.at'),'subsec') < ?)`, after, float64(due.UnixMilli())/1000).Scan(&active); err != nil {
-				return err
-			}
-			if active {
-				state = "banner"
-			}
-		}
-	}
+// enqueueResult: state is waiting until due, queued to ring at once, or banner for an unread item without a sound.
+func enqueueResult(tx *sql.Tx, key, session, task, turn, reason, text string, at, due time.Time, state string) error {
 	_, err := tx.Exec(`INSERT INTO call_items(id,session_id,task_id,turn_id,reason,text,at,due,state) VALUES(?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET task_id=excluded.task_id,reason=excluded.reason,text=excluded.text,
 			at=excluded.at,due=excluded.due,state=excluded.state
@@ -147,29 +146,16 @@ func readCallTurn(tx *sql.Tx, id string) (endedTurn, int64, error) {
 	return t, seq, err
 }
 
-func markImmediate(tx *sql.Tx, turn, session string, now time.Time) error {
-	if _, err := tx.Exec("INSERT OR IGNORE INTO call_immediate(turn_id,session_id) VALUES(?,?)", turn, session); err != nil {
-		return err
-	}
-	_, err := tx.Exec(`UPDATE call_items SET state='queued',due=? WHERE turn_id=? AND state IN ('waiting','banner')
-		AND snoozed=0 AND held=0 AND reason!='banner'`, now.UnixMilli(), turn)
-	return err
-}
-
+// offerCall takes a phone's judgement of a turn. It never rings: it leaves an unread item. Whether
+// the user wants a call is registered with call_user.
 func (a *Agents) offerCall(tx *sql.Tx, r api.CallAction, now time.Time) error {
 	if r.TurnID == "" {
 		return errCallInput
 	}
 	if r.Action == "immediate" {
-		var session string
-		err := tx.QueryRow("SELECT session_id FROM chat_events WHERE json_extract(payload,'$.prompt.turnId')=?", r.TurnID).Scan(&session)
-		if err == nil {
-			return markImmediate(tx, r.TurnID, session, now)
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-	} else if !slices.Contains([]string{"completed", "failed", "blocked", "banner"}, r.Reason) {
+		return nil
+	}
+	if !slices.Contains([]string{"completed", "failed", "blocked", "banner"}, r.Reason) {
 		return errCallInput
 	}
 	t, seq, err := readCallTurn(tx, r.TurnID)
@@ -190,14 +176,6 @@ func (a *Agents) offerCall(tx *sql.Tx, r api.CallAction, now time.Time) error {
 		}
 		root = origin.ID
 	}
-	if r.Immediate || r.Action == "immediate" {
-		if err := markImmediate(tx, root, t.Session, now); err != nil {
-			return err
-		}
-		if r.Action == "immediate" {
-			return nil
-		}
-	}
 	key := "turn:" + root
 	var assigned bool
 	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM call_work WHERE work_id=?)", key).Scan(&assigned); err != nil {
@@ -206,25 +184,10 @@ func (a *Agents) offerCall(tx *sql.Tx, r api.CallAction, now time.Time) error {
 	if assigned || strings.TrimSpace(t.Text) == "" {
 		return nil
 	}
-	// The Host has called for this turn by itself, or the session has with a question.
+	// The Host has an item for this turn by itself, or the session has called with a question.
 	var called bool
-	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM call_items WHERE turn_id=? AND (asked=1 OR id!=? AND id NOT LIKE 'ask:%') AND held=0)", t.ID, key).Scan(&called); err != nil || called {
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM call_items WHERE turn_id=? AND (asked=1 OR held!=0 OR id!=? AND id NOT LIKE 'ask:%'))", t.ID, key).Scan(&called); err != nil || called {
 		return err
-	}
-	// A call the user asked for is the Host's. The judgement only ends the wait for what still runs.
-	if since, _, err := callRequest(tx, t.Session); err != nil {
-		return err
-	} else if since != 0 {
-		var held bool
-		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM call_items WHERE turn_id=? AND held!=0)", t.ID).Scan(&held); err != nil {
-			return err
-		}
-		if held && r.Reason != "banner" {
-			return a.storage.requestedCall(tx, key, t.Session, "", root, r.Reason, t.Text, callRings, now, now)
-		}
-		if held {
-			return nil
-		}
 	}
 	// A progress banner can precede a separate background completion.
 	if root != t.ID && r.Reason != "banner" {
@@ -236,7 +199,8 @@ func (a *Agents) offerCall(tx *sql.Tx, r api.CallAction, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	return enqueueResult(tx, key, t.Session, "", root, r.Reason, t.Text, at, seq)
+	a.storage.logCall(key, "does not ring: a phone judged it %s, and the user did not ask for a call", r.Reason)
+	return enqueueResult(tx, key, t.Session, "", root, r.Reason, t.Text, at, at, "banner")
 }
 
 // A report triggers delivery by itself. When the owner finishes summarizing

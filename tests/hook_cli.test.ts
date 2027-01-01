@@ -507,6 +507,42 @@ describe("n2n-nexus hook antigravity, forwarding", () => {
         }
     });
 
+    it("tells the user's prompt from a wake, and a turn that failed from one that answered", async () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nexus-turn-text-"));
+        const transcriptPath = path.join(dir, "transcript.jsonl");
+        const write = (...records: object[]) => fs.writeFileSync(transcriptPath, records.map((r) => JSON.stringify(r) + "\n").join(""));
+        const typed = (step_index: number) => ({ step_index, source: "USER_EXPLICIT", type: "USER_INPUT", content: "hi" });
+        const sdk = (step_index: number) => ({ step_index, source: "SYSTEM_SDK", type: "SYSTEM_MESSAGE", content: "hook" });
+        const answer = (step_index: number) => ({ step_index, source: "MODEL", type: "PLANNER_RESPONSE", content: "Old answer" });
+        const begin = async (initialNumSteps: number) => (await hook(["PreInvocation"], { ...base, transcriptPath, invocationNum: 0, initialNumSteps, lastUserInput: "hi" })).input!;
+        const stop = async (more: object) => (await hook(["Stop"], { ...base, transcriptPath, executionNum: 0, ...more })).input!;
+        const error = "RESOURCE_EXHAUSTED, HTTP 429): Individual quota reached. Resets in 3h58m38s.";
+        try {
+            write(typed(0));
+            expect(await begin(1)).toMatchObject({ user_prompt: "hi" });
+            write(typed(0), sdk(1));
+            expect(await begin(2)).toMatchObject({ user_prompt: "hi" });
+            write(typed(0), sdk(1), answer(2));
+            for (const input of [await begin(3), await begin(4)]) {     // a wake, and one after a step that failed
+                expect(input).toMatchObject({ background_prompt: true });
+                expect(input).not.toHaveProperty("user_prompt");
+            }
+            // The wake is written before the model fails: the answer before it belongs to another turn.
+            write(typed(0), sdk(1), answer(2), { step_index: 3, source: "SYSTEM", type: "SYSTEM_MESSAGE", content: "wake" });
+            const failed = await stop({ terminationReason: "ERROR", error });
+            expect(failed).toMatchObject({ ended_by: "error" });
+            expect(failed).not.toHaveProperty("last_assistant_message");
+            expect(JSON.stringify(failed)).not.toContain("Individual");
+            const wait = Date.parse(failed.quota_resets_at as string) - Date.now();
+            expect(Math.abs(wait - ((3 * 60 + 58) * 60 + 38) * 1000)).toBeLessThan(10_000);
+            expect(await stop({ terminationReason: "ERROR", error: "HTTP 429: quota reached. Resets in 40s." })).not.toHaveProperty("quota_resets_at");
+            expect(await stop({ terminationReason: "USER_CANCELED" })).toMatchObject({ ended_by: "user" });
+            expect(await stop({ terminationReason: "NO_TOOL_CALL" })).not.toHaveProperty("ended_by");
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    }, 30_000);
+
     it("maps PreInvocation by invocationNum and Stop by executionNum, with the registered event argument", async () => {
         // Historical payloads carry no hookEventName: the registered argument names the event.
         expect((await hook(["PreInvocation"], { ...base, invocationNum: 0 })).input).toMatchObject({ hook_event_name: "UserPromptSubmit", session_id: "conv-1" });

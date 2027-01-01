@@ -206,7 +206,8 @@ const (
 	NoticeTaskReassigned = "taskReassigned"
 	// NoticeTaskExpired: a task that the session assigned to the recipient passed its deadline (ttl).
 	NoticeTaskExpired = "taskExpired"
-	// NoticeStall: the host asks a silent session for a sign of life, or says that a command of it was stopped.
+	// NoticeStall: the host asks a silent session for a sign of life, says that a command of it was stopped,
+	// or asks whether what it left running belongs to the work the user wants a call for.
 	NoticeStall        = "stall"
 	NoticeMeetingEnded = "meetingEnded"
 	// NoticeStanceNeeded: a draft waits for the stance of the recipient.

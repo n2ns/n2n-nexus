@@ -3,6 +3,7 @@ package agents
 import (
 	"context"
 	"database/sql"
+	"log"
 	"time"
 
 	"nexus/host/internal/protocol"
@@ -27,6 +28,10 @@ var bg = context.Background()
 type conversationStore struct {
 	store *store.Store
 	hook  *protocol.Hook
+	// logger gets the reasons for calls: IDs and reasons, never texts.
+	logger *log.Logger
+	// typed is when the user last typed at a computer, zero once they have used the phone since (Agents.mu).
+	typed time.Time
 }
 
 func (a *conversationStore) tx(fn func(tx *sql.Tx) error) error { return a.store.Tx(bg, fn) }

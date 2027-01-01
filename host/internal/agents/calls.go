@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"cmp"
 	"database/sql"
 	"errors"
 	"reflect"
@@ -20,7 +21,9 @@ type callDevice struct {
 type callQueue struct {
 	devices  map[string]*callDevice
 	previous *callState
-	timer    *time.Timer
+	// logged is what the log last said of each item that waits for a phone.
+	logged map[string]string
+	timer  *time.Timer
 }
 
 type callDetails struct {
@@ -121,6 +124,7 @@ func (a *Agents) notifyCalls() {
 	if len(a.calls.devices) == 0 {
 		a.calls.stopTimer()
 		a.calls.previous = nil
+		a.logWaiting(nil)
 		return
 	}
 	if err := a.updateCalls(nil); err != nil {
@@ -129,6 +133,40 @@ func (a *Agents) notifyCalls() {
 			d.End()
 		}
 	}
+}
+
+// usedPhone: the user has the phone in hand, whatever they typed at a computer before (mu held).
+func (a *Agents) usedPhone() { a.storage.typed = time.Time{} }
+
+// logWaiting logs once per item why a call that should ring has not reached a phone.
+func (a *Agents) logWaiting(items []callItem) {
+	q := &a.calls
+	why := ""
+	switch {
+	case len(q.devices) == 0:
+		why = "not sent: no phone is connected"
+		rows, err := a.storage.db().QueryContext(bg, "SELECT id,state FROM call_items WHERE held=0 AND state IN ('waiting','queued')")
+		items, err = store.Append(items, rows, err, func(rows *sql.Rows) (callItem, error) {
+			var i callItem
+			return i, rows.Scan(&i.ID, &i.State)
+		})
+		a.logErr("calls", err)
+	case q.busy():
+		why = "not rung yet: a phone or the line is busy"
+	default:
+		why = "sent to the connected phones to ring"
+	}
+	logged := map[string]string{}
+	for _, i := range items {
+		if i.State != "queued" && (i.State != "waiting" || len(q.devices) > 0) {
+			continue
+		}
+		logged[i.ID] = why
+		if q.logged[i.ID] != why {
+			a.storage.logCall(i.ID, "%s", why)
+		}
+	}
+	q.logged = logged
 }
 
 func (q *callQueue) busy() bool {
@@ -162,6 +200,9 @@ func finishCall(tx *sql.Tx, state string) error {
 func (a *Agents) advanceCalls(tx *sql.Tx, now int64) error {
 	q := &a.calls
 	if err := a.releaseHeld(tx, now); err != nil {
+		return err
+	}
+	if err := a.expireQuota(tx, now); err != nil {
 		return err
 	}
 	if _, err := tx.Exec("UPDATE call_items SET state='queued' WHERE state='waiting' AND held=0 AND due<=?", now); err != nil {
@@ -246,6 +287,7 @@ func (a *Agents) updateCalls(joining *callDevice) error {
 	if err != nil {
 		return err
 	}
+	a.logWaiting(state.Items)
 	changed := !reflect.DeepEqual(q.previous, &state)
 	for _, d := range q.devices {
 		if d == joining {
@@ -341,6 +383,19 @@ func (a *Agents) actOnCall(id string, d *callDevice, r api.CallAction, reply fun
 	}
 	if r.Action == "return" {
 		d.busy = true
+	}
+	switch r.Action {
+	case "answered", "snooze", "seen":
+		a.usedPhone()
+	}
+	switch r.Action {
+	case "seen":
+		for _, item := range r.ItemIDs {
+			a.storage.logCall(item, "taken back: seen on a phone")
+		}
+	case "presence", "offer", "immediate":
+	default:
+		a.storage.logCall(cmp.Or(r.CallID, "line"), "%s", r.Action)
 	}
 	if err := a.updateCalls(nil); err != nil {
 		a.logErr("call state", err)

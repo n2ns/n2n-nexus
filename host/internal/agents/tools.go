@@ -233,10 +233,17 @@ func (a *Agents) toolSend(c api.Call, args sendArgs) (any, error) {
 	}
 	window := args.ReplyInWindow && slices.Contains(a.o.Contract.Hook.Clients, to.Client)
 	out, err := a.deliver(self, to, args.Text, args.RequestID, nil, args.NotifyWhenIdle, args.ExpectsReply && !window, messageExtra{window: window, said: args.Said})
+	if err == nil && a.isDirect(self.Client) && self.Client != web {
+		a.usedPhone()
+	}
 	if err == nil && !args.KeepQuestions {
 		a.approvals.saidTo(self, to.ID)
 		if a.isDirect(self.Client) && self.Client != web {
-			a.userSpoke(to.ID)
+			answers := ""
+			if args.Said != nil {
+				answers = args.Said.Answers
+			}
+			a.userSpoke(to.ID, answers)
 		}
 	}
 	return out, err
@@ -312,6 +319,9 @@ func (a *Agents) toolBroadcast(c api.Call, args broadcastArgs) (any, error) {
 		}
 	}
 	a.waiters.wake(listening...)
+	if a.isDirect(self.Client) && self.Client != web {
+		a.usedPhone()
+	}
 	return receipt, nil
 }
 
