@@ -68,6 +68,11 @@ async function forwardEvent(argv: string[], client: HookClient, configured: stri
     if (!input) return nothing;
     const event = input.hook_event_name;
     if (event === "SessionStart") await checkStartupUpdate();
+    if (event === "Stop" && typeof input.last_assistant_message === "string" && input.last_assistant_message.includes("](")) {
+        const { turnImages } = await import("./turn-images.js");
+        const images = await turnImages(configured, input.last_assistant_message, typeof input.cwd === "string" ? input.cwd : process.cwd());
+        if (images.length) input.images = images;
+    }
     const response = await sendHook(configured, { client, input });
     if ("answer" in response) return claudeDecision(response.answer, stdin);
     const { endpoint, output } = response;

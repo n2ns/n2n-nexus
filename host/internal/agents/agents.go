@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"nexus/host/internal/api"
+	"nexus/host/internal/attachments"
 	"nexus/host/internal/clock"
 	"nexus/host/internal/protocol"
 	"nexus/host/internal/store"
@@ -22,10 +23,12 @@ import (
 
 // Options configure the agents.
 type Options struct {
-	Store    *store.Store
-	Clock    clock.Clock
-	Contract *protocol.Contract
-	Logger   *log.Logger
+	Store *store.Store
+	// Attachments keeps the images a turn links to.
+	Attachments *attachments.Store
+	Clock       clock.Clock
+	Contract    *protocol.Contract
+	Logger      *log.Logger
 	// ListenWait is how long one background-wait round is held open.
 	ListenWait time.Duration
 	// MaxAutoTurns limits automatic turns between user prompts; 0 = no limit.

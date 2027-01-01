@@ -75,6 +75,9 @@ func (a *Agents) piMachineKey(hostname, platform, environment string) string {
 
 // Hook handles one client hook event (POST /api/hook); it returns what the hook prints, or nil.
 func (a *Agents) Hook(ctx context.Context, client string, input map[string]any) (map[string]any, error) {
+	if images := a.publishImages(ctx, client, input); images != nil {
+		input["images"] = images
+	}
 	a.mu.Lock()
 	if input["hook_event_name"] == "SessionPulse" {
 		session, _ := input["session_id"].(string)

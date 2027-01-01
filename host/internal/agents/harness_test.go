@@ -88,14 +88,14 @@ func (h *harness) open() {
 	}
 	h.st = st
 	o := h.opts
-	o.Store = st
+	data := modules.New(st, h.clk)
+	files := attachments.New(st, h.clk, data)
+	o.Store, o.Attachments = st, files
 	ag, err := New(o)
 	if err != nil {
 		h.t.Fatal(err)
 	}
 	h.ag = ag
-	data := modules.New(st, h.clk)
-	files := attachments.New(st, h.clk, data)
 	srv := api.New(api.Options{Version: "test", Contract: testContract, Clock: h.clk, RateLimit: 10000, RateBurst: 10000, Logger: o.Logger, SessionOf: ag.SessionOf, LinkClosed: ag.LinkClosed, Modules: data, Attachments: files})
 	ag.Register(srv)
 	core.New(core.Deps{Store: st, Attachments: files, Clock: h.clk, Contract: testContract, Logger: o.Logger, Identities: ag, Confirms: ag, SessionExpiry: ag.SessionExpiry, Meetings: ag, Sessions: ag,

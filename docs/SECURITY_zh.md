@@ -32,7 +32,7 @@ n2n-nexus 运行一个本地 HTTP host `n2n-nexus-host`，它把协调数据保�
 
 - **Host 的网络暴露**：host 默认绑定 `127.0.0.1`。开启局域网访问（托盘的 **Allow LAN access**、`settings.json` 中的 `"host": "0.0.0.0"` 或 `--host 0.0.0.0`）会把它暴露给本地网络，此时它还会在 UDP `discoveryPort` 上应答局域网发现。开源基础版本没有认证层——只在你能控制的网络上把 host 暴露到 localhost 之外。
 - **接入的客户端**。发给网页会话的消息会交给聊天网站，Chrome 扩展会执行助手回答里的工具调用。AI Worker 可以用运行账户的权限执行命令、访问文件。只接入可信的对话和设备。
-- **文件。** MCP 客户端可以通过 `send_file` 读取适配器有权限访问的本机文件。只发送可以让所有能连接此 Host 的客户端读取的文件，包括通过已启用的局域网和中继连接的客户端。Host 把原件保存在 `attachments/` 下，不接收源路径。只使用可信的中继。接收端应选择安全的保存位置，并在打开前校验内容。
+- **文件。** MCP 客户端可以通过 `send_file` 读取适配器有权限访问的本机文件。回复里用链接指到的本机图片，也会由 Stop hook 上传。只发送可以让所有能连接此 Host 的客户端读取的文件，包括通过已启用的局域网和中继连接的客户端。Host 把原件保存在 `attachments/` 下，不接收源路径。只使用可信的中继。接收端应选择安全的保存位置，并在打开前校验内容。
 
 - **浏览器请求**：host 没有身份认证，所以它拒绝带浏览器 `Origin` 头或跨站 `Sec-Fetch-Site` 头的请求（403；只有 `/api/link` 接受一个来源，即网页对话用的 Chrome 扩展的固定 ID），要求普通 POST 使用 `application/json`、`POST /api/attachments` 使用 `application/octet-stream`（415）。JSON 请求体上限为 16 MiB，文件上传上限为 128 MiB（413）。它还拒绝任何不是 IP、`localhost`、`host.docker.internal` 或 `settings.json` 中 `allowedHosts` 所列名称的 `Host` 头，以此封堵 DNS rebinding 攻击（网页在攻击者的域名下以同源请求的形式访问 host）。MCP 适配器和脚本不受影响。
 - **限流**：工具调用按对话限流，识别不出对话时按实例 ID（默认每秒 20 次、突发 60 次，在 `settings.json` 中用 `rateLimit` / `rateBurst` 设置），另外因为实例 ID 和会话 ID 是自报的，再按客户端地址以 5 倍额度限流。既识别不出对话、也没有指明实例 ID 的工具调用只按地址限流。hooks（`POST /api/hook`）按对话和按客户端地址限流，使用各自独立的桶。超限时 host 返回带 `Retry-After` 的 `429`；`/health`、`GET /api/sessions` 和 `GET /api/tools` 不限流。

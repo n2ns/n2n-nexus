@@ -351,6 +351,41 @@ describe("n2n-nexus hook, forwarding", () => {
         expect(fake.requests).toHaveLength(2);
     });
 
+    it("uploads the local images that the last answer links to, and names those it could not send", async () => {
+        const dir = path.join(TMP, "pictures");
+        fs.mkdirSync(path.join(dir, "out (1)"), { recursive: true });
+        fs.writeFileSync(path.join(dir, "a b.png"), "one");
+        fs.writeFileSync(path.join(dir, "out (1)", "b.jpg"), "two");
+        const uploads: string[] = [];
+        let input: Record<string, unknown> = {};
+        const host = await listen((req, res) => {
+            let raw = "";
+            req.setEncoding("utf8").on("data", chunk => { raw += chunk; });
+            req.on("end", () => {
+                if (req.url !== "/api/attachments") {
+                    input = JSON.parse(raw).input;
+                    return res.end(JSON.stringify({ output: null }));
+                }
+                uploads.push(raw);
+                const attachmentId = "00000000-0000-4000-8000-000000000001";
+                res.end(JSON.stringify({ attachmentId, size: raw.length, sha256: createHash("sha256").update(raw).digest("hex") }));
+            });
+        });
+        try {
+            const text = "1. [Blue](<a b.png>)\n2. ![](" + pathToFileURL(path.join(dir, "out (1)", "b.jpg")).href + ")\n3. [Gone](gone.webp)\n"
+                + "[again](a%20b.png) [site](https://example.com/c.png) [code](src/a.ts)\n```\n[sample](sample.png)\n```\n";
+            await runHook(["claude", "--endpoint", host.endpoint], JSON.stringify({ hook_event_name: "Stop", session_id: "s", cwd: dir, last_assistant_message: text }));
+            expect(uploads.sort()).toEqual(["one", "two"]);
+            expect(input.images).toEqual([
+                { name: "Blue", filename: "a b.png", attachmentId: expect.any(String) },
+                { name: "b.jpg", filename: "b.jpg", attachmentId: expect.any(String) },
+                { name: "Gone", filename: "gone.webp" }
+            ]);
+        } finally {
+            await host.close();
+        }
+    });
+
     it("gives up on a slow host for Stop as for other events", async () => {
         const output = { decision: "block", reason: "[n2n-nexus] new message" };
         fake.respond = () => ({ delayMs: 6_000, raw: JSON.stringify({ output }) });

@@ -109,7 +109,9 @@ func start(o Options, lock *Lock) (*Host, error) {
 	if o.Test.ListenWaitMs > 0 {
 		listenWait = time.Duration(o.Test.ListenWaitMs) * time.Millisecond
 	}
-	ag, err := agents.New(agents.Options{Store: st, Clock: clk, Contract: contract, Logger: o.Logger, ListenWait: listenWait, MaxAutoTurns: o.Settings.MaxAutoTurns, RetentionDays: o.Settings.RetentionDays})
+	data := modules.New(st, clk)
+	files := attachments.New(st, clk, data)
+	ag, err := agents.New(agents.Options{Store: st, Attachments: files, Clock: clk, Contract: contract, Logger: o.Logger, ListenWait: listenWait, MaxAutoTurns: o.Settings.MaxAutoTurns, RetentionDays: o.Settings.RetentionDays})
 	if err != nil {
 		st.Close()
 		return nil, err
@@ -119,8 +121,6 @@ func start(o Options, lock *Lock) (*Host, error) {
 	if o.Settings.Host != "" && net.ParseIP(o.Settings.Host) == nil {
 		allowed = append(append([]string{}, allowed...), o.Settings.Host)
 	}
-	data := modules.New(st, clk)
-	files := attachments.New(st, clk, data)
 	serverOpts := api.Options{
 		LAN:     discovery.AnswersDiscovery(o.Settings.Host),
 		Version: o.Version, HostID: id, Contract: contract, Clock: clk,

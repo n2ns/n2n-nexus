@@ -1,8 +1,13 @@
 package agents
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"image"
+	"image/png"
+	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -277,5 +282,50 @@ func TestMeetingTurnWithDirectMessage(t *testing.T) {
 			eq(t, turns[0].Text, "private answer")
 			eq(t, turns[0].MeetingRole, "")
 		})
+	}
+}
+
+func TestTurnImages(t *testing.T) {
+	h := start(t)
+	h.hook("claude", "SessionStart", "s")
+	_, next := watchTurns(t, h)
+	var picture bytes.Buffer
+	if err := png.Encode(&picture, image.NewGray(image.Rect(0, 0, 3, 2))); err != nil {
+		t.Fatal(err)
+	}
+	res, err := http.Post(h.srv.URL+"/api/attachments", "application/octet-stream", &picture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var upload struct {
+		ID string `json:"attachmentId"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&upload); err != nil {
+		t.Fatal(err)
+	}
+	h.hook("claude", "UserPromptSubmit", "s")
+	stop := said("[One](a.png) or [Two](b.png)?")
+	stop["images"] = []any{
+		map[string]any{"name": "One", "filename": "a.png", "attachmentId": upload.ID},
+		map[string]any{"name": "Two", "filename": "b.png"},
+	}
+	h.hook("claude", "Stop", "s", stop)
+	want := []turnImage{{Name: "One", AttachmentID: upload.ID, Width: 3, Height: 2}, {Name: "Two"}}
+	if got := next().TurnDelta.Turn.Images; !slices.Equal(got, want) {
+		t.Fatalf("images %+v", got)
+	}
+	eq(t, h.count("SELECT count(*) FROM module_data WHERE key = ? AND json_extract(value, '$.inTurn')", "meta/"+upload.ID), 1)
+
+	// The turn before a reply to a meeting keeps its images, and that reply has none.
+	if err := h.ag.storage.endTurn("claude:s", "noted", nil, turnStopped, meetingMember, &chatRun{id: "m"}, h.clk.Now()); err != nil {
+		t.Fatal(err)
+	}
+	kept, err := h.ag.storage.keptTurns("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(kept.PriorTurns[0].Images, want) || len(kept.Turns[0].Images) != 0 {
+		t.Fatalf("kept %+v", kept)
 	}
 }

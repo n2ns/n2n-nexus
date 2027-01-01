@@ -171,6 +171,28 @@
             "last_assistant_message": {
               "type": "string"
             },
+            "images": {
+              "type": "array",
+              "description": "On Stop: the local image files that last_assistant_message links to, in its order. name is the text of the link. attachmentId is the receipt of an upload to /api/attachments that the host publishes with the turn. Without it the file could not be sent.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "filename": {
+                    "type": "string"
+                  },
+                  "attachmentId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "filename"
+                ]
+              }
+            },
             "approval": {
               "$ref": "#/schemas/approval"
             },

@@ -145,7 +145,7 @@
 ```
 
 1. 订阅先返回 `body.items`，每项为 `{key:"meta/<attachmentId>",value:…}`。后续 `changed` 帧带 `module`、`key` 和 `value`。按 ID 去重，收到 `deleted:true` 时移除该项。Host 最多保留最近 64 个文件，总量不超过 512 MiB，超限先删最早发布的。
-2. 每个 `value` 就是 `send_file` 的返回值，含 `attachmentId`、`filename`、`mimeType`、`size`、`sha256`、`chunkSize`、`session`、`name`、`text`、`sentAt`。通过校验且不超过 2,400 万像素的 PNG、JPEG 另有 `width` 和 `height`。WebM 按前 1 MiB 内的轨道表判断音视频，无法识别时可返回 `application/octet-stream`。客户端决定何时下载和预览。文件名和类型仅供参考，切勿自动执行下载的内容。
+2. 每个 `value` 就是 `send_file` 的返回值，含 `attachmentId`、`filename`、`mimeType`、`size`、`sha256`、`chunkSize`、`session`、`name`、`text`、`sentAt`。通过校验且不超过 2,400 万像素的 PNG、JPEG 另有 `width` 和 `height`。WebM 按前 1 MiB 内的轨道表判断音视频，无法识别时可返回 `application/octet-stream`。客户端决定何时下载和预览。文件名和类型仅供参考，切勿自动执行下载的内容。`inTurn: true` 表示这张图片由某段回复的链接带上，已列在那一轮 `Turn` 的 `images` 里，不要再当作单独发来的文件显示。
 3. 按编号从 0 取到 `ceil(size / chunkSize) - 1`。成功时 `body` 包含 `found:true` 和 Base64 字符串 `value`。每块独立解码，每块 1 MiB，最后一块可能更小。重连后从缺的第一块续传。遇到 `found:false` 则停止。核对总大小和 SHA-256 后再显示或保存原件。
 
 ### 对话之间的直接消息

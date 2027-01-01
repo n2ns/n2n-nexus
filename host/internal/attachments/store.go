@@ -50,6 +50,8 @@ type attachment struct {
 	Width    int    `json:"width,omitempty"`
 	Height   int    `json:"height,omitempty"`
 	Chunk    int    `json:"chunkSize"`
+	// InTurn: an image that a Turn lists, not one sent with send_file.
+	InTurn bool `json:"inTurn,omitempty"`
 }
 
 // Pending uploads are private to the Host until a tool publishes them.
@@ -175,9 +177,19 @@ func (d *Store) Upload(body io.Reader) (Upload, error) {
 
 // Publish serializes publication and expiry, without holding the watch lock during image decoding.
 func (d *Store) Publish(ctx context.Context, id, session, name, filename, text string) (any, error) {
+	return d.publish(ctx, id, attachment{Session: session, Name: name, Filename: filename, Text: text})
+}
+
+// PublishInTurn publishes an image that the end of a turn links to.
+func (d *Store) PublishInTurn(ctx context.Context, id, session, name, filename string) (attachment, error) {
+	return d.publish(ctx, id, attachment{Session: session, Name: name, Filename: filename, InTurn: true})
+}
+
+func (d *Store) publish(ctx context.Context, id string, item attachment) (attachment, error) {
+	filename := item.Filename
 	if !validID(id) || strings.TrimSpace(filename) == "" || filename == "." || filename == ".." ||
 		strings.ContainsAny(filename, "/\\:") || strings.IndexFunc(filename, unicode.IsControl) >= 0 {
-		return nil, Invalid("Expected an upload ID and a file name without directories")
+		return item, Invalid("Expected an upload ID and a file name without directories")
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -186,23 +198,23 @@ func (d *Store) Publish(ctx context.Context, id, session, name, filename, text s
 		var raw string
 		err := d.store.DB.QueryRowContext(ctx, "SELECT value FROM module_data WHERE module=? AND key=?", Module, "meta/"+id).Scan(&raw)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return nil, err
+			return item, err
 		}
 		var prev attachment
-		if err == nil && json.Unmarshal([]byte(raw), &prev) == nil && prev.Session == session && prev.Filename == filename && prev.Text == text {
+		if err == nil && json.Unmarshal([]byte(raw), &prev) == nil && prev.Session == item.Session && prev.Filename == filename && prev.Text == item.Text {
 			return prev, nil
 		}
-		return nil, Invalid("Upload not found, expired or already sent with different details")
+		return item, Invalid("Upload not found, expired or already sent with different details")
 	}
-	item := attachment{Upload: d.pending[i].Upload, Session: session, Name: name, Text: text, Filename: filename, Chunk: chunkSize}
+	item.Upload, item.Chunk = d.pending[i].Upload, chunkSize
 	if err := d.inspect(&item); err != nil {
-		return nil, err
+		return item, err
 	}
 	now := store.ISO(d.clock.Now())
 	item.SentAt = store.Local(now)
 	raw, err := json.Marshal(item)
 	if err != nil {
-		return nil, err
+		return item, err
 	}
 	d.files.Lock()
 	defer d.files.Unlock()
@@ -230,7 +242,7 @@ func (d *Store) Publish(ctx context.Context, id, session, name, filename, text s
 		return append(changes, modules.Change{Module: Module, Key: "meta/" + id, Value: raw}), nil
 	})
 	if err != nil {
-		return nil, err
+		return item, err
 	}
 	d.forget(i)
 	for _, key := range removed {
