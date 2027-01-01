@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -30,7 +31,9 @@ type price struct {
 // Table is prices.json.
 type Table struct {
 	Checked string
-	Models  map[string]price
+	// ChinaHolidays are days without peak hours.
+	ChinaHolidays []string
+	Models        map[string]price
 }
 
 // Use is what one response used. Input is without what came from or went into the cache.
@@ -49,6 +52,8 @@ func Load() (*Table, error) {
 
 // Clients add a date (claude-haiku-4-5-20251001), a context size ([1m]) or the effort (gemini-4-neon-high).
 var suffix = regexp.MustCompile(`(\[1m\]|-\d{8}|-\d{4}-\d{2}-\d{2}|-(minimal|low|medium|high|xhigh|max))$`)
+
+var china = time.FixedZone("", 8*60*60)
 
 func (t *Table) find(model string) (price, bool) {
 	model = strings.ToLower(model)
@@ -77,7 +82,7 @@ func (t *Table) Cost(u Use) (float64, bool) {
 	if u.Fast && p.Fast > 0 {
 		factor = p.Fast
 	}
-	if at := u.At.UTC(); p.Peak != nil && at.Weekday() != time.Saturday && at.Weekday() != time.Sunday {
+	if at := u.At.UTC(); p.Peak != nil && at.Weekday() != time.Saturday && at.Weekday() != time.Sunday && !slices.Contains(t.ChinaHolidays, at.In(china).Format(time.DateOnly)) {
 		for _, h := range p.Peak.Hours {
 			if at.Hour() >= h[0] && at.Hour() < h[1] {
 				factor *= p.Peak.Factor

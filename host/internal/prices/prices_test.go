@@ -26,6 +26,7 @@ func TestCost(t *testing.T) {
 		{Use{Model: "gemini-4-neon-xhigh", Input: m}, 3},
 		{Use{Model: "deepseek-flash", Input: m, At: sunday}, .15},
 		{Use{Model: "deepseek-flash", Input: m, At: sunday.AddDate(0, 0, 1)}, .3},
+		{Use{Model: "deepseek-flash", Input: m, At: sunday.AddDate(0, 0, -2)}, .15},
 	} {
 		if got, ok := table.Cost(c.use); !ok || math.Abs(got-c.want) > 1e-9 {
 			t.Errorf("%+v: %v %v, want %v", c.use, got, ok, c.want)

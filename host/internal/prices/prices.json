@@ -1,11 +1,13 @@
 {
-  "note": "API prices in USD per million tokens. Each entry: input, cacheRead, cacheWrite (5 or 30 minutes), cacheWriteLong (1 or 12 hours), output. above: prices of a whole request whose prompt is longer than tokens. fast: factor of the fast mode. peak: factor in these UTC hours from Monday to Friday. A model that is not here has no price. Edit this file and build the host again; stored usage is then shown at the new prices.",
+  "note": "API prices in USD per million tokens. Each entry: input, cacheRead, cacheWrite (5 or 30 minutes), cacheWriteLong (1 or 12 hours), output. above: prices of a whole request whose prompt is longer than tokens. fast: factor of the fast mode. peak: factor in these UTC hours from Monday to Friday, except on chinaHolidays (weekdays off, from the yearly notice of the State Council; add those of 2028 when it comes). A model that is not here has no price. Edit this file and build the host again; stored usage is then shown at the new prices.",
   "checked": "2027-01-01",
+  "chinaHolidays": ["2027-01-01", "2027-02-05", "2027-02-08", "2027-02-09", "2027-02-10", "2027-02-11", "2027-02-12", "2027-04-05", "2027-05-03", "2027-05-04", "2027-05-05", "2027-06-09", "2027-09-15", "2027-10-01", "2027-10-04", "2027-10-05", "2027-10-06", "2027-10-07"],
   "sources": {
     "claude": "https://platform.claude.com/docs/en/about-claude/pricing",
     "gpt": "https://developers.openai.com/api/docs/pricing",
     "gemini": "https://aistudio.google.com/docs/pricing",
-    "deepseek": "https://api-docs.deepseek.com/quick_start/pricing"
+    "deepseek": "https://api-docs.deepseek.com/quick_start/pricing",
+    "chinaHolidays": "https://www.gov.cn/zhengce/zhengceku/202611/content_7085102.htm"
   },
   "models": {
     "claude-fable-5-2": {"input": 8, "cacheRead": 0.2, "cacheWrite": 10, "cacheWriteLong": 16, "output": 40, "fast": 2},
