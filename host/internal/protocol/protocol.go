@@ -19,9 +19,12 @@ import (
 
 // Tool is one entry of contract/tools.json.
 type Tool struct {
-	Name                string         `json:"name"`
-	Title               string         `json:"title"`
-	Description         string         `json:"description"`
+	Name        string `json:"name"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	// Meta is for the client. Claude Code shows a model a tool's description only when it looks for the tool,
+	// unless anthropic/alwaysLoad says that the model has to know it before.
+	Meta                map[string]any `json:"_meta"`
 	Annotations         map[string]any `json:"annotations"`
 	InputSchema         map[string]any `json:"inputSchema"`
 	OutputSchema        map[string]any `json:"outputSchema"`
@@ -39,6 +42,9 @@ func (t *Tool) Definition() map[string]any {
 		"description": t.Description,
 		"inputSchema": t.InputSchema,
 		"annotations": t.Annotations,
+	}
+	if t.Meta != nil {
+		def["_meta"] = t.Meta
 	}
 	if t.PublishOutputSchema {
 		def["outputSchema"] = t.OutputSchema
