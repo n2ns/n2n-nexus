@@ -279,6 +279,9 @@ func TestCodexQuestions(t *testing.T) {
 	h.hook("codex", "UserPromptSubmit", "s")
 	l.removed(p.ID, "computer")
 	p = ask("c3")
+	// The user only asks something back.
+	h.direct("phone", "send", map[string]any{"to": "codex:s", "text": "why an apple?", "keepQuestions": true})
+	eq(t, len(h.ag.approvals.asked), 1)
 	h.direct("phone", "send", map[string]any{"to": "codex:s", "text": "green, an apple"})
 	l.removed(p.ID, "answered")
 	p = ask("c4")

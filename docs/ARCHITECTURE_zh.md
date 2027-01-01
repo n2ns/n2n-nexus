@@ -302,7 +302,7 @@ Claude Code 和 Codex 随 `Stop` 带来这段话。pi 扩展从 `agent_end` 取�
 **等用户答复的请求**。在连接上发 `{ id, watchApprovals: {} }` 订阅 Claude Code 和 Codex 的未答请求（`contract/errors.json` 的 `Approval`）。首次收到完整列表，随后收到 `{ approvalDelta: { upsert, removed } }`。`via: "approve"` 用 `{ id, approve }` 回答，先到的决定生效，之后再答得到 410。`via: "say"` 以消息回复。`host/internal/agents/approvals.go` 在内存里维护列表，并将 Codex 的未答问题保存到 `open_questions`，供 Host 重启后恢复。
 
 - Claude Code：`PermissionRequest` hook 用 `approval` 发送工具名、工具参数（`send_file` 的路径仅保留文件名），`AskUserQuestion` 还带上问题（`src/cli/approval.ts`）。host 把请求留住 `listenWaitMs`，之后 hook 用同一个 `approval_id` 再问，最多一天（`waitHookTimeoutSec`）。host 重启后由新的 host 接着等。电脑上的框照样能用。用户在电脑上同意时，Claude Code 不通知 hook，所以 host 在 `PostToolUse` 或 `PostToolUseFailure` 报告这次调用时撤回请求，或者在 `PostToolBatch`、`Stop` 时撤回。用户在电脑上拒绝时，Claude Code 会结束 hook，连接随之断开。`claude -p` 没有人可问，hook 不等。
-- Codex：匹配 `request_user_input_async` 的 `PreToolUse` 带来问题。Codex 不等回答就接着干，所以用 `send` 回答（`via: "say"`）。AI 客户端以外的程序给这个会话发消息，就撤回这些问题。用户在电脑上回答时，会来一条带 `<send_user_message_question_reply>` 的 prompt，hook 从中取出调用和已回答的题号发给 host。终端只在这一轮结束前显示问题（Codex 0.180.0），所以这一轮结束后，用户说的下一句普通的话也会撤回这些问题。host 重启后没有 hook 会再带来它们，所以未答的存在 `open_questions` 里；重启后过了 `staleSessionMs` 仍没有动静的会话，它的问题会撤回。
+- Codex：匹配 `request_user_input_async` 的 `PreToolUse` 带来问题。Codex 不等回答就接着干，所以用 `send` 回答（`via: "say"`）。AI 客户端以外的程序给这个会话发消息，就撤回这些问题，带 `keepQuestions` 的除外。用户在电脑上回答时，会来一条带 `<send_user_message_question_reply>` 的 prompt，hook 从中取出调用和已回答的题号发给 host。终端只在这一轮结束前显示问题（Codex 0.180.0），所以这一轮结束后，用户说的下一句普通的话也会撤回这些问题。host 重启后没有 hook 会再带来它们，所以未答的存在 `open_questions` 里；重启后过了 `staleSessionMs` 仍没有动静的会话，它的问题会撤回。
 
 **卡住的会话**。host 只在需要用户时打电话（`host/internal/agents/stalls.go`）。它在会话监控进程每次 `SessionPulse` 时判断，所以只看有监控进程的会话。
 

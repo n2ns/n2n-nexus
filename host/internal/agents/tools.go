@@ -194,6 +194,7 @@ func (a *Agents) toolPeers(c api.Call, args peersArgs) (any, error) {
 
 type sendArgs struct {
 	ReplyInWindow  bool   `json:"replyInWindow"`
+	KeepQuestions  bool   `json:"keepQuestions"`
 	To             string `json:"to"`
 	Text           string `json:"text"`
 	RequestID      string `json:"requestId"`
@@ -224,7 +225,7 @@ func (a *Agents) toolSend(c api.Call, args sendArgs) (any, error) {
 	}
 	window := args.ReplyInWindow && slices.Contains(a.o.Contract.Hook.Clients, to.Client)
 	out, err := a.deliver(self, to, args.Text, args.RequestID, nil, args.NotifyWhenIdle, args.ExpectsReply && !window, window)
-	if err == nil {
+	if err == nil && !args.KeepQuestions {
 		a.approvals.saidTo(self, to.ID)
 	}
 	return out, err

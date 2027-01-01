@@ -1302,6 +1302,10 @@
           "replyInWindow": {
             "type": "boolean",
             "description": "For a direct chat client sending the user’s own words to hook sessions. With requestId, request a normal final answer in the recipient window, delivered by watchChat instead of reply. Overrides expectsReply for hook sessions."
+          },
+          "keepQuestions": {
+            "type": "boolean",
+            "description": "For a direct chat client: true when the user only asks something back, so what the recipient has asked the user stays open."
           }
         },
         "required": [
