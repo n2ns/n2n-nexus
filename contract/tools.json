@@ -2433,7 +2433,7 @@
               "maxLength": 200,
               "pattern": "\\S"
             },
-            "description": "Required with a new question: the answers your user can tap, the recommended one first. Each is shown on its button as you write it, and comes back to you word for word as what they said: short, and clear by itself. Every choice the question names goes in here, and a question for a go-ahead has choices too: one written only in question has no button. An empty list is refused at first: it is only for a question that nobody could give choices for, such as what a name should be. With again, leave it out to keep the earlier ones, or give new ones when the choices have changed."
+            "description": "Required with a new question: the answers your user can tap, the recommended one first. Each is shown on its button as you write it, and comes back to you word for word as what they said: short, and clear by itself. Every choice the question names goes in here, and a question for a go-ahead has one too (对，开工), which can be the only one: a choice written only in question has no button. Only answers you can act on as they stand: leave out those after which your user still has to say something (不对，我来说; 其他; 告诉我要改哪里), as the phone has a button of its own for their own words. Your answer in the window can still list them with a number. An empty list is refused at first: it is only for a question that nobody could give choices for, such as what a name should be. With again, leave it out to keep the earlier ones, or give new ones when the choices have changed."
           },
           "again": {
             "type": "boolean",
