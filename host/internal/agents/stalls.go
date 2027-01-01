@@ -56,6 +56,8 @@ type stallSession struct {
 	commands map[string]*stallCommand
 	// awaiting is since when a Codex session waits for an approval or an answer in its window.
 	awaiting time.Time
+	// interrupted: the user stopped the turn at the computer, which Claude Code reports by no hook.
+	interrupted bool
 	// can is what the session monitor can do for this session.
 	can     stallCan
 	actions []map[string]any
@@ -145,7 +147,7 @@ func (a *Agents) stallEvent(client string, input map[string]any) {
 		clearCommands()
 		if kind, _ := input["error"].(string); agent == "" && (kind == "rate_limit" || kind == "billing_error") && s.quota == "" {
 			s.quota = "stall:" + id + ":quota:" + uuid.NewString()
-			a.stallCall(s.quota, id, a.o.Contract.Hook.Texts.StallQuotaCall, now)
+			a.stallCall("blocked", s.quota, id, a.o.Contract.Hook.Texts.StallQuotaCall, now)
 		}
 	}
 	s.active = now
@@ -173,8 +175,8 @@ func (a *Agents) stallEnded(id string) {
 	a.dropStalls("session_id = ? AND state != 'replacing'", id)
 }
 
-// stallCall queues the call about a stalled session; %s in text is its name.
-func (a *Agents) stallCall(key, id, text string, now time.Time, args ...any) {
+// stallCall queues the call ("blocked") or banner about a stalled session; %s in text is its name.
+func (a *Agents) stallCall(reason, key, id, text string, now time.Time, args ...any) {
 	s, err := getSession(a.storage.db(), id)
 	if err != nil || s == nil {
 		a.logErr("stall call", err)
@@ -182,7 +184,7 @@ func (a *Agents) stallCall(key, id, text string, now time.Time, args ...any) {
 	}
 	text = fmt.Sprintf(text, append([]any{cmp.Or(s.Title, s.Name)}, args...)...)
 	a.logErr("stall call", a.storage.tx(func(tx *sql.Tx) error {
-		return enqueueResult(tx, key, id, "", "", "blocked", text, now, 0)
+		return enqueueResult(tx, key, id, "", "", reason, text, now, 0)
 	}))
 	a.notifyCalls()
 }
@@ -319,7 +321,12 @@ func (a *Agents) addStall(id, kind string, command, commandID string, since time
 		return
 	}
 	a.publishStall(stall)
-	a.stallCall("stall:"+stall, id, text, a.o.Clock.Now(), args...)
+	// A long command does not need the user, a session that does not respond does.
+	reason := "blocked"
+	if kind == stallCommandKind {
+		reason = "banner"
+	}
+	a.stallCall(reason, "stall:"+stall, id, text, a.o.Clock.Now(), args...)
 }
 
 // answerStall takes what the user chose on the phone (answerStall in contract/errors.json).
@@ -409,6 +416,7 @@ func (a *Agents) stallPulse(id string, input, out map[string]any) error {
 	can, _ := input["can"].(map[string]any)
 	flag := func(name string) bool { v, _ := can[name].(bool); return v }
 	s.can = stallCan{flag("rescue"), flag("reopen"), flag("stop"), flag("replace"), flag("terminals")}
+	s.interrupted, _ = input["interrupted"].(bool)
 	if list, ok := input["terminals"].([]any); ok {
 		a.stallTerminals(s, list, now)
 		if awaiting, _ := input["awaiting"].(bool); !awaiting {
@@ -483,7 +491,7 @@ func (a *Agents) stallDecide(id string, session *session, s *stallSession, now t
 		asked[key] = true
 		if !s.approval[key] && now.Sub(p.asked) >= quiet {
 			s.approval[key] = true
-			a.stallCall(key, id, texts.StallApprovalCall, now)
+			a.stallCall("blocked", key, id, texts.StallApprovalCall, now)
 		}
 	}
 	if !s.awaiting.IsZero() {
@@ -491,7 +499,7 @@ func (a *Agents) stallDecide(id string, session *session, s *stallSession, now t
 		asked[key] = true
 		if !s.approval[key] && now.Sub(s.awaiting) >= quiet {
 			s.approval[key] = true
-			a.stallCall(key, id, texts.StallApprovalCall, now)
+			a.stallCall("blocked", key, id, texts.StallApprovalCall, now)
 		}
 	}
 	for key := range s.approval {
@@ -527,7 +535,7 @@ func (a *Agents) stallDecide(id string, session *session, s *stallSession, now t
 			}
 		}
 	}
-	if s.step == stallReported || s.quota != "" {
+	if s.step == stallReported || s.quota != "" || s.interrupted && s.step <= stallPoked {
 		return nil
 	}
 	since := s.active

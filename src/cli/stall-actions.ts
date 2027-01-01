@@ -9,6 +9,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 import type { HookClient } from "../contract.js";
@@ -124,6 +125,38 @@ export async function stopCommand(clientPid: number, command: string): Promise<v
     if (!shell) throw new Error("no process of this session runs that command");
     const tree = [shell, ...descendants(all, shell.pid)].map(p => p.pid);
     await end(tree);
+}
+
+// ---------------------------------------------------------------------------
+// Claude Code's transcript
+// ---------------------------------------------------------------------------
+
+const transcripts = new Map<string, string>();
+
+/** Whether the user stopped the last turn: Claude Code runs no hook then, only its transcript says so. */
+export function claudeInterrupted(session: string): boolean {
+    try {
+        let file = transcripts.get(session);
+        if (!file) {
+            const projects = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"), "projects");
+            file = fs.readdirSync(projects).map(dir => path.join(projects, dir, `${session}.jsonl`)).find(f => fs.existsSync(f));
+            if (!file) return false;
+            transcripts.set(session, file);
+        }
+        const size = fs.statSync(file).size;
+        const tail = Buffer.alloc(Math.min(size, 256 * 1024));
+        const handle = fs.openSync(file, "r");
+        try { fs.readSync(handle, tail, 0, tail.length, size - tail.length); } finally { fs.closeSync(handle); }
+        for (const line of tail.toString().split("\n").reverse()) {
+            let entry: { type?: string; isSidechain?: boolean; isMeta?: boolean; message?: { content?: unknown } };
+            try { entry = JSON.parse(line); } catch { continue; }
+            if ((entry.type !== "user" && entry.type !== "assistant") || entry.isSidechain || entry.isMeta) continue;
+            const content = entry.message?.content;
+            const text = typeof content === "string" ? content : Array.isArray(content) ? (content[0] as { text?: string } | undefined)?.text : undefined;
+            return entry.type === "user" && !!text?.startsWith("[Request interrupted by user");
+        }
+    } catch { /* no transcript */ }
+    return false;
 }
 
 // ---------------------------------------------------------------------------

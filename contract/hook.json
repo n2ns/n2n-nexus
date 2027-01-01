@@ -225,6 +225,10 @@
               "type": "boolean",
               "description": "Claude Code PostToolUse of a command that goes on in the background."
             },
+            "interrupted": {
+              "type": "boolean",
+              "description": "SessionPulse of Claude Code: the user stopped the last turn at the computer, which no hook reports."
+            },
             "awaiting": {
               "type": "boolean",
               "description": "SessionPulse with terminals: the Codex conversation waits for an approval or an answer in its window."

@@ -8,7 +8,7 @@ import { HOOK_REQUEST_TIMEOUT_MS, SESSION_PULSE_MS, isHookClient, type HookClien
 import { processAlive } from "./client-process.js";
 import { SUCCESSOR_MS, codexSuccessor } from "./codex-daemon.js";
 import { processStamps } from "./process-stamp.js";
-import { capabilities, daemonState, endedCommands, perform, type Action, type Capabilities } from "./stall-actions.js";
+import { capabilities, claudeInterrupted, daemonState, endedCommands, perform, type Action, type Capabilities } from "./stall-actions.js";
 
 /** `daemon`: the file that names the Codex daemon, when the process is one (codex-daemon.ts). */
 export type Watch = { client: HookClient; session: string; token: string; pid: number; stamp?: string; daemon?: string; tmux?: string };
@@ -136,6 +136,7 @@ export async function monitorSession(endpoint: string, first: Watch): Promise<vo
             } catch { /* The daemon may be restarting. */ }
             const ended = !exited && w.check ? endedCommands(w.pid, w.check) : [];
             const input = { hook_event_name: "SessionPulse", session_id: w.session, monitor_id: w.token, exited,
+                ...(!exited && w.client === "claude" && claudeInterrupted(w.session) ? { interrupted: true } : {}),
                 ...can, ...daemon, ...(ended.length ? { ended } : {}),
                 ...(w.active ? { resume: true } : {}), ...(w.shared ? { shared: true } : {}),
                 ...(w.restarted ? { restarted: true } : {}) };

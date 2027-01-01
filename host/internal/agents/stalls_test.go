@@ -61,6 +61,8 @@ func TestStalledCommand(t *testing.T) {
 	eq(t, items[0].Command, "make all")
 	eq(t, len(items[0].Actions), 2)
 	eq(t, h.calls(), 1)
+	// A banner: a long command does not ring.
+	eq(t, h.count("SELECT COUNT(*) FROM call_items WHERE id LIKE 'stall:%' AND state = 'banner'"), 1)
 	status, _ := h.ag.answerStall(items[0].ID, "stop")
 	eq(t, status, 200)
 	eq(t, h.calls(), 0)
@@ -102,6 +104,16 @@ func TestStalledSessionIsRescuedBeforeTheUserIsCalled(t *testing.T) {
 	eq(t, h.calls(), 1)
 	// A sign of life takes it all back.
 	h.hook("claude", "PostToolUse", "a", map[string]any{"tool_name": "Read", "tool_use_id": "t"})
+	eq(t, len(h.stalls()), 0)
+	eq(t, h.calls(), 0)
+}
+
+func TestInterruptedSessionIsLeftAlone(t *testing.T) {
+	h := start(t)
+	h.hook("claude", "SessionStart", "a", map[string]any{"monitor_id": "m"})
+	h.hook("claude", "UserPromptSubmit", "a", map[string]any{"user_prompt": "work"})
+	can := map[string]any{"can": map[string]any{"rescue": true}, "interrupted": true}
+	eq(t, len(h.pulses("a", 0, 25*time.Minute, can)), 0)
 	eq(t, len(h.stalls()), 0)
 	eq(t, h.calls(), 0)
 }
