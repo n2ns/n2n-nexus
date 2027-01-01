@@ -4,8 +4,9 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [Host 0.25.1 / Client 0.25.1] - 2027-01-01
 
+- Upgrade the Host by hand: this version adds database migrations 0034 to 0044, so the automatic update leaves it to you. Back up the data directory first; going back to 0.25.0 needs that backup. Then update the npm adapter, run `n2n-nexus install` for your clients and start new conversations.
 - Direct clients can list recent projects and start an AI with a task on a computer running `n2n-nexus launcher`. Migration 0043 keeps retries from starting another session.
 - See what each project cost and how long the AIs worked on it, by day, AI and model, for a task or for one turn. Money is worked out in US dollars at API prices, as a reference for subscriptions. Parallel work counts once, waiting for you does not count. The computers report only model, tokens, repository and time, never text. Clients ask with `usage` on the link. Update the Host and the npm adapter and open new conversations. Counting begins with the first start of the new Host. Host migration 0044.
 - Ask an AI to call you once the work is done (做完打给我) and your phone rings when it stops, even when the phone's own model is unreachable. The call waits for tasks it handed out and for background commands, for the latter at most 30 minutes, and then says that they still run. An AI can also ring in the middle of the work when only you can decide, once per matter. Both use the new tool `call_user`. `n2n-nexus install` adds a paragraph about it to the user-level instructions. Update the Host and the npm adapter and start new conversations. The end of a background command in Claude Code no longer starts a turn that counts as yours. Host migration 0042.
@@ -14,7 +15,6 @@ All notable changes to this project will be documented in this file.
 - Update the Host and npm adapter to stream desktop prompts and answers with `watchChat` and replay them after reconnecting. Host migration 0038 stores the latest 4096 events. `watchTurns` also identifies sources and incoming messages. Chat programs can ask for answers in the conversation window with `replyInWindow` and match broadcast answers by session.
 - Follow active meetings with `watchMeetings`, inspect individual agenda items and full drafts with `list_meetings`, and use `decide_draft` to take the seat and decide exactly the version the user confirmed. A changed seat or draft cancels the operation.
 - `watchTurns` marks replies prompted solely by meetings. Clients watching formal drafts can skip choice cards for both participants and the chair. Reconnecting clients also receive the preceding ordinary reply when available.
-
 - A device can ask something back about an open Codex question with `keepQuestions` in `send`, and the question stays open.
 - Send images and other files with `send_file` using the updated Host and npm adapter. Receiving clients can preview supported images and resume downloads over a direct or relayed link. The adapter honors cancellation before publication and retries lost replies with the same upload ID.
 - Images that an answer links to now reach phones and other clients together with the answer. The Stop hook uploads linked local PNG, JPEG, WebP and GIF files, and `watchTurns` and `watchChat` list them in `images`, including any that could not be sent. Update the Host and the npm adapter. Host migration 0041.
