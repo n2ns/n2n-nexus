@@ -95,6 +95,7 @@
     "broadcastToAll": "every online session",
     "broadcastToProject": "the online sessions working in %s",
     "messageCut": "[Cut at %d of %d characters; read returns the whole message.]",
+    "windowReplyInstruction": "The user asked from a chat client. Answer directly in your normal final response in this window. The client receives it automatically. Do not call reply or send for this message.",
     "replyInstruction": "Answer it with reply (messageId %s; expectsReply false for a result, true for a question).",
     "readRest": "read returns the messages that are cut or not shown here.",
     "replyTool": "The reply tool is %s.",
@@ -152,6 +153,10 @@
             "confirm": {
               "description": "A direct client confirms the output of this event with WakeResult when the output has a dispatchId. Then the output also has the fields of wakeOutput except wake. Until it is confirmed it counts as not delivered: its news comes again when the link ends or the host starts anew. Without it the news of an output that is lost on the way does not come again",
               "type": "boolean"
+            },
+            "user_prompt": {
+              "type": "string",
+              "description": "Desktop user text on UserPromptSubmit only. Excludes automatic Nexus wakes, sub-agents and structured approval responses."
             },
             "last_assistant_message": {
               "type": "string"

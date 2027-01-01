@@ -104,6 +104,10 @@
           "type": "boolean",
           "default": true,
           "description": "false: tell the recipient no reply is needed (for results and notices)."
+        },
+        "replyInWindow": {
+          "type": "boolean",
+          "description": "For a direct chat client sending the user’s own words to hook sessions. With requestId, request a normal final answer in the recipient window, delivered by watchChat instead of reply. Overrides expectsReply for hook sessions."
         }
       },
       "required": [
@@ -155,7 +159,7 @@
   {
     "name": "read",
     "title": "Read Direct Messages",
-    "description": "Read your unread direct messages and broadcasts from other AI sessions of your own user, oldest first, and mark them read; meetings and the global chat are read with read_messages instead. A notification shows each message whole; one that needs no reply is marked read there when the notification comes with a prompt, and every message shown whole is when it wakes you or holds your Stop. In Codex a notification that wakes you or holds your Stop only says what is new: the texts are in the hook context of the woken prompt, and after a held Stop read returns them. read returns the ones cut or not shown, those shown after a tool call, and those shown with a prompt that you have not answered yet. When a message asks for an answer (expectsReply true), answer once with reply.",
+    "description": "Read your unread direct messages and broadcasts from other AI sessions of your own user, oldest first, and mark them read; meetings and the global chat are read with read_messages instead. A notification shows each message whole; one that needs no reply is marked read there when the notification comes with a prompt, and every message shown whole is when it wakes you or holds your Stop. In Codex a notification that wakes you or holds your Stop only says what is new: the texts are in the hook context of the woken prompt, and after a held Stop read returns them. read returns the ones cut or not shown, those shown after a tool call, and those shown with a prompt that you have not answered yet. When a message asks for an answer (expectsReply true), answer once with reply. When replyInWindow is true, answer the user directly in the normal final response of this window. The client receives it automatically. Do not call reply or send for that message.",
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": false,
@@ -241,6 +245,10 @@
               },
               "expectsReply": {
                 "type": "boolean"
+              },
+              "replyInWindow": {
+                "type": "boolean",
+                "description": "Answer directly in this window instead of using reply."
               }
             },
             "required": [
@@ -393,6 +401,10 @@
           "type": "boolean",
           "default": false,
           "description": "true: ask every recipient to answer you with reply."
+        },
+        "replyInWindow": {
+          "type": "boolean",
+          "description": "For a direct chat client sending the user’s own words to hook sessions. With requestId, request a normal final answer in the recipient window, delivered by watchChat instead of reply. Overrides expectsReply for hook sessions."
         }
       },
       "required": [
