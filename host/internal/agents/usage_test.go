@@ -44,7 +44,7 @@ func (h *harness) total(project string) usageSum {
 	return sum
 }
 
-const opus = 0.024 * 6.6665 // 1000 tokens in and out
+const opus = 0.024 // 1000 tokens in and out
 
 func near(t *testing.T, got, want float64) {
 	t.Helper()
@@ -75,10 +75,10 @@ func TestUsageCountsParallelWorkOnce(t *testing.T) {
 	reported(h, "b", "shop", 5*time.Minute, 6*time.Minute, nil)
 	sum := h.total("shop")
 	eq(t, sum.Ms, (13 * time.Minute).Milliseconds())
-	near(t, sum.Cny, 2*opus)
+	near(t, sum.Usd, 2*opus)
 	one := h.usage(api.UsageQuery{Turn: turn})["turn"].(usageSum)
 	eq(t, one.Ms, (10 * time.Minute).Milliseconds())
-	near(t, one.Cny, opus)
+	near(t, one.Usd, opus)
 }
 
 func TestUsageLeavesOutWaitingForTheUser(t *testing.T) {
@@ -134,15 +134,15 @@ func TestUsageOfTasks(t *testing.T) {
 	tasks := h.usage(api.UsageQuery{Tasks: []string{one, two, "none"}})["tasks"].(map[string]usageSum)
 	eq(t, len(tasks), 2)
 	eq(t, tasks[one].Ms, (9 * time.Minute).Milliseconds())
-	near(t, tasks[one].Cny, 1.5*opus)
+	near(t, tasks[one].Usd, 1.5*opus)
 	eq(t, tasks[two].Ms, (7 * time.Minute).Milliseconds())
-	near(t, tasks[two].Cny, 1.5*opus)
+	near(t, tasks[two].Usd, 1.5*opus)
 	// The work counts for the project of the tasks, the rest for the session's own.
 	shop, office := h.total("shop"), h.total("office")
 	eq(t, shop.Ms, (11 * time.Minute).Milliseconds())
-	near(t, shop.Cny, 3*opus)
+	near(t, shop.Usd, 3*opus)
 	eq(t, office.Ms, (4 * time.Minute).Milliseconds())
-	near(t, office.Cny, opus)
+	near(t, office.Usd, opus)
 }
 
 func TestUsageWithoutPriceAndBeforeTheStart(t *testing.T) {
@@ -153,6 +153,6 @@ func TestUsageWithoutPriceAndBeforeTheStart(t *testing.T) {
 	h.restart()
 	sum := h.total("shop")
 	eq(t, sum.Ms, time.Minute.Milliseconds())
-	eq(t, sum.Cny, 0.0)
+	eq(t, sum.Usd, 0.0)
 	eq(t, strings.Join(sum.Unpriced, ","), "someone-else")
 }

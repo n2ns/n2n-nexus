@@ -1,9 +1,6 @@
 {
   "note": "API prices in USD per million tokens. Each entry: input, cacheRead, cacheWrite (5 or 30 minutes), cacheWriteLong (1 or 12 hours), output. above: prices of a whole request whose prompt is longer than tokens. fast: factor of the fast mode. peak: factor in these UTC hours from Monday to Friday. A model that is not here has no price. Edit this file and build the host again; stored usage is then shown at the new prices.",
   "checked": "2027-01-01",
-  "cnyPerUsd": 6.6665,
-  "rateDate": "2026-12-31",
-  "rateSource": "https://api.frankfurter.dev/v1/latest?base=USD&symbols=CNY (reference rate of the European Central Bank)",
   "sources": {
     "claude": "https://platform.claude.com/docs/en/about-claude/pricing",
     "gpt": "https://developers.openai.com/api/docs/pricing",

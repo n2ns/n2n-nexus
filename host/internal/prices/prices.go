@@ -29,10 +29,8 @@ type price struct {
 
 // Table is prices.json.
 type Table struct {
-	Checked   string
-	CnyPerUsd float64
-	RateDate  string
-	Models    map[string]price
+	Checked string
+	Models  map[string]price
 }
 
 // Use is what one response used. Input is without what came from or went into the cache.

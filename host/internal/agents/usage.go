@@ -234,10 +234,10 @@ func union(list []interval) int64 {
 	return total
 }
 
-// usageSum is time and money. Unpriced: models without a price, whose cost is not in Cny.
+// usageSum is time and money. Unpriced: models without a price, whose cost is not in Usd.
 type usageSum struct {
 	Ms       int64    `json:"ms"`
-	Cny      float64  `json:"cny"`
+	Usd      float64  `json:"usd"`
 	Unpriced []string `json:"unpriced"`
 }
 
@@ -247,7 +247,7 @@ func (s *usageSum) add(o usageSum) {
 }
 
 func (s *usageSum) cost(o usageSum) {
-	s.Cny = math.Round((s.Cny+o.Cny)*1e6) / 1e6
+	s.Usd = math.Round((s.Usd+o.Usd)*1e6) / 1e6
 	for _, m := range o.Unpriced {
 		if !slices.Contains(s.Unpriced, m) {
 			s.Unpriced = append(s.Unpriced, m)
@@ -257,7 +257,7 @@ func (s *usageSum) cost(o usageSum) {
 
 type modelUse struct {
 	Model      string   `json:"model"`
-	Cny        *float64 `json:"cny"`
+	Usd        *float64 `json:"usd"`
 	Input      int64    `json:"input"`
 	CacheRead  int64    `json:"cacheRead"`
 	CacheWrite int64    `json:"cacheWrite"`
@@ -317,7 +317,7 @@ func (a *Agents) price(u storedUse) usageSum {
 		}
 		return usageSum{Unpriced: []string{name}}
 	}
-	return usageSum{Cny: usd * a.usage.prices.CnyPerUsd}
+	return usageSum{Usd: usd}
 }
 
 type taskSpan struct {
@@ -419,11 +419,11 @@ func (a *Agents) day(start time.Time) (map[string]*projectDay, error) {
 		m.CacheWrite += u.CacheWrite + u.CacheWriteLong
 		m.Output += u.Output
 		if len(cost.Unpriced) == 0 {
-			total := cost.Cny
-			if m.Cny != nil {
-				total += *m.Cny
+			total := cost.Usd
+			if m.Usd != nil {
+				total += *m.Usd
 			}
-			m.Cny = &total
+			m.Usd = &total
 		}
 	}
 	for _, d := range projects {
@@ -434,7 +434,7 @@ func (a *Agents) day(start time.Time) (map[string]*projectDay, error) {
 			d.cost(c.usageSum)
 		}
 		d.Ms = union(all)
-		slices.SortFunc(d.Clients, func(a, b *clientUse) int { return cmp.Or(cmp.Compare(b.Cny, a.Cny), cmp.Compare(a.Client, b.Client)) })
+		slices.SortFunc(d.Clients, func(a, b *clientUse) int { return cmp.Or(cmp.Compare(b.Usd, a.Usd), cmp.Compare(a.Client, b.Client)) })
 	}
 	// Yesterday can still get the end of a span.
 	if now := a.o.Clock.Now(); end.AddDate(0, 0, 1).Before(now) {
@@ -475,7 +475,7 @@ func (a *Agents) usageOf(q api.UsageQuery) (map[string]any, error) {
 		}
 	}
 	table := a.usage.prices
-	out := map[string]any{"since": store.Local(store.ISO(time.UnixMilli(a.usage.since))), "pricesChecked": table.Checked, "cnyPerUsd": table.CnyPerUsd, "rateDate": table.RateDate}
+	out := map[string]any{"since": store.Local(store.ISO(time.UnixMilli(a.usage.since))), "pricesChecked": table.Checked}
 	if q.Turn != "" {
 		return out, a.usageOfTurn(q.Turn, out)
 	}
@@ -523,7 +523,7 @@ func (a *Agents) usageOf(q api.UsageQuery) (map[string]any, error) {
 		list = append(list, p)
 	}
 	slices.SortFunc(list, func(a, b *projectUse) int {
-		return cmp.Or(cmp.Compare(b.Today.Cny, a.Today.Cny), cmp.Compare(b.Total.Cny, a.Total.Cny), cmp.Compare(a.Project, b.Project))
+		return cmp.Or(cmp.Compare(b.Today.Usd, a.Today.Usd), cmp.Compare(b.Total.Usd, a.Total.Usd), cmp.Compare(a.Project, b.Project))
 	})
 	out["projects"] = list
 	return out, nil
@@ -572,7 +572,7 @@ func (a *Agents) usageOfTasks(ids []string, out map[string]any) error {
 						share++
 					}
 				}
-				cost.Cny /= float64(max(share, 1))
+				cost.Usd /= float64(max(share, 1))
 				sum.cost(cost)
 			}
 			part, err := a.worked(s.session, s.interval, used)

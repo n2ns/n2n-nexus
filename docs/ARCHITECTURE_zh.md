@@ -332,7 +332,7 @@ Claude Code 和 Codex 随 `Stop` 带来这段话。pi 扩展从 `agent_end` 取�
 
 手机用连接上的 `watchStalls` 和 `answerStall`（`contract/errors.json`）。
 
-**花费和用时**：每台电脑的监控进程读 Claude Code、Codex、pi 和 Antigravity 自己存的对话记录（`src/cli/usage.ts`），每 30 秒上报每次回应用了多少（`contract/hook.json` 的 `UsageReport`）：只有模型、token 数、仓库名和时间，没有对话内容。一个监控进程替所有会话读，子代理和已结束的会话也算在内。host（`host/internal/agents/usage.go`）按编号把每次回应只存一次，并记下会话什么时候在干活，等用户回答或审批的时间不算。几个会话同时干活时，时间取并集，不相加。接下的任务算在任务所属的项目上。钱按 `host/internal/prices/prices.json` 里的 API 价格算，价格或汇率变了只改这一个文件。钱在查询时才算，所以新价格对以前的日子也生效。从带迁移 0044 的 host 第一次启动时开始计。手机用连接上的 `usage` 查询（`contract/errors.json`）。
+**花费和用时**：每台电脑的监控进程读 Claude Code、Codex、pi 和 Antigravity 自己存的对话记录（`src/cli/usage.ts`），每 30 秒上报每次回应用了多少（`contract/hook.json` 的 `UsageReport`）：只有模型、token 数、仓库名和时间，没有对话内容。一个监控进程替所有会话读，子代理和已结束的会话也算在内。host（`host/internal/agents/usage.go`）按编号把每次回应只存一次，并记下会话什么时候在干活，等用户回答或审批的时间不算。几个会话同时干活时，时间取并集，不相加。接下的任务算在任务所属的项目上。钱按 `host/internal/prices/prices.json` 里的 API 美元价格算，价格变了只改这一个文件。钱在查询时才算，所以新价格对以前的日子也生效。从带迁移 0044 的 host 第一次启动时开始计。手机用连接上的 `usage` 查询（`contract/errors.json`）。
 
 **发现**：`host` 不是回环地址的 host 在 UDP `discoveryPort` 上应答 `n2n-nexus/discover`，回复 `{"service":"n2n-nexus","version","host","port","hostId","name"}`。查询用空格补齐到 `discoveryQueryBytes`（512 字节），host 只应答正好这样的数据报，回复也从不比它长：源地址未经验证，回复更长就会让伪造的查询把更多字节引向另一台机器。`NEXUS_ENDPOINT=discover` 的客户端在 `NEXUS_DISCOVERY_PORT` 上广播查询，也逐个发给本网段的地址（最多是自己周围的 254 个），因为 WSL 这类防火墙会丢掉对广播的应答。客户端让用户从应答的 host 里选一台（`src/cli/discover.ts`），把编号、名字和地址记在 `~/.n2n-nexus/chosen-host.json`。只有在记下的地址连不上时才按编号重新查找，不用别的 host。每个请求用 `X-Nexus-Host` 带上编号：选定的 host 原来的地址换成了另一台时，那一台什么也不做，直接答 HTTP 421，客户端按连接被拒绝处理。
 
