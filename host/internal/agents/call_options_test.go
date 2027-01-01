@@ -88,6 +88,26 @@ func TestQuestionOptionsOfNewWords(t *testing.T) {
 	notContains(t, string(raw), "options")
 }
 
+// A new question without options is refused, and the session is told how to give them. One that is asked again keeps its own.
+func TestNewQuestionNeedsOptions(t *testing.T) {
+	h := start(t)
+	prompt(h, "claude", "a", "Move it")
+	for _, args := range []map[string]any{{"question": "1 delete, 2 keep?"}, again("1 delete, 2 keep?")} {
+		r := h.claude("a", "call_user", args)
+		eq(t, r.status, 400)
+		contains(t, r.error, "options: []")
+	}
+	eq(t, h.count("SELECT COUNT(*) FROM call_items"), 0)
+	for _, args := range []map[string]any{choose("Delete it?", "Yes", "No"), {"question": "Delete it?"}, again("Shall I delete it?")} {
+		eq(t, h.claude("a", "call_user", args).status, 200)
+	}
+	eq(t, h.count(`SELECT COUNT(*) FROM call_items WHERE options='["Yes","No"]'`), 1)
+	// Other words without again are another question.
+	eq(t, h.claude("a", "call_user", map[string]any{"question": "Which one?"}).status, 400)
+	eq(t, h.claude("a", "call_user", map[string]any{"question": "What name?", "options": []string{}}).status, 200)
+	eq(t, h.count("SELECT COUNT(*) FROM call_items WHERE options=''"), 1)
+}
+
 func TestOptionsNeedAQuestion(t *testing.T) {
 	h := start(t)
 	prompt(h, "claude", "a", "Move it")

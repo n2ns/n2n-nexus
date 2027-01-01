@@ -19,7 +19,7 @@ import (
 
 type callUserArgs struct {
 	Question string `json:"question"`
-	// Options is nil when they are left out, which keeps those of a question asked again.
+	// Options is nil when they are left out, which only a question asked again may do: it keeps its own.
 	Options  []string `json:"options"`
 	WhenDone bool     `json:"whenDone"`
 	Done     bool     `json:"done"`
@@ -104,6 +104,9 @@ func (a *Agents) toolCallUser(c api.Call, args callUserArgs) (any, error) {
 				receipt = already
 			}
 			return err
+		}
+		if args.Options == nil {
+			return api.Errorf("%s", texts.CallUserOptions)
 		}
 		asked, err := askedIn(tx, turn)
 		if err != nil {

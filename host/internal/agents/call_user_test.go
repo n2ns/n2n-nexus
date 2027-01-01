@@ -138,9 +138,9 @@ func TestCallQuestionRingsOnce(t *testing.T) {
 	prompt(h, "claude", "a", "Move the data")
 	h.at(10 * time.Minute)
 	p, _ := dialPhone(t, h, "p", false)
-	ask := map[string]any{"question": "Delete the old table?"}
+	ask := map[string]any{"question": "Delete the old table?", "options": []string{}}
 	callUser(t, h, "claude", "a", ask, "calling")
-	callUser(t, h, "claude", "a", map[string]any{"question": "Delete the old table now?"}, "calling")
+	callUser(t, h, "claude", "a", map[string]any{"question": "Delete the old table now?", "options": []string{}}, "calling")
 	c := p.action("claim", "busy", false).Call
 	eq(t, c.Text, "Delete the old table now?")
 	eq(t, c.Reason, "blocked")
@@ -152,7 +152,7 @@ func TestCallQuestionRingsOnce(t *testing.T) {
 	// Answered: the next matter rings again, at once since the user has put the computer away.
 	prompt(h, "claude", "a", "Yes")
 	h.at(21 * time.Minute)
-	callUser(t, h, "claude", "a", map[string]any{"question": "And the backups?"}, "calling")
+	callUser(t, h, "claude", "a", map[string]any{"question": "And the backups?", "options": []string{}}, "calling")
 	eq(t, p.action("claim", "busy", false).Call.Text, "And the backups?")
 }
 
@@ -163,7 +163,7 @@ func TestCallUserRefusals(t *testing.T) {
 	eq(t, h.codex("owner", "call_user", map[string]any{}).status, 400)
 	dispatchForCall(t, h, "owner", "worker")
 	h.wokenText("worker", h.openHook("codex", texts0BackgroundWait(), "worker").wait(t))
-	r := h.codex("worker", "call_user", map[string]any{"question": "Which?"})
+	r := h.codex("worker", "call_user", map[string]any{"question": "Which?", "options": []string{}})
 	eq(t, r.status, 400)
 }
 
@@ -171,7 +171,7 @@ func TestCallUserRefusals(t *testing.T) {
 func TestCallQuestionWaitsAtComputer(t *testing.T) {
 	h := start(t)
 	p, _ := dialPhone(t, h, "p", false)
-	ask := map[string]any{"question": "Delete it?"}
+	ask := map[string]any{"question": "Delete it?", "options": []string{}}
 	claim := func(status int) phoneView {
 		t.Helper()
 		return p.send("callAction", map[string]any{"action": "claim", "busy": false}, status)
@@ -190,7 +190,7 @@ func TestCallAnswerByMatter(t *testing.T) {
 	h := start(t)
 	h.hook(direct, "SessionStart", "phone")
 	prompt(h, "claude", "a", "First")
-	callUser(t, h, "claude", "a", map[string]any{"question": "One?"}, "calling")
+	callUser(t, h, "claude", "a", map[string]any{"question": "One?", "options": []string{}}, "calling")
 	h.hook("claude", "Stop", "a", finished("One?"))
 	first := lastCallTurn(t, h, "claude:a")
 	h.exec("INSERT INTO call_items(id,session_id,task_id,turn_id,reason,text,at,due,state,asked) SELECT 'ask:two',session_id,'','t2','blocked','Two?',at,due,state,1 FROM call_items")
@@ -205,7 +205,7 @@ func TestCallAnswerByMatter(t *testing.T) {
 	eq(t, len(p.action("presence", "busy", false).Items), 0)
 	prompt(h, "claude", "a", "Typed")
 	say(p, "phone", "claude:a")
-	callUser(t, h, "claude", "a", map[string]any{"question": "Three?"}, "calling")
+	callUser(t, h, "claude", "a", map[string]any{"question": "Three?", "options": []string{}}, "calling")
 	eq(t, p.action("claim", "busy", false).Call.Text, "Three?")
 }
 
