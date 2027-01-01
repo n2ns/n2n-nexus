@@ -3669,7 +3669,7 @@
     {
       "name": "assign_task",
       "title": "Assign Task",
-      "description": "Hand work to a Nexus conversation as a task. Without taskId it creates the task and assigns it in one call (title names it; without title the first line of brief is used). With taskId it assigns an existing task: the creating conversation makes the first assignment and owns reassignment, an unowned pending task can be assigned by any conversation, and a reassignment gives the current dispatch ID. The brief holds the work and what a finished result looks like; the recipient reports with report_task. The receipt names the recipient with its status, and note says when it is not listening and may not see the task soon. Accepting sends you no message (get_task, list_tasks and peers show it); you are told when the task is not accepted within two minutes, and blocked and final reports reach you as direct messages. Before you accept or merge what the recipient did, read the nexus-launch-worker skill.",
+      "description": "Hand work to a Nexus conversation as a task. Without taskId it creates the task and assigns it in one call (title names it; without title the first line of brief is used). With taskId it assigns an existing task: the creating conversation makes the first assignment and owns reassignment, an unowned pending task can be assigned by any conversation, and a reassignment gives the current dispatch ID. The brief holds the work and what a finished result looks like; the recipient reports with report_task. The receipt names the recipient with its status, and note says when it is not listening and may not see the task soon. Accepting sends you no message (get_task, list_tasks and peers show it); you are told when the task is not accepted within two minutes, and blocked and final reports reach you as direct messages. Give project and writes, so that the host compares the work with the unfinished tasks of that project: when one writes the same files, nothing is assigned or sent and the error names it; related lists the tasks that may touch the same files. Before you accept or merge what the recipient did, read the nexus-launch-worker skill.",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": false,
@@ -3709,7 +3709,7 @@
           "project": {
             "type": "string",
             "minLength": 1,
-            "description": "Project key shared across machines, such as a repository name.",
+            "description": "Project key shared across machines, such as a repository name. It is also set on an existing task that has none.",
             "maxLength": 128
           },
           "requestId": {
@@ -3722,6 +3722,25 @@
             "default": false,
             "description": "Get one notice when the recipient next finishes its turn or goes offline, as with send",
             "type": "boolean"
+          },
+          "writes": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            },
+            "description": "Files and directories the work may change, relative to the root of the repository (a directory covers all in it, \".\" the whole repository); [] when it changes none, such as a review. Needs project. Omit it only when you cannot tell yet; a reassignment without it keeps what was given before."
+          },
+          "checkedTaskIds": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Only after assign_task refused because other work writes the same files: the IDs of those tasks, once you have checked that the work can go on beside them."
           }
         },
         "required": [
@@ -3771,6 +3790,43 @@
           "note": {
             "type": "string",
             "description": "Set when the recipient is idle or offline: it may not see the task until its user prompts it."
+          },
+          "related": {
+            "type": "array",
+            "description": "Unfinished tasks of the project that may touch the same files: their files overlap and you checked them, or the files of one side are not given. The recipient sees them too. At most 10, newest first; without writes the files of that task are not given.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "taskId": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "assignee": {
+                  "type": "string"
+                },
+                "writes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "updated_at": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "taskId",
+                "title",
+                "updated_at"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "relatedCount": {
+            "type": "integer",
+            "description": "How many there are in all."
           }
         },
         "required": [

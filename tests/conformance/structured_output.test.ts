@@ -123,7 +123,9 @@ describe("tool results", () => {
         await call("report_task", { taskId: sharedTask.task_id, dispatchId: assignment.dispatchId, expectedRevision: 0, status: "completed", report: "Checked." }, "peer");
         await call("get_task", { taskId: sharedTask.task_id });
         await call("list_tasks", { project: "web_a", assigneeId: "codex:peer", dispatchStatus: "completed" });
-        await call("assign_task", { to: "codex:peer", brief: "Check the price list", title: "Price list", project: "web_a" });
+        await call("assign_task", { to: "codex:peer", brief: "Check the price list", title: "Price list", project: "web_a", writes: ["prices"] });
+        const related = await call("assign_task", { to: "codex:peer", brief: "Check the whole site", project: "web_a" });
+        expect(related.related).toMatchObject([{ title: "Price list", writes: ["prices"] }]);
         await call("list_events", { limit: 50 });
         await call("rename_project", { oldId: "web_b", newId: "web_c" });
         await call("host_maintenance", { action: "prune", count: 1 });

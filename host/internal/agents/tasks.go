@@ -25,6 +25,9 @@ type assignTaskArgs struct {
 	Project            string `json:"project"`
 	RequestID          string `json:"requestId"`
 	NotifyWhenIdle     bool   `json:"notifyWhenIdle"`
+	// Writes is nil when the call does not say what the work changes.
+	Writes         *[]string `json:"writes"`
+	CheckedTaskIDs []string  `json:"checkedTaskIds"`
 }
 
 // titleMax is the longest title assign_task stores for a task it creates.
@@ -51,6 +54,9 @@ type assignmentReceipt struct {
 	To         recipient `json:"to"`
 	// Note: the recipient is not listening, so it may not see the task soon.
 	Note string `json:"note,omitempty"`
+	// Related is the unfinished work of the project that may touch the same files, at most relatedMax of RelatedCount.
+	Related      []relatedTask `json:"related,omitempty"`
+	RelatedCount int           `json:"relatedCount,omitempty"`
 }
 
 // acceptMinutes is how long an assignment may stay unaccepted before its owner is told.
@@ -68,7 +74,7 @@ func (a *conversationStore) notListeningNote(s recipient) string {
 
 // requestedTask is the receipt of the task that the conversation created with
 // this requestId, with its current dispatch; nil when there is none.
-func (a *conversationStore) requestedTask(ownerID, requestID string) (*assignmentReceipt, error) {
+func (a *conversationStore) requestedTask(ownerID, requestID string, now time.Time) (*assignmentReceipt, error) {
 	var r assignmentReceipt
 	err := a.db().QueryRowContext(bg, `SELECT t.id, d.id, d.message_id, d.assignee_id, d.assignee_name,
 		COALESCE(d.assignee_status, s.status, 'offline')
@@ -78,7 +84,12 @@ func (a *conversationStore) requestedTask(ownerID, requestID string) (*assignmen
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
+	if err != nil {
+		return nil, err
+	}
 	r.Note = a.notListeningNote(r.To)
+	scope, err := a.scopeOf(a.db(), r.TaskID, now)
+	r.addRelated(scope)
 	return &r, err
 }
 
@@ -94,12 +105,13 @@ func (a *Agents) toolAssignTask(c api.Call, args assignTaskArgs) (any, error) {
 	if newTask && args.ExpectedDispatchID != "" {
 		return nil, api.Errorf("Give the taskId of the task to reassign with expectedDispatchId, or omit both to create a task.")
 	}
+	now := a.o.Clock.Now()
 	if args.RequestID != "" {
 		if !newTask {
 			return nil, api.Errorf("requestId is for a task that this call creates: omit it or taskId.")
 		}
 		// Every tool call here holds a.mu, so of two that arrive together the second finds the task.
-		if receipt, err := a.storage.requestedTask(owner.ID, args.RequestID); receipt != nil || err != nil {
+		if receipt, err := a.storage.requestedTask(owner.ID, args.RequestID, now); receipt != nil || err != nil {
 			return receipt, err
 		}
 	}
@@ -107,11 +119,17 @@ func (a *Agents) toolAssignTask(c api.Call, args assignTaskArgs) (any, error) {
 	if args.Project != "" && project == "" {
 		return nil, api.Errorf("Enter a project key or omit project.")
 	}
+	if args.Writes != nil {
+		writes, err := writePaths(*args.Writes)
+		if err != nil {
+			return nil, err
+		}
+		args.Writes = &writes
+	}
 	assignee, err := a.storage.findRecipient(args.To)
 	if err != nil {
 		return nil, err
 	}
-	now := a.o.Clock.Now()
 	receipt, wake, err := a.storage.assignTask(owner, assignee, args, project, now)
 	if err != nil {
 		return nil, err
@@ -176,7 +194,9 @@ func (a *conversationStore) assignTask(owner, assignee *session, args assignTask
 		if currentID != "" && previousID == args.ExpectedDispatchID && brief == args.Brief &&
 			(args.To == original.ID || args.To == original.Name || (assignee != nil && assignee.ID == original.ID)) {
 			receipt.DispatchID, receipt.MessageID, receipt.To = currentID, messageID, original
-			return nil
+			scope, err := a.scopeOf(tx, args.TaskID, now)
+			receipt.addRelated(scope)
+			return err
 		}
 		if assignee == nil {
 			return noRecipient(args.To, "Choose another known conversation (call peers for session IDs and names).")
@@ -204,14 +224,39 @@ func (a *conversationStore) assignTask(owner, assignee *session, args assignTask
 		if expired || status == "completed" || status == "cancelled" {
 			return api.Errorf("An expired, completed or cancelled task cannot be assigned.")
 		}
+		if !newTask && project != "" {
+			if _, err := tx.ExecContext(bg, "UPDATE tasks SET project = ? WHERE id = ? AND project = ''", project, args.TaskID); err != nil {
+				return err
+			}
+		}
+		if args.Writes != nil {
+			writes, err := json.Marshal(*args.Writes)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(bg, "UPDATE tasks SET writes = ? WHERE id = ?", string(writes), args.TaskID); err != nil {
+				return err
+			}
+		}
+		scope, err := a.scopeOf(tx, args.TaskID, now)
+		if err != nil {
+			return err
+		}
+		if args.Writes != nil && len(*args.Writes) > 0 && scope.project == "" {
+			return api.Errorf("Give project with writes: the files are compared with the other work of that project.")
+		}
+		if err := scope.unchecked(args.CheckedTaskIDs); err != nil {
+			return err
+		}
+		receipt.addRelated(scope)
 		receipt.DispatchID = uuid.NewString()
 		// A new dispatch starts at revision 0 (task_dispatches.revision).
 		const revision = 0
 		text := fmt.Sprintf("Task %s, dispatch %s, revision %d. Report with report_task(taskId, dispatchId, status, report, expectedRevision): "+
 			"accepted when you start, completed or failed at the end. expectedRevision is %d for your first report, then the revision each report returns. "+
 			"A report holds at most 2400 characters: put a longer result into a file and its path into result_uri. "+
-			"Use reply only to ask the sender a question.\n\n%s",
-			args.TaskID, receipt.DispatchID, revision, revision, args.Brief)
+			"Use reply only to ask the sender a question.\n\n%s%s",
+			args.TaskID, receipt.DispatchID, revision, revision, args.Brief, scope.note())
 		receipt.MessageID, err = a.insertMessage(tx, owner.ID, assignee.ID, text, "", nil, false, true, now, expiresAt)
 		if err != nil {
 			return err
