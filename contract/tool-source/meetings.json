@@ -2,7 +2,7 @@
   {
     "name": "list_meetings",
     "title": "List Meetings",
-    "description": "List meetings, newest first: id, topic, status, initiator, participants (the initiator and everyone who has posted), members (who has joined and not left: name, conversation title and machine as they were when it joined, mode, approver, session status, wakes the meeting caused), message/decision counts, summary, endReason (manual: end_meeting; consensus: every required approver endorsed the current draft; expired: the host closed it after meetingRetentionDays without a message) and proposal: the current draft (messageId, author), the version of its required approver list and its approvals (required, endorsed, waiting: required approvers without a stance, objections), null when no draft was published. Initiator, participants and members are conversation session ids (claude:<id> / codex:<id> / pi:<id> / antigravity:<id>) when the n2n-nexus hooks are installed, else MCP adapter instance ids. Read messages with read_messages(meetingId).",
+    "description": "List meetings, newest first: id, topic, status, initiator, participants (the initiator and everyone who has posted), members (who has joined and not left: name, conversation title and machine as they were when it joined, mode, approver, session status, wakes the meeting caused), message/decision counts, summary, endReason (manual: end_meeting; consensus: every required approver endorsed the current draft; expired: the host closed it after meetingRetentionDays without a message) and proposal: the current draft (messageId, author), the version of its required approver list and its approvals (required, endorsed, waiting: required approvers without a stance, objections), null when no draft was published. Initiator, participants and members are conversation session ids (claude:<id> / codex:<id> / pi:<id> / antigravity:<id>) when the n2n-nexus hooks are installed, else MCP adapter instance ids. Read messages with read_messages(meetingId). Pass meetingId to retrieve one meeting with its agenda and the full proposal.text. Each agenda item has its opening message number as id, a title, status (open before a draft, current, deferred, approved or rejected), latest draftId if drafted and resultId and decidedBy when resolved. IDs refer to message numbers in this meeting. Use read_messages for discussion and decision texts.",
     "annotations": {
       "readOnlyHint": true,
       "openWorldHint": false
@@ -23,6 +23,11 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 200
+        },
+        "meetingId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Only this meeting, with agenda and full current draft."
         }
       }
     },
@@ -276,6 +281,9 @@
                       "note"
                     ],
                     "additionalProperties": false
+                  },
+                  "text": {
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -296,6 +304,51 @@
                   "string",
                   "null"
                 ]
+              },
+              "agenda": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "open",
+                        "current",
+                        "deferred",
+                        "approved",
+                        "rejected"
+                      ]
+                    },
+                    "draftId": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "resultId": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "decidedBy": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "title",
+                    "status"
+                  ],
+                  "additionalProperties": false
+                }
               }
             },
             "required": [
@@ -559,7 +612,7 @@
   {
     "name": "join_meeting",
     "title": "Join Meeting",
-    "description": "Join an active meeting, or change how you take part in it. mode active (default): new messages of others wake this conversation; async: you see them at your next prompt or tool call. approver: whether your approval is required for a decision (default: required when active, optional when async). since sets where read_messages starts for this meeting: beginning, latest (default on the first join) or after a message number. delivery says how you will be told about new messages: wake, next-hook, or unavailable (no n2n-nexus hooks, so nothing can notify you). Switch to async to pause; leave_meeting to stop. seat \"user\": you take the user's seat (see stance); the session that held it stays a member.",
+    "description": "Join an active meeting, or change how you take part in it. mode active (default): new messages of others wake this conversation; async: you see them at your next prompt or tool call. approver: whether your approval is required for a decision (default: required when active, optional when async). since sets where read_messages starts for this meeting: beginning, latest (default on the first join) or after a message number. delivery says how you will be told about new messages: wake, next-hook, or unavailable (no n2n-nexus hooks, so nothing can notify you). Switch to async to pause; leave_meeting to stop. seat \"user\": you take the user's seat (see stance); the session that held it stays a member. When taking the seat without a vote, include expectedSeat to reject a changed holder. To take it and decide in one operation use decide_draft instead.",
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": false,
@@ -613,6 +666,10 @@
             "user"
           ],
           "description": "Take the user's seat: this conversation acts for the user (one seat per meeting; taking it moves it from whoever held it). Needs the n2n-nexus hooks."
+        },
+        "expectedSeat": {
+          "type": "string",
+          "description": "Seat shown at confirmation, empty string when there was none."
         }
       },
       "required": [
@@ -965,6 +1022,108 @@
         "meetingId",
         "messageId",
         "stance"
+      ],
+      "additionalProperties": false
+    },
+    "publishOutputSchema": true
+  },
+  {
+    "name": "decide_draft",
+    "title": "Decide the Current Draft",
+    "description": "Only on the user's explicit decision on this exact draft and confirmation of any seat transfer. As a joined session, atomically check the active meeting, expectedSeat (the displayed session id, empty string for no seat) and current draft number, take the user's seat and approve or veto this version. Read unread messages before approval. On a stale seat or draft nothing changes. Refresh and ask again. Returns resultId (DECISION for endorse, UPDATE for object). After a lost reply check list_meetings(meetingId).agenda for this draftId, decidedBy and status before claiming success. Never substitute an ordinary stance. Retry an identical confirmed request with the same requestId to recover the original success. If the seat or current draft changed, ok is false with seat (empty for none) and currentProposalId (null for none).",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "meetingId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "messageId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "The proposal's number in the meeting."
+        },
+        "expectedSeat": {
+          "type": "string",
+          "description": "Seat shown at confirmation, empty string when there was none."
+        },
+        "stance": {
+          "type": "string",
+          "enum": [
+            "endorse",
+            "object"
+          ]
+        },
+        "note": {
+          "type": "string",
+          "description": "The user's words, required for object."
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Fresh random ID. Reuse only for the identical confirmed request from this session in this meeting."
+        }
+      },
+      "required": [
+        "meetingId",
+        "messageId",
+        "expectedSeat",
+        "stance",
+        "requestId"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "meetingId": {
+          "type": "string"
+        },
+        "messageId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "stance": {
+          "type": "string",
+          "enum": [
+            "endorse",
+            "object"
+          ]
+        },
+        "seat": {
+          "type": "string"
+        },
+        "resultId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "currentProposalId": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "ok",
+        "meetingId",
+        "messageId",
+        "stance",
+        "seat"
       ],
       "additionalProperties": false
     },
