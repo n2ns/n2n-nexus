@@ -114,6 +114,7 @@ func (a *Agents) Cleanup(ctx context.Context, dryRun bool) (api.Cleanup, error) 
 				"DELETE FROM interruptions WHERE session_id = ?1",
 				"DELETE FROM session_turns WHERE session_id = ?1",
 				"DELETE FROM open_questions WHERE session_id = ?1",
+				"DELETE FROM stalls WHERE session_id = ?1",
 				"DELETE FROM agent_sessions WHERE id = ?1",
 			} {
 				if _, err := tx.ExecContext(ctx, q, s.ID); err != nil {
@@ -135,6 +136,7 @@ func (a *Agents) Cleanup(ctx context.Context, dryRun bool) (api.Cleanup, error) 
 			a.publishTurn(map[string]any{"gone": s.ID})
 			delete(a.monitorOwners, s.ID)
 			delete(a.prompts, s.ID)
+			delete(a.stalls.sessions, s.ID)
 			a.delivery.remove(s.ID)
 			a.approvals.endBatch(s.ID)
 		}

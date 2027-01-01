@@ -128,6 +128,8 @@ type Hook struct {
 		SessionExpiryMs       int64 `json:"sessionExpiryMs"`
 		StaleSessionMs        int64 `json:"staleSessionMs"`
 		AssignmentAcceptMs    int64 `json:"assignmentAcceptMs"`
+		StallQuietMs          int64 `json:"stallQuietMs"`
+		StallCommandMs        int64 `json:"stallCommandMs"`
 	} `json:"timing"`
 	Limits struct {
 		MaxMessageChars  int `json:"maxMessageChars"`
@@ -203,6 +205,14 @@ type Hook struct {
 		SubagentError           string `json:"subagentError"`
 		ApprovalDenied          string `json:"approvalDenied"`
 		ApprovalDeniedWith      string `json:"approvalDeniedWith"`
+		StallPoke               string `json:"stallPoke"`
+		StallRescue             string `json:"stallRescue"`
+		StallStopped            string `json:"stallStopped"`
+		StallReplace            string `json:"stallReplace"`
+		StallApprovalCall       string `json:"stallApprovalCall"`
+		StallQuotaCall          string `json:"stallQuotaCall"`
+		StallCommandCall        string `json:"stallCommandCall"`
+		StallSilentCall         string `json:"stallSilentCall"`
 		WaiterReminder          string `json:"waiterReminder"`
 	} `json:"texts"`
 	Schemas struct {

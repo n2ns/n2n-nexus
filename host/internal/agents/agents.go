@@ -66,6 +66,7 @@ type Agents struct {
 	inEvent string
 	peers   peerWatches
 	calls   callQueue
+	stalls  stallState
 	// turns: the links that watch what sessions say at the end of a turn.
 	chat  map[*api.Watch]bool
 	turns map[*api.Watch]bool
@@ -100,6 +101,8 @@ func New(o Options) (*Agents, error) {
 	}
 	a.approvals = newApprovalState(&a.o, &a.storage)
 	a.delivery = newDeliveryState(&a.o, &a.storage)
+	// What they wait for was only in memory.
+	a.dropStalls("state != 'replacing'")
 	if err := a.delivery.undoKept(); err != nil {
 		return nil, err
 	}
@@ -129,6 +132,8 @@ func (a *Agents) Register(srv *api.Server) {
 	srv.SetTurnWatch(a.watchTurns)
 	srv.SetApprovalWatch(a.watchApprovals)
 	srv.SetApprove(a.approve)
+	srv.SetStallWatch(a.watchStalls)
+	srv.SetAnswerStall(a.answerStall)
 }
 
 func (a *Agents) locked(fn api.ToolFunc) api.ToolFunc {

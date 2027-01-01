@@ -119,7 +119,11 @@ func (a *Agents) toolSaveHandoff(c api.Call, args saveHandoffArgs) (any, error) 
 			return nil, api.Errorf("Give project, the name of the repository: this conversation is in none that the host knows.")
 		}
 	}
-	return a.storage.saveHandoff(self, args, project, topic, a.o.Clock.Now())
+	saved, err := a.storage.saveHandoff(self, args, project, topic, a.o.Clock.Now())
+	if err == nil && args.Status == "taken" {
+		err = a.replacementTook(self, saved.ID)
+	}
+	return saved, err
 }
 
 func (a *conversationStore) saveHandoff(self *session, args saveHandoffArgs, project, topic string, now time.Time) (handoff, error) {

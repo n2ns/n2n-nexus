@@ -380,7 +380,7 @@ func (a *Agents) sessionExpiry(now time.Time) store.SessionExpiry {
 		// A read may precede the heartbeat timer callback.
 		if !now.Before(m.until) {
 			e.Expired = append(e.Expired, id)
-		} else if !m.postTurnWait && !m.shared {
+		} else if !m.postTurnWait && (!m.shared || a.runsCommand(id)) {
 			// A live process protects a long silent turn, but not an idle session.
 			e.Protected = append(e.Protected, id)
 		}

@@ -78,7 +78,13 @@ func (a *Agents) Hook(ctx context.Context, client string, input map[string]any) 
 	a.mu.Lock()
 	if input["hook_event_name"] == "SessionPulse" {
 		session, _ := input["session_id"].(string)
-		out, err := a.pulse(sessionKey(client, session), input, a.o.Clock.Now())
+		id := sessionKey(client, session)
+		// Before the pulse: an action may have ended the session and its monitor.
+		a.stallResults(id, input)
+		out, err := a.pulse(id, input, a.o.Clock.Now())
+		if err == nil && out["active"] == true {
+			err = a.stallPulse(id, input, out)
+		}
 		a.unlockAndNotifyPeers()
 		return out, err
 	}
@@ -87,6 +93,9 @@ func (a *Agents) Hook(ctx context.Context, client string, input map[string]any) 
 		return nil, err
 	}
 	out, w, err := a.hook(ctx, client, input)
+	if err == nil {
+		a.stallEvent(client, input)
+	}
 	if err == nil && w == nil {
 		out = a.offerMonitor(client, input, out)
 	}
@@ -462,6 +471,7 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 // those subscribed to it are told it went offline (mu held).
 func (a *Agents) endSession(client, id string, now time.Time) error {
 	a.forgetMonitor(id)
+	a.stallEnded(id)
 	delete(a.disconnected, id)
 	a.delivery.takeAnnouncements(id)
 	delete(a.goingOffline, id)

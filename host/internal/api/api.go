@@ -205,7 +205,9 @@ const (
 	// NoticeTaskReassigned: the session, which assigned the task to the recipient, gave it to another one.
 	NoticeTaskReassigned = "taskReassigned"
 	// NoticeTaskExpired: a task that the session assigned to the recipient passed its deadline (ttl).
-	NoticeTaskExpired  = "taskExpired"
+	NoticeTaskExpired = "taskExpired"
+	// NoticeStall: the host asks a silent session for a sign of life, or says that a command of it was stopped.
+	NoticeStall        = "stall"
 	NoticeMeetingEnded = "meetingEnded"
 	// NoticeStanceNeeded: a draft waits for the stance of the recipient.
 	NoticeStanceNeeded = "stanceNeeded"
@@ -313,6 +315,8 @@ type Server struct {
 	watchCalls     CallWatchFunc
 	watchTurns     WatchFunc
 	watchApprovals WatchFunc
+	watchStalls    WatchFunc
+	answerStall    AnswerStallFunc
 	approve        ApproveFunc
 	instances      *RateLimiter
 	addresses      *RateLimiter

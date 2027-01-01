@@ -57,7 +57,9 @@
     "sessionPulseMs": 10000,
     "sessionExpiryMs": 45000,
     "staleSessionMs": 1800000,
-    "assignmentAcceptMs": 120000
+    "assignmentAcceptMs": 120000,
+    "stallQuietMs": 600000,
+    "stallCommandMs": 1800000
   },
   "limits": {
     "maxMessageChars": 32000,
@@ -133,6 +135,14 @@
     "subagentError": "This call comes from a sub-agent. Direct messages are addressed to the conversation that started you: a sub-agent cannot read or answer them. Leave them to that conversation and go on with your task.",
     "approvalDeniedWith": "The user refused this on their phone and said to you: %s",
     "approvalDenied": "The user refused this on their phone and gave no reason. Do not try it again another way; ask what they want instead.",
+    "stallPoke": "[n2n-nexus] This conversation has shown no activity for a while. If you are waiting for something, say in one line for what; if a step hangs, drop it and go on with your task.",
+    "stallRescue": "[n2n-nexus] Your last step hung and was interrupted. Go on with your task, and do not repeat the hanging step the same way.",
+    "stallStopped": "[n2n-nexus] Your user stopped this command after %[2]d minutes: %[1]s\nOnly that command ended. Go on without its result and do not start it again as it was.",
+    "stallReplace": "[n2n-nexus] You replace %s, which stopped responding and has been stopped. Read read_handoff({handoffId: \"%s\"}), take it over with save_handoff({handoffId, status: \"taken\"}), then go on with that work in this directory and on its branch: do not create a worktree or a branch.",
+    "stallApprovalCall": "%s is waiting for your approval.",
+    "stallQuotaCall": "%s has used up its quota and stopped.",
+    "stallCommandCall": "%s has been running a command for %d minutes: %s. Keep waiting, or stop this command?",
+    "stallSilentCall": "%s does not respond. Replace it with a new AI that goes on with the work, or leave it for now?",
     "waiterReminder": "[n2n-nexus] The n2n-nexus message waiter of this conversation is not running. Start it as described in the n2n-nexus rule."
   },
   "schemas": {
@@ -187,6 +197,35 @@
                 ]
               }
             },
+            "command": {
+              "type": "string",
+              "description": "Claude Code PreToolUse of a foreground Bash or PowerShell call: the command line, which the host names when it runs too long."
+            },
+            "error": {
+              "type": "string",
+              "description": "Claude Code StopFailure: the kind of error. rate_limit and billing_error count as used up quota."
+            },
+            "can": {
+              "type": "object",
+              "description": "SessionPulse: what the session monitor can do for this session.",
+              "properties": {
+                "rescue": { "type": "boolean", "description": "Type or start a message, and interrupt a step" },
+                "reopen": { "type": "boolean", "description": "End the client and resume the same conversation" },
+                "stop": { "type": "boolean", "description": "Stop a running command without ending the session" },
+                "replace": { "type": "boolean", "description": "End the session and start a new one in its directory" },
+                "terminals": { "type": "boolean", "description": "List the running commands (Codex daemon)" }
+              }
+            },
+            "terminals": {
+              "type": "array",
+              "description": "SessionPulse after listTerminals: the commands the Codex daemon runs for the conversation.",
+              "items": { "type": "object", "properties": { "id": { "type": "string" }, "command": { "type": "string" } }, "required": ["id", "command"] }
+            },
+            "results": {
+              "type": "array",
+              "description": "SessionPulse: the outcome of the actions of an earlier answer.",
+              "items": { "type": "object", "properties": { "id": { "type": "string" }, "ok": { "type": "boolean" }, "error": { "type": "string" } }, "required": ["id", "ok"] }
+            },
             "tasks_only": {
               "type": "boolean",
               "description": "On a direct client SessionStart, receive assigned tasks but skip broadcasts."
@@ -232,6 +271,26 @@
             },
             "approval_id": {
               "type": "string"
+            },
+            "actions": {
+              "type": "array",
+              "description": "SessionPulse: what the monitor has to do on the machine of the session. Its results come with the next SessionPulse.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": { "type": "string" },
+                  "type": { "enum": ["say", "rescue", "reopen", "stop", "replace"] },
+                  "text": { "type": "string" },
+                  "turnId": { "type": "string" },
+                  "command": { "type": "string" },
+                  "terminal": { "type": "string" },
+                  "cwd": { "type": "string" }
+                },
+                "required": ["id", "type", "text"]
+              }
+            },
+            "listTerminals": {
+              "type": "boolean"
             },
             "timeout": {
               "type": "boolean"
@@ -409,7 +468,7 @@
                 "type": "string"
               },
               "type": {
-                "description": "sessionDone: the session finished its turn, or went offline (notifyWhenIdle). taskNotAccepted: the session has not accepted the task in time. taskCancelled: the session cancelled the task, either as its owner or on behalf of the user. taskReassigned: the session gave the task to another one; dispatchId is the assignment that ended. taskExpired: the task, which the session assigned, passed its deadline. messageExpired: the session did not read the message in time. meetingEnded. stanceNeeded: the draft waits for the stance of this session. stanceMissing: others have not endorsed this session's draft yet. stanceTaken: the session took the stance on this session's draft. \"\": a notice stored by a host of version 0.23.0 or older, only its text is known",
+                "description": "sessionDone: the session finished its turn, or went offline (notifyWhenIdle). taskNotAccepted: the session has not accepted the task in time. taskCancelled: the session cancelled the task, either as its owner or on behalf of the user. taskReassigned: the session gave the task to another one; dispatchId is the assignment that ended. taskExpired: the task, which the session assigned, passed its deadline. messageExpired: the session did not read the message in time. meetingEnded. stanceNeeded: the draft waits for the stance of this session. stanceMissing: others have not endorsed this session's draft yet. stanceTaken: the session took the stance on this session's draft. stall: the host asks a silent session for a sign of life, or says that the user stopped a command of it. \"\": a notice stored by a host of version 0.23.0 or older, only its text is known",
                 "type": "string",
                 "enum": [
                   "sessionDone",
@@ -422,6 +481,7 @@
                   "stanceNeeded",
                   "stanceMissing",
                   "stanceTaken",
+                  "stall",
                   ""
                 ]
               },

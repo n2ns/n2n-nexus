@@ -49,6 +49,8 @@ type linkRequest struct {
 	WatchTurns     json.RawMessage `json:"watchTurns"`
 	WatchApprovals json.RawMessage `json:"watchApprovals"`
 	Approve        json.RawMessage `json:"approve"`
+	WatchStalls    json.RawMessage `json:"watchStalls"`
+	AnswerStall    json.RawMessage `json:"answerStall"`
 	Relays         bool            `json:"relays"`
 	Paired         json.RawMessage `json:"paired"`
 	// Tools asks for the body of GET /api/tools.
@@ -104,6 +106,21 @@ func (s *Server) SetTaskWatch(fn TaskWatchFunc) {
 
 // WatchFunc starts a snapshot and delta subscription without filters.
 type WatchFunc func(*Watch) (func(), error)
+
+// AnswerStallFunc takes the user's choice about a stalled session and returns the status and body.
+type AnswerStallFunc func(stall, action string) (int, any)
+
+func (s *Server) SetStallWatch(fn WatchFunc) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.watchStalls = fn
+}
+
+func (s *Server) SetAnswerStall(fn AnswerStallFunc) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.answerStall = fn
+}
 
 // ApproveFunc answers a pending request and returns the status and body.
 type ApproveFunc func(approval string, allow bool, message string, answers map[string]string) (int, any)
@@ -173,6 +190,7 @@ type Link struct {
 	calls         *CallConnection
 	stopTurns     func()
 	stopApprovals func()
+	stopStalls    func()
 	stopTasks     func()
 	requests      sync.WaitGroup
 	// mu: no request begins once Close waits for them.
@@ -323,6 +341,13 @@ func (l *Link) Receive(raw []byte) error {
 		l.subscribe(req.ID, req.WatchApprovals, "approvalDelta", fn, &l.stopApprovals)
 	case req.Approve != nil:
 		l.approve(req.ID, req.Approve)
+	case req.WatchStalls != nil:
+		s.mu.RLock()
+		fn := s.watchStalls
+		s.mu.RUnlock()
+		l.subscribe(req.ID, req.WatchStalls, "stallDelta", fn, &l.stopStalls)
+	case req.AnswerStall != nil:
+		l.answerStall(req.ID, req.AnswerStall)
 	case req.Hook != nil:
 		var hook struct {
 			Client string `json:"client"`
@@ -360,7 +385,7 @@ func (l *Link) Receive(raw []byte) error {
 	case req.Data != nil:
 		l.data(req.ID, req.Data)
 	default:
-		l.send(linkAnswer{req.ID, http.StatusBadRequest, errorBody("Expected one of hook, call, data, watchPeers, watchTasks, watchMeetings, watchCalls, callAction, watchChat, watchTurns, watchApprovals, approve, relays, paired, tools and beat")})
+		l.send(linkAnswer{req.ID, http.StatusBadRequest, errorBody("Expected one of hook, call, data, watchPeers, watchTasks, watchMeetings, watchCalls, callAction, watchChat, watchTurns, watchApprovals, approve, watchStalls, answerStall, relays, paired, tools and beat")})
 	}
 	return nil
 }
@@ -420,6 +445,28 @@ func (l *Link) approve(id int64, raw json.RawMessage) {
 		return
 	}
 	status, body := fn(req.Approval, *req.Allow, req.Message, req.Answers)
+	l.push(linkAnswer{id, status, body})
+}
+
+func (l *Link) answerStall(id int64, raw json.RawMessage) {
+	var req struct {
+		Stall  string `json:"stall"`
+		Action string `json:"action"`
+	}
+	strict := json.NewDecoder(bytes.NewReader(raw))
+	strict.DisallowUnknownFields()
+	if strict.Decode(&req) != nil || req.Stall == "" || req.Action == "" {
+		l.push(linkAnswer{id, 400, errorBody("Invalid stall answer")})
+		return
+	}
+	l.s.mu.RLock()
+	fn := l.s.answerStall
+	l.s.mu.RUnlock()
+	if fn == nil {
+		l.push(linkAnswer{id, 501, errorBody("Stalls unavailable")})
+		return
+	}
+	status, body := fn(req.Stall, req.Action)
 	l.push(linkAnswer{id, status, body})
 }
 
@@ -525,6 +572,9 @@ func (l *Link) Close() {
 	}
 	if l.stopApprovals != nil {
 		l.stopApprovals()
+	}
+	if l.stopStalls != nil {
+		l.stopStalls()
 	}
 	l.requests.Wait()
 	l.s.opts.Modules.Leave(l.watcher)
