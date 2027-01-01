@@ -123,8 +123,8 @@ func (a *conversationStore) endTurn(id, text, outcome, role string, now time.Tim
 		INSERT INTO session_turns (session_id, started_at, turn_id, ended_at, outcome, text, meeting_role) VALUES (?1, '', ?2, ?3, ?4, ?5, ?6)
 		ON CONFLICT (session_id) DO UPDATE SET turn_id = ?2, ended_at = ?3, outcome = ?4, text = ?5, meeting_role = ?6,
 			prior_turn = CASE
-				WHEN ?6 != 'member' OR turn_id = '' THEN NULL
-				WHEN meeting_role = 'member' THEN prior_turn
+				WHEN ?6 = '' OR turn_id = '' THEN NULL
+				WHEN meeting_role != '' THEN prior_turn
 				ELSE json_object('id',turn_id,'endedAt',ended_at,'outcome',outcome,'text',text,
 				                 'sent',json(sent),'meetingRole',meeting_role) END,
 			sent = CASE started_at WHEN '' THEN '[]' ELSE (SELECT json_group_array(id) FROM (

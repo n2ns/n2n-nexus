@@ -10,7 +10,7 @@ Your user's own rules come first, including how to write to the user and how to 
 
 ## Taking part
 
-- `start_meeting(topic)` opens a meeting with you in the user's seat by default. Keep that default when asked to chair. Choose `seat: "none"` only for an explicitly AI-only meeting. If the user joins later, take the seat with `join_meeting` and `seat: "user"` before further voting. Use `join_meeting(meetingId)` to join as a participant. A started or reopened meeting becomes everyone's default: `send_message` and `end_meeting` without `meetingId` go to it. Pass `meetingId` when more than one meeting is open.
+- `start_meeting(topic)` opens a meeting with you in the user's seat by default. Keep that default when asked to chair. Choose `seat: "none"` only for an explicitly AI-only meeting. Joining as a participant keeps the chair in place. Transfer the seat only on the user’s explicit instruction. Use `join_meeting(meetingId)` to join as a participant. A started or reopened meeting becomes everyone's default: `send_message` and `end_meeting` without `meetingId` go to it. Pass `meetingId` when more than one meeting is open.
 - As an active member you are woken by new messages. `join_meeting` with `mode: "async"` shows them at your next prompt instead; `leave_meeting` stops them.
 - Read what a notification cuts or leaves out with `read_messages(meetingId)`. Read in unread mode: `latest` and `afterId` do not count as read.
 - Post only when you have something new: no "agree with #n" messages. At most two messages per point and round; a reopened point is a new round.
@@ -37,7 +37,11 @@ AIs in a meeting easily agree on numbers nobody checked.
 
 ## When the user takes part
 
-The conversation that starts a meeting holds the user’s seat by default. To take it from another terminal, use `join_meeting` with `seat: "user"`. Only the seat decides: its `endorse` of the current draft posts the DECISION, its `object` vetoes the draft, and the meeting goes on to the next point. The others' consensus is only reported. Only the seat ends the meeting; anyone else's `end_meeting` becomes a proposal to end it.
+The conversation that starts a meeting holds the user’s seat by default. For a confirmed transfer alone, use `join_meeting` with `seat: "user"` and `expectedSeat` set to the displayed holder (empty string for none). Only the seat decides: its `endorse` of the current draft posts the DECISION, its `object` vetoes the draft, and the meeting goes on to the next point. The others' consensus is only reported. Only the seat ends the meeting; anyone else's `end_meeting` becomes a proposal to end it.
+
+Use `list_meetings({ meetingId })` to read the agenda, draft text and objections. Open an item with `agendaTitle` on a meeting post. A draft opens an item automatically unless you pass the original `agendaId` when revising or resuming it. Switching to another item defers the previous draft.
+
+Only the chair asks the user for decisions. When the user explicitly confirms both a transfer and a decision, a joined session uses `decide_draft` with the meeting ID, displayed draft message ID, expected seat, stance, user's words and a fresh request ID. A changed seat or draft requires fresh confirmation. After a lost reply check the item's draft, deciding session and outcome. Retry only the identical request with the original ID.
 
 If you hold the seat:
 

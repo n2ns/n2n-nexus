@@ -39,8 +39,9 @@ type Deps struct {
 
 // Core holds the core tools.
 type Core struct {
-	d     Deps
-	tasks taskWatches
+	d        Deps
+	tasks    taskWatches
+	meetings meetingWatches
 }
 
 // New returns the core tools.
@@ -76,6 +77,7 @@ func (c *Core) Register(srv *api.Server) {
 	srv.Register("reopen_meeting", api.Tool(meetingIDArgs{}, c.reopenMeeting))
 	srv.Register("join_meeting", api.Tool(joinMeetingArgs{Mode: "active"}, c.joinMeeting))
 	srv.Register("leave_meeting", api.Tool(meetingIDArgs{}, c.leaveMeeting))
+	srv.Register("decide_draft", api.Tool(decisionArgs{}, c.decideDraft))
 	srv.Register("stance", api.Tool(stanceArgs{}, c.stance))
 	// Tasks
 	srv.Register("create_task", api.Tool(createTaskArgs{}, c.createTask))
@@ -85,6 +87,8 @@ func (c *Core) Register(srv *api.Server) {
 	srv.Register("cancel_task", api.Tool(taskIDArgs{}, c.cancelTask))
 	c.d.Store.OnTaskChange(c.tasksChanged)
 	srv.SetTaskWatch(c.watchTasks)
+	c.d.Store.OnMeetingChange(c.meetingsChanged)
+	srv.SetMeetingWatch(c.watchMeetings)
 }
 
 // tx runs fn in one transaction of the call.

@@ -304,11 +304,13 @@ func (c *Core) reopenMeeting(call api.Call, a meetingIDArgs) (any, error) {
 // list_meetings
 
 type listMeetingsArgs struct {
-	Status string `json:"status"`
-	Limit  int    `json:"limit"`
+	MeetingID string `json:"meetingId"`
+	Status    string `json:"status"`
+	Limit     int    `json:"limit"`
 }
 
 type meetingSummary struct {
+	Agenda        *[]agendaItem   `json:"agenda,omitempty"`
 	ID            string          `json:"id"`
 	Topic         string          `json:"topic"`
 	Status        string          `json:"status"`
@@ -333,9 +335,10 @@ type meetingSummary struct {
 // proposalSummary is a meeting's current draft: its number, author, the
 // version of its approver list and its approvals.
 type proposalSummary struct {
-	MessageID        int64  `json:"messageId"`
-	Author           string `json:"author"`
-	ApproversVersion int64  `json:"approversVersion"`
+	Text             *string `json:"text,omitempty"`
+	MessageID        int64   `json:"messageId"`
+	Author           string  `json:"author"`
+	ApproversVersion int64   `json:"approversVersion"`
 	approvals
 }
 
@@ -390,9 +393,9 @@ func (c *Core) listMeetings(call api.Call, a listMeetingsArgs) (any, error) {
 				(SELECT COUNT(*) FROM decisions WHERE meeting_id = m.id),
 				(SELECT COALESCE(SUM(wakes), 0) FROM meeting_members WHERE meeting_id = m.id)
 			FROM meetings m
-			WHERE ? = '' OR m.status = ?
+			WHERE (? = '' OR m.status = ?) AND (? = '' OR m.id = ?)
 			ORDER BY m.created_at DESC, m.rowid DESC
-			LIMIT ?`, a.Status, a.Status, a.Limit)
+			LIMIT ?`, a.Status, a.Status, a.MeetingID, a.MeetingID, a.Limit)
 		meetings, err = store.Append(meetings, rows, err, func(rows *sql.Rows) (meetingSummary, error) {
 			var m meetingSummary
 			var participants string
@@ -420,7 +423,21 @@ func (c *Core) listMeetings(call api.Call, a listMeetingsArgs) (any, error) {
 				if p.approvals, err = loadApprovals(tx, meetings[i].ID, d.row, true); err != nil {
 					return err
 				}
+				if a.MeetingID != "" {
+					p.Text = &d.text
+				}
 				meetings[i].Proposal = p
+			}
+			if a.MeetingID != "" {
+				var current int64
+				if meetings[i].Status == "active" {
+					current = d.seq
+				}
+				items, err := loadAgenda(tx, a.MeetingID, current)
+				if err != nil {
+					return err
+				}
+				meetings[i].Agenda = &items
 			}
 		}
 		active, err = defaultMeetingID(tx)
@@ -440,9 +457,10 @@ func (c *Core) listMeetings(call api.Call, a listMeetingsArgs) (any, error) {
 // join_meeting, leave_meeting
 
 type joinMeetingArgs struct {
-	MeetingID string `json:"meetingId"`
-	Mode      string `json:"mode"`
-	Approver  string `json:"approver"`
+	ExpectedSeat *string `json:"expectedSeat"`
+	MeetingID    string  `json:"meetingId"`
+	Mode         string  `json:"mode"`
+	Approver     string  `json:"approver"`
 	// Since is "beginning", "latest" or a message number in the meeting; nil keeps the read cursor.
 	Since json.RawMessage `json:"since"`
 	// Seat "user": the caller takes the user's seat.
@@ -465,6 +483,18 @@ func (c *Core) joinMeeting(call api.Call, a joinMeetingArgs) (any, error) {
 		}
 		if m.status != "active" {
 			return api.Errorf("Meeting '%s' is %s, cannot join.", a.MeetingID, m.status)
+		}
+		if a.ExpectedSeat != nil {
+			if a.Seat != "user" {
+				return api.Errorf("expectedSeat requires seat user.")
+			}
+			seat, err := seatOf(tx, a.MeetingID)
+			if err != nil {
+				return err
+			}
+			if seat != *a.ExpectedSeat {
+				return api.Errorf("The seat changed. Refresh the meeting before taking the seat.")
+			}
 		}
 		newest, err := sourceOf(a.MeetingID).maxID(tx)
 		if err != nil {

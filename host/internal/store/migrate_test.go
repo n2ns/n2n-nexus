@@ -686,3 +686,21 @@ func TestMigrationKeepsOrdinaryTurns(t *testing.T) {
 		t.Fatalf("ordinary turn after migration: %q, %v", text, err)
 	}
 }
+
+func TestMigrationKeepsPendingDraft(t *testing.T) {
+	dir := historicalDatabase(t, 36,
+		`INSERT INTO meetings (id,topic,status,active_order,initiator,participants,created_at,current_proposal_id)
+   VALUES ('m','topic','active',1,'a','[]','now',42)`,
+		`INSERT INTO meeting_messages(id,meeting_id,seq,sender,text,category,timestamp)
+   VALUES (41,'m',1,'a','idea','PROPOSAL','t'), (42,'m',2,'a','Title'||char(10)||'Body','PROPOSAL','t')`)
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	assertLatestVersion(t, s)
+	var n int
+	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM meeting_agenda WHERE meeting_id='m' AND id=2 AND draft_id=2 AND title='Title' AND outcome IS NULL`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("pending draft: %d, %v", n, err)
+	}
+}

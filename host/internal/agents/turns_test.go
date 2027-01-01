@@ -220,6 +220,8 @@ func TestMeetingHeldStopPreservesQuestion(t *testing.T) {
 	eq(t, question.Text, "Keep this change?")
 	eq(t, question.MeetingRole, "")
 	eq(t, next().TurnDelta.Turn.MeetingRole, "member")
+	// After a seat transfer a meeting reply must still preserve the private question.
+	h.exec("UPDATE meetings SET seat_member_id='claude:r' WHERE id='m'")
 	h.postInMeeting("m", "codex:s", "more")
 	h.openHook("claude", texts0BackgroundWait(), "r").wait(t)
 	h.hook("claude", "Stop", "r", said("Another reply"))
@@ -227,7 +229,7 @@ func TestMeetingHeldStopPreservesQuestion(t *testing.T) {
 	first, next := openTurnStream(t, h)
 	eq(t, len(first.Body.Turns), 1)
 	eq(t, first.Body.Turns[0].Text, "Another reply")
-	eq(t, first.Body.Turns[0].MeetingRole, "member")
+	eq(t, first.Body.Turns[0].MeetingRole, "seat")
 	eq(t, len(first.Body.PriorTurns), 1)
 	eq(t, first.Body.PriorTurns[0].ID, question.ID)
 	eq(t, first.Body.PriorTurns[0].Text, question.Text)

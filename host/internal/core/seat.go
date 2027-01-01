@@ -31,6 +31,17 @@ func seatOf(tx *sql.Tx, meetingID string) (string, error) {
 // takeSeat gives the meeting's seat to who and posts the change; it reports
 // whether it posted (not when who holds the seat already).
 func (c *Core) takeSeat(tx *sql.Tx, meetingID string, who api.Identity) (bool, error) {
+	moved, err := c.moveSeat(tx, meetingID, who)
+	if err != nil || !moved {
+		return moved, err
+	}
+	// Who counts for the AI consensus changed with the seat.
+	_, _, err = c.checkConsensus(tx, meetingID, who.ID)
+	return true, err
+}
+
+// A transfer immediately followed by a user decision needs no intermediate consensus notice.
+func (c *Core) moveSeat(tx *sql.Tx, meetingID string, who api.Identity) (bool, error) {
 	if who.Kind != api.IdentitySession {
 		return false, api.Errorf("The user's seat is taken by a conversation with the n2n-nexus hooks; this call acts as adapter instance %s.", who.ID)
 	}
@@ -64,9 +75,7 @@ func (c *Core) takeSeat(tx *sql.Tx, meetingID string, who api.Identity) (bool, e
 	if err := c.recordEvent(tx, who.ID, "meeting.seat", meetingID, map[string]any{"from": old}); err != nil {
 		return false, err
 	}
-	// Who counts for the AI consensus changed with the seat.
-	_, _, err = c.checkConsensus(tx, meetingID, who.ID)
-	return true, err
+	return true, nil
 }
 
 // memberLabel is how host messages name a member: "name (id)" with the name

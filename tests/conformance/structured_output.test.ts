@@ -96,7 +96,14 @@ describe("tool results", () => {
         await call("read_messages", { meetingId: seated.meetingId }, "peer");
         const seatDraft = await call("send_message", { meetingId: seated.meetingId, message: "point", draft: true }, "peer");
         await call("read_messages", { meetingId: seated.meetingId });
-        await call("stance", { meetingId: seated.meetingId, messageId: seatDraft.currentProposalId, stance: "endorse" });
+        const view = await call("list_meetings", { meetingId: seated.meetingId });
+        expect(view.meetings).toMatchObject([{ proposal: { text: "point" }, agenda: [{ status: "current" }] }]);
+        const decision = {
+            meetingId: seated.meetingId, messageId: seatDraft.currentProposalId, expectedSeat: "codex:me",
+            stance: "endorse", note: "yes", requestId: "confirmed"
+        };
+        expect(await call("decide_draft", { ...decision, expectedSeat: "codex:peer" })).toMatchObject({ ok: false, seat: "codex:me" });
+        expect(await call("decide_draft", decision)).toMatchObject({ ok: true, resultId: expect.any(Number) });
         await call("list_meetings", {});
         await refused("end_meeting", { meetingId: seated.meetingId, summary: "done" }, "peer");
         const seatedEnd = await call("end_meeting", { meetingId: seated.meetingId });

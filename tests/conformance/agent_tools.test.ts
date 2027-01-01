@@ -355,6 +355,7 @@ describe("direct-message tools: sub-agents", () => {
             const calls: [string, Record<string, unknown>][] = [
                 ["send_message", { message: "from the sub-agent" }], ["send_message", { meetingId, message: "from the sub-agent" }],
                 ["read_messages", {}], ["read_messages", { meetingId }], ["stance", { meetingId, messageId: 1, stance: "endorse" }],
+                ["decide_draft", { meetingId, messageId: 1, expectedSeat: "", stance: "endorse", requestId: "sub-agent" }],
                 ["start_meeting", { topic: "by the sub-agent" }], ["join_meeting", { meetingId }], ["leave_meeting", { meetingId }],
                 ["end_meeting", { meetingId }], ["archive_meeting", { meetingId }], ["reopen_meeting", { meetingId }]
             ];

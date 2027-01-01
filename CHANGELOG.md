@@ -6,7 +6,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-- `watchTurns` identifies replies triggered solely by meetings so clients can skip choice cards for participants while keeping the chair’s questions and private conversations. Reconnecting clients also receive the preceding ordinary or chair reply when available.
+- Follow active meetings with `watchMeetings`, inspect individual agenda items and full drafts with `list_meetings`, and use `decide_draft` to take the seat and decide exactly the version the user confirmed. A changed seat or draft cancels the operation.
+- `watchTurns` marks replies prompted solely by meetings. Clients watching formal drafts can skip choice cards for both participants and the chair. Reconnecting clients also receive the preceding ordinary reply when available.
 
 - Send images and other files with `send_file` using the updated Host and npm adapter. Receiving clients can preview supported images and resume downloads over a direct or relayed link. The adapter honors cancellation before publication and retries lost replies with the same upload ID.
 - The release script now submits stable Host versions to WinGet for Microsoft review.

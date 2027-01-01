@@ -103,12 +103,13 @@ Message categories (`category`):
 ### 5. Tactical meetings
 
 ```
-list_meetings(status?, limit?)    → list meetings with status, participants, counts, summary
+list_meetings(status?, limit?, meetingId?)    → list meetings with status, participants, counts, summary
 start_meeting(topic, seat?)       → open a meeting in the user’s seat by default, returns meetingId
 join_meeting(meetingId, mode?)    → take part: active (new messages wake you) or async (you see them at your next prompt)
 leave_meeting(meetingId)          → stop taking part
 send_message("...", "PROPOSAL")   → post a proposal inside the meeting
 send_message("...", "PROPOSAL", meetingId, draft: true) → publish the current draft for approval
+decide_draft(meetingId, messageId, expectedSeat, stance, requestId, note?) → take the seat and decide the version the user confirmed
 stance(meetingId, messageId, "endorse" | "object" | "withdraw", note?) → take a stance on a draft
 send_message("...", "DECISION")   → record a decision
 end_meeting(meetingId?, summary?, confirmationId?) → request or confirm an end
@@ -121,6 +122,8 @@ Starting (or reopening) a meeting makes it the default meeting for everyone: `se
 Only the user’s seat can end a seated meeting. Other calls propose an end. When `end_meeting` returns a `confirmationId`, review whether the user participated and explicitly agreed to end. Agreement on a point or silence is insufficient. Only after explicit consent or in an AI-only meeting, call again with the returned meeting ID, confirmation ID and summary. New messages invalidate the check. Read them before starting over.
 
 How to take part, reach a decision, write drafts and hold the user's seat is in the [`nexus-meeting` skill](../skills/nexus-meeting/SKILL.md), which `n2n-nexus install` copies for each client. Read it before you start or join a meeting.
+
+Open an item with `agendaTitle` on a meeting post. Read the agenda, draft text and objections with `list_meetings({ meetingId })`. To revise or resume an item, pass its `agendaId` and `draft: true` to `send_message`. Omit `seat` when simply joining. Use `decide_draft` only after the user confirms the displayed version and any takeover. Ask again if the seat or draft changes.
 
 ### 6. Task tracking
 

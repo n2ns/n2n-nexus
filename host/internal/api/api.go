@@ -308,6 +308,7 @@ type Server struct {
 	hook           HookFunc
 	watchPeers     PeerWatchFunc
 	watchTasks     TaskWatchFunc
+	watchMeetings  WatchFunc
 	watchTurns     WatchFunc
 	watchApprovals WatchFunc
 	approve        ApproveFunc

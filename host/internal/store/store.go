@@ -32,7 +32,7 @@ var migrations embed.FS
 var runtimeSchema string
 
 // Recreate the in-memory schema even when database/sql replaces a connection.
-// Each connection also reports the changes for OnTaskChange, and no cancelled
+// Each connection also reports the changes for task and meeting watches, and no cancelled
 // request interrupts it (uninterrupted).
 type runtimeConnector struct {
 	driver.Connector
@@ -50,6 +50,9 @@ func (c runtimeConnector) Connect(ctx context.Context) (driver.Conn, error) {
 		return nil, fmt.Errorf("initialize session runtime: %w", err)
 	}
 	conn.RegisterPreUpdateHook(func(d sqlite.SQLitePreUpdateData) {
+		if fn := c.store.meetingChange.Load(); fn != nil && d.DatabaseName == "main" && (d.TableName == "meetings" || d.TableName == "meeting_messages") {
+			(*fn)()
+		}
 		if fn := c.store.taskChange.Load(); fn != nil && d.DatabaseName == "main" && taskTables[d.TableName] {
 			(*fn)()
 		}
@@ -62,13 +65,18 @@ const FileName = "nexus.db"
 
 // Store is the open database.
 type Store struct {
-	DataDir    string
-	DB         *sql.DB
-	taskChange atomic.Pointer[func()]
+	DataDir       string
+	DB            *sql.DB
+	taskChange    atomic.Pointer[func()]
+	meetingChange atomic.Pointer[func()]
 }
 
 // taskTables hold what list_tasks shows; agent_sessions has the present title of a task's owner.
 var taskTables = map[string]bool{"tasks": true, "task_dispatches": true, "agent_sessions": true}
+
+// OnMeetingChange reports writes affecting meeting heads under the same
+// transaction and nonblocking constraints as OnTaskChange.
+func (s *Store) OnMeetingChange(fn func()) { s.meetingChange.Store(&fn) }
 
 // OnTaskChange calls fn for every row written to taskTables, also by a foreign
 // key action. fn runs within the write, before its transaction ends: it must

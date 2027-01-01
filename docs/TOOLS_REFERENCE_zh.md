@@ -8,10 +8,10 @@
 
 ## 约定
 
-- 每个成功的结果都返回两份：一份是 `structuredContent`（JSON 对象），另一份是放在文本块里的同一段 JSON，供只读取文本的客户端使用。返回数据的工具（`search_projects`、`get_global_topology`、`get_project`、`read_messages`、`list_events`、`get_global_strategy`、`list_global_docs`、`get_global_doc`、`list_meetings`、`stance`、`get_task`、`list_tasks`、`peers`、`read`、`set_profile`、`assign_task`、`report_task`、`read_handoff`）还会提供 `outputSchema`；只返回确认的工具不提供，以保持 `tools/list` 精简。结果的结构就是 `contract/tools.json` 里的 `outputSchema` 条目；host 用它们校验每一个结果。
+- 每个成功的结果都返回两份：一份是 `structuredContent`（JSON 对象），另一份是放在文本块里的同一段 JSON，供只读取文本的客户端使用。返回数据的工具（`search_projects`、`get_global_topology`、`get_project`、`read_messages`、`list_events`、`get_global_strategy`、`list_global_docs`、`get_global_doc`、`list_meetings`、`stance`、`decide_draft`、`get_task`、`list_tasks`、`peers`、`read`、`set_profile`、`assign_task`、`report_task`、`read_handoff`）还会提供 `outputSchema`；只返回确认的工具不提供，以保持 `tools/list` 精简。结果的结构就是 `contract/tools.json` 里的 `outputSchema` 条目；host 用它们校验每一个结果。
 - 调用按对话限流，没装 hooks 时按实例（默认每秒 20 次，突发 60 次；对应 host `settings.json` 中的 `rateLimit` 和 `rateBurst`）。超出限制的调用会失败并返回 "Rate limit exceeded ... retry after Ns"；等待该时长后重试。
 - 每个工具都有供客户端界面显示的 `title`（例如 "Delete Project"）。
-- 每个工具都带有 MCP annotations：`readOnlyHint`、`destructiveHint`、`idempotentHint` 和 `openWorldHint: false`（所有工具都只作用于 host）。按照 MCP 的定义，只有更新完全是追加时，工具才算非破坏性。读取类工具标为只读。`start_meeting`、`join_meeting`、`create_task`、`send_message`、`send`、`reply` 和 `broadcast` 只追加数据，是非破坏性的（`join_meeting` 也是幂等的）；`update_task` 也标为非破坏性且幂等；`assign_task` 和 `report_task` 虽然会改变任务状态，也标为非破坏性，让交接工作和回报与发私信一样不需要额外确认。`set_profile`、`sync_project_assets`、`update_project`、`rename_project`、`sync_global_doc`、`update_global_strategy`、`end_meeting`、`archive_meeting`、`reopen_meeting`、`leave_meeting`、`stance`、`cancel_task`、`host_maintenance` 和 `host_delete_project` 会改写或删除已有状态，标为破坏性，以便客户端请求确认。`read_messages` 和 `read` 不是只读的，因为它们会推进调用方自己的未读状态；但它们是非破坏性的，因为不改变任何共享数据。
+- 每个工具都带有 MCP annotations：`readOnlyHint`、`destructiveHint`、`idempotentHint` 和 `openWorldHint: false`（所有工具都只作用于 host）。按照 MCP 的定义，只有更新完全是追加时，工具才算非破坏性。读取类工具标为只读。`start_meeting`、`join_meeting`、`create_task`、`send_message`、`send`、`reply` 和 `broadcast` 只追加数据，是非破坏性的（`join_meeting` 也是幂等的）；`update_task` 也标为非破坏性且幂等；`assign_task` 和 `report_task` 虽然会改变任务状态，也标为非破坏性，让交接工作和回报与发私信一样不需要额外确认。`set_profile`、`sync_project_assets`、`update_project`、`rename_project`、`sync_global_doc`、`update_global_strategy`、`end_meeting`、`archive_meeting`、`reopen_meeting`、`leave_meeting`、`stance`、`decide_draft`、`cancel_task`、`host_maintenance` 和 `host_delete_project` 会改写或删除已有状态，标为破坏性，以便客户端请求确认。`read_messages` 和 `read` 不是只读的，因为它们会推进调用方自己的未读状态；但它们是非破坏性的，因为不改变任何共享数据。
 - 每个适配器都有一个实例 ID（`NEXUS_INSTANCE_ID`、`--id`，默认是 `mcp-<hostname>-<工作目录的哈希>-<IDE 名>`，其中主机名与 `Profile` 里的相同（macOS 上是系统设置里的电脑名，其他系统是去掉 `.local` 的主机名），哈希也包含 WSL 发行版名，因为同一台 Windows 上的发行版共用它的主机名；IDE 名是 MCP 客户端名，取自请求的 `io.modelcontextprotocol/clientInfo`，2025 代的客户端则取自 `initialize`）。同一个 IDE 在同一个工作区里重启后它保持不变，而同一个工作区里的两个 IDE 仍然互相区分。适配器在每次调用中都以 `instanceId` 带上它。同一个 IDE 在同一个工作区里的多个对话共用它，所以装了 n2n-nexus hooks 时，聊天和会议工具改为识别对话本身（见下一条）；没装 hooks 的客户端按实例识别，这时没有 `instanceId` 的 `read_messages` 会失败。
 - 结果里会出现两种 ID：对话的会话 ID（`claude:<id>`、`codex:<id>`、`pi:<id>` 或 `antigravity:<id>`）和适配器实例 ID（`mcp-…`）。直接消息工具（`peers`、`send`、`read`、`reply`、`broadcast`、`set_profile`、`go_offline`）使用会话 ID。聊天和会议在装了 hooks 时使用调用方对话的会话 ID，否则使用实例 ID：`send_message` / `read_messages` 的发送方和 `from`、未读游标、会议的 `initiator` 和 `participants`、`meeting.*` 事件的 `actor`；结果里的 `identity`（`session` 或 `instance`）说明是哪一种。这里的会话 ID 可以用于 `send`，实例 ID 不能。某个实例在最近 30 分钟内识别出过对话、而这次调用识别不出时，调用会失败并提示重试，而不会改用该实例共用的游标。其他事件和全局文档的 `updatedBy` 仍是实例 ID。
 - 结果和通知文本里的所有时间（`lastActive`、`lastActiveAt`、`createdAt`、`timestamp`、`lastUpdated`、`startTime`、`endTime`、`joinedAt`、`lastWokenAt`、`created_at`、`updated_at`，以及消息标题行和会议导出）都是 host 的本地时间，带 UTC 偏移，例如 `2026-12-20T01:51:12.829+07:00`；不使用 UTC。会议 ID 和任务 ID 里的时间也是 host 的本地时间。清单里不是时间戳的 `lastUpdated` 按写入时的原样返回。
@@ -172,7 +172,7 @@
 
 送达。收件方的 hooks 提醒新消息时带上完整正文：每条列出的消息夹在 `--- Message <id> from <发送方> (<会话 ID>) at <时间> ---`（广播为 `--- Broadcast <广播 ID> from <发送方> (<会话 ID>) at <时间>, sent to <every online session | the online sessions working in <project>> ---`）和 `--- End of message <id> ---` 之间，前面是它回复的消息（回复广播时为 `This answers your broadcast <广播 ID>.`），后面是怎么回复它。一条通知里所有正文合计截到 5000 个字符（`notifyTextChars`）；被截断的消息会标出来，`read` 返回它的全文。通知只陈述事实：发送方、正文、要不要回复、怎么回复（Claude Code 会话还给出工具全名 `mcp__n2n-nexus__reply`）；收件方可以为一条消息做什么，由它的用户自己的指令决定，例如 `install` 写进客户端用户级指令文件 的那段。完整显示的消息在提醒让一轮继续或开始时（本轮即将结束、空闲）标为已读，无需回复的消息随提示词显示时也标为已读。其他消息仍为未读，直到用 `reply` 回复或用 `read` 读取：随提示词显示、需要回复的消息，以及工具调用后显示的所有消息，因为客户端不指明子代理时，那段上下文可能只到了子代理（pi 除外：pi 没有共用会话的子代理，也跳过嵌套调用，所以工具调用后完整显示、无需回复的私信，例如任务回报，标为已读，不再拦住本轮）；这类消息在本轮结束时照样拦住一次；被 Stop 续上的一轮结束时什么也不拦，只在工具调用后显示过、此时仍未读的消息，由后台等待再完整提醒一次。每条消息只列出一次；它一直未读时，之后的通知只计数。`expectsReply: false` 的消息会标上 `(no reply needed)`，派工私信除外：它的结尾说明要用 `report_task` 回报，`reply` 只用来向派工方提问。消息全都无需回复的通知不会要求回复；含派工私信的通知不再附“这些消息无需回复”的说明。已加入的会议的新消息也这样送达，每条带正文（见 [`join_meeting`](#join_meeting)）。
 
-子代理。Claude Code 和 Codex 会指明工具事件发生在哪个子代理里（hook 输入的 `agent_id`），Codex 的工具调用还带上它的线程（`_meta` 的 `threadId`，对话本身的调用里它等于 `sessionId`）。Antigravity 的子代理是一个独立的对话，它的 hook 输入和工具调用会把另一个对话写成根对话（`rootConversationId`、`antigravity.google/root_conversation_id`：这一串子代理最初由哪个对话启动；独立的对话写的是它自己）：它的 hook 事件不转发，所以它不会成为会话，也不会出现在 `peers` 里；它的工具调用按这个根对话的子代理处理。子代理的工具调用后不显示任何提醒：直接消息和会议新消息留给对话自己的下一个事件，仍算新消息。子代理调用 `read` 和 `reply` 会被拒绝，错误说明直接消息是发给启动它的那个对话的，消息保持未读。发文件和以对话身份行事的聊天及会议工具（`send_file`、`send_message`、读未读消息的 `read_messages`、`stance`、`start_meeting`、`end_meeting`、`archive_meeting`、`reopen_meeting`、`join_meeting` 和 `leave_meeting`）同样拒绝子代理；子代理仍可以读历史（带 `latest` 或 `afterId` 的 `read_messages`）。其余工具对子代理和对对话一样可用。客户端不指明子代理时，工具调用后显示过的消息按上文保持未读。
+子代理。Claude Code 和 Codex 会指明工具事件发生在哪个子代理里（hook 输入的 `agent_id`），Codex 的工具调用还带上它的线程（`_meta` 的 `threadId`，对话本身的调用里它等于 `sessionId`）。Antigravity 的子代理是一个独立的对话，它的 hook 输入和工具调用会把另一个对话写成根对话（`rootConversationId`、`antigravity.google/root_conversation_id`：这一串子代理最初由哪个对话启动；独立的对话写的是它自己）：它的 hook 事件不转发，所以它不会成为会话，也不会出现在 `peers` 里；它的工具调用按这个根对话的子代理处理。子代理的工具调用后不显示任何提醒：直接消息和会议新消息留给对话自己的下一个事件，仍算新消息。子代理调用 `read` 和 `reply` 会被拒绝，错误说明直接消息是发给启动它的那个对话的，消息保持未读。发文件和以对话身份行事的聊天及会议工具（`send_file`、`send_message`、读未读消息的 `read_messages`、`stance`、`decide_draft`、`start_meeting`、`end_meeting`、`archive_meeting`、`reopen_meeting`、`join_meeting` 和 `leave_meeting`）同样拒绝子代理；子代理仍可以读历史（带 `latest` 或 `afterId` 的 `read_messages`）。其余工具对子代理和对对话一样可用。客户端不指明子代理时，工具调用后显示过的消息按上文保持未读。
 
 Codex 会在聊天里显示被叫醒的那一轮的提示词和拦住一轮的 Stop 的理由，但不显示 hook 附加的上下文。所以在 Codex 对话里，这两处只用一行说明有什么新内容（几条消息、来自谁，哪个会议有几条消息，叫醒时还有几条通知）：叫醒不把任何内容标为已提醒，正文由它变成的那条提示词的 hook 上下文带来，视同由叫醒显示；拦住一轮的 Stop 让模型调用 `read`（会议用 `read_messages`），只直接显示通知，因为没有工具能返回通知。拦住一轮的 Stop 点到而模型没读的内容，在续上的一轮结束时由后台等待再送一次。随用户提示词和工具调用后的提醒与 Claude Code 相同。
 
@@ -264,6 +264,8 @@ HTTP 客户端：hooks 调用 `POST /api/hook`，请求体为 `{ client: "claude
 | `category` | string | 否 | `PROPOSAL`、`DECISION`、`UPDATE`、`CHAT` 或 `MEETING_START`（保留值；host 从不写入）之一。不传时消息没有分类。 |
 | `meetingId` | string | 否 | 目标会议。必须处于活跃状态。 |
 | `draft` | boolean | 否 | 把这条消息发布为会议的当前待决稿（只限会议；类别为 `PROPOSAL`）。见 [`stance`](#stance)。 |
+| `agendaTitle` | string | 否 | 明确传入 `meetingId`，用这条消息新建议题，标题 1–200 字。草案默认以首行为标题。 |
+| `agendaId` | integer | 否 | 修订或恢复未决议题。带 `meetingId` 和 `draft: true`，不传 `agendaTitle`。 |
 | `global` | boolean | 否 | 即使有活跃会议也发到全局聊天。不能与 `meetingId` 或 `draft` 同用。 |
 
 行为：
@@ -372,6 +374,7 @@ HTTP 客户端：hooks 调用 `POST /api/hook`，请求体为 `{ client: "claude
 | --- | --- | --- | --- | --- |
 | `status` | string | 否 |  | `active`、`closed` 或 `archived`。 |
 | `limit` | integer | 否 | `20` | 最多返回的会议数（1–200）。 |
+| `meetingId` | string | 否 |  | 只看这一场，同时返回 `agenda` 和当前 `proposal.text` 全文。 |
 
 行为：
 
@@ -379,6 +382,7 @@ HTTP 客户端：hooks 调用 `POST /api/hook`，请求体为 `{ client: "claude
 - `endReason` 为 `consensus`（由 [`stance`](#stance) 自动结案）、`manual`（`end_meeting`）、`expired`（连续 `meetingRetentionDays` 天没有发言，被 host 的清理关闭）或 null。`proposal` 是当前待决稿，没有时为 null：`{ messageId, author, approversVersion, required, endorsed, waiting, objections: [{ id, note }], seat }`。
 - `participants` 是发起者和所有发过言的对话或适配器实例（host 自己以 `n2n-nexus` 发的消息不计入）；`members` 是加入了且没有离开的成员：`[{ id, name, title, machine, backfilled, mode, approver, status, joinedAt, wakes, lastWokenAt }]`，`name`、`title`、`machine` 是会话加入时的样子（适配器实例为 null；升级数据库时补填的 `backfilled` 为 true），`status` 是会话现在的状态（会话结束或过期时为 `offline`；适配器实例或已被清理的会话为 null）。`wakes` 统计这个会议引起的叫醒和拦住结束的次数，按成员和按会议各一个；它只用于展示，不会因此结束会议。
 - 用 `read_messages(meetingId)` 读取会议的消息。
+- 每个议题有开题消息号 `id`、标题 `title` 和状态 `status`。未起草为 `open`，当前稿为 `current`，搁置为 `deferred`，通过为 `approved`，否决为 `rejected`。`draftId` 指最新草案。已决定的有 `decidedBy` 和 `resultId`，用 `read_messages({ meetingId, afterId: resultId - 1, count: 1 })` 查原文。旧会只补入升级时仍待决的当前稿。
 
 ### `start_meeting`
 
@@ -441,6 +445,7 @@ HTTP 客户端：hooks 调用 `POST /api/hook`，请求体为 `{ client: "claude
 | `approver` | string | 否 | active 为 `required`，async 为 `optional` | 形成决议时是否必须得到你的认可。 |
 | `since` | `beginning`、`latest` 或整数 | 否 | 首次加入和 `leave_meeting` 之后再加入为 `latest` | 这个会议的 `read_messages` 从哪里开始读：从第一条、从最新一条之后，或从该编号之后（`0` 即从头）。仍是成员时再次加入不给 `since` 会保留你的游标。 |
 | `seat` | string | 否 |  | `user`：你坐上用户席位（见[用户席位](#用户席位)）。 |
+| `expectedSeat` | string | 否 |  | 只接手时配合 `seat: "user"` 传入原持席者编号，无席位传空串。若已改变，整次加入失败。 |
 
 行为：
 
@@ -483,6 +488,12 @@ HTTP 客户端：hooks 调用 `POST /api/hook`，请求体为 `{ client: "claude
 - 没有用户席位时，当前稿至少有 2 名必需认可人、他们全部认可、且没有任何人反对（适配器实例的反对同样阻止）时，会议以共识结案：`n2n-nexus` 发一条带草案原文的 `DECISION`，会议以 `endReason: consensus` 关闭，其他成员收到结束通知，通知里写明草案编号和决议的消息编号。必需认可人少于 2 名时，只能用 `end_meeting` 结束。
 - 结果：`{ ok, meetingId, messageId, stance, currentProposalId, counted, approvals: { required, endorsed, waiting, objections: [{ id, note }], seat }, decided, decisionId?, unread?, message? }`。`approvals.seat` 是用户席位的 `{ id, stance, note }`，没有席位时为 null；席位不出现在其他列表里。适配器实例的 `counted` 为 false；`waiting` 是还没有任何表态的必需认可人；这次表态让会议结案时 `decided` 为 true。
 - 有草案的会议安静超过 `stanceReminderMinutes`（host `settings.json`，默认 10）、且有必需认可人还没表态时，每人被提醒一次，作者收到一份缺谁的汇总。提醒从不结束会议。
+
+### `decide_draft`
+
+已加入的会话在用户明确确认所见版本及接手主持后调用。传入 `meetingId`、草案消息号 `messageId`、原持席者 `expectedSeat`（无人时为空串）、`stance`（`endorse` 通过或 `object` 否决）、用户原话 `note`（否决必填）和随机 `requestId`（1–128 字符）。同意前用未读模式读完新发言。单纯参会用 `join_meeting`，手机可用 `mode: "async", approver: "optional"`，不带 `seat`。
+
+成功返回 `ok: true`、会议号、草案号、表态、`seat` 及 `resultId`。席位或草案已变则不写入，返回 `ok: false`、`seat` 和 `currentProposalId`（无稿为 null），刷新后重新确认。断线后同一会话可用完全相同的请求取回原成功结果。也可在议题中核对 `draftId`、`decidedBy` 和状态。普通表态不能证明用户已决定。
 
 ### 用户席位
 

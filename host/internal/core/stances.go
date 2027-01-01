@@ -258,6 +258,9 @@ func (c *Core) decideByConsensus(tx *sql.Tx, meetingID, byID string) (bool, erro
 	if err != nil {
 		return false, err
 	}
+	if err := resolveAgenda(tx, meetingID, d.seq, decision, consensusSender, "endorse"); err != nil {
+		return false, err
+	}
 	// The summary goes into the members' closing notice: the meeting is closed, so its news is not announced.
 	summary := fmt.Sprintf("decided by consensus on draft #%d (the DECISION is message #%d)", d.seq, decision)
 	if err := c.closeMeeting(tx, meetingID, summary, "consensus"); err != nil {
@@ -313,7 +316,7 @@ func (c *Core) afterMeetingChange(meetingID, byID string, posted, closed bool) {
 // seatDecides applies the seat's stance on the current draft d: endorse posts
 // the DECISION (the draft's text, with the objections still open), object
 // posts the veto; either way the meeting has no current draft afterwards. It
-// returns the DECISION's number, 0 for a veto.
+// returns the message number of the decision or veto.
 func (c *Core) seatDecides(tx *sql.Tx, meetingID string, seat api.Identity, d draftRow, stance, note string) (int64, error) {
 	texts := c.d.Contract.Hook.Texts
 	var decision int64
@@ -345,11 +348,11 @@ func (c *Core) seatDecides(tx *sql.Tx, meetingID string, seat api.Identity, d dr
 			return 0, err
 		}
 	} else {
-		veto, err := c.addMeetingMessage(tx, meetingID, consensusSender, fmt.Sprintf(texts.SeatVeto, d.seq, who, note), "UPDATE")
+		decision, err = c.addMeetingMessage(tx, meetingID, consensusSender, fmt.Sprintf(texts.SeatVeto, d.seq, who, note), "UPDATE")
 		if err != nil {
 			return 0, err
 		}
-		if err := c.readForCaller(tx, meetingID, seat.ID, veto); err != nil {
+		if err := c.readForCaller(tx, meetingID, seat.ID, decision); err != nil {
 			return 0, err
 		}
 	}
@@ -357,6 +360,9 @@ func (c *Core) seatDecides(tx *sql.Tx, meetingID string, seat api.Identity, d dr
 		return 0, err
 	}
 	if _, err := tx.Exec(`DELETE FROM meeting_approvers WHERE meeting_id = ?`, meetingID); err != nil {
+		return 0, err
+	}
+	if err := resolveAgenda(tx, meetingID, d.seq, decision, seat.ID, stance); err != nil {
 		return 0, err
 	}
 	return decision, c.recordEvent(tx, seat.ID, "meeting.seat_"+stance, meetingID, map[string]any{"draft": d.seq})

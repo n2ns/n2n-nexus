@@ -48,9 +48,11 @@ func (c *Core) identity(call api.Call, tool string) (api.Identity, error) {
 // send_message
 
 type sendMessageArgs struct {
-	Message   string `json:"message"`
-	Category  string `json:"category"`
-	MeetingID string `json:"meetingId"`
+	AgendaTitle string `json:"agendaTitle"`
+	AgendaID    int64  `json:"agendaId"`
+	Message     string `json:"message"`
+	Category    string `json:"category"`
+	MeetingID   string `json:"meetingId"`
 	// Draft publishes the message as the meeting's current draft (a PROPOSAL).
 	Draft bool `json:"draft"`
 	// Global posts to the global chat even while a meeting is active.
@@ -62,6 +64,17 @@ func (c *Core) sendMessage(call api.Call, a sendMessageArgs) (any, error) {
 	id, err := c.identity(call, "send_message")
 	if err != nil {
 		return nil, err
+	}
+	if a.AgendaTitle != "" || a.AgendaID != 0 {
+		if a.MeetingID == "" || a.AgendaID != 0 && (!a.Draft || a.AgendaTitle != "") {
+			return nil, api.Errorf("Use meetingId with agendaTitle for a new item or agendaId with draft for a revision.")
+		}
+		if a.AgendaTitle != "" {
+			a.AgendaTitle = strings.TrimSpace(a.AgendaTitle)
+			if a.AgendaTitle == "" {
+				return nil, api.Errorf("An agenda title cannot be blank.")
+			}
+		}
 	}
 	if a.Global && (a.MeetingID != "" || a.Draft) {
 		return nil, api.Errorf("global posts to the global chat: leave out meetingId and draft, or global.")
@@ -138,6 +151,9 @@ func (c *Core) postToMeeting(tx *sql.Tx, id api.Identity, a sendMessageArgs, rea
 	}
 	messageID, err := c.addMeetingMessage(tx, a.MeetingID, id.ID, text, a.Category)
 	if err != nil {
+		return nil, err
+	}
+	if err := recordAgenda(tx, a, messageID); err != nil {
 		return nil, err
 	}
 	result := map[string]any{"ok": true, "sentTo": "meeting", "meetingId": a.MeetingID, "messageId": messageID,

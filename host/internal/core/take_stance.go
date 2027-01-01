@@ -27,7 +27,9 @@ type stanceOutcome struct {
 	refused        map[string]any
 	unreadAttached []unreadMessage
 	unreadMessage  string
-	// decisionID is the DECISION the seat's endorsement posted, 0 for none.
+	// confirmed is set only after decide_draft has matched the seat and draft.
+	confirmed bool
+	// decisionID is the DECISION number, or the veto message for decide_draft.
 	decisionID int64
 }
 
@@ -51,19 +53,7 @@ func (c *Core) stance(call api.Call, a stanceArgs) (any, error) {
 	if out.refused != nil {
 		return confirmable(out.refused, dispatch), nil
 	}
-	if c.isSession(out.author) && out.author != who.ID {
-		name := who.Name
-		if name == "" {
-			name = who.ID
-		}
-		suffix := ""
-		if note != "" {
-			suffix = ": " + note
-		}
-		c.d.Meetings.MeetingNotice(a.MeetingID, []string{out.author},
-			fmt.Sprintf(c.d.Contract.Hook.Texts.StanceNotice, name, stanceVerbs[a.Stance], a.MessageID, out.topic, a.MeetingID, suffix),
-			api.NoticeData{Type: api.NoticeStanceTaken, Draft: a.MessageID, Stance: a.Stance, Session: who.ID, Name: who.Name})
-	}
+	c.notifyStance(a, who, note, &out)
 	c.afterMeetingChange(a.MeetingID, who.ID, out.posted || out.decided, out.decided)
 	result := map[string]any{"ok": true, "meetingId": a.MeetingID, "messageId": a.MessageID, "stance": a.Stance,
 		"currentProposalId": out.currentID, "counted": who.Kind == api.IdentitySession, "approvals": out.appr, "decided": out.decided}
@@ -78,6 +68,22 @@ func (c *Core) stance(call api.Call, a stanceArgs) (any, error) {
 		result["unread"], result["message"] = out.unreadAttached, done+out.unreadMessage
 	}
 	return confirmable(result, dispatch), nil
+}
+
+func (c *Core) notifyStance(a stanceArgs, who api.Identity, note string, out *stanceOutcome) {
+	if c.isSession(out.author) && out.author != who.ID {
+		name := who.Name
+		if name == "" {
+			name = who.ID
+		}
+		suffix := ""
+		if note != "" {
+			suffix = ": " + note
+		}
+		c.d.Meetings.MeetingNotice(a.MeetingID, []string{out.author},
+			fmt.Sprintf(c.d.Contract.Hook.Texts.StanceNotice, name, stanceVerbs[a.Stance], a.MessageID, out.topic, a.MeetingID, suffix),
+			api.NoticeData{Type: api.NoticeStanceTaken, Draft: a.MessageID, Stance: a.Stance, Session: who.ID, Name: who.Name})
+	}
 }
 
 func (c *Core) takeStance(tx *sql.Tx, a stanceArgs, who api.Identity, note string, read api.MarkRead, out *stanceOutcome) error {
@@ -133,7 +139,11 @@ func (c *Core) takeStance(tx *sql.Tx, a stanceArgs, who api.Identity, note strin
 	if err != nil {
 		return err
 	}
-	if len(u.messages) > 0 {
+	if out.confirmed && len(u.messages) > 0 && a.Stance == "endorse" {
+		return api.Errorf("Read the unread meeting messages before approving this draft.")
+	}
+	// A confirmed veto leaves any unread discussion for the meeting page.
+	if !out.confirmed && len(u.messages) > 0 {
 		attached, unreadNoteText, err := c.attach(tx, u, read)
 		if err != nil {
 			return err
@@ -178,7 +188,11 @@ func (c *Core) resolveStance(tx *sql.Tx, a stanceArgs, who api.Identity, note st
 	current := ok && d.row == row
 	if isSeat && current && a.Stance != "withdraw" {
 		// The user decides the current draft: endorse makes it a decision, object voids it.
-		if out.decisionID, err = c.seatDecides(tx, a.MeetingID, who, d, a.Stance, note); err != nil {
+		result, err := c.seatDecides(tx, a.MeetingID, who, d, a.Stance, note)
+		if a.Stance == "endorse" || out.confirmed {
+			out.decisionID = result
+		}
+		if err != nil {
 			return err
 		}
 		if out.appr, err = loadApprovals(tx, a.MeetingID, row, false); err != nil {

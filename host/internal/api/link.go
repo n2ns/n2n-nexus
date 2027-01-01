@@ -42,6 +42,7 @@ type linkRequest struct {
 	Data           json.RawMessage `json:"data"`
 	WatchPeers     json.RawMessage `json:"watchPeers"`
 	WatchTasks     json.RawMessage `json:"watchTasks"`
+	WatchMeetings  json.RawMessage `json:"watchMeetings"`
 	WatchTurns     json.RawMessage `json:"watchTurns"`
 	WatchApprovals json.RawMessage `json:"watchApprovals"`
 	Approve        json.RawMessage `json:"approve"`
@@ -104,6 +105,12 @@ type WatchFunc func(*Watch) (func(), error)
 // ApproveFunc answers a pending request and returns the status and body.
 type ApproveFunc func(approval string, allow bool, message string, answers map[string]string) (int, any)
 
+func (s *Server) SetMeetingWatch(fn WatchFunc) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.watchMeetings = fn
+}
+
 func (s *Server) SetTurnWatch(fn WatchFunc) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -149,6 +156,7 @@ type Link struct {
 	queue         chan any
 	watcher       *modules.Watcher
 	stopPeers     func()
+	stopMeetings  func()
 	stopTurns     func()
 	stopApprovals func()
 	stopTasks     func()
@@ -259,6 +267,11 @@ func (l *Link) Receive(raw []byte) error {
 		})
 	case req.Paired != nil:
 		l.paired(req.ID, req.Paired)
+	case req.WatchMeetings != nil:
+		s.mu.RLock()
+		fn := s.watchMeetings
+		s.mu.RUnlock()
+		l.subscribe(req.ID, req.WatchMeetings, "meetingDelta", fn, &l.stopMeetings)
 	case req.WatchTurns != nil:
 		s.mu.RLock()
 		fn := s.watchTurns
@@ -308,7 +321,7 @@ func (l *Link) Receive(raw []byte) error {
 	case req.Data != nil:
 		l.data(req.ID, req.Data)
 	default:
-		l.send(linkAnswer{req.ID, http.StatusBadRequest, errorBody("Expected one of hook, call, data, watchPeers, watchTasks, watchTurns, watchApprovals, approve, relays, paired, tools and beat")})
+		l.send(linkAnswer{req.ID, http.StatusBadRequest, errorBody("Expected one of hook, call, data, watchPeers, watchTasks, watchMeetings, watchTurns, watchApprovals, approve, relays, paired, tools and beat")})
 	}
 	return nil
 }
@@ -458,6 +471,9 @@ func (l *Link) Close() {
 	}
 	if l.stopTasks != nil {
 		l.stopTasks()
+	}
+	if l.stopMeetings != nil {
+		l.stopMeetings()
 	}
 	if l.stopTurns != nil {
 		l.stopTurns()
