@@ -136,12 +136,16 @@ func (a *Agents) saveWork(w *workSpan, until int64) error {
 }
 
 // taskInHand notes from when to when a session has an assigned task. Work on it counts for the
-// project of the task when that is a repository some session works in.
-func taskInHand(tx *sql.Tx, task, dispatch, session string, accepted bool, now time.Time) error {
-	if accepted {
-		_, err := tx.Exec(`INSERT INTO task_spans(task_id,dispatch_id,session_id,project,started)
-			SELECT t.id,?1,?2,CASE WHEN EXISTS(SELECT 1 FROM agent_sessions s WHERE s.project=t.project) THEN t.project ELSE '' END,?3 FROM tasks t
-			WHERE t.id=?4 AND NOT EXISTS(SELECT 1 FROM task_spans WHERE dispatch_id=?1 AND ended IS NULL)`, dispatch, session, now.UnixMilli(), task)
+// project of the task when that is a repository some session works in. Without an acceptance it has
+// been in hand since the session got to see it.
+func taskInHand(tx *sql.Tx, dispatch, session string, accepted bool, now time.Time) error {
+	if _, err := tx.Exec(`INSERT INTO task_spans(task_id,dispatch_id,session_id,project,started)
+		SELECT t.id,d.id,?2,CASE WHEN EXISTS(SELECT 1 FROM agent_sessions s WHERE s.project=t.project) THEN t.project ELSE '' END,
+			CASE WHEN ?4 THEN ?3 ELSE COALESCE((SELECT CAST(ROUND(unixepoch(COALESCE(m.notified_at,m.read_at),'subsec')*1000) AS INTEGER)
+				FROM agent_messages m WHERE m.id=d.message_id),?3) END
+		FROM task_dispatches d JOIN tasks t ON t.id=d.task_id
+		WHERE d.id=?1 AND NOT EXISTS(SELECT 1 FROM task_spans WHERE dispatch_id=?1 AND (ended IS NULL OR NOT ?4))`,
+		dispatch, session, now.UnixMilli(), accepted); err != nil || accepted {
 		return err
 	}
 	_, err := tx.Exec("UPDATE task_spans SET ended=? WHERE dispatch_id=? AND ended IS NULL", now.UnixMilli(), dispatch)

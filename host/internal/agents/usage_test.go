@@ -145,6 +145,26 @@ func TestUsageOfTasks(t *testing.T) {
 	near(t, office.Usd, opus)
 }
 
+// A short task is often reported as done without having been accepted first.
+func TestUsageOfTaskNeverAccepted(t *testing.T) {
+	h := start(t)
+	h.hook("codex", "SessionStart", "lead", map[string]any{"project": "shop"})
+	h.hook("codex", "SessionStart", "w", map[string]any{"project": "shop"})
+	r := h.codex("lead", "assign_task", map[string]any{"to": "codex:w", "brief": "small", "project": "shop"})
+	eq(t, r.status, 200)
+	id := r.result["taskId"].(string)
+	h.at(time.Minute)
+	h.hook("codex", "UserPromptSubmit", "w")
+	h.at(4 * time.Minute)
+	eq(t, h.codex("w", "report_task", map[string]any{"taskId": id, "dispatchId": r.result["dispatchId"], "expectedRevision": 0, "status": "completed", "report": "done"}).status, 200)
+	h.at(5 * time.Minute)
+	h.hook("codex", "Stop", "w")
+	reported(h, "w", "shop", 2*time.Minute, 3*time.Minute, map[string]any{"client": "codex"})
+	sum := h.usage(api.UsageQuery{Tasks: []string{id}})["tasks"].(map[string]usageSum)[id]
+	eq(t, sum.Ms, (3 * time.Minute).Milliseconds())
+	near(t, sum.Usd, opus)
+}
+
 func TestUsageWithoutPriceAndBeforeTheStart(t *testing.T) {
 	h := start(t)
 	h.at(time.Hour)

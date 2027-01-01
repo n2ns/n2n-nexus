@@ -432,7 +432,7 @@ func (a *conversationStore) reportTask(sessionID string, args reportTaskArgs, no
 			return err
 		}
 		receipt.Applied = true
-		if err := taskInHand(tx, args.TaskID, args.DispatchID, sessionID, args.Status == "accepted", now); err != nil {
+		if err := taskInHand(tx, args.DispatchID, sessionID, args.Status == "accepted", now); err != nil {
 			return err
 		}
 		if err := recordRequest(); err != nil {
