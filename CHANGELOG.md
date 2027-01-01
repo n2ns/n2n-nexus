@@ -10,6 +10,7 @@ All notable changes to this project will be documented in this file.
 - The release script now submits stable Host versions to WinGet for Microsoft review.
 - Read and approve long Claude Code requests on the phone. File approvals for `send_file` show the file name without its directory. You can also stop tasks assigned on the computer from another device on the same Host.
 - `assign_task` compares new work with the unfinished tasks of the same project. Give the files it may change in `writes`. When another task writes the same files, nothing is sent until you have checked it and name it in `checkedTaskIds`. When the files are not given, sender and recipient both see the work that may touch the same files. The Host adds database migration 0034.
+- The `nexus-launch-worker` skill no longer asks a worker to rerun all checks before it merges, only those that the merged changes affect or that are missing or failed.
 
 ## [Host 0.25.0 / Client 0.25.0] - 2026-12-31
 
