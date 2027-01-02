@@ -2404,7 +2404,7 @@
     {
       "name": "call_user",
       "title": "Call User",
-      "description": "Put something to your user on their phone through n2n-nexus; whether it rings is set there. whenDone: true as soon as your user asks for a call once the work is done (做完打给我): call it right then, not at the end, and n2n-nexus tells the phone when you stop with the work done. done: true when that work is done and what still runs, such as a development server, does not belong to it. question before every stop at which you wait for your user to choose or decide: a decision only they can make, choices they asked you for so that they can pick (给我选项，我定), or a task sheet that waits for their go-ahead. Writing the choices only in your answer puts nothing on their phone. When there is something to choose from, give the choices in options too: your user taps one on the phone, and its exact words come back to you. When you wait only for their go-ahead, give confirm: true instead: the phone shows Ok, which comes back to you as 同意. Call it first, then end your turn with the same question: with options, write the numbered choices out in it; with confirm, end with one short question such as 对吗？ and no numbered choices. Having seen it is no answer: start nothing until they have decided. That they want it left for later (记入 TODO) is an answer: note it there and do not ask again. Not for progress or results, nor for a question whose answer you do not wait for. When a session you gave a task reports blocked, decide it yourself, and ask only what your user has to decide. One call per matter. In an assigned task report blocked with report_task instead; in a meeting the holder of the user's seat asks.",
+      "description": "Put something to your user on their phone through n2n-nexus; whether it rings is set there. When your user names a phone number, pass it in number for that phone alone. Otherwise omit number. whenDone: true as soon as your user asks for a call once the work is done (做完打给我): call it right then, not at the end, and n2n-nexus tells the phone when you stop with the work done. done: true when that work is done and what still runs, such as a development server, does not belong to it. question before every stop at which you wait for your user to choose or decide: a decision only they can make, choices they asked you for so that they can pick (给我选项，我定), or a task sheet that waits for their go-ahead. Writing the choices only in your answer puts nothing on their phone. When there is something to choose from, give the choices in options too: your user taps one on the phone, and its exact words come back to you. When you wait only for their go-ahead, give confirm: true instead: the phone shows Ok, which comes back to you as 同意. Call it first, then end your turn with the same question: with options, write the numbered choices out in it; with confirm, end with one short question such as 对吗？ and no numbered choices. Having seen it is no answer: start nothing until they have decided. That they want it left for later (记入 TODO) is an answer: note it there and do not ask again. Not for progress or results, nor for a question whose answer you do not wait for. When a session you gave a task reports blocked, decide it yourself, and ask only what your user has to decide. One call per matter. In an assigned task report blocked with report_task instead; in a meeting the holder of the user's seat asks.",
       "_meta": {
         "anthropic/alwaysLoad": true
       },
@@ -2417,6 +2417,11 @@
       "inputSchema": {
         "type": "object",
         "properties": {
+          "number": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{7}$",
+            "description": "With question or whenDone, the eight-digit extension shown on the phone to call. Omit to call the user on their phones. An unknown number fails. An offline phone keeps its calls for itself."
+          },
           "question": {
             "type": "string",
             "minLength": 1,
