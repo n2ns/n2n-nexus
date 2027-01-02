@@ -219,7 +219,7 @@ IPv6 discovery keeps the HTTP address family: a host bound to `::` on this machi
 ### Connect a phone and a relay
 
 1. Run `n2n-nexus-host pair` on the Host computer. Use `--root <directory>` for a specific running instance. Desktop Sixer can also display the QR code under **Settings → Connection → Connect a phone**. Only the Host needs to stay open.
-2. Enable LAN access on a trusted network. In Sixer on the phone, scan, paste the link, enter the six-digit code or select a discovered computer. The short code expires after ten minutes, one success or five wrong attempts. The phone checks the Host ID before saving. Use **Settings → Computers → Add a computer** to pair more.
+2. Enable LAN access on a trusted network. In Sixer on the phone, scan, paste the link, enter the six-digit code or select a discovered computer. The short code expires after ten minutes, one success or five wrong attempts. The phone checks the Host ID before saving. Use **Settings → Devices → Add a device** to pair more.
 3. For remote access, [deploy a relay you control](../relay/deploy/README.md). Register each Host on each relay’s admin page. Run `n2n-nexus-host relay pair` on the corresponding computer, supply its relay code on standard input and check `n2n-nexus-host relay status`. A relay-only Host can keep LAN access off.
 4. Run `n2n-nexus-host pair` again for a phone code that includes the relay. Selecting a discovered LAN address alone gives local access only. Away from home, enter the relay domain when prompted for the first short-code exchange. Keep the Host connected during redemption. The phone adds other Hosts from the relay’s list unless you removed them.
 
