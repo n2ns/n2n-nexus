@@ -45,6 +45,7 @@ func (a *Agents) follows(id, event string, f api.Frame) {
 func (a *Agents) LinkClosed(link int64) {
 	a.mu.Lock()
 	defer a.unlockAndNotifyPeers()
+	a.receipts.leave(link)
 	for id, list := range maps.Clone(a.delivery.dispatches) {
 		list = slices.DeleteFunc(slices.Clone(list), func(d *dispatch) bool { return d.link != link && a.frames[id].Link != link })
 		a.logErr("link closed", a.undeliver(id, list))

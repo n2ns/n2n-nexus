@@ -72,9 +72,8 @@ type Agents struct {
 	peers     peerWatches
 	events    eventQueue
 	stalls    stallState
-	// receipts: for a message that a link sent or asked about, what tells that link how it ends.
-	receipts map[string][]func(state string)
-	usage    usageState
+	receipts  receiptState
+	usage     usageState
 	// turns: the links that watch what sessions say at the end of a turn.
 	chat  map[*api.Watch]bool
 	turns map[*api.Watch]bool
@@ -106,7 +105,7 @@ func New(o Options) (*Agents, error) {
 		chat:          map[*api.Watch]bool{},
 		turns:         map[*api.Watch]bool{},
 		heldStop:      map[string]bool{},
-		receipts:      map[string][]func(string){},
+		receipts:      receiptState{},
 	}
 	a.approvals = newApprovalState(&a.o, &a.storage)
 	a.approvals.changed = a.approvalChanged

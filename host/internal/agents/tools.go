@@ -255,51 +255,6 @@ func (a *Agents) toolSend(c api.Call, args sendArgs) (any, error) {
 	return out, err
 }
 
-// followMessage tells the link that sent a message how it ends (receipt in contract/errors.json).
-func (a *Agents) followMessage(c api.Call, m sent) error {
-	follow := api.Follow(c.Ctx)
-	if follow == nil {
-		return nil
-	}
-	tell := func(state string) {
-		follow(map[string]any{"receipt": map[string]string{"messageId": m.MessageID, "state": state}})
-	}
-	state, err := a.messageState(m.MessageID)
-	if err != nil {
-		return err
-	}
-	if state != "waiting" {
-		tell(state)
-		return nil
-	}
-	if m.To.Status == "working" {
-		tell(state)
-	}
-	a.receipts[m.MessageID] = append(a.receipts[m.MessageID], tell)
-	return nil
-}
-
-// tellReceipts tells of the messages that have come to their end since (mu held).
-func (a *Agents) tellReceipts() error {
-	for id, links := range a.receipts {
-		state, err := a.messageState(id)
-		if err != nil {
-			return err
-		}
-		if state == "waiting" {
-			continue
-		}
-		delete(a.receipts, id)
-		if state == "unknown" {
-			continue
-		}
-		for _, tell := range links {
-			tell(state)
-		}
-	}
-	return nil
-}
-
 type broadcastArgs struct {
 	ReplyInWindow bool     `json:"replyInWindow"`
 	Said          *howSaid `json:"said"`

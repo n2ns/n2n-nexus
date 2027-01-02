@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 
@@ -41,7 +42,7 @@ func (a *Agents) messageState(id string) (string, error) {
 }
 
 // requestStates answers and follows the messages still waiting. Both happen under the lock, so no change is lost between them.
-func (a *Agents) requestStates(w *api.Watch, caller *api.Caller, ids []string) error {
+func (a *Agents) requestStates(ctx context.Context, w *api.Watch, caller *api.Caller, ids []string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	session, err := a.callerSession(api.Call{Caller: caller}, false)
@@ -57,7 +58,7 @@ func (a *Agents) requestStates(w *api.Watch, caller *api.Caller, ids []string) e
 	w.Snapshot(map[string]any{"requests": out})
 	for _, r := range out {
 		if r.Kind == "send" && r.State == "waiting" {
-			a.receipts[r.MessageID] = append(a.receipts[r.MessageID], func(state string) {
+			a.receipts.follow(r.MessageID, api.FrameOf(ctx).Link, func(state string) {
 				w.Delta(map[string]string{"messageId": r.MessageID, "state": state})
 			})
 		}

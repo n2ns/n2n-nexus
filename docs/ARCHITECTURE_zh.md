@@ -309,7 +309,7 @@ Go 模块是仓库根目录的 `nexus`，所以 host 直接嵌入 `contract/`。
 
 在连接上发送 `{ id, watchChat: { after } }`，首次从 0 开始。每页最多 16 条，保存后用 `through` 取下一页，直到 `more` 为假，原连接随后推送 `chatDelta.event`。断线后从本机已保存的最新序号补读，按 Host 和 `seq` 去重。Host 把聊天保留 3 天（`chatHistoryDays`），删除会话时一并删除其记录。游标过旧或超前会收到 `gap: true` 和仍可读取的记录。新手机从最近的若干条开始（`recent`），再用 `chatHistory` 按会话往前翻。协议见 `contract/errors.json`。
 
-**断线之后**。手机发出的内容按 `requestId` 存下，重发不会做两遍。手机重连后用 `requestState`（`host/internal/agents/request_state.go`）查这些请求怎么样了，Host 重启过也查得到；还在等的消息之后继续用 `receipt` 通知。手机发过 `accept` 后，满 2048 字节且压缩后更小的帧会压缩发送（`host/internal/api/recovery.go`）：用 raw DEFLATE 再转 Base64，因为中继只转发 JSON。文件分块不压。
+**断线之后**。手机发出的内容按 `requestId` 存下，重发不会做两遍。手机重连后用 `requestState`（`host/internal/agents/request_state.go`）查这些请求怎么样了，Host 重启过也查得到；还在等的消息之后继续用 `receipt` 通知。手机发过 `accept` 后，满 2048 字节且压缩后更小的帧会压缩发送（`host/internal/api/deflate.go`）：用 raw DEFLATE 再转 Base64，因为中继只转发 JSON。文件分块不压。
 
 **停下时说的话**。在连接上发一次 `{ id, watchTurns: {} }`，先收到每个 Claude Code、Codex、pi 和 Antigravity 会话最近一轮结束时说的话（`contract/errors.json` 的 `Turn`）。之后每有一轮结束收到 `{ turnDelta: { turn } }`，用户在那个会话说了新的话则收到 `{ turnDelta: { gone } }`。`host/internal/agents/turns.go` 把每个会话最近的回复存在 `session_turns` 里，host 重启后仍在。消息唤醒的新一轮结束前保留上一轮的回复。用户主动中断时不推送。每次拦下 Stop 续接消息前，先单独发布上一段回复。快照和增量中的 `sources` 列出观察到的全部来源，`received` 列出对应的私信和群发编号。没有记录到来源的轮次标为 `unknown`。回复里有链接指向本机的 PNG、JPEG、WebP 或 GIF 文件时，Stop hook（`src/cli/turn-images.ts`）会上传它们，最多 8 张，每张不超过 20 MiB，总共不超过 4 秒。Host 经附件存储发布，轮次用 `images` 列出。文件不存在、太大或来不及上传的也列出，但没有 `attachmentId`。
 

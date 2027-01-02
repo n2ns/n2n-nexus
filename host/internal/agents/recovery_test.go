@@ -141,3 +141,48 @@ func TestRequestStateAfterReconnect(t *testing.T) {
 	contains(t, ask(again), "send taken, send expired")
 	p.request("requestState", map[string]any{"caller": caller, "requestIds": []string{}}, 400)
 }
+
+// A link that has ended is told nothing more, and one that asks twice is told once.
+func TestReceiptsEndWithTheirLink(t *testing.T) {
+	h := start(t)
+	h.hook(direct, "SessionStart", "x")
+	prompt(h, "claude", "a", "Work")
+	caller := map[string]any{"client": direct, "sessionId": "x"}
+	ask := func(p *testPhone) {
+		p.request("requestState", map[string]any{"caller": caller, "requestIds": []string{"m"}}, 200)
+	}
+	following := func(want int) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			h.ag.mu.Lock()
+			n := 0
+			for _, links := range h.ag.receipts {
+				n += len(links)
+			}
+			h.ag.mu.Unlock()
+			if n == want {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%d links follow the message, want %d", n, want)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	p := dialPhone(t, h, "p", nil)
+	p.request("call", map[string]any{"tool": "send", "instanceId": "i", "caller": caller, "args": map[string]any{"to": "claude:a", "text": "Hello", "requestId": "m"}}, 200)
+	for range 3 {
+		p.conn.CloseNow()
+		following(0)
+		p = dialPhone(t, h, "p", nil)
+		ask(p)
+		ask(p)
+		following(1)
+	}
+	p.sync()
+	p.receipts = nil
+	prompt(h, "claude", "a", "More")
+	eq(t, strings.Join(p.sync().receipts, ","), "taken")
+	following(0)
+}

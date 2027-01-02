@@ -152,7 +152,7 @@ type ChatWatchFunc func(w *Watch, after, recent int64) (func(), error)
 type ChatHistoryFunc func(session string, before int64, limit int) (map[string]any, error)
 
 // RequestStateFunc answers with the state of earlier requests of a caller and then tells of changes.
-type RequestStateFunc func(w *Watch, caller *Caller, requestIDs []string) error
+type RequestStateFunc func(ctx context.Context, w *Watch, caller *Caller, requestIDs []string) error
 
 func (s *Server) SetRecovery(history ChatHistoryFunc, requests RequestStateFunc) {
 	s.mu.Lock()
@@ -380,7 +380,7 @@ func (l *Link) Receive(raw []byte) error {
 	case req.ChatHistory != nil:
 		l.history(req.ID, req.ChatHistory)
 	case req.RequestState != nil:
-		l.requestState(req.ID, req.RequestState)
+		l.requestState(ctx, req.ID, req.RequestState)
 	case req.Accept != nil:
 		l.accept(req.ID, req.Accept)
 	case req.WatchTurns != nil:
