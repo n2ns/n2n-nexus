@@ -37,21 +37,29 @@ func (t target) reaches(device, primary string) bool {
 
 func primaryPhone(q querier) (string, error) {
 	var id string
-	err := q.QueryRowContext(bg, "SELECT id FROM event_devices WHERE main=1").Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		err = nil
-	}
+	err := q.QueryRowContext(bg, "SELECT device FROM primary_phone").Scan(&id)
 	return id, err
 }
 
-// setPrimary makes the device the primary phone, or takes that from it. What rings on the one before can ring on
-// the next.
-func setPrimary(tx *sql.Tx, device string, primary bool) error {
-	before, err := primaryPhone(tx)
-	if err != nil || primary == (before == device) {
+// setPrimary makes the device the primary phone, or takes that from it. A choice made before the last change, such as
+// one that waited on a phone without a connection, changes nothing. What rings on the one before can ring on the next.
+func setPrimary(tx *sql.Tx, device string, r api.PrimaryPhone) error {
+	var before string
+	var revision int64
+	if err := tx.QueryRow("SELECT device,revision FROM primary_phone").Scan(&before, &revision); err != nil {
 		return err
 	}
-	if _, err := tx.Exec("UPDATE event_devices SET main=(id=? AND ?)", device, primary); err != nil {
+	if *r.Primary == (before == device) {
+		return nil
+	}
+	if *r.Revision != revision {
+		return errPrimaryChanged
+	}
+	if !*r.Primary {
+		device = ""
+	}
+	_, err := tx.Exec("UPDATE primary_phone SET device=?,revision=revision+1", device)
+	if err != nil {
 		return err
 	}
 	_, err = tx.Exec("UPDATE user_events SET in_call=0,rung=0 WHERE in_call=1 AND for_main=1 AND device='' AND NOT EXISTS(SELECT 1 FROM call_line WHERE state='answered')")

@@ -17,6 +17,11 @@ import (
 // atComputerFor: the user typed at a computer at most this long ago.
 const atComputerFor = 10 * time.Minute
 
+type primaryState struct {
+	Primary  bool  `json:"primary"`
+	Revision int64 `json:"revision"`
+}
+
 type eventDevice struct {
 	*api.Watch
 	id     string
@@ -25,7 +30,7 @@ type eventDevice struct {
 	// events, atComputer, primary and call are what the device was sent last.
 	events     map[string][]byte
 	atComputer bool
-	primary    bool
+	primary    primaryState
 	call       []byte
 }
 
@@ -160,6 +165,7 @@ func (a *Agents) updateEvents(joining *eventDevice) error {
 	views := map[*eventDevice]*eventView{}
 	var call []byte
 	var primary string
+	var revision int64
 	q.wake = nil
 	err := a.storage.tx(func(tx *sql.Tx) error {
 		if err := a.advanceEvents(tx, now); err != nil {
@@ -169,7 +175,7 @@ func (a *Agents) updateEvents(joining *eventDevice) error {
 		if err != nil {
 			return err
 		}
-		if primary, err = primaryPhone(tx); err != nil {
+		if err := tx.QueryRow("SELECT device,revision FROM primary_phone").Scan(&primary, &revision); err != nil {
 			return err
 		}
 		for _, d := range q.devices {
@@ -199,7 +205,7 @@ func (a *Agents) updateEvents(joining *eventDevice) error {
 		next.by(a.storage.typed.Add(atComputerFor).UnixMilli())
 	}
 	for d, v := range views {
-		d.send(v, call, atComputer, d.id == primary, d == joining)
+		d.send(v, call, atComputer, primaryState{d.id == primary, revision}, d == joining)
 	}
 	a.lookAgain(next, now)
 	a.waiters.wake(q.wake...)
@@ -259,7 +265,7 @@ func (d *eventDevice) view(tx *sql.Tx, list []*event, now int64, next *nextTime,
 }
 
 // send brings the device from what it was sent last to v.
-func (d *eventDevice) send(v *eventView, call []byte, atComputer, primary, joining bool) {
+func (d *eventDevice) send(v *eventView, call []byte, atComputer bool, primary primaryState, joining bool) {
 	body := map[string]any{}
 	if joining {
 		events := []json.RawMessage{}
@@ -325,6 +331,8 @@ var (
 	errCallConflict = eventRefusal{409, "This device has no such call, or the call is past that"}
 	errLineBusy     = eventRefusal{409, "line"}
 	errEventTaken   = eventRefusal{409, "taken"}
+	// The primary phone has changed since the user chose.
+	errPrimaryChanged = eventRefusal{409, "primary_changed"}
 )
 
 // doEvent carries out one request of a device and answers it before the others learn of it.
@@ -360,7 +368,7 @@ func (a *Agents) doEvent(d *eventDevice, r api.EventRequest, reply func(int, any
 	switch {
 	case errors.As(err, &refused):
 		body := map[string]any{"ok": false, "error": refused.reason}
-		if refused == errLineBusy || refused == errEventTaken {
+		if refused == errLineBusy || refused == errEventTaken || refused == errPrimaryChanged {
 			body["reason"] = refused.reason
 		}
 		reply(refused.status, body)

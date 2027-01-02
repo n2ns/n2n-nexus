@@ -1,8 +1,14 @@
 -- number: the phone number of the installation (phoneNumber in contract/errors.json), '' until it registers one.
--- main: the primary phone of this host, at most one.
 ALTER TABLE event_devices ADD COLUMN number TEXT NOT NULL DEFAULT '';
-ALTER TABLE event_devices ADD COLUMN main INTEGER NOT NULL DEFAULT 0;
 CREATE UNIQUE INDEX idx_event_devices_number ON event_devices(number) WHERE number!='';
+-- The primary phone of this host, '' for none. revision goes up with every change, so that a choice made before
+-- another one is refused when it arrives after it.
+CREATE TABLE primary_phone (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    device TEXT NOT NULL DEFAULT '',
+    revision INTEGER NOT NULL DEFAULT 0
+);
+INSERT INTO primary_phone(id) VALUES(1);
 -- The installation from which a direct client speaks as this session.
 CREATE TABLE phone_sessions (
     session_id TEXT PRIMARY KEY,

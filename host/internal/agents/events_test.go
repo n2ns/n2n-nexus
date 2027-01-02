@@ -22,7 +22,7 @@ type testPhone struct {
 	events     []event
 	call       *activeCall
 	atComputer bool
-	primary    bool
+	primary    primaryState
 	removed    map[string]string
 	repeated   []string
 	receipts   []string
@@ -33,7 +33,7 @@ type eventChange struct {
 	Removed        []struct{ ID, Reason string }
 	Repeat         []string
 	AtComputer     *bool
-	PrimaryPhone   *bool
+	PrimaryPhone   *primaryState
 	Call           json.RawMessage
 }
 

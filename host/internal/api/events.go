@@ -44,6 +44,13 @@ type CallAction struct {
 	EventIDs []string `json:"eventIds"`
 }
 
+// PrimaryPhone is whether the device is the primary phone of the host, and the revision of the choice: the one
+// that the host has, or with a request the one that the user saw when choosing.
+type PrimaryPhone struct {
+	Primary  *bool  `json:"primary"`
+	Revision *int64 `json:"revision"`
+}
+
 // EventRequest is one request of a device that watches the events. It is bound to its link, never to a
 // device ID in the request. One of its fields is set.
 type EventRequest struct {
@@ -53,7 +60,7 @@ type EventRequest struct {
 	Snooze *Snooze
 	Call   *CallAction
 	// Primary: this device becomes the primary phone of the host, or is it no longer.
-	Primary *bool
+	Primary *PrimaryPhone
 }
 
 type EventWatch struct {
@@ -172,7 +179,8 @@ func (l *Link) eventRequest(req linkRequest) {
 		r.Snooze = &Snooze{}
 		ok = strict(req.Snooze, r.Snooze) && r.Snooze.EventID != ""
 	case req.PrimaryPhone != nil:
-		ok = json.Unmarshal(req.PrimaryPhone, &r.Primary) == nil && r.Primary != nil
+		r.Primary = &PrimaryPhone{}
+		ok = strict(req.PrimaryPhone, r.Primary) && r.Primary.Primary != nil && r.Primary.Revision != nil
 	case req.CallAction != nil:
 		r.Call = &CallAction{}
 		ok = strict(req.CallAction, r.Call)

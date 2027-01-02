@@ -21,6 +21,12 @@ func twoPhones(t *testing.T, h *harness) (one, other *testPhone) {
 	return dialNumber(t, h, "one", oneNumber, nil), dialNumber(t, h, "other", otherNumber, nil)
 }
 
+// setPrimary sends the choice that the user made with what the phone shows now.
+func (p *testPhone) setPrimary(primary bool, status int) {
+	p.t.Helper()
+	p.request("primaryPhone", map[string]any{"primary": primary, "revision": p.primary.Revision}, status)
+}
+
 func (p *testPhone) away(h *harness) {
 	p.t.Helper()
 	h.ag.mu.Lock()
@@ -139,7 +145,7 @@ func TestMessagesOfTwoPhonesTogether(t *testing.T) {
 func TestPrimaryPhoneWithAComputer(t *testing.T) {
 	h := start(t)
 	one, other := twoPhones(t, h)
-	one.request("primaryPhone", true, 200)
+	one.sync().setPrimary(true, 200)
 	prompt(h, "claude", "a", "Work")
 	say(one, "x", "claude:a")
 	say(other, "y", "claude:a")
@@ -200,25 +206,26 @@ func TestTaskOfAPhone(t *testing.T) {
 func TestPrimaryPhone(t *testing.T) {
 	h := start(t)
 	one, other := twoPhones(t, h)
-	eq(t, one.primary, false)
+	eq(t, one.primary.Primary, false)
 	prompt(h, "claude", "a", "Work")
 	callUser(t, h, "claude", "a", ask("A?"), "sent")
 	// Without one it is for any phone.
 	eq(t, one.texts(), "A?")
 	eq(t, other.texts(), "A?")
-	one.request("primaryPhone", "yes", 400)
-	one.request("primaryPhone", true, 200)
-	eq(t, one.sync().primary, true)
+	one.request("primaryPhone", true, 400)
+	one.request("primaryPhone", map[string]any{"primary": true}, 400)
+	one.sync().setPrimary(true, 200)
+	eq(t, one.sync().primary.Primary, true)
 	eq(t, other.texts(), "")
 	id := one.only().ID
 	other.claims(id, 409)
 	one.act(200, "ringing", "callId", one.claim(200).ID)
 	// The next one goes on where the last one rang.
-	other.request("primaryPhone", true, 200)
+	other.sync().setPrimary(true, 200)
 	eq(t, one.texts(), "")
-	eq(t, one.primary, false)
+	eq(t, one.primary.Primary, false)
 	eq(t, one.call == nil, true)
-	eq(t, other.sync().primary, true)
+	eq(t, other.sync().primary.Primary, true)
 	other.claims(id, 200)
 	other.away(h)
 	h.restart()
@@ -228,16 +235,40 @@ func TestPrimaryPhone(t *testing.T) {
 	r := h.claude("b", "call_user", ask("B?"))
 	contains(t, r.result["note"].(string), testContract.Hook.Texts.CallNoPhone)
 	other = dialNumber(t, h, "other", otherNumber, nil)
-	eq(t, other.primary, true)
+	eq(t, other.primary.Primary, true)
 	eq(t, other.texts(), "A?|B?")
-	other.request("primaryPhone", false, 200)
+	other.sync().setPrimary(false, 200)
 	eq(t, one.texts(), "A?|B?")
+}
+
+// A choice that waited on a phone does not take the primary phone back from the one chosen since.
+func TestLatePrimaryChoice(t *testing.T) {
+	h := start(t)
+	one, other := twoPhones(t, h)
+	late := *one
+	one.setPrimary(true, 200)
+	eq(t, one.sync().primary, primaryState{true, 1})
+	// Sent again because its answer was lost, it is carried out.
+	late.setPrimary(true, 200)
+	eq(t, other.sync().primary, primaryState{false, 1})
+	before := one.primary
+	other.setPrimary(true, 200)
+	h.restart()
+	one, other = dialNumber(t, h, "one", oneNumber, nil), dialNumber(t, h, "other", otherNumber, nil)
+	now := one.primary
+	one.primary = before
+	one.setPrimary(true, 409)
+	one.primary = now
+	eq(t, other.sync().primary, primaryState{true, 2})
+	eq(t, one.sync().primary, primaryState{false, 2})
+	one.setPrimary(true, 200)
+	eq(t, other.sync().primary, primaryState{false, 3})
 }
 
 func TestWorkDoneOfAComputer(t *testing.T) {
 	h := start(t)
 	one, other := twoPhones(t, h)
-	other.request("primaryPhone", true, 200)
+	other.sync().setPrimary(true, 200)
 	prompt(h, "claude", "a", "Fix it and call me")
 	callUser(t, h, "claude", "a", whenDone, "registered")
 	h.hook("claude", "Stop", "a", finished("All fixed"))
@@ -249,7 +280,7 @@ func TestWorkDoneOfAComputer(t *testing.T) {
 func TestOneCallForThePrimaryPhone(t *testing.T) {
 	h := start(t)
 	one, other := twoPhones(t, h)
-	one.request("primaryPhone", true, 200)
+	one.sync().setPrimary(true, 200)
 	prompt(h, "claude", "a", "Fix it and call me")
 	callUser(t, h, "claude", "a", whenDone, "registered")
 	say(one, "x", "claude:a")
