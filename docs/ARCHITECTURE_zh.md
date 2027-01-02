@@ -322,7 +322,7 @@ Claude Code 和 Codex 随 `Stop` 带来这段话。pi 扩展从 `agent_end` 取�
 
 - 在 Claude Code 里按 Esc 不触发任何钩子，所以监控进程读对话记录：最后一条是用户打断时不催、不打电话。
 - 只打电话、不进列表的两种：审批已经等了 `stallQuietMs`（10 分钟；经守护进程的 Codex 对话在自己窗口里等审批或回答也算），以及额度用完：Claude Code 的 `StopFailure` 带 `rate_limit` 或 `billing_error`；Antigravity 的 `Stop` 因 `terminationReason: ERROR` 结束且额度已用完（`src/cli/quota.ts`）。后者还报出恢复时间，取自错误文字，文字里没写时取自 `agy usage --json`；五分钟内自己会恢复的不算。恢复时间相同的会话属于同一账号，所以 host 先等 20 秒收集窗口名，只打一次，恢复前不再打（`host/internal/agents/quota.go`）。账号本身从不读取或发送。
-- 一条命令跑满 `stallCommandMs`（15 分钟）时和没反应的会话一样响一次铃，成为一条 `command` 项。Claude Code 在 `PreToolUse` 里给出命令；转到后台继续跑的，到客户端的进程里去找。Codex 守护进程会列出命令（`thread/backgroundTerminals/list`）。用户不答复就什么都不停。
+- 一条命令跑满 `stallCommandMs`（15 分钟）时，这一轮在等的命令和没反应的会话一样响一次铃，后台命令只发横幅不响铃；都成为一条 `command` 项。Claude Code 在 `PreToolUse` 里给出命令；转到后台继续跑的，到客户端的进程里去找。Codex 守护进程会列出命令（`thread/backgroundTerminals/list`）。用户不答复就什么都不停。
 - 没反应：一轮进行中、`stallQuietMs` 内没有任何事件且没有命令在跑的会话，或者空闲但还欠一件已接受任务的报告的会话（每次派工只问一次）。空闲会话用一条通知叫它，送达后才算叫过。之后每再过一个 `stallQuietMs` 依次：打断卡住的那一步、重新打开原对话、打电话给用户并生成 `no_response` 项。监控进程做不到的步骤跳过；一轮进行中又够不着的会话直接打电话。会话一有事件（自动唤醒的输入不算），上述全部撤销。
 
 要在会话所在电脑上做的事由监控进程完成（`src/cli/stall-actions.ts`）：pulse 带上它能做什么（`can`），应答带回 `actions`，下一次请求带上 `results`。

@@ -201,6 +201,8 @@ func TestStalledBackgroundCommand(t *testing.T) {
 	h.hook("claude", "Stop", "a")
 	h.pulses("a", 0, 31*time.Minute, nil)
 	eq(t, len(h.stalls()), 1)
+	// The AI is not stopped by it, so it does not ring.
+	eq(t, h.count("SELECT COUNT(*) FROM call_items WHERE id LIKE 'stall:%' AND state = 'banner'"), 1)
 	h.pulses("a", 31*time.Minute, 31*time.Minute, map[string]any{"ended": []any{"t1"}})
 	eq(t, len(h.stalls()), 0)
 	eq(t, h.calls(), 0)
