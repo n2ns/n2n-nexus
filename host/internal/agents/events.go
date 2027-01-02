@@ -868,6 +868,12 @@ func (a *Agents) doEvent(d *eventDevice, r api.EventRequest, reply func(int, any
 			if err == nil && n == 0 {
 				err = errEventUnknown
 			}
+			if err != nil {
+				return err
+			}
+			// The user has dealt with it for now: no phone goes on ringing for it, and its session is told nothing.
+			_, err = tx.Exec(`UPDATE user_events SET in_call=0,rung=1,state=CASE state WHEN 'ringing' THEN 'received' ELSE state END
+				WHERE id=? AND (in_call=0 OR NOT EXISTS(SELECT 1 FROM call_line WHERE state='answered'))`, r.Later.EventID)
 			return err
 		case r.Call != nil:
 			if err := a.callAction(tx, d, *r.Call, now); err != nil {

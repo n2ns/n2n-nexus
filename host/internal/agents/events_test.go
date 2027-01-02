@@ -412,6 +412,25 @@ func TestRepeats(t *testing.T) {
 	repeated(50*time.Minute, 1)
 }
 
+// Later is no refusal: the phone stops, no other one rings, and the session is told nothing.
+func TestLaterWhileRinging(t *testing.T) {
+	h := start(t)
+	prompt(h, "claude", "a", "Work")
+	callUser(t, h, "claude", "a", ask("A?"), "sent")
+	p, other := dialPhone(t, h, "p", nil), dialPhone(t, h, "other", nil)
+	id := p.only().ID
+	p.act(200, "ringing", "callId", p.claim(200).ID)
+	p.request("later", map[string]any{"eventId": id, "minutes": 10}, 200)
+	eq(t, p.sync().call == nil, true)
+	eq(t, other.refused(), "taken")
+	eq(t, p.only().Open, true)
+	eq(t, h.notices("claude:a"), "")
+	h.at(10 * time.Minute)
+	eq(t, len(p.sync().repeated), 1)
+	eq(t, len(other.sync().repeated), 0)
+	p.claim(200)
+}
+
 // What a phone did not report as received comes again to it.
 func TestRepeatOfWhatWasNotReceived(t *testing.T) {
 	h := start(t)
