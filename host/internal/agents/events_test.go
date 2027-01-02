@@ -674,6 +674,39 @@ func TestReceiptOfAWakeThatFailed(t *testing.T) {
 	eq(t, state(), "taken")
 }
 
+// The copies of a broadcast share its ID: what one session has does not count for another.
+func TestStateOfABroadcastThatFailed(t *testing.T) {
+	h := start(t, listenWait(5*time.Second))
+	h.hook(direct, "SessionStart", "x")
+	h.hook("claude", "SessionStart", "a")
+	h.hook("claude", "SessionStart", "b")
+	p := dialPhone(t, h, "p", nil)
+	caller := map[string]any{"client": direct, "sessionId": "x"}
+	states := func() string {
+		t.Helper()
+		var body struct{ Requests []requestState }
+		if err := json.Unmarshal(p.request("requestState", map[string]any{"caller": caller, "requestIds": []string{"g"}}, 200), &body); err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, r := range body.Requests[0].Recipients {
+			out = append(out, r.Session+" "+r.State)
+		}
+		slices.Sort(out)
+		return strings.Join(out, ",")
+	}
+	a, b := h.openHook("claude", texts0BackgroundWait(), "a"), h.openHook("claude", texts0BackgroundWait(), "b")
+	h.untilStatus("claude:a", "listening")
+	h.untilStatus("claude:b", "listening")
+	p.request("call", map[string]any{"tool": "broadcast", "instanceId": "i", "caller": caller, "args": map[string]any{"text": "All", "requestId": "g"}}, 200)
+	toA, toB := a.wait(t), b.wait(t)
+	eq(t, states(), "claude:a waiting,claude:b waiting")
+	h.hook("claude", testContract.Hook.WakeResultEvent, "a", wakeResult(toA.str("dispatchId"), true))
+	eq(t, states(), "claude:a taken,claude:b waiting")
+	h.hook("claude", testContract.Hook.WakeResultEvent, "b", wakeResult(toB.str("dispatchId"), false))
+	eq(t, states(), "claude:a taken,claude:b waiting")
+}
+
 // Put off on one phone, an event is put off on all of them.
 func TestSnoozeHoldsForAllPhones(t *testing.T) {
 	h := start(t)
@@ -734,6 +767,26 @@ func TestRepeatLostWithTheLink(t *testing.T) {
 	p.conn.CloseNow()
 	p = dialPhone(t, h, "p", limits)
 	eq(t, len(p.sync().repeated), 0)
+}
+
+// What one phone puts off does not come to another that missed the repeat before.
+func TestLostRepeatOfWhatIsPutOff(t *testing.T) {
+	h := start(t)
+	prompt(h, "claude", "a", "Work")
+	callUser(t, h, "claude", "a", ask("A?"), "sent")
+	limits := map[string]any{"question": 10}
+	p, other := dialPhone(t, h, "p", limits), dialPhone(t, h, "other", limits)
+	id := p.only().ID
+	p.state(id, "received")
+	other.state(other.only().ID, "received")
+	h.at(10 * time.Minute)
+	eq(t, len(p.sync().repeated), 1)
+	p.state(id, "received")
+	other.conn.CloseNow()
+	p.act(200, "ringing", "callId", p.claim(200).ID)
+	p.request("snooze", map[string]any{"eventId": id, "minutes": 30}, 200)
+	h.at(11 * time.Minute)
+	eq(t, len(dialPhone(t, h, "other", limits).sync().repeated), 0)
 }
 
 // A computer that slept past the time of an answered call does not give it back to the phone.

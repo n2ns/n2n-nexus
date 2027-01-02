@@ -68,18 +68,18 @@ func (a *Agents) tellReceipts() error {
 	if err != nil {
 		return err
 	}
-	rows, err := a.storage.db().QueryContext(bg, "SELECT id,"+inboxState+" FROM agent_messages WHERE id IN (SELECT value FROM json_each(?))", string(raw))
-	type message struct{ id, state string }
+	rows, err := a.storage.db().QueryContext(bg, "SELECT id,to_id,"+inboxState+" FROM agent_messages WHERE id IN (SELECT value FROM json_each(?))", string(raw))
+	type message struct{ id, to, state string }
 	list, err := store.Append([]message{}, rows, err, func(rows *sql.Rows) (message, error) {
 		var m message
-		return m, rows.Scan(&m.id, &m.state)
+		return m, rows.Scan(&m.id, &m.to, &m.state)
 	})
 	if err != nil {
 		return err
 	}
 	states := map[string]string{}
 	for _, m := range list {
-		states[m.id] = a.settled(m.id, m.state)
+		states[m.id] = a.settled(m.to, m.id, m.state)
 	}
 	for id, links := range a.receipts {
 		state, known := states[id]

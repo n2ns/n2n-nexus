@@ -189,7 +189,7 @@ func repeats(tx *sql.Tx, d *eventDevice, list []*event, now int64, next *nextTim
 			if err := note(e.ID, "again", now, false); err != nil {
 				return nil, err
 			}
-		} else if lost, was := known[key{e.ID, "again"}]; joining && was && !lost.done {
+		} else if lost, was := known[key{e.ID, "again"}]; joining && was && !lost.done && until[e.ID] == 0 {
 			again = append(again, e.ID)
 		}
 	}

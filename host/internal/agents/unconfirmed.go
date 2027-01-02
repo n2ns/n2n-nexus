@@ -229,14 +229,9 @@ func (a *deliveryState) undoKept() error {
 	return nil
 }
 
-// undecided: a delivery with this message can still be undone.
-func (a *deliveryState) undecided(message string) bool {
-	for _, list := range a.dispatches {
-		if slices.ContainsFunc(list, func(d *dispatch) bool { return slices.Contains(d.messageIDs, message) }) {
-			return true
-		}
-	}
-	return false
+// undecided: the delivery of this message to the session can still be undone.
+func (a *deliveryState) undecided(session, message string) bool {
+	return slices.ContainsFunc(a.dispatches[session], func(d *dispatch) bool { return slices.Contains(d.messageIDs, message) })
 }
 
 func (a *deliveryState) takeDispatch(sessionID, dispatchID string) *dispatch {

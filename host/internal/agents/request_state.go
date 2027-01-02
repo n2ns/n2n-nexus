@@ -37,13 +37,14 @@ func (a *Agents) stateOf(query string, args ...any) (id, state string, err error
 }
 
 func (a *Agents) messageState(id string) (string, error) {
-	_, state, err := a.stateOf("SELECT id,"+inboxState+" FROM agent_messages WHERE id=?", id)
-	return a.settled(id, state), err
+	to, state, err := a.stateOf("SELECT to_id,"+inboxState+" FROM agent_messages WHERE id=?", id)
+	return a.settled(to, id, state), err
 }
 
 // settled: a delivery that its client has not confirmed can still be undone, and the message waits on (mu held).
-func (a *Agents) settled(id, state string) string {
-	if state == "taken" && a.delivery.undecided(id) {
+// session is the recipient: the copies of a broadcast share its ID.
+func (a *Agents) settled(session, id, state string) string {
+	if state == "taken" && a.delivery.undecided(session, id) {
 		return "waiting"
 	}
 	return state
@@ -81,8 +82,9 @@ func (a *Agents) requestState(session, requestID string) (requestState, error) {
 		return r, err
 	}
 	if r.MessageID != "" {
-		r.Kind, r.State = "send", a.settled(r.MessageID, r.State)
-		return r, nil
+		r.Kind = "send"
+		r.State, err = a.messageState(r.MessageID)
+		return r, err
 	}
 	if r.TaskID, r.State, err = a.stateOf("SELECT id,'accepted' FROM tasks WHERE creator_id=? AND request_id=?", session, requestID); err != nil {
 		return r, err
@@ -101,7 +103,7 @@ func (a *Agents) requestState(session, requestID string) (requestState, error) {
 		if err != nil {
 			return r, err
 		}
-		r.Recipients = append(r.Recipients, recipientState{to.ID, state})
+		r.Recipients = append(r.Recipients, recipientState{to.ID, a.settled(to.ID, receipt.ID, state)})
 	}
 	return r, nil
 }
