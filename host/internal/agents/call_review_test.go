@@ -6,15 +6,15 @@ import (
 	"time"
 )
 
-func ringing(p *testPhone) phoneView {
+// ringing rings for all that is in the list.
+func ringing(p *testPhone) *activeCall {
 	p.t.Helper()
-	c := p.action("claim", "busy", false, "merge", true).Call
-	return p.action("ringing", "callId", c.ID)
+	return p.act(200, "ringing", "callId", p.claim(200).ID)
 }
 
 func say(p *testPhone, id, to string) {
 	p.t.Helper()
-	p.send("call", map[string]any{"tool": "send", "instanceId": "i", "caller": map[string]any{"client": direct, "sessionId": id}, "args": map[string]any{"to": to, "text": "Hello"}}, 200)
+	p.request("call", map[string]any{"tool": "send", "instanceId": "i", "caller": map[string]any{"client": direct, "sessionId": id}, "args": map[string]any{"to": to, "text": "Hello"}}, 200)
 }
 
 // The result of the work it gave out has woken the session, which goes on with it while the host starts anew.
@@ -30,18 +30,18 @@ func TestRequestedCallAfterRestart(t *testing.T) {
 	h.hook("codex", "UserPromptSubmit", "lead")
 	eq(t, h.status("codex:lead"), "working")
 	h.restart()
-	p, _ := dialPhone(t, h, "p", false)
+	p := dialPhone(t, h, "p", nil)
 	h.at(2 * time.Minute)
-	p.send("callAction", noClaim, 409)
+	eq(t, p.texts(), "")
 	eq(t, h.count("SELECT COUNT(*) FROM call_done"), 1)
 	h.hook("codex", "PostToolUse", "lead")
 	h.hook("codex", "Stop", "lead", said("Checked"))
-	eq(t, p.action("claim", "busy", false).Call.Text, "Checked")
+	eq(t, p.texts(), "Checked")
 }
 
 func TestRequestedCallWhileDisconnected(t *testing.T) {
 	h := start(t)
-	p, _ := dialPhone(t, h, "p", false)
+	p := dialPhone(t, h, "p", nil)
 	offer := map[string]any{"monitor_id": "m"}
 	h.hook("codex", "SessionStart", "lead", offer)
 	h.hook("codex", "SessionPulse", "lead", offer)
@@ -56,192 +56,117 @@ func TestRequestedCallWhileDisconnected(t *testing.T) {
 	h.at(2 * time.Minute)
 	h.hook("codex", "PostToolUse", "worker")
 	eq(t, h.session("codex:lead").StaleFrom, "working")
-	p.send("callAction", noClaim, 409)
+	eq(t, p.texts(), "")
 	eq(t, h.count("SELECT COUNT(*) FROM call_done"), 1)
 	// It has really ended.
 	h.hook("codex", "SessionEnd", "lead")
 	h.restart()
-	p, _ = dialPhone(t, h, "p", false)
+	p = dialPhone(t, h, "p", nil)
 	h.at(4 * time.Minute)
-	eq(t, p.action("claim", "busy", false).Call.Text, testContract.Hook.Texts.CallSessionExited)
+	eq(t, p.texts(), testContract.Hook.Texts.CallSessionExited)
 }
 
 // The user answers at the computer while the phone rings.
 func TestAnsweredWhileRinging(t *testing.T) {
 	h := start(t)
-	p, _ := dialPhone(t, h, "p", false)
+	p := dialPhone(t, h, "p", nil)
 	prompt(h, "claude", "a", "Work")
 	prompt(h, "claude", "b", "Work")
-	h.at(11 * time.Minute)
-	callUser(t, h, "claude", "a", ask("A?"), "calling")
-	callUser(t, h, "claude", "b", ask("B?"), "calling")
+	callUser(t, h, "claude", "a", ask("A?"), "sent")
+	callUser(t, h, "claude", "b", ask("B?"), "sent")
 	h.hook("claude", "Stop", "a", finished("A?"))
-	eq(t, len(ringing(p).Call.Items), 2)
+	eq(t, len(ringing(p).Events), 2)
 	prompt(h, "claude", "a", "Yes")
-	v := p.action("presence", "busy", false)
-	eq(t, v.Call.State, "ringing")
-	eq(t, len(v.Call.Items), 1)
-	eq(t, v.Call.Session, "claude:b")
-	eq(t, v.Call.Text, "B?")
+	p.sync()
+	eq(t, p.call.State, "ringing")
+	eq(t, len(p.call.Events), 1)
+	eq(t, p.call.Events[0], p.only().ID)
 	prompt(h, "claude", "b", "Yes")
-	v = p.action("presence", "busy", false)
-	eq(t, v.Call == nil, true)
-	eq(t, len(v.Items), 0)
-	// It has rung: asked again, it is only to be read.
-	stopAsked(t, h, "a", "Hm", "A?")
-	callUser(t, h, "claude", "a", ask("A, then?"), "already_called")
-	h.at(time.Hour)
-	p.send("callAction", noClaim, 409)
+	eq(t, p.texts(), "")
+	eq(t, p.call == nil, true)
 }
 
-// An answered call goes on with all its matters.
-func TestAnsweredCallKeepsItems(t *testing.T) {
-	h := start(t)
-	p, _ := dialPhone(t, h, "p", false)
-	prompt(h, "claude", "a", "Work")
-	h.at(11 * time.Minute)
-	callUser(t, h, "claude", "a", ask("A?"), "calling")
-	c := ringing(p).Call
-	p.action("answered", "callId", c.ID)
-	prompt(h, "claude", "a", "Yes")
-	eq(t, len(p.action("presence", "busy", false).Call.Items), 1)
-	eq(t, len(p.action("ended", "callId", c.ID).Items), 0)
-}
-
-func TestQuotaBackWhileRinging(t *testing.T) {
-	for _, back := range []string{"works again", "time"} {
-		t.Run(back, func(t *testing.T) {
-			h := start(t)
-			p, _ := dialPhone(t, h, "p", false)
-			h.hook("antigravity", "UserPromptSubmit", "a", map[string]any{"background_prompt": true})
-			h.hook("antigravity", "Stop", "a", map[string]any{"ended_by": "error", "quota_resets_at": h.t0.Add(time.Minute).UTC().Format(time.RFC3339)})
-			h.at(30 * time.Second)
-			eq(t, len(ringing(p).Call.Items), 1)
-			if back == "time" {
-				h.at(61 * time.Second)
-			} else {
-				h.hook("antigravity", "UserPromptSubmit", "a", map[string]any{"background_prompt": true})
-				h.hook("antigravity", "Stop", "a", said("Done"))
-			}
-			v := p.action("presence", "busy", false)
-			eq(t, v.Call == nil, true)
-			eq(t, len(v.Items), 0)
-		})
-	}
-}
-
-func TestApprovalAnsweredWhileRinging(t *testing.T) {
+// An approval is there at once, and is no more wherever it is answered.
+func TestApprovalEvent(t *testing.T) {
 	for _, where := range []string{"phone", "computer"} {
 		t.Run(where, func(t *testing.T) {
 			h, l := working(t)
+			p := dialPhone(t, h, "p", nil)
 			h.hook("claude", "UserPromptSubmit", "s", map[string]any{"monitor_id": "m"})
 			h.hook("claude", "PreToolUse", "s", bash("t1", "a"))
 			h.openHook("claude", "PermissionRequest", "s", asks("permission", "Bash", "a"))
 			id := l.opened().ID
-			h.pulses("s", 0, 11*time.Minute, nil)
-			eq(t, h.calls(), 1)
-			p, _ := dialPhone(t, h, "p", false)
-			eq(t, len(ringing(p).Call.Items), 1)
+			e := p.only()
+			eq(t, e.ID, id)
+			eq(t, e.Type, approvalEvent)
+			eq(t, e.Open, true)
+			eq(t, e.Approval.Tool, "Bash")
+			ringing(p)
 			if where == "phone" {
 				eq(t, l.approve(id, `"allow":true`), 200)
 			} else {
 				h.hook("claude", "PostToolUse", "s", bash("t1", "a"))
 			}
-			v := p.action("presence", "busy", false)
-			eq(t, v.Call == nil, true)
-			eq(t, len(v.Items), 0)
+			eq(t, p.texts(), "")
+			eq(t, p.call == nil, true)
+			eq(t, p.removed[id], goneAnswered)
 		})
 	}
 }
 
-// The worker goes on while the phone rings about its blocked task.
-func TestBlockedTaskGoesOnWhileRinging(t *testing.T) {
-	h := start(t)
-	h.hook(direct, "SessionStart", "phone")
-	h.hook("codex", "SessionStart", "worker")
-	p, _ := dialPhone(t, h, "p", false)
-	a := h.direct("phone", "assign_task", map[string]any{"to": "codex:worker", "brief": "Check"})
-	report := func(rev int, status string) {
-		t.Helper()
-		eq(t, h.codex("worker", "report_task", map[string]any{"taskId": a.result["taskId"], "dispatchId": a.result["dispatchId"], "expectedRevision": rev, "status": status, "report": status}).status, 200)
-	}
-	report(0, "blocked")
-	ringing(p)
-	report(1, "completed")
-	v := p.action("presence", "busy", false)
-	eq(t, v.Call == nil, true)
-	eq(t, v.Items[0].State, "banner")
-	eq(t, v.Items[0].Reason, "completed")
+// The hook asks again under its ID after a restart of the host: it is the same event.
+func TestApprovalEventAfterRestart(t *testing.T) {
+	h := start(t, listenWait(5*time.Second))
+	prompt(h, "claude", "s", "Plan it")
+	p := dialPhone(t, h, "p", nil)
+	h.openHook("claude", "PermissionRequest", "s", asks("plan", "ExitPlanMode", "a"))
+	p.waitFor(1)
+	e := p.only()
+	eq(t, e.Type, planEvent)
+	p.act(200, "missed", "callId", p.claim(200).ID)
+	h.restart()
+	p = dialPhone(t, h, "p", nil)
+	eq(t, p.texts(), "")
+	h.openHook("claude", "PermissionRequest", "s", asks("plan", "ExitPlanMode", "a"))
+	p.waitFor(1)
+	eq(t, p.only().At, e.At)
+	eq(t, p.refused(), "taken")
 }
 
-// A computer's own voice client is no phone in the user's hand.
-func TestDesktopClientIsNoPhone(t *testing.T) {
-	for _, phone := range []bool{false, true} {
-		h := start(t)
-		h.hook(direct, "SessionStart", "x")
-		h.hook("claude", "SessionStart", "other")
-		p, _ := dialPhone(t, h, "p", false)
-		prompt(h, "claude", "a", "Work")
-		if phone {
-			say(p, "x", "claude:other")
-		} else {
-			h.direct("x", "send", map[string]any{"to": "claude:other", "text": "Hello"})
-			h.direct("x", "broadcast", map[string]any{"text": "Hello"})
-		}
-		callUser(t, h, "claude", "a", ask("A?"), "calling")
-		want := "waiting"
-		if phone {
-			want = "queued"
-		}
-		eq(t, p.action("presence", "busy", false).Items[0].State, want)
+// Codex tells only that it waits in its window.
+func TestWindowEvent(t *testing.T) {
+	h := start(t)
+	h.hook("codex", "SessionStart", "a", map[string]any{"monitor_id": "m"})
+	prompt(h, "codex", "a", "Work")
+	p := dialPhone(t, h, "p", nil)
+	pulse := func(awaiting bool) {
+		t.Helper()
+		h.hook("codex", "SessionPulse", "a", map[string]any{"monitor_id": "m", "terminals": []any{}, "awaiting": awaiting})
 	}
+	pulse(true)
+	e := p.only()
+	eq(t, e.Type, approvalEvent)
+	eq(t, e.Approval == nil, true)
+	pulse(true)
+	eq(t, p.only().At, e.At)
+	pulse(false)
+	eq(t, p.texts(), "")
+	eq(t, p.removed[e.ID], goneAnswered)
+	pulse(true)
+	eq(t, p.only().ID, e.ID)
 }
 
 func TestDesktopApprovalIsNoPhone(t *testing.T) {
 	for _, phone := range []bool{false, true} {
-		h, l := working(t)
-		if phone {
-			l.request(`"watchCalls":{"deviceId":"l","busy":false}`)
-			l.next()
-		}
+		h, _ := working(t)
+		prompt(h, "claude", "a", "Work")
+		p := dialPhone(t, h, "p", nil)
 		h.openHook("claude", "PermissionRequest", "s", asks("permission", "Bash", "a"))
-		id := l.opened().ID
-		prompt(h, "claude", "a", "Work")
-		eq(t, l.approve(id, `"allow":true`), 200)
-		callUser(t, h, "claude", "a", ask("A?"), "calling")
-		want := "waiting"
-		if phone {
-			want = "queued"
+		id := p.waitFor(1).events[0].ID
+		if status, _ := h.ag.approve(phone, id, true, "", nil); status != 200 {
+			t.Fatal(status)
 		}
-		p, _ := dialPhone(t, h, "p", false)
-		eq(t, p.action("presence", "busy", false).Items[0].State, want)
-	}
-}
-
-// An open page reports what it shows by itself: nobody has touched the phone.
-func TestSeenByItselfIsNoPhoneInHand(t *testing.T) {
-	for _, auto := range []bool{true, false} {
-		h := start(t)
-		p, _ := dialPhone(t, h, "p", false)
-		prompt(h, "claude", "a", "Work")
-		callUser(t, h, "claude", "a", ask("A?"), "calling")
-		id := p.action("presence", "busy", false).Items[0].ID
-		prompt(h, "claude", "b", "Work")
-		args := []any{"itemIds", []string{id}}
-		if auto {
-			args = append(args, "auto", true)
-		}
-		eq(t, p.action("seen", args...).Items[0].Seen, true)
-		callUser(t, h, "claude", "b", ask("B?"), "calling")
-		want := "queued"
-		if auto {
-			want = "waiting"
-		}
-		for _, i := range p.action("presence", "busy", false).Items {
-			if i.Session == "claude:b" {
-				eq(t, i.State, want)
-			}
-		}
+		eq(t, p.sync().atComputer, !phone)
 	}
 }
 

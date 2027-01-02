@@ -2,6 +2,7 @@ package agents
 
 import (
 	"database/sql"
+	"errors"
 	"slices"
 	"strings"
 
@@ -233,12 +234,14 @@ func (a *Agents) toolSend(c api.Call, args sendArgs) (any, error) {
 	}
 	window := args.ReplyInWindow && slices.Contains(a.o.Contract.Hook.Clients, to.Client)
 	out, err := a.deliver(self, to, args.Text, args.RequestID, nil, args.NotifyWhenIdle, args.ExpectsReply && !window, messageExtra{window: window, said: args.Said})
+	if s, ok := out.(sent); ok && err == nil {
+		a.followMessage(c, s)
+	}
 	if err == nil && api.FrameOf(c.Ctx).Phone {
 		a.usedPhone()
 	}
 	if err == nil && !args.KeepQuestions {
 		a.approvals.saidTo(self, to.ID)
-		a.withdrawApprovals(to.ID)
 		if a.isDirect(self.Client) && self.Client != web {
 			answers := ""
 			if args.Said != nil {
@@ -248,6 +251,39 @@ func (a *Agents) toolSend(c api.Call, args sendArgs) (any, error) {
 		}
 	}
 	return out, err
+}
+
+// followMessage tells the link that sent a message when the session has it (receipt in contract/errors.json).
+func (a *Agents) followMessage(c api.Call, m sent) {
+	follow := api.Follow(c.Ctx)
+	if follow == nil {
+		return
+	}
+	tell := func(state string) {
+		follow(map[string]any{"receipt": map[string]string{"messageId": m.MessageID, "state": state}})
+	}
+	if m.To.Status == "working" {
+		tell("waiting")
+	}
+	a.receipts[m.MessageID] = func() { tell("taken") }
+}
+
+// tellReceipts tells of the messages that their sessions have got since (mu held).
+func (a *Agents) tellReceipts() error {
+	for id, taken := range a.receipts {
+		var has bool
+		err := a.storage.db().QueryRowContext(bg, "SELECT notified_at IS NOT NULL OR status!='unread' FROM agent_messages WHERE id=?", id).Scan(&has)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if has {
+			taken()
+		}
+		if has || err != nil {
+			delete(a.receipts, id)
+		}
+	}
+	return nil
 }
 
 type broadcastArgs struct {

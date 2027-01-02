@@ -191,6 +191,11 @@ type NoticeData struct {
 	Session string `json:"session,omitempty"`
 	Name    string `json:"name,omitempty"`
 	Offline bool   `json:"offline"`
+	// EventID is the event of the user that the notice is about, State what has become of it.
+	EventID string `json:"eventId,omitempty"`
+	State   string `json:"state,omitempty"`
+	// Quiet: the notice never wakes the recipient.
+	Quiet bool `json:"quiet,omitempty"`
 }
 
 const (
@@ -210,7 +215,9 @@ const (
 	// or asks whether what it left running belongs to the work the user wants a call for.
 	NoticeStall = "stall"
 	// NoticeQuestion: the host asks whether what the user said settles the session's question.
-	NoticeQuestion     = "question"
+	NoticeQuestion = "question"
+	// NoticeCallResult: what has become of a question or of the end of the work that the user is called for.
+	NoticeCallResult   = "callResult"
 	NoticeMeetingEnded = "meetingEnded"
 	// NoticeStanceNeeded: a draft waits for the stance of the recipient.
 	NoticeStanceNeeded = "stanceNeeded"
@@ -316,7 +323,8 @@ type Server struct {
 	watchTasks     TaskWatchFunc
 	watchMeetings  WatchFunc
 	watchChat      ChatWatchFunc
-	watchCalls     CallWatchFunc
+	watchEvents    EventWatchFunc
+	interrupt      func(bool, string) (int, any)
 	watchTurns     WatchFunc
 	watchApprovals WatchFunc
 	watchStalls    WatchFunc

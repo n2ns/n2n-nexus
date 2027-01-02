@@ -3,6 +3,7 @@
 ## Backlog
 
 ### Near-term
+- [ ] Several phones, each paired with an identity of its own, like a phone number. Until then the Host lets only one of the connected phones ring for an event, with `claim`.
 - [ ] Reduce attachment traffic on slow home uplinks and mobile networks. Keep the AI's `send_file` call unchanged.
   - Use binary chunks for direct and relayed transfers. Compress each chunk losslessly at the sender only when it saves bytes. Forward the encoded bytes through the relay and reconstruct the original at the receiver.
   - Resume interrupted uploads and downloads from the first missing chunk. Verify the final size and SHA-256 against the original.

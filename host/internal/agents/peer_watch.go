@@ -70,6 +70,7 @@ func (a *Agents) unlockAndNotifyPeers() {
 	defer a.mu.Unlock()
 	if !a.closed {
 		a.logErr("work time", a.trackWork())
+		a.logErr("receipts", a.tellReceipts())
 	}
 	if !a.closed && len(a.peers.links) > 0 {
 		if err := a.publishPeers(nil); err != nil {

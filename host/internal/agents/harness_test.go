@@ -70,7 +70,7 @@ func start(t *testing.T, opts ...hostOption) *harness {
 	t.Helper()
 	h := &harness{t: t, dir: t.TempDir(), clk: &clock.Settable{}, t0: time.UnixMilli(time.Now().UnixMilli()), machines: map[string]any{}}
 	h.clk.Set(h.t0)
-	h.opts = Options{Clock: h.clk, Contract: testContract, Logger: log.New(io.Discard, "", 0),
+	h.opts = Options{Clock: h.clk, Contract: testContract, Logger: log.New(t.Output(), "", 0),
 		ListenWait: listenMS * time.Millisecond, RetentionDays: 7}
 	for _, o := range opts {
 		o(&h.opts)

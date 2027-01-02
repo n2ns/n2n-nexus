@@ -135,7 +135,6 @@ type Hook struct {
 		StaleSessionMs        int64 `json:"staleSessionMs"`
 		AssignmentAcceptMs    int64 `json:"assignmentAcceptMs"`
 		StallQuietMs          int64 `json:"stallQuietMs"`
-		StallCommandMs        int64 `json:"stallCommandMs"`
 		CallRunningMs         int64 `json:"callRunningMs"`
 	} `json:"timing"`
 	Limits struct {
@@ -209,7 +208,7 @@ type Hook struct {
 		SubagentError           string `json:"subagentError"`
 		ApprovalDenied          string `json:"approvalDenied"`
 		ApprovalDeniedWith      string `json:"approvalDeniedWith"`
-		CallUserCalling         string `json:"callUserCalling"`
+		CallUserSent            string `json:"callUserSent"`
 		CallUserOptions         string `json:"callUserOptions"`
 		CallUserOneOption       string `json:"callUserOneOption"`
 		CallUserNoOptions       string `json:"callUserNoOptions"`
@@ -218,7 +217,16 @@ type Hook struct {
 		CallUserForTask         string `json:"callUserForTask"`
 		CallUserInMeeting       string `json:"callUserInMeeting"`
 		CallDoneNoText          string `json:"callDoneNoText"`
-		CallStillRunning        string `json:"callStillRunning"`
+		CallUserChecked         string `json:"callUserChecked"`
+		CallNoPhone             string `json:"callNoPhone"`
+		CallDnd                 string `json:"callDnd"`
+		CallAboutWork           string `json:"callAboutWork"`
+		CallUnreachable         string `json:"callUnreachable"`
+		CallReceived            string `json:"callReceived"`
+		CallAnswered            string `json:"callAnswered"`
+		CallBusy                string `json:"callBusy"`
+		CallMissed              string `json:"callMissed"`
+		CallDeclined            string `json:"callDeclined"`
 		CallUserDone            string `json:"callUserDone"`
 		CallUserNotAsked        string `json:"callUserNotAsked"`
 		CallWaitsFor            string `json:"callWaitsFor"`

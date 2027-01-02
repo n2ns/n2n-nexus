@@ -35,23 +35,26 @@ func finished(text string, running ...any) map[string]any {
 	return in
 }
 
-// The phone never offers anything here: its model is not reachable.
-func TestCallWhenDoneWithoutPhoneModel(t *testing.T) {
+func TestCallWhenDone(t *testing.T) {
 	h := start(t)
 	prompt(h, "claude", "a", "Fix it and call me")
 	callUser(t, h, "claude", "a", whenDone, "registered")
-	p, v := dialPhone(t, h, "p", false)
-	eq(t, len(v.Items), 0)
+	p := dialPhone(t, h, "p", nil)
+	eq(t, p.texts(), "")
 	h.hook("claude", "Stop", "a", finished("All fixed"))
-	c := p.action("claim", "busy", false).Call
-	eq(t, c.Text, "All fixed")
-	p.action("answered", "callId", c.ID)
-	eq(t, len(p.action("ended", "callId", c.ID).Items), 0)
-	// Once: neither the phone's late judgement nor the next turn rings again.
-	eq(t, len(p.action("offer", "reason", "completed", "turnId", lastCallTurn(t, h, "claude:a")).Items), 0)
+	e := p.only()
+	eq(t, e.Type, workDoneEvent)
+	eq(t, e.Status, "completed")
+	eq(t, e.TurnID, lastCallTurn(t, h, "claude:a"))
+	eq(t, e.Text, "All fixed")
+	c := p.claim(200)
+	p.act(200, "answered", "callId", c.ID)
+	p.act(200, "ended", "callId", c.ID)
+	eq(t, p.texts(), "")
+	// Once: the next turn is not the end of that work.
 	prompt(h, "claude", "a", "Thanks")
 	h.hook("claude", "Stop", "a", finished("You're welcome"))
-	eq(t, len(p.action("presence", "busy", false).Items), 0)
+	eq(t, p.texts(), "")
 }
 
 func TestCallWhenDoneWaitsForBackground(t *testing.T) {
@@ -67,54 +70,31 @@ func TestCallWhenDoneWaitsForBackground(t *testing.T) {
 	h.at(32 * time.Minute)
 	callUser(t, h, "claude", "a", whenDone, "registered")
 	h.hook("claude", "Stop", "a", finished("Compiling", "npm run dev", "make all"))
-	p, v := dialPhone(t, h, "p", false)
-	eq(t, v.Items[0].State, "waiting")
-	p.action("offer", "reason", "banner", "turnId", lastCallTurn(t, h, "claude:a"))
+	p := dialPhone(t, h, "p", nil)
+	eq(t, p.texts(), "")
 	h.at(50 * time.Minute)
-	p.send("callAction", map[string]any{"action": "claim", "busy": false}, 409)
+	eq(t, p.texts(), "")
 	// The compile ends and wakes the session; only the server the user already had goes on.
 	woken(h, "a")
 	h.hook("claude", "Stop", "a", finished("Built", "npm run dev"))
-	c := p.action("claim", "busy", false).Call
-	eq(t, c.Text, "Built")
-	eq(t, c.Reason, "completed")
+	eq(t, p.texts(), "Built")
 }
 
-func TestCallWhenDoneNamesWhatStillRuns(t *testing.T) {
+// What the user says meanwhile does not end the request.
+func TestCallWhenDoneOutlastsWhatRuns(t *testing.T) {
 	h := start(t)
 	prompt(h, "claude", "a", "Build it and call me")
 	callUser(t, h, "claude", "a", whenDone, "registered")
 	h.hook("claude", "Stop", "a", finished("Compiling", "make all"))
-	p, _ := dialPhone(t, h, "p", false)
-	// A look in between does not start the 30 minutes again.
-	h.at(20 * time.Minute)
-	woken(h, "a")
-	h.hook("claude", "Stop", "a", finished("Still compiling", "make all"))
-	h.at(31 * time.Minute)
-	banner := func(v phoneView) (texts []string) {
-		for _, i := range v.Items {
-			if i.State == "banner" {
-				texts = append(texts, i.Text)
-			}
-		}
-		return texts
-	}
-	told := banner(p.action("presence", "busy", false))
-	eq(t, len(told), 1)
-	contains(t, told[0], "still running")
-	contains(t, told[0], "Still compiling")
-	p.send("callAction", map[string]any{"action": "claim", "busy": false}, 409)
-	// Said once. What the user says meanwhile does not end the request.
+	p := dialPhone(t, h, "p", nil)
 	h.at(70 * time.Minute)
-	eq(t, len(banner(p.action("presence", "busy", false))), 1)
+	eq(t, p.texts(), "")
 	prompt(h, "claude", "a", "How far is it?")
 	h.hook("claude", "Stop", "a", finished("Half", "make all"))
-	p.send("callAction", map[string]any{"action": "claim", "busy": false}, 409)
+	eq(t, p.texts(), "")
 	woken(h, "a")
 	h.hook("claude", "Stop", "a", finished("Built"))
-	v := p.action("claim", "busy", false)
-	eq(t, v.Call.Text, "Built")
-	eq(t, len(v.Items), 1)
+	eq(t, p.texts(), "Built")
 }
 
 func TestCallWhenDoneAfterAssignedWork(t *testing.T) {
@@ -124,36 +104,38 @@ func TestCallWhenDoneAfterAssignedWork(t *testing.T) {
 	callUser(t, h, "codex", "owner", whenDone, "registered")
 	report := dispatchForCall(t, h, "owner", "worker")
 	h.hook("codex", "Stop", "owner", said("Handed out"))
-	p, v := dialPhone(t, h, "p", false)
-	eq(t, len(v.Items), 0)
+	p := dialPhone(t, h, "p", nil)
+	eq(t, p.texts(), "")
 	report("completed")
-	p.send("callAction", map[string]any{"action": "claim", "busy": false}, 409)
+	eq(t, p.texts(), "")
 	h.wokenText("owner", h.openHook("codex", texts0BackgroundWait(), "owner").wait(t))
 	h.hook("codex", "Stop", "owner", said("Checked and merged"))
-	eq(t, p.action("claim", "busy", false).Call.Text, "Checked and merged")
+	eq(t, p.texts(), "Checked and merged")
+	eq(t, p.only().Type, workDoneEvent)
 }
 
-func TestCallQuestionRingsOnce(t *testing.T) {
+func TestQuestionIsOneMatter(t *testing.T) {
 	h := start(t)
 	prompt(h, "claude", "a", "Move the data")
-	h.at(10 * time.Minute)
-	p, _ := dialPhone(t, h, "p", false)
-	ask := map[string]any{"question": "Delete the old table?", "confirm": true}
-	callUser(t, h, "claude", "a", ask, "calling")
-	callUser(t, h, "claude", "a", map[string]any{"question": "Delete the old table now?", "confirm": true}, "calling")
-	c := p.action("claim", "busy", false).Call
-	eq(t, c.Text, "Delete the old table now?")
-	eq(t, c.Reason, "blocked")
-	p.action("missed", "callId", c.ID)
-	callUser(t, h, "claude", "a", ask, "already_called")
+	p := dialPhone(t, h, "p", nil)
+	callUser(t, h, "claude", "a", ask("Delete the old table?"), "sent")
+	eq(t, p.texts(), "Delete the old table?")
+	callUser(t, h, "claude", "a", ask("Delete the old table now?"), "sent")
+	e := p.only()
+	eq(t, e.Type, questionEvent)
+	eq(t, e.Text, "Delete the old table now?")
+	eq(t, e.Open, true)
+	p.act(200, "missed", "callId", p.claim(200).ID)
+	callUser(t, h, "claude", "a", ask("Delete the old table?"), "already_called")
 	h.hook("claude", "Stop", "a", finished("Delete the old table?"))
-	p.action("offer", "reason", "blocked", "turnId", lastCallTurn(t, h, "claude:a"))
-	p.send("callAction", map[string]any{"action": "claim", "busy": false}, 409)
-	// Answered: the next matter rings again, at once since the user has put the computer away.
+	eq(t, p.only().At, e.At)
+	eq(t, p.refused(), "taken")
 	prompt(h, "claude", "a", "Yes")
-	h.at(21 * time.Minute)
-	callUser(t, h, "claude", "a", map[string]any{"question": "And the backups?", "confirm": true}, "calling")
-	eq(t, p.action("claim", "busy", false).Call.Text, "And the backups?")
+	eq(t, p.texts(), "")
+	eq(t, p.removed[e.ID], goneTakenBack)
+	callUser(t, h, "claude", "a", ask("And the backups?"), "sent")
+	eq(t, p.texts(), "And the backups?")
+	p.claim(200)
 }
 
 func TestCallUserRefusals(t *testing.T) {
@@ -167,46 +149,28 @@ func TestCallUserRefusals(t *testing.T) {
 	eq(t, r.status, 400)
 }
 
-// At a computer the question shows first. Typing elsewhere is no answer to it.
-func TestCallQuestionWaitsAtComputer(t *testing.T) {
-	h := start(t)
-	p, _ := dialPhone(t, h, "p", false)
-	ask := map[string]any{"question": "Delete it?", "confirm": true}
-	claim := func(status int) phoneView {
-		t.Helper()
-		return p.send("callAction", map[string]any{"action": "claim", "busy": false}, status)
-	}
-	prompt(h, "claude", "a", "Move the data")
-	callUser(t, h, "claude", "a", ask, "calling")
-	claim(409)
-	h.at(4 * time.Minute)
-	prompt(h, "claude", "b", "Something else")
-	h.at(5 * time.Minute)
-	eq(t, claim(200).Call.Text, "Delete it?")
-}
-
 // An answer on the phone takes back only the question it names.
 func TestCallAnswerByMatter(t *testing.T) {
 	h := start(t)
 	h.hook(direct, "SessionStart", "phone")
 	prompt(h, "claude", "a", "First")
-	callUser(t, h, "claude", "a", map[string]any{"question": "One?", "confirm": true}, "calling")
+	callUser(t, h, "claude", "a", map[string]any{"question": "One?", "confirm": true}, "sent")
 	h.hook("claude", "Stop", "a", finished("One?"))
 	first := lastCallTurn(t, h, "claude:a")
-	h.exec("INSERT INTO call_items(id,session_id,task_id,turn_id,reason,text,at,due,state,asked) SELECT 'ask:two',session_id,'','t2','blocked','Two?',at,due,state,1 FROM call_items")
-	p, v := dialPhone(t, h, "p", false)
-	eq(t, len(v.Items), 2)
+	h.exec("INSERT INTO user_events(id,session_id,type,turn_id,text,at,due,asked) SELECT 'ask:two',session_id,type,'t2','Two?',at,due,1 FROM user_events")
+	p := dialPhone(t, h, "p", nil)
+	eq(t, p.texts(), "One?|Two?")
+	id := p.events[0].ID
 	h.direct("phone", "send", map[string]any{"to": "claude:a", "text": "Yes", "requestId": "1", "said": map[string]any{"input": "spoken", "answers": first}})
-	v = p.action("presence", "busy", false)
-	eq(t, len(v.Items), 1)
-	eq(t, v.Items[0].Text, "Two?")
-	// Without a name it takes back all. The user holds the phone now, so the next question rings at once.
+	eq(t, p.texts(), "Two?")
+	eq(t, p.removed[id], goneAnswered)
+	// Without a name it takes back all.
 	h.direct("phone", "send", map[string]any{"to": "claude:a", "text": "Go on", "requestId": "2"})
-	eq(t, len(p.action("presence", "busy", false).Items), 0)
+	eq(t, p.texts(), "")
 	prompt(h, "claude", "a", "Typed")
+	eq(t, p.sync().atComputer, true)
 	say(p, "phone", "claude:a")
-	callUser(t, h, "claude", "a", map[string]any{"question": "Three?", "confirm": true}, "calling")
-	eq(t, p.action("claim", "busy", false).Call.Text, "Three?")
+	eq(t, p.sync().atComputer, false)
 }
 
 // Only the session knows that a server it leaves open is not the work.
@@ -216,8 +180,8 @@ func TestCallWhenOnlyAServerRuns(t *testing.T) {
 	eq(t, h.claude("a", "call_user", map[string]any{"done": true}).status, 400)
 	callUser(t, h, "claude", "a", whenDone, "registered")
 	h.hook("claude", "Stop", "a", finished("Fixed", "npm run dev"))
-	p, _ := dialPhone(t, h, "p", false)
-	p.send("callAction", map[string]any{"action": "claim", "busy": false}, 409)
+	p := dialPhone(t, h, "p", nil)
+	eq(t, p.texts(), "")
 	if out := h.openHook("claude", texts0BackgroundWait(), "a").wait(t); out == nil {
 		t.Fatal("the session was not asked")
 	}
@@ -229,7 +193,7 @@ func TestCallWhenOnlyAServerRuns(t *testing.T) {
 	contains(t, asked, "npm run dev")
 	callUser(t, h, "claude", "a", map[string]any{"done": true}, "registered")
 	h.hook("claude", "Stop", "a", finished("Fixed, the server is open", "npm run dev"))
-	eq(t, p.action("claim", "busy", false).Call.Text, "Fixed, the server is open")
+	eq(t, p.texts(), "Fixed, the server is open")
 	var notices int
 	if err := h.st.DB.QueryRow("SELECT COUNT(*) FROM agent_notices WHERE session_id='claude:a'").Scan(&notices); err != nil {
 		t.Fatal(err)
@@ -239,9 +203,9 @@ func TestCallWhenOnlyAServerRuns(t *testing.T) {
 
 func TestCallRequestEnds(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		end   func(h *harness)
-		rings bool
+		name string
+		end  func(h *harness)
+		told bool
 	}{
 		{"interrupt", func(h *harness) { h.hook("codex", "Interrupt", "a") }, false},
 		{"clear", func(h *harness) { h.hook("codex", "SessionEnd", "a", map[string]any{"reason": "clear"}) }, false},
@@ -253,14 +217,15 @@ func TestCallRequestEnds(t *testing.T) {
 			prompt(h, "codex", "a", "Fix it and call me")
 			callUser(t, h, "codex", "a", whenDone, "registered")
 			tc.end(h)
-			p, _ := dialPhone(t, h, "p", false)
-			p.send("callAction", map[string]any{"action": "claim", "busy": false}, 409)
+			p := dialPhone(t, h, "p", nil)
+			eq(t, p.texts(), "")
 			h.at(61 * time.Second)
-			if !tc.rings {
-				p.send("callAction", map[string]any{"action": "claim", "busy": false}, 409)
+			if !tc.told {
+				eq(t, p.texts(), "")
 				return
 			}
-			contains(t, p.action("claim", "busy", false).Call.Text, "not confirmed")
+			contains(t, p.only().Text, "not confirmed")
+			eq(t, p.only().Type, exitedEvent)
 		})
 	}
 }
@@ -276,15 +241,15 @@ func TestCallWaitsForEarlierAndBlockedTasks(t *testing.T) {
 	h.hook("codex", "Stop", "owner", said("Handed out"))
 	report("blocked")
 	h.at(12 * time.Minute)
-	p, v := dialPhone(t, h, "p", false)
-	eq(t, len(v.Items), 0)
+	p := dialPhone(t, h, "p", nil)
+	eq(t, p.texts(), "")
 	h.wokenText("owner", h.openHook("codex", texts0BackgroundWait(), "owner").wait(t))
 	h.hook("codex", "Stop", "owner", said("Told the worker what to do"))
-	eq(t, len(p.action("presence", "busy", false).Items), 0)
+	eq(t, p.texts(), "")
 	report("completed")
 	h.wokenText("owner", h.openHook("codex", texts0BackgroundWait(), "owner").wait(t))
 	h.hook("codex", "Stop", "owner", said("Checked"))
-	eq(t, p.action("claim", "busy", false).Call.Text, "Checked")
+	eq(t, p.texts(), "Checked")
 }
 
 // A wake or a command that ended is not the user: what the last turn said stays.

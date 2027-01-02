@@ -3,6 +3,8 @@ package agents
 import (
 	"cmp"
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -11,22 +13,17 @@ import (
 	"nexus/host/internal/store"
 )
 
-// quotaStop is a used up quota whose end the client names. An account is never named: sessions of one
-// client whose quota comes back at the same time share it.
-type quotaStop struct {
-	client   string
-	resets   time.Time
-	sessions []string
+// quotaData is what an event of type quota keeps: the sessions it stopped and, when the client names it, the
+// end. An account is never named: sessions of one client whose quota comes back at the same time share it.
+type quotaData struct {
+	Sessions []eventSession `json:"sessions"`
+	ResetsAt string         `json:"resetsAt,omitempty"`
+	// Reset is ResetsAt in milliseconds.
+	Reset int64 `json:"reset,omitempty"`
 }
 
-const (
-	// The times computed for two sessions of one account differ by the time between their errors.
-	sameQuota = 2 * time.Minute
-	// The other sessions of the account that stop now are named in the same call.
-	quotaCollect = 20 * time.Second
-)
-
-func (q *quotaStop) key() string { return fmt.Sprintf("quota:%s:%d", q.client, q.resets.Unix()) }
+// The times computed for two sessions of one account differ by the time between their errors.
+const sameQuota = 2 * time.Minute
 
 // usedUpQuota: the turn ended because the account has no quota left.
 func usedUpQuota(input map[string]any) bool {
@@ -34,12 +31,12 @@ func usedUpQuota(input map[string]any) bool {
 	return input["quota_resets_at"] != nil || kind == "rate_limit" || kind == "billing_error"
 }
 
-// takeQuota calls the user once for a used up quota, whatever number of sessions it stops (mu held).
+// takeQuota keeps one event for a used up quota, whatever number of sessions it stops (mu held).
 func (a *Agents) takeQuota(client, id string, input map[string]any) {
 	given, _ := input["quota_resets_at"].(string)
 	if given == "" {
 		if input["ended_by"] == nil {
-			a.quotaOver(id, "a session of the account works again")
+			a.quotaOver(id, goneBack)
 		}
 		return
 	}
@@ -48,73 +45,56 @@ func (a *Agents) takeQuota(client, id string, input map[string]any) {
 	if err != nil || !resets.After(now) {
 		return
 	}
-	a.quotas = slices.DeleteFunc(a.quotas, func(q *quotaStop) bool { return !q.resets.After(now) })
-	i := slices.IndexFunc(a.quotas, func(q *quotaStop) bool {
-		return q.client == client && q.resets.Sub(resets).Abs() <= sameQuota
-	})
-	if i < 0 {
-		q := &quotaStop{client: client, resets: resets}
-		// After a restart of the host the item still tells that the call was made.
-		var key string
-		err := a.storage.db().QueryRowContext(bg, `SELECT id FROM call_items WHERE id LIKE ?1 || '%'
-			AND ABS(CAST(substr(id,length(?1)+1) AS INTEGER)-?2)<=?3`, "quota:"+client+":", resets.Unix(), int64(sameQuota.Seconds())).Scan(&key)
-		if err == nil {
-			a.storage.logCall(key, "does not ring again: %s stopped for the same quota", id)
-			return
+	a.logErr("quota event", a.storage.tx(func(tx *sql.Tx) error {
+		s, err := getSession(tx, id)
+		if err != nil || s == nil {
+			return err
 		}
-		if err != sql.ErrNoRows {
-			a.logErr("quota call", err)
-			return
+		data := quotaData{ResetsAt: callTime(resets.UnixMilli()), Reset: resets.UnixMilli()}
+		prefix := "quota:" + client + ":"
+		key, raw := prefix+fmt.Sprint(resets.Unix()), ""
+		err = tx.QueryRow(`SELECT id,data FROM user_events WHERE type=? AND substr(id,1,length(?))=? AND ABS(json_extract(data,'$.reset')-?)<=?`,
+			quotaEvent, prefix, prefix, resets.UnixMilli(), sameQuota.Milliseconds()).Scan(&key, &raw)
+		known := err == nil
+		if errors.Is(err, sql.ErrNoRows) {
+			err = nil
 		}
-		a.quotas = append(a.quotas, q)
-		i = len(a.quotas) - 1
-	}
-	q := a.quotas[i]
-	if slices.Contains(q.sessions, id) {
-		return
-	}
-	q.sessions = append(q.sessions, id)
-	var names []string
-	for _, session := range q.sessions {
-		if s, err := getSession(a.storage.db(), session); err == nil && s != nil {
+		if err == nil && known {
+			err = json.Unmarshal([]byte(raw), &data)
+		}
+		if err != nil || slices.ContainsFunc(data.Sessions, func(s eventSession) bool { return s.ID == id }) {
+			return err
+		}
+		data.Sessions = append(data.Sessions, eventSession{s.ID, s.Name, s.Title})
+		var names []string
+		for _, s := range data.Sessions {
 			names = append(names, cmp.Or(s.Title, s.Name))
 		}
-	}
-	format := "15:04"
-	if resets.Local().YearDay() != now.Local().YearDay() {
-		format = "2006-01-02 15:04"
-	}
-	text := fmt.Sprintf(a.o.Contract.Hook.Texts.StallQuotaResetCall, strings.Join(names, ", "), resets.Local().Format(format))
-	a.logErr("quota call", a.storage.tx(func(tx *sql.Tx) error {
-		if len(q.sessions) == 1 {
-			a.storage.logCall(q.key(), "rings in %v: %s stopped without quota until %s", quotaCollect, id, store.ISO(resets))
-			return enqueueResult(tx, q.key(), id, "", "", "blocked", text, now, now.Add(quotaCollect), "waiting")
+		format := "15:04"
+		if resets.Local().YearDay() != now.Local().YearDay() {
+			format = "2006-01-02 15:04"
 		}
-		a.storage.logCall(q.key(), "%s stopped for the same quota: no second call", id)
-		_, err := tx.Exec("UPDATE call_items SET text=? WHERE id=? AND state NOT IN ('active','seen')", text, q.key())
+		text := fmt.Sprintf(a.o.Contract.Hook.Texts.StallQuotaResetCall, strings.Join(names, ", "), resets.Local().Format(format))
+		if !known {
+			return putEvent(tx, eventRow{id: key, session: id, kind: quotaEvent, text: text, data: data, at: now}, false, now)
+		}
+		// It is the same matter: what the user has seen of it does not come back.
+		list, err := json.Marshal(data)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec("UPDATE user_events SET text=?,data=? WHERE id=?", text, string(list), key)
 		return err
 	}))
-	a.notifyCalls()
+	a.notifyEvents()
 }
 
-// quotaOver takes back the call about the quota that stopped the session (mu held).
-func (a *Agents) quotaOver(id, why string) {
-	for _, q := range a.quotas {
-		if !slices.Contains(q.sessions, id) {
-			continue
-		}
-		n, err := store.Affected(a.storage.db().ExecContext(bg, "UPDATE call_items SET state='seen' WHERE id=? AND state!='seen' AND "+takeable, q.key()))
-		a.logErr("quota call", err)
-		if n > 0 {
-			a.storage.logCall(q.key(), "taken back: %s", why)
-			a.notifyCalls()
-		}
+// quotaOver takes back the event about the quota that stopped the session (mu held).
+func (a *Agents) quotaOver(id, reason string) {
+	n, err := store.Affected(a.storage.db().ExecContext(bg, `UPDATE user_events SET gone=? WHERE type=? AND gone=''
+		AND EXISTS(SELECT 1 FROM json_each(data,'$.sessions') WHERE json_extract(value,'$.id')=?)`, reason, quotaEvent, id))
+	a.logErr("quota event", err)
+	if n > 0 {
+		a.notifyEvents()
 	}
-}
-
-// expireQuota takes back the calls that the user has not answered when the quota comes back.
-func (a *Agents) expireQuota(tx *sql.Tx, now int64) error {
-	_, err := tx.Exec(`UPDATE call_items SET state='seen' WHERE id LIKE 'quota:%' AND (state IN ('waiting','queued') OR `+unanswered+`)
-		AND CAST(replace(id, rtrim(id,'0123456789'), '') AS INTEGER)*1000<=?`, now)
-	return err
 }

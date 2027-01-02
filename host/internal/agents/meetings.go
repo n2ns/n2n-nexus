@@ -237,6 +237,7 @@ func (a *Agents) MeetingUpdated(meetingID string) {
 	defer a.unlockAndNotifyPeers()
 	ids, err := a.members(meetingID, true)
 	a.logErr("meeting updated", err)
+	a.notifyEvents() // a draft
 	a.waiters.wake(ids...)
 }
 
@@ -252,6 +253,7 @@ func (a *Agents) MeetingClosed(meetingID, byID string) {
 		a.logErr("meeting closed", err)
 		return
 	}
+	a.notifyEvents() // its drafts
 	ids, err := a.members(meetingID, false)
 	if err != nil {
 		a.logErr("meeting closed", err)
@@ -291,6 +293,7 @@ func (a *Agents) MeetingNotice(meetingID string, to []string, text string, data 
 	data.MeetingID = meetingID
 	a.mu.Lock()
 	defer a.unlockAndNotifyPeers()
+	a.notifyEvents() // a stance can settle a draft
 	now := a.o.Clock.Now()
 	told := map[string]bool{}
 	err := a.storage.tx(func(tx *sql.Tx) error {

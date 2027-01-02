@@ -47,8 +47,13 @@ type linkRequest struct {
 	WatchPeers     json.RawMessage `json:"watchPeers"`
 	WatchTasks     json.RawMessage `json:"watchTasks"`
 	WatchMeetings  json.RawMessage `json:"watchMeetings"`
-	WatchCalls     json.RawMessage `json:"watchCalls"`
+	WatchEvents    json.RawMessage `json:"watchEvents"`
+	PhoneState     json.RawMessage `json:"phoneState"`
+	Limits         json.RawMessage `json:"limits"`
+	EventState     json.RawMessage `json:"eventState"`
+	Later          json.RawMessage `json:"later"`
 	CallAction     json.RawMessage `json:"callAction"`
+	Interrupt      json.RawMessage `json:"interrupt"`
 	WatchChat      json.RawMessage `json:"watchChat"`
 	WatchTurns     json.RawMessage `json:"watchTurns"`
 	WatchApprovals json.RawMessage `json:"watchApprovals"`
@@ -165,7 +170,7 @@ func (s *Server) SetApprove(fn ApproveFunc) {
 
 // Frame says which frame of which link a request came in: links count up as
 // they open, frames as they arrive. Zero: a request over HTTP. Phone: the link
-// watches the calls, which only a phone does. A computer's own client does not.
+// watches the events, which only a phone does. A computer's own client does not.
 type Frame struct {
 	Link, N int64
 	Phone   bool
@@ -197,7 +202,7 @@ type Link struct {
 	stopPeers     func()
 	stopMeetings  func()
 	stopChat      func()
-	calls         *CallConnection
+	events        *EventConnection
 	stopTurns     func()
 	stopApprovals func()
 	stopStalls    func()
@@ -260,8 +265,8 @@ func (l *Link) push(frame any) {
 	}
 }
 
-// run answers the request id with what fn returns.
-func (l *Link) run(id int64, fn func() (map[string]any, *httpError)) {
+// run answers the request id with what fn returns, and then calls after.
+func (l *Link) run(id int64, fn func() (map[string]any, *httpError), after ...func()) {
 	l.requests.Add(1)
 	go func() {
 		defer l.requests.Done()
@@ -271,9 +276,12 @@ func (l *Link) run(id int64, fn func() (map[string]any, *httpError)) {
 		}
 		if e != nil {
 			l.send(linkAnswer{id, e.status, errorBody(e.message)})
-			return
+		} else {
+			l.send(linkAnswer{id, http.StatusOK, body})
 		}
-		l.send(linkAnswer{id, http.StatusOK, body})
+		for _, f := range after {
+			f()
+		}
 	}()
 }
 
@@ -289,7 +297,7 @@ func (l *Link) Receive(raw []byte) error {
 	}
 	s := l.s
 	l.frames++
-	ctx := WithFrame(l.ctx, Frame{l.id, l.frames, l.calls != nil})
+	ctx := WithFrame(l.ctx, Frame{l.id, l.frames, l.events != nil})
 	var req linkRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return err
@@ -316,10 +324,12 @@ func (l *Link) Receive(raw []byte) error {
 		fn := s.watchMeetings
 		s.mu.RUnlock()
 		l.subscribe(req.ID, req.WatchMeetings, "meetingDelta", fn, &l.stopMeetings)
-	case req.WatchCalls != nil:
-		l.startCalls(req.ID, req.WatchCalls)
-	case req.CallAction != nil:
-		l.actOnCall(req.ID, req.CallAction)
+	case req.WatchEvents != nil:
+		l.startEvents(req.ID, req.WatchEvents)
+	case req.PhoneState != nil || req.Limits != nil || req.EventState != nil || req.Later != nil || req.CallAction != nil:
+		l.eventRequest(req)
+	case req.Interrupt != nil:
+		l.interrupt(req.ID, req.Interrupt)
 	case req.WatchChat != nil:
 		s.mu.RLock()
 		fn := s.watchChat
@@ -386,12 +396,14 @@ func (l *Link) Receive(raw []byte) error {
 		if l.refuse(req.ID, call.Caller.Client) {
 			return nil
 		}
+		f := &follower{push: l.push}
+		ctx = context.WithValue(ctx, followKey{}, f)
 		l.run(req.ID, func() (map[string]any, *httpError) {
 			if wait := s.addresses.Take(l.address); wait > 0 {
 				return nil, rateLimited(wait, "this client address")
 			}
 			return s.toolCall(ctx, req.Call)
-		})
+		}, f.release)
 	case req.WatchPeers != nil:
 		l.watchPeers(req.ID, req.WatchPeers)
 	case req.WatchTasks != nil:
@@ -399,7 +411,7 @@ func (l *Link) Receive(raw []byte) error {
 	case req.Data != nil:
 		l.data(req.ID, req.Data)
 	default:
-		l.send(linkAnswer{req.ID, http.StatusBadRequest, errorBody("Expected one of hook, call, data, recentProjects, openProject, launcher, launchFailed, watchPeers, watchTasks, watchMeetings, watchCalls, callAction, watchChat, watchTurns, watchApprovals, approve, watchStalls, answerStall, usage, relays, paired, tools and beat")})
+		l.send(linkAnswer{req.ID, http.StatusBadRequest, errorBody("Expected one of hook, call, data, recentProjects, openProject, launcher, launchFailed, watchPeers, watchTasks, watchMeetings, watchEvents, phoneState, limits, eventState, later, callAction, interrupt, watchChat, watchTurns, watchApprovals, approve, watchStalls, answerStall, usage, relays, paired, tools and beat")})
 	}
 	return nil
 }
@@ -498,7 +510,7 @@ func (l *Link) approve(id int64, raw json.RawMessage) {
 		l.push(linkAnswer{id, 501, errorBody("Approval unavailable")})
 		return
 	}
-	status, body := fn(l.calls != nil, req.Approval, *req.Allow, req.Message, req.Answers)
+	status, body := fn(l.events != nil, req.Approval, *req.Allow, req.Message, req.Answers)
 	l.push(linkAnswer{id, status, body})
 }
 
@@ -521,7 +533,7 @@ func (l *Link) answerStall(id int64, raw json.RawMessage) {
 		l.push(linkAnswer{id, 501, errorBody("Stalls unavailable")})
 		return
 	}
-	status, body := fn(l.calls != nil, req.Stall, req.Action, req.Client)
+	status, body := fn(l.events != nil, req.Stall, req.Action, req.Client)
 	l.push(linkAnswer{id, status, body})
 }
 
@@ -619,8 +631,8 @@ func (l *Link) Close() {
 	if l.stopMeetings != nil {
 		l.stopMeetings()
 	}
-	if l.calls != nil {
-		l.calls.Close()
+	if l.events != nil {
+		l.events.Close()
 	}
 	if l.stopChat != nil {
 		l.stopChat()

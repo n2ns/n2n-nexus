@@ -17,10 +17,10 @@ import (
 	"nexus/host/internal/taskdispatch"
 )
 
-// Stalled sessions. The host rings the user only when it needs them: an
-// approval that waits, used up quota, or no response to a poke and to what the
-// session monitor can do by itself. A command that runs too long is the other
-// case: the user says whether to stop it. Every evaluation runs on the pulse of
+// Stalled sessions. The user is told what needs them (events.go): an approval,
+// used up quota, no response to a poke and to what the session monitor can do
+// by itself, and a command that has run as long as a device of theirs wants to
+// know: they say whether to stop it. Every evaluation runs on the pulse of
 // the session monitor, which also carries out the actions on the session's
 // machine and reports their results with its next request. All under Agents.mu.
 
@@ -50,12 +50,15 @@ type stallSession struct {
 	stepAt time.Time // when the step was taken, zero while its poke is not delivered
 	notice int64     // the notice that pokes an idle session
 	// poked is the assignment an idle session was already asked about: once is enough.
-	poked    string
-	quota    string // the call about used up quota
-	approval map[string]bool
+	poked string
+	quota string // the event about used up quota
+	// window: its wait in the window is an event.
+	window   bool
 	commands map[string]*stallCommand
 	// awaiting is since when a Codex session waits for an approval or an answer in its window.
 	awaiting time.Time
+	// interrupt is the turn that the user stops from elsewhere.
+	interrupt string
 	// interrupted: the user stopped the turn at the computer, which Claude Code reports by no hook.
 	interrupted bool
 	// tried is what the host did about the silence: poke, interrupt, reopen.
@@ -84,7 +87,7 @@ func (a *Agents) stallOf(id string) *stallSession {
 	}
 	s := a.stalls.sessions[id]
 	if s == nil {
-		s = &stallSession{active: a.o.Clock.Now(), approval: map[string]bool{}, commands: map[string]*stallCommand{}}
+		s = &stallSession{active: a.o.Clock.Now(), commands: map[string]*stallCommand{}}
 		a.stalls.sessions[id] = s
 	}
 	return s
@@ -152,17 +155,17 @@ func (a *Agents) stallEvent(client string, input map[string]any) {
 	case "StopFailure":
 		clearCommands()
 		if kind, _ := input["error"].(string); agent == "" && (kind == "rate_limit" || kind == "billing_error") && s.quota == "" {
-			s.quota = "stall:" + id + ":quota:" + uuid.NewString()
-			a.stallCall("blocked", s.quota, id, a.o.Contract.Hook.Texts.StallQuotaCall, now)
+			s.quota = "quota:" + id + ":" + uuid.NewString()
+			a.quotaEvent(s.quota, id, now)
 		}
 	}
 	s.active = now
 	if responded {
 		s.step, s.notice, s.stepAt = stallQuiet, 0, time.Time{}
 		s.actions, s.tried = nil, nil
-		a.withdrawCall(s.quota)
+		a.removeEvent(s.quota, goneBack)
 		s.quota = ""
-		a.dropStalls("session_id = ? AND kind = ? AND state != 'replacing'", id, stallSilentKind)
+		a.dropStalls(goneBack, "session_id = ? AND kind = ? AND state != 'replacing'", id, stallSilentKind)
 	}
 	a.dropEndedCommands(id, s)
 }
@@ -174,44 +177,24 @@ func (a *Agents) stallEnded(id string) {
 		return
 	}
 	clear(s.commands)
-	for key := range s.approval {
-		a.withdrawCall(key)
-	}
-	clear(s.approval)
-	a.dropStalls("session_id = ? AND state != 'replacing'", id)
+	s.awaiting = time.Time{}
+	a.windowEvent(id)
+	a.dropStalls(goneEnded, "session_id = ? AND state != 'replacing'", id)
 }
 
-// stallCall queues the call ("blocked") or banner about a stalled session; %s in text is its name.
-func (a *Agents) stallCall(reason, key, id, text string, now time.Time, args ...any) {
+// quotaEvent tells of a quota whose end the client does not name (mu held).
+func (a *Agents) quotaEvent(key, id string, now time.Time) {
 	s, err := getSession(a.storage.db(), id)
-	if err != nil || s == nil {
-		a.logErr("stall call", err)
-		return
+	if err == nil && s != nil {
+		err = putEvent(a.storage.db(), eventRow{id: key, session: id, kind: quotaEvent, text: fmt.Sprintf(a.o.Contract.Hook.Texts.StallQuotaCall, cmp.Or(s.Title, s.Name)),
+			data: quotaData{Sessions: []eventSession{{s.ID, s.Name, s.Title}}}, at: now}, false, now)
 	}
-	text = fmt.Sprintf(text, append([]any{cmp.Or(s.Title, s.Name)}, args...)...)
-	a.logErr("stall call", a.storage.tx(func(tx *sql.Tx) error {
-		state := "queued"
-		if reason == "banner" {
-			state = "banner"
-		}
-		a.storage.logCall(key, "%s for %s", state, id)
-		return enqueueResult(tx, key, id, "", "", reason, text, now, now, state)
-	}))
-	a.notifyCalls()
+	a.logErr("quota event", err)
+	a.notifyEvents()
 }
 
-// withdrawCall takes back a call that the user has not answered.
-func (a *Agents) withdrawCall(key string) {
-	if key == "" {
-		return
-	}
-	n, err := store.Affected(a.storage.db().ExecContext(bg, "DELETE FROM call_items WHERE id = ? AND (state IN ('waiting','queued','banner') OR "+unanswered+")", key))
-	a.logErr("stall call", err)
-	if n > 0 {
-		a.storage.logCall(key, "taken back: it is over")
-		a.notifyCalls()
-	}
-}
+// stallKey is the event of a stall.
+func stallKey(stall string) string { return "stall:" + stall }
 
 // stallItem is a stalled session as the phone gets it (watchStalls in contract/errors.json).
 type stallItem struct {
@@ -239,7 +222,11 @@ type stallItem struct {
 }
 
 func (a *Agents) stallItems(cond string, args ...any) ([]stallItem, error) {
-	rows, err := a.storage.db().QueryContext(bg, `SELECT t.id, t.kind, t.state, t.session_id, s.name, s.title, s.hostname, s.client, s.cwd,
+	return a.stallItemsIn(a.storage.db(), cond, args...)
+}
+
+func (a *Agents) stallItemsIn(q querier, cond string, args ...any) ([]stallItem, error) {
+	rows, err := q.QueryContext(bg, `SELECT t.id, t.kind, t.state, t.session_id, s.name, s.title, s.hostname, s.client, s.cwd,
 		t.command, t.command_id, t.since, t.error, t.work, t.tried FROM stalls t JOIN agent_sessions s ON s.id = t.session_id WHERE `+cond+` ORDER BY t.since, t.rowid`, args...)
 	return store.Append([]stallItem{}, rows, err, func(rows *sql.Rows) (stallItem, error) {
 		var i stallItem
@@ -311,8 +298,8 @@ func (a *Agents) publishStall(id string) {
 	}
 }
 
-// dropStalls removes the rows that match, with their calls.
-func (a *Agents) dropStalls(cond string, args ...any) {
+// dropStalls removes the rows that match, and their events for reason.
+func (a *Agents) dropStalls(reason, cond string, args ...any) {
 	rows, err := a.storage.db().QueryContext(bg, "SELECT id FROM stalls WHERE "+cond, args...)
 	ids, err := store.Append([]string{}, rows, err, store.ScanString)
 	if err == nil && len(ids) > 0 {
@@ -323,7 +310,7 @@ func (a *Agents) dropStalls(cond string, args ...any) {
 		return
 	}
 	for _, id := range ids {
-		a.withdrawCall("stall:" + id)
+		a.removeEvent(stallKey(id), reason)
 	}
 	a.publishStalls([]stallItem{}, ids)
 }
@@ -335,12 +322,12 @@ func (a *Agents) dropEndedCommands(id string, s *stallSession) {
 	for _, i := range items {
 		// A stop under way ends with the result of the monitor.
 		if s.commands[i.commandID] == nil && i.State != "stopping" {
-			a.dropStalls("id = ?", i.ID)
+			a.dropStalls(goneEnded, "id = ?", i.ID)
 		}
 	}
 }
 
-func (a *Agents) addStall(id, kind, reason string, command, commandID string, since time.Time, text string, args ...any) {
+func (a *Agents) addStall(id, kind, event string, command, commandID string, since time.Time, text string, args ...any) {
 	stall := uuid.NewString()
 	var tried []string
 	if kind == stallSilentKind {
@@ -354,7 +341,14 @@ func (a *Agents) addStall(id, kind, reason string, command, commandID string, si
 		return
 	}
 	a.publishStall(stall)
-	a.stallCall(reason, "stall:"+stall, id, text, a.o.Clock.Now(), args...)
+	now := a.o.Clock.Now()
+	s, err := getSession(a.storage.db(), id)
+	if err == nil && s != nil {
+		text = fmt.Sprintf(text, append([]any{cmp.Or(s.Title, s.Name)}, args...)...)
+		err = putEvent(a.storage.db(), eventRow{id: stallKey(stall), session: id, kind: event, text: text, at: now}, false, now)
+	}
+	a.logErr("stall event", err)
+	a.notifyEvents()
 }
 
 // stallWork is what the session was doing: its accepted task, else the user's last words to it.
@@ -401,19 +395,17 @@ func (a *Agents) answerStall(phone bool, stall, action, client string) (int, any
 	switch action {
 	case "wait":
 		state = "waiting"
-		a.withdrawCall("stall:" + i.ID)
 	case "leave":
-		a.dropStalls("id = ?", i.ID)
+		a.dropStalls(goneAnswered, "id = ?", i.ID)
 	case "stop":
 		c := s.commands[i.commandID]
 		if c == nil {
-			a.dropStalls("id = ?", i.ID)
+			a.dropStalls(goneEnded, "id = ?", i.ID)
 			return refuse(410, "The command has ended")
 		}
 		state = "stopping"
 		s.actions = append(s.actions, map[string]any{"id": i.ID, "type": "stop", "command": c.text, "terminal": c.terminal, "turnId": a.stallTurn(i.Session),
 			"text": fmt.Sprintf(a.o.Contract.Hook.Texts.StallStopped, c.text, int(a.o.Clock.Now().Sub(c.since).Minutes()))})
-		a.withdrawCall("stall:" + i.ID)
 	case "replace":
 		action, err := a.replacement(i)
 		if err == nil {
@@ -427,12 +419,12 @@ func (a *Agents) answerStall(phone bool, stall, action, client string) (int, any
 		a.approvals.dropApprovals(i.Session)
 		state = "replacing"
 		s.actions = append(s.actions, action)
-		a.withdrawCall("stall:" + i.ID)
 	}
 	if state != "" {
 		_, err := a.storage.db().ExecContext(bg, "UPDATE stalls SET state = ?, error = '' WHERE id = ?", state, i.ID)
 		a.logErr("stall", err)
 		a.publishStall(i.ID)
+		a.removeEvent(stallKey(i.ID), goneAnswered)
 	}
 	return 200, map[string]any{"ok": true}
 }
@@ -491,6 +483,7 @@ func (a *Agents) stallPulse(id string, input, out map[string]any) error {
 	if session.Status != "working" {
 		s.awaiting = time.Time{}
 	}
+	a.windowEvent(id)
 	ended, _ := input["ended"].([]any)
 	for _, key := range ended {
 		if key, ok := key.(string); ok {
@@ -503,6 +496,13 @@ func (a *Agents) stallPulse(id string, input, out map[string]any) error {
 	a.dropEndedCommands(id, s)
 	if err := a.stallDecide(id, session, s, now); err != nil {
 		return err
+	}
+	if s.interrupt != "" {
+		// Only the turn that the user saw: it can have ended by itself.
+		if r := a.delivery.runs[id]; session.Status == "working" && r != nil && r.id == s.interrupt {
+			s.actions = append(s.actions, map[string]any{"id": "interrupt", "type": "interrupt", "text": "", "turnId": a.stallTurn(id)})
+		}
+		s.interrupt = ""
 	}
 	if len(s.actions) > 0 {
 		out["actions"] = s.actions
@@ -544,56 +544,48 @@ func (a *Agents) stallTerminals(s *stallSession, list []any, now time.Time) {
 	maps.DeleteFunc(s.commands, func(key string, c *stallCommand) bool { return c.terminal != "" && !seen[key] })
 }
 
-// withdrawApprovals takes back the calls about approvals of the session that are answered or gone (mu held).
-func (a *Agents) withdrawApprovals(id string) {
-	s := a.stalls.sessions[id]
-	if s == nil {
-		return
+// interruptTurn stops the running turn of a session (interrupt in contract/errors.json). The monitor
+// carries it out at its next pulse.
+func (a *Agents) interruptTurn(phone bool, id string) (int, any) {
+	a.mu.Lock()
+	defer a.unlockAndNotifyPeers()
+	refuse := func(status int, text string) (int, any) {
+		return status, map[string]any{"ok": false, "error": text}
 	}
-	for key := range s.approval {
-		approval := strings.TrimPrefix(key, "stall:"+id+":approval:")
-		if approval == "codex" && !s.awaiting.IsZero() || a.approvals.findApproval(approval) != nil {
-			continue
-		}
-		a.withdrawCall(key)
-		delete(s.approval, key)
+	session, err := getSession(a.storage.db(), id)
+	if err != nil {
+		a.logErr("interrupt", err)
+		return refuse(500, "The host could not read the session")
 	}
+	if session == nil {
+		return refuse(410, "Unknown session")
+	}
+	s := a.stallOf(id)
+	if session.Status != "working" || !s.can.Rescue {
+		return refuse(409, "The session is in no turn, or its computer cannot stop it")
+	}
+	if phone {
+		a.usedPhone()
+	}
+	s.interrupt = a.delivery.run(id).id
+	return 200, map[string]any{"ok": true}
 }
 
 func (a *Agents) stallDecide(id string, session *session, s *stallSession, now time.Time) error {
 	texts := a.o.Contract.Hook.Texts
 	quiet := ms(a.o.Contract.Hook.Timing.StallQuietMs)
-	// An approval that has waited this long needs the user.
-	asked := map[string]bool{}
-	for _, p := range a.approvals.asked {
-		if p.Session != id {
-			continue
-		}
-		key := "stall:" + id + ":approval:" + p.ID
-		asked[key] = true
-		if !s.approval[key] && now.Sub(p.asked) >= quiet {
-			s.approval[key] = true
-			a.stallCall("blocked", key, id, texts.StallApprovalCall, now)
-		}
-	}
-	if !s.awaiting.IsZero() {
-		key := "stall:" + id + ":approval:codex"
-		asked[key] = true
-		if !s.approval[key] && now.Sub(s.awaiting) >= quiet {
-			s.approval[key] = true
-			a.stallCall("blocked", key, id, texts.StallApprovalCall, now)
-		}
-	}
-	a.withdrawApprovals(id)
-	if len(asked) > 0 {
+	if !s.awaiting.IsZero() || slices.ContainsFunc(a.approvals.asked, func(p *approval) bool { return p.Session == id }) {
 		s.active = now
 		return nil
 	}
 	if len(s.commands) > 0 {
-		limit := ms(a.o.Contract.Hook.Timing.StallCommandMs)
+		limit, err := a.storage.commandLimit()
+		if err != nil {
+			return err
+		}
 		for _, key := range slices.Sorted(maps.Keys(s.commands)) {
 			c := s.commands[key]
-			if now.Sub(c.since) < limit {
+			if limit == 0 || now.Sub(c.since) < limit {
 				continue
 			}
 			items, err := a.stallItems("t.session_id = ? AND t.command_id = ?", id, key)
@@ -601,13 +593,7 @@ func (a *Agents) stallDecide(id string, session *session, s *stallSession, now t
 				return err
 			}
 			if len(items) == 0 {
-				// A command that the turn waits for stops the session, and rings like one that does not respond. One
-				// in the background, such as a development server, only tells.
-				reason := "blocked"
-				if c.background {
-					reason = "banner"
-				}
-				a.addStall(id, stallCommandKind, reason, c.text, key, c.since, texts.StallCommandCall, int(now.Sub(c.since).Minutes()), c.text)
+				a.addStall(id, stallCommandKind, commandEvent, c.text, key, c.since, texts.StallCommandCall, int(now.Sub(c.since).Minutes()), c.text)
 			}
 		}
 		// Only a command the turn waits for explains the silence.
@@ -704,7 +690,7 @@ func (a *Agents) stallAct(id string, s *stallSession, kind, text string, now tim
 
 func (a *Agents) stallReport(id string, s *stallSession, now time.Time) {
 	s.step, s.notice = stallReported, 0
-	a.addStall(id, stallSilentKind, "blocked", "", "", s.active, a.o.Contract.Hook.Texts.StallSilentCall)
+	a.addStall(id, stallSilentKind, silentEvent, "", "", s.active, a.o.Contract.Hook.Texts.StallSilentCall)
 }
 
 // stallResults takes what the monitor reports about the actions it carried out (mu held).
@@ -740,7 +726,7 @@ func (a *Agents) stallResults(id string, input map[string]any) {
 			case items[0].Kind == stallCommandKind:
 				i := items[0]
 				delete(s.commands, i.commandID)
-				a.dropStalls("id = ?", action)
+				a.dropStalls(goneEnded, "id = ?", action)
 				// A Codex session is told by the monitor, which can say it now.
 				if !strings.HasPrefix(i.commandID, "terminal:") {
 					text := fmt.Sprintf(a.o.Contract.Hook.Texts.StallStopped, i.Command, int(now.Sub(time.UnixMilli(i.since)).Minutes()))
@@ -854,7 +840,7 @@ func (a *Agents) replacementTook(self *session, handoff string) error {
 	if _, err := a.storage.db().ExecContext(bg, "UPDATE OR IGNORE call_done SET session_id=? WHERE session_id=?", self.ID, old); err != nil {
 		return err
 	}
-	a.dropStalls("id = ?", stall)
+	a.dropStalls(goneEnded, "id = ?", stall)
 	delete(a.stalls.sessions, old)
 	return nil
 }

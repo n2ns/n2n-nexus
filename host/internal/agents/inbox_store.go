@@ -233,7 +233,9 @@ func (a *conversationStore) pendingNotices(sessionID string) ([]notice, error) {
 		if !data.Valid {
 			return n, nil
 		}
-		return n, json.Unmarshal([]byte(data.String), &n.Data)
+		err := json.Unmarshal([]byte(data.String), &n.Data)
+		n.Wakes = n.Wakes && !n.Data.Quiet
+		return n, err
 	})
 }
 

@@ -212,7 +212,12 @@ func (d *Store) publish(ctx context.Context, id string, item attachment) (attach
 	}
 	now := store.ISO(d.clock.Now())
 	item.SentAt = store.Local(now)
-	raw, err := json.Marshal(item)
+	// The value says what it is, like what comes on the other watches.
+	raw, err := json.Marshal(struct {
+		attachment
+		Type string `json:"type"`
+		Way  string `json:"way"`
+	}{item, "file", "media"})
 	if err != nil {
 		return item, err
 	}

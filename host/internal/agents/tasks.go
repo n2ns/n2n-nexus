@@ -139,7 +139,7 @@ func (a *Agents) toolAssignTask(c api.Call, args assignTaskArgs) (any, error) {
 			return nil, err
 		}
 	}
-	a.notifyCalls()
+	a.notifyEvents()
 	a.waiters.wake(wake...)
 	receipt.Note = a.storage.notListeningNote(receipt.To)
 	return receipt, nil
@@ -348,7 +348,7 @@ func (a *Agents) toolReportTask(c api.Call, args reportTaskArgs) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	a.notifyCalls()
+	a.notifyEvents()
 	if notify != "" {
 		a.waiters.wake(notify)
 	}
@@ -524,7 +524,7 @@ func (a *Agents) SessionNotice(sessionID, text string, data api.NoticeData) {
 	a.mu.Lock()
 	defer a.unlockAndNotifyPeers()
 	if data.Type == api.NoticeTaskCancelled {
-		a.notifyCalls()
+		a.notifyEvents()
 	}
 	s, err := getSession(a.storage.db(), sessionID)
 	if err != nil {

@@ -82,9 +82,9 @@ func (d *deliveryState) observe(id string, b batch) {
 	}
 	r := d.run(id)
 	if len(b.messages)+len(b.earlier)+len(b.news)+len(b.earlierNews) > 0 ||
-		slices.ContainsFunc(b.notices, func(n notice) bool { return n.Data.Type != api.NoticeQuestion }) {
+		slices.ContainsFunc(b.notices, func(n notice) bool { return n.Data.Type != api.NoticeQuestion && !n.Data.Quiet }) {
 		r.check = false
-	} else if len(r.Sources) == 0 {
+	} else if len(r.Sources) == 0 && slices.ContainsFunc(b.notices, func(n notice) bool { return n.Data.Type == api.NoticeQuestion }) {
 		r.check = true
 	}
 	if len(b.news)+len(b.earlierNews) > 0 {
@@ -215,7 +215,7 @@ func (a *Agents) appendChat(id string, event chatEvent) error {
 	})
 	if err == nil {
 		if summary {
-			a.notifyCalls()
+			a.notifyEvents()
 		}
 		for w := range a.chat {
 			w.Delta(map[string]any{"event": event})
@@ -249,6 +249,10 @@ func (a *Agents) watchChat(w *api.Watch, after int64) (func(), error) {
 			return e, err
 		}
 		e.Seq = seq
+		if e.Turn != nil {
+			// Older ones were kept without.
+			e.Turn.Type, e.Turn.Way = "say", "text"
+		}
 		return e, nil
 	})
 	if err != nil {

@@ -95,6 +95,12 @@ func (a *Agents) Cleanup(ctx context.Context, dryRun bool) (api.Cleanup, error) 
 		if out.Notices, err = store.Affected(tx.ExecContext(ctx, "DELETE FROM agent_notices WHERE notified_at IS NOT NULL AND notified_at < ?", cutoff)); err != nil {
 			return err
 		}
+		// What is over stays only so that the same report does not bring it back.
+		for _, q := range []string{"DELETE FROM user_events WHERE gone != '' AND at < ?", "DELETE FROM said_states WHERE at < ?"} {
+			if _, err := tx.ExecContext(ctx, q, now.AddDate(0, 0, -a.o.RetentionDays).UnixMilli()); err != nil {
+				return err
+			}
+		}
 		if out.ToolUseBindings, err = store.Affected(tx.ExecContext(ctx, "DELETE FROM tool_use_bindings WHERE created_at <= ?", bindingCutoff)); err != nil {
 			return err
 		}
@@ -152,7 +158,7 @@ func (a *Agents) oldSessions(ctx context.Context, tx *sql.Tx, cutoff string) ([]
 		SELECT s.id, s.name FROM session_states s
 		WHERE s.last_active_at < ?
 			AND NOT EXISTS (SELECT 1 FROM agent_messages m WHERE m.from_id = s.id OR m.to_id = s.id)
-			AND NOT EXISTS (SELECT 1 FROM call_items i WHERE i.session_id = s.id AND i.state != 'seen')
+			AND NOT EXISTS (SELECT 1 FROM user_events e WHERE e.session_id = s.id AND e.gone = '')
 			AND NOT EXISTS (SELECT 1 FROM broadcasts b WHERE b.from_id = s.id)
 			AND NOT EXISTS (SELECT 1 FROM broadcast_deliveries d WHERE d.to_id = s.id)
 			AND NOT EXISTS (SELECT 1 FROM task_dispatches d JOIN tasks t ON t.id = d.task_id

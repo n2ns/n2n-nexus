@@ -70,10 +70,11 @@ type Agents struct {
 	launchers map[string]*api.Watch
 	launches  map[string]*projectLaunch
 	peers     peerWatches
-	calls     callQueue
+	events    eventQueue
 	stalls    stallState
-	quotas    []*quotaStop
-	usage     usageState
+	// receipts: for a message sent on a link, what tells that link when the session has it.
+	receipts map[string]func()
+	usage    usageState
 	// turns: the links that watch what sessions say at the end of a turn.
 	chat  map[*api.Watch]bool
 	turns map[*api.Watch]bool
@@ -105,21 +106,30 @@ func New(o Options) (*Agents, error) {
 		chat:          map[*api.Watch]bool{},
 		turns:         map[*api.Watch]bool{},
 		heldStop:      map[string]bool{},
+		receipts:      map[string]func(){},
 	}
 	a.approvals = newApprovalState(&a.o, &a.storage)
+	a.approvals.changed = a.approvalChanged
 	a.delivery = newDeliveryState(&a.o, &a.storage)
 	// What they wait for was only in memory.
-	a.dropStalls("state != 'replacing'")
+	a.dropStalls(goneEnded, "state != 'replacing'")
 	if err := a.delivery.undoKept(); err != nil {
 		return nil, err
 	}
 	if err := a.approvals.restoreQuestions(); err != nil {
 		return nil, err
 	}
+	if err := a.restoreEvents(); err != nil {
+		return nil, err
+	}
 	if err := a.startUsage(); err != nil {
 		return nil, err
 	}
-	return a, a.delivery.restoreInterruptions()
+	if err := a.delivery.restoreInterruptions(); err != nil {
+		return nil, err
+	}
+	a.notifyEvents()
+	return a, nil
 }
 
 // Register adds the direct-message tools and the hook handler to srv.
@@ -140,7 +150,8 @@ func (a *Agents) Register(srv *api.Server) {
 	srv.SetPeerWatch(a.watchPeers)
 	srv.SetProjects(a)
 	srv.SetChatWatch(a.watchChat)
-	srv.SetCallWatch(a.watchCalls)
+	srv.SetEventWatch(a.watchEvents)
+	srv.SetInterrupt(a.interruptTurn)
 	srv.SetTurnWatch(a.watchTurns)
 	srv.SetApprovalWatch(a.watchApprovals)
 	srv.SetApprove(a.approve)
@@ -189,7 +200,7 @@ func (a *Agents) Close() {
 	defer a.mu.Unlock()
 	if !a.closed {
 		a.peers.stopTimer()
-		a.calls.stopTimer()
+		a.events.stopTimer()
 		for _, p := range a.launches {
 			p.timer.Stop()
 		}

@@ -24,6 +24,8 @@ const (
 type endedTurn struct {
 	turnOrigins
 	ID          string      `json:"id"`
+	Type        string      `json:"type"`
+	Way         string      `json:"way"`
 	Session     string      `json:"session"`
 	Name        string      `json:"name"`
 	Title       string      `json:"title"`
@@ -176,7 +178,7 @@ func (a *Agents) endTurn(client, id string, input map[string]any, outcome string
 func (a *Agents) endCheck(id string, input map[string]any, outcome string, goesOn bool) {
 	_, err := a.storage.db().ExecContext(bg, "UPDATE session_turns SET started_at='',pending_sent='[]' WHERE session_id=?", id)
 	if err == nil && outcome == turnFailed {
-		_, err = a.storage.db().ExecContext(bg, "UPDATE call_items SET asked=2 WHERE session_id=? AND asked=3", id)
+		_, err = a.storage.db().ExecContext(bg, "UPDATE user_events SET asked=2 WHERE session_id=? AND asked=3", id)
 	}
 	var kept turnSnapshot
 	if err == nil {
@@ -266,6 +268,7 @@ func (a *conversationStore) keptTurns(id string) (turnSnapshot, error) {
 		if err := json.Unmarshal([]byte(origins), &t.turnOrigins); err != nil {
 			return turnSnapshot{}, err
 		}
+		t.Type, t.Way = "say", "text"
 		t.EndedAt = store.Local(t.EndedAt)
 		snapshot.Turns = append(snapshot.Turns, t)
 		if prior != "" {

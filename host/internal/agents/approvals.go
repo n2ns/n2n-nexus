@@ -26,6 +26,8 @@ type approvalState struct {
 	watches map[*api.Watch]bool
 	// Answers given between a hook's timeout and its next request.
 	outputs map[string]map[string]any
+	// changed is told of each approval that opens, changes or, with a reason, closes.
+	changed func(p *approval, reason string)
 }
 
 func newApprovalState(o *Options, storage *conversationStore) approvalState {
@@ -195,6 +197,7 @@ func (a *approvalState) publishApproval(p *approval, reason string) {
 	for w := range a.watches {
 		w.Delta(change)
 	}
+	a.changed(p, reason)
 }
 
 // openApproval makes what a hook brought in input.approval an open approval of s (mu held).
@@ -408,7 +411,6 @@ func (a *Agents) approve(phone bool, id string, allow bool, message string, answ
 		answer["answers"] = answers
 	}
 	a.approvals.closeApproval(p, goneAnswered, map[string]any{"approval": answer})
-	a.withdrawApprovals(p.Session)
 	return 200, map[string]any{"ok": true}
 }
 

@@ -1,6 +1,6 @@
 /**
  * What the session monitor does on the machine of a session the host takes for
- * stalled: type or start a message, interrupt a step, reopen the conversation,
+ * stalled or the user stops: type or start a message, interrupt a step, reopen the conversation,
  * stop one command, or stop the session and start a new one in its directory.
  * Claude Code is reached through its tmux pane and its processes, Codex through
  * its shared daemon (`codex app-server proxy`). The daemon itself is never
@@ -26,7 +26,7 @@ import { CLIENT_COMMANDS } from "./install.js";
 export type Target = { client: HookClient; session: string; pid: number; daemon?: string; tmux?: string };
 /** `clients`: with `replace`, the AI programs that are installed here and can take over. */
 export type Capabilities = { rescue: boolean; reopen: boolean; stop: boolean; replace: boolean; terminals: boolean; clients?: HookClient[] };
-export type Action = { id: string; type: "say" | "rescue" | "reopen" | "stop" | "replace"; text: string; turnId?: string; command?: string; terminal?: string; cwd?: string; client?: string };
+export type Action = { id: string; type: "say" | "interrupt" | "rescue" | "reopen" | "stop" | "replace"; text: string; turnId?: string; command?: string; terminal?: string; cwd?: string; client?: string };
 export type Terminal = { id: string; command: string };
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -434,15 +434,17 @@ export async function perform(target: Target, action: Action): Promise<void> {
         return startReplacement(target, client, cwd, action.text, flags);
     } else if (codex && action.type !== "reopen") {
         return withDaemon(async call => {
-            if (action.type === "rescue") await interrupt(call, target.session, action.turnId);
+            if (action.type !== "say") await interrupt(call, target.session, action.turnId);
+            if (action.type === "interrupt") return;
             await say(call, target.session, action.text, action.type === "say" ? action.turnId : undefined);
         });
     } else if (target.client === "claude") {
         const pane = paneOf(target);
         if (!pane) throw new Error("the conversation is not in a tmux pane");
         if (action.type === "reopen") return reopen(target, pane, action.text);
-        if (action.type === "rescue") {
+        if (action.type !== "say") {
             tmux(["-S", pane.socket, "send-keys", "-t", pane.id, "Escape"]);
+            if (action.type === "interrupt") return;
             await sleep(2000);
         }
         return type(pane, action.text);

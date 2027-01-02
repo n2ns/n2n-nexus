@@ -736,7 +736,7 @@ func TestMigrationCalls(t *testing.T) {
 	}
 }
 
-// 0047 keeps what the user has still to decide and drops what is over.
+// 0047 keeps what the user has still to decide and drops what is over, and 0050 makes events of it.
 func TestMigrationOpenQuestions(t *testing.T) {
 	item := func(id, task, state string, asked int) string {
 		return fmt.Sprintf("INSERT INTO call_items(id,session_id,task_id,turn_id,reason,text,at,due,state,asked) VALUES('%s','claude:1','%s','','blocked','?',1,1,'%s',%d)", id, task, state, asked)
@@ -754,10 +754,10 @@ func TestMigrationOpenQuestions(t *testing.T) {
 	defer s.Close()
 	assertLatestVersion(t, s)
 	var got string
-	if err := s.DB.QueryRow("SELECT group_concat(id||' '||rung, ', ') FROM (SELECT id,rung FROM call_items WHERE state!='seen' ORDER BY id)").Scan(&got); err != nil {
+	if err := s.DB.QueryRow("SELECT group_concat(id||' '||type||' '||rung, ', ') FROM (SELECT id,type,rung FROM user_events WHERE gone='' ORDER BY id)").Scan(&got); err != nil {
 		t.Fatal(err)
 	}
-	if want := "ask:missed 1, task:going 1"; got != want {
+	if want := "ask:missed question 1, task:going task 1"; got != want {
 		t.Fatalf("got %s, want %s", got, want)
 	}
 }

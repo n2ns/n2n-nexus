@@ -42,7 +42,7 @@ func (h *harness) stalls() []stallItem {
 func (h *harness) calls() int {
 	h.t.Helper()
 	var n int
-	if err := h.st.DB.QueryRow("SELECT COUNT(*) FROM call_items WHERE id LIKE 'stall:%'").Scan(&n); err != nil {
+	if err := h.st.DB.QueryRow("SELECT COUNT(*) FROM user_events WHERE type IN ('command','silent','quota','approval') AND gone=''").Scan(&n); err != nil {
 		h.t.Fatal(err)
 	}
 	return n
@@ -54,16 +54,27 @@ func TestStalledCommand(t *testing.T) {
 	h.hook("claude", "UserPromptSubmit", "a", map[string]any{"user_prompt": "build"})
 	h.hook("claude", "PreToolUse", "a", map[string]any{"tool_name": "Bash", "tool_use_id": "t1", "command": "make all"})
 	can := map[string]any{"can": map[string]any{"stop": true}}
+	// Each device says for itself after what time it wants to hear of a command.
+	dialPhone(t, h, "none", nil)
 	h.pulses("a", 0, 14*time.Minute, can)
+	late := dialPhone(t, h, "late", map[string]any{"command": 30})
+	p := dialPhone(t, h, "p", map[string]any{"command": 15})
 	eq(t, len(h.stalls()), 0)
-	h.pulses("a", 14*time.Minute, 31*time.Minute, can)
+	h.pulses("a", 14*time.Minute, 16*time.Minute, can)
+	eq(t, len(h.stalls()), 1)
+	e := p.only()
+	eq(t, e.Type, commandEvent)
+	eq(t, e.Command, "make all")
+	eq(t, e.Open, true)
+	eq(t, late.texts(), "")
+	h.pulses("a", 16*time.Minute, 31*time.Minute, can)
+	eq(t, late.only().ID, e.ID)
 	items := h.stalls()
 	eq(t, len(items), 1)
 	eq(t, items[0].Command, "make all")
 	eq(t, len(items[0].Actions), 2)
 	eq(t, h.calls(), 1)
-	// It rings.
-	eq(t, h.count("SELECT COUNT(*) FROM call_items WHERE id LIKE 'stall:%' AND state = 'queued'"), 1)
+	eq(t, e.StallID, items[0].ID)
 	status, _ := h.ag.answerStall(false, items[0].ID, "stop", "")
 	eq(t, status, 200)
 	eq(t, h.calls(), 0)
@@ -182,9 +193,9 @@ func TestWaitingApprovalAndQuotaCall(t *testing.T) {
 		defer h.ag.mu.Unlock()
 		return len(h.ag.approvals.asked) == 1
 	})
-	h.pulses("a", 0, 9*time.Minute, nil)
-	eq(t, h.calls(), 0)
-	h.pulses("a", 9*time.Minute, 11*time.Minute, nil)
+	eq(t, h.calls(), 1)
+	// It is no silence.
+	h.pulses("a", 0, 11*time.Minute, nil)
 	eq(t, h.calls(), 1)
 	h.hook("claude", "SessionStart", "b")
 	h.hook("claude", "UserPromptSubmit", "b")
@@ -199,10 +210,12 @@ func TestStalledBackgroundCommand(t *testing.T) {
 	h.hook("claude", "PreToolUse", "a", map[string]any{"tool_name": "Bash", "tool_use_id": "t1", "command": "make all"})
 	h.hook("claude", "PostToolUse", "a", map[string]any{"tool_name": "Bash", "tool_use_id": "t1", "background": true})
 	h.hook("claude", "Stop", "a")
+	p := dialPhone(t, h, "p", map[string]any{"command": 15})
 	h.pulses("a", 0, 31*time.Minute, nil)
 	eq(t, len(h.stalls()), 1)
-	// The AI is not stopped by it, so it does not ring.
-	eq(t, h.count("SELECT COUNT(*) FROM call_items WHERE id LIKE 'stall:%' AND state = 'banner'"), 1)
+	// It keeps nobody waiting.
+	eq(t, p.only().InBack, true)
+	eq(t, p.only().Open, false)
 	h.pulses("a", 31*time.Minute, 31*time.Minute, map[string]any{"ended": []any{"t1"}})
 	eq(t, len(h.stalls()), 0)
 	eq(t, h.calls(), 0)
