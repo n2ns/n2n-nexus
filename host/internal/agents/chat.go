@@ -230,8 +230,8 @@ func (a *Agents) watchChat(w *api.Watch, after, recent int64) (func(), error) {
 	db := a.storage.db()
 	// last is the number of the newest event there ever was: the numbers go on when none is left.
 	var lo, hi, last int64
-	if err := db.QueryRowContext(bg, `SELECT COALESCE(MIN(seq),last+1),COALESCE(MAX(seq),last),last
-		FROM (SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name='chat_events'),0) AS last) LEFT JOIN chat_events`).Scan(&lo, &hi, &last); err != nil {
+	if err := db.QueryRowContext(bg, `SELECT COALESCE((SELECT MIN(seq) FROM chat_events),last+1),COALESCE((SELECT MAX(seq) FROM chat_events),last),last
+		FROM (SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name='chat_events'),0) AS last)`).Scan(&lo, &hi, &last); err != nil {
 		return nil, err
 	}
 	gap := false
