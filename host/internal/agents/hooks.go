@@ -213,7 +213,19 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		if err != nil {
 			return nil, nil, err
 		}
-		if s != nil && s.HasRuntime && (s.Status == "idle" || s.Status == "listening") {
+		waits := s != nil && (s.Status == "idle" || s.Status == "listening")
+		if s != nil && (!s.HasRuntime || s.Status == "offline") {
+			// After a restart of the host or a lost connection only the record of the turn tells.
+			if waits, err = a.storage.turnEnded(id); err != nil {
+				return nil, nil, err
+			}
+			if waits && (!s.HasRuntime || s.StaleFrom != "") {
+				if err := a.storage.setStatus(id, "idle"); err != nil {
+					return nil, nil, err
+				}
+			}
+		}
+		if waits {
 			if toolUseID, _ := input["tool_use_id"].(string); client == "claude" && event == "PreToolUse" && toolUseID != "" {
 				if err := a.storage.bindToolUse(toolUseID, id, agentID, now); err != nil {
 					return nil, nil, err

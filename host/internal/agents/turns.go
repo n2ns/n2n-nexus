@@ -192,6 +192,12 @@ func (a *Agents) endCheck(id string, input map[string]any, outcome string, goesO
 	}
 }
 
+// turnEnded tells whether the last turn that the host saw has ended.
+func (a *conversationStore) turnEnded(id string) (ended bool, err error) {
+	err = a.db().QueryRowContext(bg, "SELECT EXISTS(SELECT 1 FROM session_turns WHERE session_id=? AND started_at='')", id).Scan(&ended)
+	return ended, err
+}
+
 // beginTurn reports whether it dropped a kept turn.
 func (a *conversationStore) beginTurn(id string, woken, continuing bool, now time.Time) (bool, error) {
 	var gone int64

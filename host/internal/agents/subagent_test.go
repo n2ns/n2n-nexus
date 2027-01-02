@@ -170,3 +170,23 @@ func TestBackgroundSubagentKeepsTheWait(t *testing.T) {
 	h.hook("claude", "PostToolUse", "r", subagent)
 	eq(t, h.status("claude:r"), "working")
 }
+
+// The same after a restart of the host, when the sub-agent is the first to be heard of. In a turn that goes on
+// its tool calls still show that the conversation works.
+func TestBackgroundSubagentAfterRestart(t *testing.T) {
+	h := start(t, listenWait(5*time.Second))
+	h.hook("codex", "SessionStart", "s")
+	prompt(h, "claude", "r", "Have it checked")
+	h.restart()
+	h.hook("claude", "PostToolUse", "r", subagent)
+	eq(t, h.status("claude:r"), "working")
+	h.hook("claude", "Stop", "r", finished("Waiting for the agent"))
+	h.restart()
+	h.hook("codex", "SessionStart", "s")
+	h.hook("claude", "PostToolUse", "r", subagent)
+	wait := h.openHook("claude", texts0BackgroundWait(), "r")
+	h.untilStatus("claude:r", "listening")
+	h.hook("claude", "PostToolUse", "r", subagent)
+	eq(t, h.codex("s", "send", map[string]any{"to": "claude:r", "text": "Are you there?"}).status, 200)
+	contains(t, wait.wait(t).str("wake"), "Are you there?")
+}
