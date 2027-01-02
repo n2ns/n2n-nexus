@@ -569,7 +569,7 @@ func (a *Agents) stop(client, id string, input map[string]any, answer *dispatch)
 	}
 	if active, _ := input["stop_hook_active"].(bool); !active && !stopped {
 		// Past the automatic-turn limit, direct messages wait for the user; meeting news still holds the Stop.
-		b, err := a.delivery.gather(id, true, !a.delivery.autoTurnAllowed(id))
+		b, err := a.delivery.gatherWork(id, true, !a.delivery.autoTurnAllowed(id), true)
 		if err != nil {
 			return nil, err
 		}

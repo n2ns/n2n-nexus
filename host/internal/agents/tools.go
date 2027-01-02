@@ -413,8 +413,18 @@ func (a *Agents) toolRead(c api.Call, args readArgs) (any, error) {
 			return a.delivery.keep(tx, self.ID, answer)
 		}
 	}
+	var later map[string]bool
+	if !a.isDirect(self.Client) {
+		waiting, err := unread(a.storage.db(), self.ID)
+		if err != nil {
+			return nil, err
+		}
+		if later, err = a.storage.otherWork(self.ID, waiting, self.Status != "working"); err != nil {
+			return nil, err
+		}
+	}
 	messages, remaining, err := a.storage.readUnread(self.ID, args.Count, a.o.Clock.Now(), func(m *message) bool {
-		return a.delivery.deferred(self.ID, m)
+		return later[m.ID] || a.delivery.deferred(self.ID, m)
 	}, keep)
 	if err != nil {
 		return nil, err

@@ -501,7 +501,7 @@ func (a *deliveryState) announceBriefly(sessionID string, b batch, d *dispatch) 
 
 // notifyAll: for a prompt, every unread message (the earlier ones counted), pending notices and meeting news; "" when there are none.
 func (a *deliveryState) notifyAll(sessionID string, mark readMark, d *dispatch) (string, error) {
-	b, err := a.gather(sessionID, true, false)
+	b, err := a.gatherWork(sessionID, true, false, false)
 	if err != nil || b.empty() {
 		return "", err
 	}
@@ -511,7 +511,7 @@ func (a *deliveryState) notifyAll(sessionID string, mark readMark, d *dispatch) 
 
 // notifyFresh: for a tool call, or the prompt of a woken turn, what was not announced yet, or "" when nothing is new.
 func (a *deliveryState) notifyFresh(sessionID string, wake wakeMark, mark readMark, d *dispatch) (string, error) {
-	b, err := a.gather(sessionID, false, false)
+	b, err := a.gatherWork(sessionID, false, false, false)
 	// Leave a new window question for Stop, where it starts its own answer.
 	// A tool notification could reach only a sub-agent and be shown again.
 	if mark == markNone || mark == markToolNoReply {
@@ -549,7 +549,7 @@ func (a *deliveryState) holdWith(client, sessionID string, b batch, label string
 // prepareWake returns nil if nothing can wake the session. Active meetings
 // can still wake it when direct messages have reached the automatic-turn limit.
 func (a *deliveryState) prepareWake(s *session, link int64) (map[string]any, *dispatch, error) {
-	b, err := a.gather(s.ID, false, !a.autoTurnAllowed(s.ID))
+	b, err := a.gatherWork(s.ID, false, !a.autoTurnAllowed(s.ID), true)
 	if err != nil || !b.wakes() {
 		return nil, nil, err
 	}

@@ -77,8 +77,9 @@ func TestWorkOfTwoPhones(t *testing.T) {
 	callUser(t, h, "claude", "a", whenDone, "registered")
 	callUser(t, h, "claude", "a", ask("Go?"), "sent")
 	eq(t, one.only().Text, "Go?")
+	eq(t, h.claude("a", "read", map[string]any{}).status, 200)
 	say(other, "y", "claude:a")
-	tool(h, "a")
+	h.hook("claude", "Stop", "a", finished("Waiting"))
 	callUser(t, h, "claude", "a", ask("Go?"), "sent")
 	callUser(t, h, "claude", "a", whenDone, "registered")
 	eq(t, other.only().Text, "Go?")
@@ -97,6 +98,57 @@ func TestWorkOfTwoPhones(t *testing.T) {
 	one.claims(a.ID, 200)
 }
 
+// Messages of two phones that wait together reach the session one phone at a time, so that each is called about its
+// own work. That the session asks for a call twice says nothing about which.
+func TestMessagesOfTwoPhonesTogether(t *testing.T) {
+	h := start(t)
+	one, other := twoPhones(t, h)
+	prompt(h, "claude", "a", "Work")
+	// The end of a turn that a held Stop continued.
+	ends := func(text string) map[string]any {
+		end := finished(text)
+		end["stop_hook_active"] = true
+		return end
+	}
+	tell := func(p *testPhone, id, text string) {
+		t.Helper()
+		p.request("call", map[string]any{"tool": "send", "instanceId": "i", "caller": map[string]any{"client": direct, "sessionId": id},
+			"args": map[string]any{"to": "claude:a", "text": text, "replyInWindow": true, "requestId": text}}, 200)
+	}
+	tell(one, "x", "First work")
+	tell(other, "y", "Other work")
+	reason, _ := h.hook("claude", "Stop", "a", finished("Worked"))["reason"].(string)
+	contains(t, reason, "First work")
+	eq(t, strings.Contains(reason, "Other work"), false)
+	r := h.claude("a", "read", map[string]any{})
+	eq(t, len(r.result["messages"].([]any)), 0)
+	callUser(t, h, "claude", "a", whenDone, "registered")
+	h.hook("claude", "Stop", "a", ends("First done"))
+	eq(t, one.only().Text, "First done")
+	eq(t, other.texts(), "")
+	wake, _ := h.openHook("claude", texts0BackgroundWait(), "a").wait(t)["wake"].(string)
+	contains(t, wake, "Other work")
+	woken(h, "a")
+	callUser(t, h, "claude", "a", whenDone, "registered")
+	h.hook("claude", "Stop", "a", ends("Other done"))
+	eq(t, other.only().Text, "Other done")
+	eq(t, one.only().Text, "First done")
+}
+
+// A computer and its primary phone are one place: nothing waits for the end of the turn.
+func TestPrimaryPhoneWithAComputer(t *testing.T) {
+	h := start(t)
+	one, other := twoPhones(t, h)
+	one.request("primaryPhone", true, 200)
+	prompt(h, "claude", "a", "Work")
+	say(one, "x", "claude:a")
+	say(other, "y", "claude:a")
+	eq(t, len(h.claude("a", "read", map[string]any{}).result["messages"].([]any)), 1)
+	callUser(t, h, "claude", "a", ask("A?"), "sent")
+	eq(t, one.only().Text, "A?")
+	eq(t, other.texts(), "")
+}
+
 // The report of a task brings the session back to the work of the phone that the task is for.
 func TestReportReturnsToThePhoneOfTheTask(t *testing.T) {
 	h := start(t)
@@ -109,10 +161,21 @@ func TestReportReturnsToThePhoneOfTheTask(t *testing.T) {
 	say(one, "x", "codex:lead")
 	get()
 	report := dispatchForCall(t, h, "lead", "w")
+	eq(t, h.codex("lead", "read", map[string]any{}).status, 200)
 	say(other, "y", "codex:lead")
-	get()
+	// The next turn is about the other phone, and the report waits for its end.
+	next := func() {
+		h.hook("codex", "Stop", "lead", said("Next"))
+		eq(t, len(h.codex("lead", "read", map[string]any{}).result["messages"].([]any)), 1)
+	}
+	next()
 	report("blocked")
-	get()
+	eq(t, len(h.codex("lead", "read", map[string]any{}).result["messages"].([]any)), 0)
+	callUser(t, h, "codex", "lead", ask("Other?"), "sent")
+	eq(t, other.only().Text, "Other?")
+	eq(t, one.texts(), "")
+	h.exec("UPDATE user_events SET asked=4,gone='answered'")
+	next()
 	callUser(t, h, "codex", "lead", ask("Which?"), "sent")
 	eq(t, one.only().Text, "Which?")
 	eq(t, other.texts(), "")

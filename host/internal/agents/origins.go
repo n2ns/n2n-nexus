@@ -57,6 +57,60 @@ func (a *conversationStore) typedOrigin(session string) error {
 	return a.setOrigin(session, device)
 }
 
+// gatherWork is gather without the work of another phone than the one whose turn it is: that waits for the end of the
+// turn, since nothing tells which of them a question or a request for a call in a shared turn is about. begins: the
+// batch begins a turn, and its first message says whose.
+func (a *deliveryState) gatherWork(session string, all, capped, begins bool) (batch, error) {
+	b, err := a.gather(session, all, capped)
+	if err != nil || len(b.messages)+len(b.earlier) == 0 {
+		return b, err
+	}
+	later, err := a.storage.otherWork(session, slices.Concat(b.earlier, b.messages), begins)
+	if err != nil {
+		return b, err
+	}
+	other := func(m *message) bool { return later[m.ID] }
+	b.messages, b.earlier = slices.DeleteFunc(b.messages, other), slices.DeleteFunc(b.earlier, other)
+	return b, nil
+}
+
+// otherWork names the messages that are about the work of another phone. A computer and the primary phone are one
+// place, and work from a computer is no other work while there is no primary phone.
+func (a *conversationStore) otherWork(session string, messages []*message, begins bool) (map[string]bool, error) {
+	primary, err := primaryPhone(a.db())
+	if err != nil {
+		return nil, err
+	}
+	var at string
+	if !begins {
+		origin, known, err := optional(a.db().QueryRowContext(bg, "SELECT device FROM session_origins WHERE session_id=?", session))
+		if err != nil {
+			return nil, err
+		}
+		if known {
+			at = targetOf(origin).at(primary)
+		}
+	}
+	later := map[string]bool{}
+	for _, m := range messages {
+		origin, known, err := a.originOfMessage(session, m)
+		if err != nil {
+			return nil, err
+		}
+		if !known {
+			continue
+		}
+		switch to := targetOf(origin).at(primary); {
+		case to == "" || to == at:
+		case at == "":
+			at = to
+		default:
+			later[m.ID] = true
+		}
+	}
+	return later, nil
+}
+
 // messageOrigin keeps where the work of a message that the session gets came from. One of another session about no
 // task changes nothing.
 func (a *conversationStore) messageOrigin(session string, m *message) error {
