@@ -25,12 +25,13 @@ describe("attachments", () => {
         expect((await host.callTool("send_file", send)).payload.result).toEqual(item);
         await until(() => phone.frames.some(f => f.changed));
         const key = "meta/" + id;
-        expect(phone.frames.filter(f => f.changed)).toEqual([{ changed: { module: "nexus-attachments", key, value: item } }]);
+        const value = { ...(item as object), type: "file", way: "media" };
+        expect(phone.frames.filter(f => f.changed)).toEqual([{ changed: { module: "nexus-attachments", key, value } }]);
         expect((await phone.ask(data("delete", key))).status).toBe(400);
         await phone.close();
         await host.restart();
         const again = await openLink(host);
-        expect((await again.ask(watch)).body).toEqual({ items: [{ key, value: item }] });
+        expect((await again.ask(watch)).body).toEqual({ items: [{ key, value }] });
         expect((await again.ask(get(id, 0))).body).toEqual({ found: true, value: png.toString("base64") });
     });
 
@@ -44,7 +45,7 @@ describe("attachments", () => {
         expect(result.payload.result).toMatchObject({ ...info, filename: "raw.bin", chunkSize: 1024 * 1024 });
         expect(result.payload.result).not.toHaveProperty("width");
         const phone = await openLink(host);
-        expect((await phone.ask(watch)).body).toMatchObject({ items: expect.arrayContaining([expect.objectContaining({ value: result.payload.result })]) });
+        expect((await phone.ask(watch)).body).toMatchObject({ items: expect.arrayContaining([expect.objectContaining({ value: { ...(result.payload.result as object), type: "file", way: "media" } })]) });
         const chunks = [];
         for (const index of [0, 1]) {
             const { body } = await phone.ask<{ value: string }>(get(info.attachmentId, index));

@@ -32,7 +32,8 @@ describe("GET /api/tools", () => {
         for (const t of expected) {
             const want = {
                 name: t.name, title: t.title, description: t.description, annotations: t.annotations, inputSchema: t.inputSchema,
-                ...(t.publishOutputSchema ? { outputSchema: t.outputSchema } : {})
+                ...(t.publishOutputSchema ? { outputSchema: t.outputSchema } : {}),
+                ...(t._meta ? { _meta: t._meta } : {})
             };
             expect(byName[t.name], t.name).toEqual(want);
         }

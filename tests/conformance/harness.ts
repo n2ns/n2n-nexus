@@ -38,6 +38,7 @@ const readContract = <T>(file: string): T => JSON.parse(readFileSync(path.join(C
 
 export type JsonSchema = Record<string, unknown>;
 export type ContractTool = {
+    _meta?: Record<string, unknown>;
     name: string;
     title: string;
     description: string;
