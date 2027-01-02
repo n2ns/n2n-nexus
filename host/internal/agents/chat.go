@@ -259,6 +259,23 @@ func (a *Agents) watchChat(w *api.Watch, after, recent int64) (func(), error) {
 	return func() { a.mu.Lock(); defer a.mu.Unlock(); delete(a.chat, w) }, nil
 }
 
+// What other queries read of the chat, so that only this file knows its payload.
+const (
+	// chatTurns is what sessions said at the end of a turn.
+	chatTurns = `(SELECT seq, session_id, json_extract(payload,'$.turn.id') AS id, json_extract(payload,'$.turn.text') AS text,
+		json_extract(payload,'$.turn.endedAt') AS at FROM chat_events WHERE json_extract(payload,'$.turn.id') IS NOT NULL)`
+	// chatOfUser is where the user said something: a prompt, or a turn that words of theirs began.
+	chatOfUser = `(SELECT seq, session_id FROM chat_events WHERE json_extract(payload,'$.prompt') IS NOT NULL
+		OR EXISTS(SELECT 1 FROM json_each(payload,'$.turn.sources') WHERE value IN ('desktop','phone')))`
+)
+
+// lastPrompts are the last words of the user to a session, oldest first.
+func (a *conversationStore) lastPrompts(session string, limit int) ([]string, error) {
+	rows, err := a.db().QueryContext(bg, `SELECT text FROM (SELECT seq, json_extract(payload,'$.prompt.text') AS text FROM chat_events
+		WHERE session_id = ? AND json_extract(payload,'$.prompt.text') IS NOT NULL ORDER BY seq DESC LIMIT ?) ORDER BY seq`, session, limit)
+	return store.Append([]string{}, rows, err, store.ScanString)
+}
+
 func scanChat(rows *sql.Rows) (chatEvent, error) {
 	var seq int64
 	var raw []byte

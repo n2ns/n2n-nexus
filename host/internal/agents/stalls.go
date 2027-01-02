@@ -3,6 +3,7 @@ package agents
 import (
 	"cmp"
 	"database/sql"
+	"errors"
 	"fmt"
 	"maps"
 	"path"
@@ -354,11 +355,14 @@ func (a *Agents) addStall(id, kind, event string, command, commandID string, sin
 // stallWork is what the session was doing: its accepted task, else the user's last words to it.
 func (a *Agents) stallWork(id string) (string, error) {
 	var work string
-	err := a.storage.db().QueryRowContext(bg, `SELECT COALESCE(
-		(SELECT d.brief FROM tasks t JOIN task_dispatches d ON `+taskdispatch.Current+`
-			WHERE d.assignee_id = ?1 AND d.status IN ('accepted','blocked') AND t.status IN ('pending','running') ORDER BY d.seq DESC LIMIT 1),
-		(SELECT json_extract(payload,'$.prompt.text') FROM chat_events
-			WHERE session_id = ?1 AND json_extract(payload,'$.prompt.text') IS NOT NULL ORDER BY seq DESC LIMIT 1), '')`, id).Scan(&work)
+	err := a.storage.db().QueryRowContext(bg, `SELECT d.brief FROM tasks t JOIN task_dispatches d ON `+taskdispatch.Current+`
+		WHERE d.assignee_id = ? AND d.status IN ('accepted','blocked') AND t.status IN ('pending','running') ORDER BY d.seq DESC LIMIT 1`, id).Scan(&work)
+	if errors.Is(err, sql.ErrNoRows) {
+		var words []string
+		if words, err = a.storage.lastPrompts(id, 1); len(words) > 0 {
+			work = words[0]
+		}
+	}
 	if r := []rune(work); len(r) > 1000 {
 		work = string(r[:1000])
 	}
@@ -763,9 +767,7 @@ func (a *Agents) replacement(i stallItem) (map[string]any, error) {
 	if len(tasks) > 0 {
 		b.WriteString("\n## Assigned tasks (assigned to you again once you take this handoff over)\n" + strings.Join(tasks, "\n\n") + "\n")
 	}
-	rows, err = a.storage.db().QueryContext(bg, `SELECT text FROM (SELECT seq, json_extract(payload,'$.prompt.text') AS text FROM chat_events
-		WHERE session_id = ? AND json_extract(payload,'$.prompt.text') IS NOT NULL ORDER BY seq DESC LIMIT 5) ORDER BY seq`, old.ID)
-	words, err := store.Append([]string{}, rows, err, store.ScanString)
+	words, err := a.storage.lastPrompts(old.ID, 5)
 	if err != nil {
 		return nil, err
 	}

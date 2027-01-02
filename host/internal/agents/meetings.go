@@ -219,6 +219,16 @@ func (a *deliveryState) restoreMembers(sessionID string, states []memberState) e
 	})
 }
 
+// What the events for the user read of the meetings.
+const (
+	// seatDrafts is the formal draft of each active meeting in which a session holds the user's seat.
+	seatDrafts = `(SELECT m.id AS meeting, p.seq AS draft, m.topic AS topic, s.id AS seat, p.text AS text,
+		CAST(ROUND(unixepoch(p.timestamp,'subsec')*1000) AS INTEGER) AS at
+		FROM meetings m JOIN meeting_messages p ON p.id=m.current_proposal_id JOIN agent_sessions s ON s.id=m.seat_member_id WHERE m.status='active')`
+	// decidedDrafts are the drafts with an outcome.
+	decidedDrafts = "(SELECT meeting_id AS meeting, draft_id AS draft FROM meeting_agenda WHERE outcome IS NOT NULL)"
+)
+
 // members: the sessions taking part in a meeting that have not left; with activeOnly, only active ones.
 func (a *Agents) members(meetingID string, activeOnly bool) ([]string, error) {
 	query := `SELECT mm.member_id FROM meeting_members mm JOIN agent_sessions s ON s.id = mm.member_id
