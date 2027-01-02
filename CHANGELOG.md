@@ -4,8 +4,9 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [Host 0.26.0 / Client 0.26.0] - 2027-01-02
 
+- Upgrade the Host by hand: this version has contract version 9 and adds database migrations 0045 to 0051, so the automatic update leaves it to you. Back up the data directory first; going back to 0.25.1 needs that backup. Update the Host, the npm adapter and Sixer together, run `n2n-nexus install` for your clients and start new conversations.
 - The phone decides what rings. The Host sends each matter with its type (a question, an approval, a plan, a draft in a meeting, a long command, a session that does not respond, used up quota, finished work, a session that exited, a task) and no longer says what should ring or when. How long a command may run, and after what time something still open or missed is repeated, is set on each phone (`limits`, `snooze`). Still only one phone rings at a time. `watchEvents`, `phoneState`, `eventState` and the new `callAction` replace `watchCalls`, `presence` and the old one. Contract version 9 and Host migration 0050: update the Host, the npm adapter and Sixer together and back up the data directory first.
 - An AI learns what became of its question: it reached no phone, you are in another call, you answered, missed or declined it. Only a missed or declined call wakes it, and it does not ask again. `call_user` answers `sent` instead of `calling`, and says when no phone is connected or one has do not disturb on. With `check` an AI can look up whether your phone has received its last answers and files and whether you have looked at them.
 - Your phone learns whether a message you sent is waiting or has been taken by the AI (`receipt`), and can stop the turn of a Claude Code session in tmux or a Codex session (`interrupt`), within about ten seconds.
