@@ -26,6 +26,8 @@ type callUserArgs struct {
 	Done     bool     `json:"done"`
 	Again    bool     `json:"again"`
 	Check    bool     `json:"check"`
+	// Number is the phone to call, "" for the user on any.
+	Number string `json:"number"`
 }
 
 type callUserReceipt struct {
@@ -55,6 +57,9 @@ func (a *Agents) toolCallUser(c api.Call, args callUserArgs) (any, error) {
 	}
 	if given != 1 || (args.Again || args.Confirm || args.Options != nil) && args.Question == "" {
 		return nil, api.Errorf("Give one of question, whenDone: true, done: true and check: true; again, options and confirm go with question.")
+	}
+	if args.Number != "" && args.Question == "" && !args.WhenDone {
+		return nil, api.Errorf("number goes with question or whenDone.")
 	}
 	if args.Confirm && len(args.Options) > 0 {
 		return nil, api.Errorf("Give options or confirm: true, not both.")
@@ -104,14 +109,19 @@ func (a *Agents) toolCallUser(c api.Call, args callUserArgs) (any, error) {
 		}
 		options = string(raw)
 	}
+	device, err := a.storage.deviceOf(args.Number)
+	if err != nil {
+		return nil, err
+	}
 	receipt := callUserReceipt{Status: "registered", Note: texts.CallUserRegistered}
 	err = a.storage.tx(func(tx *sql.Tx) error {
 		if args.WhenDone {
 			a.storage.logCall(self.ID, "registered for the end of the work")
-			_, err := tx.Exec("INSERT INTO call_done(session_id,at) VALUES(?,?) ON CONFLICT(session_id) DO UPDATE SET done=0", self.ID, now.UnixMilli())
+			_, err := tx.Exec(`INSERT INTO call_done(session_id,at,device) VALUES(?,?,?)
+				ON CONFLICT(session_id) DO UPDATE SET done=0,device=CASE excluded.device WHEN '' THEN device ELSE excluded.device END`, self.ID, now.UnixMilli(), device)
 			return err
 		}
-		receipt = callUserReceipt{Status: "sent", Note: a.sentNote()}
+		receipt = callUserReceipt{Status: "sent"}
 		already := callUserReceipt{Status: "already_called", Note: texts.CallUserAlready}
 		turn := run.id
 		if run.check {
@@ -120,7 +130,7 @@ func (a *Agents) toolCallUser(c api.Call, args callUserArgs) (any, error) {
 				return err
 			}
 		}
-		found, anew, err := askAgain(tx, self.ID, turn, args.Question, options, args.Confirm, answerable, args.Again || run.check, now)
+		found, anew, err := askAgain(tx, self.ID, turn, args.Question, options, args.Confirm, answerable, args.Again || run.check, device, now)
 		if err != nil || found {
 			if err == nil && !anew {
 				receipt = already
@@ -140,8 +150,15 @@ func (a *Agents) toolCallUser(c api.Call, args callUserArgs) (any, error) {
 			return err
 		}
 		if !asked {
-			_, err := tx.Exec(`INSERT INTO user_events(id,session_id,type,turn_id,text,options,confirm,at,due,asked) VALUES(?,?,?,?,?,?,?,?,?,1)`,
-				"ask:"+uuid.NewString(), self.ID, questionEvent, turn, args.Question, options, args.Confirm, now.UnixMilli(), now.UnixMilli())
+			_, err := tx.Exec(`INSERT INTO user_events(id,session_id,type,turn_id,text,options,confirm,at,due,device,asked) VALUES(?,?,?,?,?,?,?,?,?,?,1)`,
+				"ask:"+uuid.NewString(), self.ID, questionEvent, turn, args.Question, options, args.Confirm, now.UnixMilli(), now.UnixMilli(), device)
+			return err
+		}
+		var id string
+		if err := tx.QueryRow("SELECT id FROM user_events WHERE asked=1 AND turn_id=?", turn).Scan(&id); err != nil {
+			return err
+		}
+		if _, err := redirect(tx, id, device, now); err != nil {
 			return err
 		}
 		// One event for one matter: until the user answers, a question that has not rung takes the new words.
@@ -152,6 +169,12 @@ func (a *Agents) toolCallUser(c api.Call, args callUserArgs) (any, error) {
 		}
 		return err
 	})
+	if err == nil && receipt.Status == "sent" {
+		// A question asked again can be for a phone that was named before.
+		if err = a.storage.db().QueryRowContext(bg, "SELECT device FROM user_events WHERE session_id=? AND asked=1 ORDER BY at DESC,rowid DESC LIMIT 1", self.ID).Scan(&device); err == nil {
+			receipt.Note = a.sentNote(device)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -159,13 +182,13 @@ func (a *Agents) toolCallUser(c api.Call, args callUserArgs) (any, error) {
 	return receipt, nil
 }
 
-// sentNote says that the question is on its way, and what keeps it from the user now (mu held).
-func (a *Agents) sentNote() string {
+// sentNote says that the question is on its way to device, "" for any, and what keeps it from the user now (mu held).
+func (a *Agents) sentNote(device string) string {
 	texts := a.o.Contract.Hook.Texts
 	note := texts.CallUserSent
-	if len(a.events.devices) == 0 {
+	if len(a.events.devices) == 0 || device != "" && a.events.devices[device] == nil {
 		note += " " + texts.CallNoPhone
-	} else if a.events.dnd() {
+	} else if a.events.dnd(device) {
 		note += " " + texts.CallDnd
 	}
 	return note
@@ -173,8 +196,9 @@ func (a *Agents) sentNote() string {
 
 // askAgain puts a question to the user again under the same event, when the session has one that is not
 // settled: the one with these words, or with again the last. It comes anew when the user has said something
-// since. Its options or confirm stay unless the session gives something else.
-func askAgain(tx *sql.Tx, session, turn, text, options string, confirm, given, again bool, now time.Time) (found, anew bool, err error) {
+// since, or when it goes to another device. Its options or confirm and its device stay unless the session gives
+// something else.
+func askAgain(tx *sql.Tx, session, turn, text, options string, confirm, given, again bool, device string, now time.Time) (found, anew bool, err error) {
 	var id string
 	var asked int
 	err = tx.QueryRow(`SELECT id,asked FROM user_events WHERE session_id=?1 AND asked BETWEEN 1 AND 3 AND (?2 OR text=?3)
@@ -186,8 +210,12 @@ func askAgain(tx *sql.Tx, session, turn, text, options string, confirm, given, a
 		return false, false, err
 	}
 	if _, err := tx.Exec("UPDATE user_events SET text=?1,turn_id=?2,options=CASE WHEN ?3 THEN ?4 ELSE options END,confirm=CASE WHEN ?3 THEN ?5 ELSE confirm END WHERE id=?6",
-		text, turn, given, options, confirm, id); err != nil || asked == 1 {
+		text, turn, given, options, confirm, id); err != nil {
 		return true, false, err
+	}
+	moved, err := redirect(tx, id, device, now)
+	if err != nil || asked == 1 {
+		return true, moved, err
 	}
 	_, err = tx.Exec("UPDATE user_events SET asked=1,gone='',at=MAX(?1,at+1),due=?1,seen=0,rung=0,state='',state_at=0,told='' WHERE id=?2", now.UnixMilli(), id)
 	return true, true, err
@@ -463,15 +491,19 @@ func (a *conversationStore) requestedCall(tx *sql.Tx, kind, key, session, task, 
 	if _, err := tx.Exec("DELETE FROM user_events WHERE held!=0 AND session_id=?", session); err != nil {
 		return err
 	}
+	var device string
+	if err := tx.QueryRow("SELECT device FROM call_done WHERE session_id=?", session).Scan(&device); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
 	if held == callRings {
 		if _, err := tx.Exec("DELETE FROM call_done WHERE session_id=?", session); err != nil {
 			return err
 		}
 	}
-	_, err := tx.Exec(`INSERT INTO user_events(id,session_id,type,task_id,turn_id,status,text,at,due,held) VALUES(?,?,?,?,?,?,?,?,?,?)
+	_, err := tx.Exec(`INSERT INTO user_events(id,session_id,type,task_id,turn_id,status,text,at,due,held,device) VALUES(?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET type=excluded.type,task_id=excluded.task_id,status=excluded.status,text=excluded.text,at=MAX(excluded.at,user_events.at+1),
-			due=excluded.due,held=excluded.held,seen=0,rung=0,state='',state_at=0,told='',gone='' WHERE user_events.in_call=0`,
-		key, session, kind, task, turn, status, text, now.UnixMilli(), due.UnixMilli(), held)
+			due=excluded.due,held=excluded.held,device=excluded.device,seen=0,rung=0,state='',state_at=0,told='',gone='' WHERE user_events.in_call=0`,
+		key, session, kind, task, turn, status, text, now.UnixMilli(), due.UnixMilli(), held, device)
 	return err
 }
 

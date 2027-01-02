@@ -44,9 +44,10 @@ func (q *eventQueue) busy() bool {
 	return false
 }
 
-func (q *eventQueue) dnd() bool {
+// dnd: a phone that can get what is for device, "" for any, has do not disturb on.
+func (q *eventQueue) dnd(device string) bool {
 	for _, d := range q.devices {
-		if *d.phone.DND {
+		if *d.phone.DND && (device == "" || device == d.id) {
 			return true
 		}
 	}
@@ -72,7 +73,12 @@ func (a *Agents) watchEvents(w *api.EventWatch) (*api.EventConnection, error) {
 	if q.devices == nil {
 		q.devices = make(map[string]*eventDevice)
 	}
-	if err := a.storage.keepLimits(a.storage.db(), w.DeviceID, w.Limits); err != nil {
+	if err := a.storage.tx(func(tx *sql.Tx) error {
+		if err := a.storage.keepLimits(tx, w.DeviceID, w.Limits); err != nil {
+			return err
+		}
+		return keepNumber(tx, w.DeviceID, w.Number)
+	}); err != nil {
 		return nil, err
 	}
 	// What has run out while the device was away, such as its call, is over before it is here again.
@@ -208,6 +214,9 @@ func (d *eventDevice) view(tx *sql.Tx, list []*event, now int64, next *nextTime,
 	v := &eventView{events: map[string][]byte{}, gone: map[string]string{}}
 	var visible []*event
 	for _, e := range list {
+		if !e.concerns(d) {
+			continue
+		}
 		if e.Type == commandEvent {
 			if d.limits.Command == 0 {
 				continue
@@ -375,13 +384,16 @@ func (a *Agents) takeState(tx *sql.Tx, d *eventDevice, r api.EventState, now tim
 	if !slices.Contains([]string{"received", "busy", "missed", "seen"}, r.State) {
 		return errEventInput
 	}
-	var gone string
-	err := tx.QueryRow("SELECT gone FROM user_events WHERE id=?", r.EventID).Scan(&gone)
+	var gone, device string
+	err := tx.QueryRow("SELECT gone,device FROM user_events WHERE id=?", r.EventID).Scan(&gone, &device)
 	if errors.Is(err, sql.ErrNoRows) {
 		return keepSaid(tx, r.EventID, r.State == "seen", now)
 	}
 	if err != nil || gone != "" {
 		return err
+	}
+	if device != "" && device != d.id {
+		return errEventUnknown
 	}
 	switch r.State {
 	case "received":

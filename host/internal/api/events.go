@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 )
@@ -54,8 +57,10 @@ type EventRequest struct {
 type EventWatch struct {
 	Watch
 	DeviceID string
-	Phone    PhoneState
-	Limits   Limits
+	// Number is the phone number of the installation, "" for a program without one.
+	Number string
+	Phone  PhoneState
+	Limits Limits
 }
 
 // EventConnection is a device that watches. Do answers through reply before the changes of others follow.
@@ -63,6 +68,12 @@ type EventConnection struct {
 	Close func()
 	Do    func(r EventRequest, reply func(status int, body any))
 }
+
+// ErrNumberTaken: the phone number belongs to another installation.
+var ErrNumberTaken = errors.New("This phone number belongs to another installation")
+
+var phoneNumber = regexp.MustCompile("^[1-9][0-9]{7}$")
+
 type EventWatchFunc func(*EventWatch) (*EventConnection, error)
 
 func (s *Server) SetEventWatch(fn EventWatchFunc) {
@@ -106,6 +117,7 @@ func (l *Link) startEvents(id int64, raw json.RawMessage) {
 	l.s.mu.RUnlock()
 	var params struct {
 		DeviceID string          `json:"deviceId"`
+		Number   *string         `json:"number"`
 		Phone    PhoneState      `json:"phone"`
 		Limits   json.RawMessage `json:"limits"`
 	}
@@ -117,9 +129,20 @@ func (l *Link) startEvents(id int64, raw json.RawMessage) {
 		l.push(linkAnswer{id, 400, errorBody("Already watching events on this link")})
 	case !strict(raw, &params) || strings.TrimSpace(params.DeviceID) == "" || len(params.DeviceID) > 128 || !params.Phone.valid() || !limits(params.Limits, &w.Limits):
 		l.push(linkAnswer{id, 400, errorBody("watchEvents requires deviceId, phone with dnd and busy, and limits in whole minutes from 1 to 1440")})
+	case params.Number != nil && !phoneNumber.MatchString(*params.Number):
+		l.push(linkAnswer{id, 400, errorBody("number is a string of eight digits, the first from 1 to 9")})
 	default:
 		w.Watch, w.DeviceID, w.Phone = l.watch(id, "eventDelta"), params.DeviceID, params.Phone
+		if params.Number != nil {
+			w.Number = *params.Number
+		}
 		c, err := fn(&w)
+		if errors.Is(err, ErrNumberTaken) {
+			body := errorBody(err.Error())
+			body["reason"] = "number_taken"
+			l.push(linkAnswer{id, http.StatusConflict, body})
+			return
+		}
 		if err != nil {
 			l.push(linkAnswer{id, 500, errorBody(err.Error())})
 			return

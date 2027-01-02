@@ -37,6 +37,12 @@ type eventChange struct {
 
 func dialPhone(t *testing.T, h *harness, id string, limits map[string]any) *testPhone {
 	t.Helper()
+	return dialNumber(t, h, id, "", limits)
+}
+
+// dialNumber connects the phone with a number, without one when it is "".
+func dialNumber(t *testing.T, h *harness, id, number string, limits map[string]any) *testPhone {
+	t.Helper()
 	conn, _, err := websocket.Dial(t.Context(), strings.Replace(h.srv.URL, "http", "ws", 1)+"/api/link", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -47,7 +53,11 @@ func dialPhone(t *testing.T, h *harness, id string, limits map[string]any) *test
 	if limits == nil {
 		limits = map[string]any{}
 	}
-	body := p.request("watchEvents", map[string]any{"deviceId": id, "phone": map[string]any{"dnd": false, "busy": false}, "limits": limits}, 200)
+	watch := map[string]any{"deviceId": id, "phone": map[string]any{"dnd": false, "busy": false}, "limits": limits}
+	if number != "" {
+		watch["number"] = number
+	}
+	body := p.request("watchEvents", watch, 200)
 	var first eventChange
 	if err := json.Unmarshal(body, &first); err != nil {
 		t.Fatal(err)

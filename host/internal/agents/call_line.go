@@ -90,7 +90,7 @@ func (a *Agents) callAction(tx *sql.Tx, d *eventDevice, r api.CallAction, now ti
 		if err != nil {
 			return err
 		}
-		n, err := store.Affected(tx.Exec("UPDATE user_events SET in_call=1 WHERE gone='' AND held=0 AND rung=0 AND id IN (SELECT value FROM json_each(?))", string(ids)))
+		n, err := store.Affected(tx.Exec("UPDATE user_events SET in_call=1 WHERE gone='' AND held=0 AND rung=0 AND id IN (SELECT value FROM json_each(?)) AND "+forDevice, string(ids), d.id))
 		if err != nil {
 			return err
 		}

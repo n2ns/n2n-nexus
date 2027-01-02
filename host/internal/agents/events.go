@@ -81,6 +81,8 @@ type event struct {
 
 	at, since    int64
 	rung, inCall bool
+	// device is the only one that the event is for, "" for any.
+	device string
 }
 
 func callTime(ms int64) string { return store.Local(store.ISO(time.UnixMilli(ms))) }
@@ -129,14 +131,14 @@ func (a *Agents) listEvents(tx *sql.Tx) ([]*event, error) {
 		return nil, err
 	}
 	rows, err := tx.Query(`SELECT e.id,e.type,e.session_id,s.name,s.title,s.hostname,s.client,e.text,e.at,e.seen,e.status,e.turn_id,e.options,e.confirm,
-		e.data,e.state,e.state_at,e.rung,e.in_call,(SELECT json_group_array(task_id) FROM call_work w WHERE w.work_id=e.id)
+		e.data,e.state,e.state_at,e.rung,e.in_call,e.device,(SELECT json_group_array(task_id) FROM call_work w WHERE w.work_id=e.id)
 		FROM user_events e JOIN agent_sessions s ON s.id=e.session_id WHERE e.gone='' AND e.held=0 ORDER BY e.at,e.rowid`)
 	list, err := store.Append([]*event{}, rows, err, func(rows *sql.Rows) (*event, error) {
 		e := &event{}
 		var options, data, state, tasks string
 		var stateAt int64
 		if err := rows.Scan(&e.ID, &e.Type, &e.Session, &e.Name, &e.Title, &e.Computer, &e.Client, &e.Text, &e.at, &e.Seen, &e.Status, &e.TurnID, &options, &e.Confirm,
-			&data, &state, &stateAt, &e.rung, &e.inCall, &tasks); err != nil {
+			&data, &state, &stateAt, &e.rung, &e.inCall, &e.device, &tasks); err != nil {
 			return e, err
 		}
 		e.At = callTime(e.at)
@@ -203,11 +205,11 @@ func (a *Agents) seen(tx *sql.Tx, ids ...string) error {
 // reported keeps the state that a device reported of the events that match, and tells their sessions
 // what concerns them.
 func (a *Agents) reported(tx *sql.Tx, state string, now time.Time, where string, args ...any) error {
-	rows, err := tx.Query("SELECT id,session_id,type,text,told FROM user_events WHERE "+where, args...)
-	type row struct{ id, session, kind, text, told string }
+	rows, err := tx.Query("SELECT id,session_id,type,text,told,device FROM user_events WHERE "+where, args...)
+	type row struct{ id, session, kind, text, told, device string }
 	list, err := store.Append([]row{}, rows, err, func(rows *sql.Rows) (row, error) {
 		var r row
-		return r, rows.Scan(&r.id, &r.session, &r.kind, &r.text, &r.told)
+		return r, rows.Scan(&r.id, &r.session, &r.kind, &r.text, &r.told, &r.device)
 	})
 	if err != nil {
 		return err
@@ -258,7 +260,7 @@ func (a *Agents) reported(tx *sql.Tx, state string, now time.Time, where string,
 			about = r.text
 		}
 		text = fmt.Sprintf(text, about)
-		if a.events.dnd() {
+		if a.events.dnd(r.device) {
 			text += " " + texts.CallDnd
 		}
 		if err := a.storage.addNotice(tx, r.session, text, api.NoticeData{Type: api.NoticeCallResult, EventID: r.id, State: state, Quiet: !wakes}, now); err != nil {

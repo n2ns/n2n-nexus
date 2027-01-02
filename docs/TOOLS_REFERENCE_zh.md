@@ -626,7 +626,7 @@ HTTP 客户端：hooks 调用 `POST /api/hook`，请求体为 `{ client: "claude
 
 ### `call_user`
 
-把问题送到用户的手机，或登记“做完打给我”。响不响由手机定。做完和失败的工作不用它，用户也能看到。`question`、`whenDone`、`done`、`check` 只传一个。
+把问题送到用户的手机，或登记“做完打给我”。响不响由手机定。做完和失败的工作不用它，用户也能看到。`question`、`whenDone`、`done`、`check` 只传一个，`number` 和 `question` 或 `whenDone` 一起传。
 
 | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
@@ -636,6 +636,7 @@ HTTP 客户端：hooks 调用 `POST /api/hook`，请求体为 `{ client: "claude
 | `again` | boolean | 否 | 和 `question` 一起传：以前问过、用户还没定的那个问题，换了说法也算。 |
 | `whenDone` | boolean | 否 | 用户一交代“做完打给我”，就传 `true`。 |
 | `done` | boolean | 否 | 那件活已经做完、只是还有命令或任务开着（如开发服务）时传 `true`，host 在下一次停下时告诉手机。 |
+| `number` | string | 否 | 和 `question` 或 `whenDone` 一起传：要打给哪部手机，填手机上显示的八位号码。只有那部手机会收到，没连着就等它连上。不传就是打给用户，哪部都行；已经指定过号码的问题或登记沿用原号码，换一个号码就转到那部。不认识的号码会被拒绝。 |
 | `check` | boolean | 否 | 传 `true` 查这个对话最近的回答和文件手机收到没有、用户看了没有。不往手机发东西。 |
 
 返回 `{ status, note, state?, seen?, said? }`。`sent`：问题已发出，没有手机连着或有手机开着勿扰时 `note` 会说明，从不表示手机在响。30 秒内没送到任何手机、用户正在通话、接了、没接、挂断，之后另行通知这个对话，只有没接和挂断会叫醒它。`already_called`：用户手里有这个问题、还没回答，手机已经响过。这时 `state` 是手机最后报的状态（`received`、`busy`、`ringing`、`answered`、`missed`、`declined`），`seen` 是用户看过没有。新提问 `options` 和 `confirm` 都不传会被拒绝。带 `again` 时，两样都不传就沿用原来的，传了就换。停下等用户之前都这样提问，等用户同意开工、用户要来选项自己定，也算。看过不算答过。用户对这个会话说了话，host 先收起问题，等会话停下时问它一次定了没有；没定就带 `again` 重新提出。多出来的这一轮不给用户看。`registered`：会话停下、工作做完或失败时由 host 告诉手机，有问题等用户定时不发。会等它派出的任务和它放在后台的东西，并问会话一次这些算不算那件活。用户中断那一轮或用 `/clear` 时登记撤销。会话没出结果就退出、一分钟内没回来的，会告诉手机。`checked`：`said` 是这个对话最近五条回答和文件，新的在前，每条为 `{ type, id, text, at, state, answered }`。手机没报过的 `state` 是 `sent`，报过的是 `received` 或 `seen`。`answered`：用户在那之后在这个对话里说过话，不一定是答复这一条。
