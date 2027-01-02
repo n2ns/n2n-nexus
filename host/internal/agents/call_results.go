@@ -126,15 +126,15 @@ func (a *conversationStore) taskCallResult(tx *sql.Tx, task string, now time.Tim
 		}
 		return putEvent(tx, result, false, now)
 	}
-	if since, err := callRequest(tx, session); err != nil {
+	if r, err := callRequest(tx, session, origin); err != nil {
 		return err
-	} else if since != 0 {
+	} else if len(r.devices) > 0 {
 		// The reports wake the session, which goes on with them: the user asked for a call at its end.
-		if open, _, err := openTasks(tx, session, since, now); err != nil || open > 0 {
+		if open, _, err := openTasks(tx, session, origin, r.since, now); err != nil || open > 0 {
 			return err
 		}
 		a.logCall(key, "waits for %s to go on with the result", session)
-		return a.requestedCall(tx, workDoneEvent, key, session, task, turn, reason, text, callGoesOn, now, now.Add(callNextTurn))
+		return a.requestedCall(tx, r, workDoneEvent, key, task, turn, reason, text, callGoesOn, now, now.Add(callNextTurn))
 	}
 	return putEvent(tx, result, false, now)
 }

@@ -147,13 +147,30 @@ func (a *conversationStore) originOfMessage(session string, m *message) (device 
 	return "", true, nil
 }
 
-// callTargets are the phones that the user wants a call on at the end of the session's work, "" for the work of a
-// computer. The phone that gets that call too is called once.
-func callTargets(tx *sql.Tx, session string) ([]string, error) {
-	rows, err := tx.Query("SELECT device FROM call_done WHERE session_id=? ORDER BY at,rowid", session)
-	list, err := store.Append([]string{}, rows, err, store.ScanString)
-	if err != nil || len(list) < 2 {
-		return list, err
+// samePlace: work from these two goes to the same phone. A computer stands for the primary phone, and for any while
+// there is none.
+func samePlace(primary, one, other string) bool {
+	a, b := targetOf(one).at(primary), targetOf(other).at(primary)
+	return a == "" || b == "" || a == b
+}
+
+// devicesOf lists the devices that a query finds and that are in the same place as origin.
+func devicesOf(tx *sql.Tx, origin, query string, args ...any) ([]string, error) {
+	primary, err := primaryPhone(tx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(query, args...)
+	devices, err := store.Append(nil, rows, err, store.ScanString)
+	return slices.DeleteFunc(devices, func(device string) bool { return !samePlace(primary, device, origin) }), err
+}
+
+// callTargets are the devices to call for these requests. The phone that gets the call for the work of a computer
+// too is called once.
+func callTargets(tx *sql.Tx, devices []string) ([]string, error) {
+	list := slices.Clone(devices)
+	if len(list) < 2 {
+		return list, nil
 	}
 	primary, err := primaryPhone(tx)
 	if primary == "" || slices.Contains(list, primary) {

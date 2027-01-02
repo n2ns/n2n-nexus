@@ -585,9 +585,14 @@ func (a *Agents) stop(client, id string, input map[string]any, answer *dispatch)
 			if err := a.storage.setStatus(id, "working"); err != nil {
 				return nil, err
 			}
+			// What another phone wants done does not go on with the work of this turn.
+			other, err := a.storage.otherWork(id, slices.Concat(b.earlier, b.messages), false)
+			if err != nil {
+				return nil, err
+			}
 			// A held Stop continues without a new prompt. Record each segment
 			// before delivering the next set of inputs.
-			a.endTurn(client, id, input, turnStopped, true)
+			a.endTurn(client, id, input, turnStopped, len(other) == 0)
 			if err := a.beginTurn(client, id, true, now); err != nil {
 				return nil, err
 			}

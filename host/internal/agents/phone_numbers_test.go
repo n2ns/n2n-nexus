@@ -141,6 +141,92 @@ func TestMessagesOfTwoPhonesTogether(t *testing.T) {
 	eq(t, one.only().Text, "First done")
 }
 
+// The same when one turn follows the other in any other way: each phone hears the end of its own work, also when what
+// is still open belongs to the other.
+func TestWorkOfTwoPhonesInTurn(t *testing.T) {
+	for _, initial := range []string{"wake", "held"} {
+		t.Run(initial, func(t *testing.T) {
+			h := start(t)
+			one, other := twoPhones(t, h)
+			h.hook("codex", "SessionStart", "w")
+			prompt(h, "claude", "s", "Hi")
+			if initial == "wake" {
+				h.hook("claude", "Stop", "s", finished("Hello"))
+			}
+			for _, p := range []struct {
+				phone    *testPhone
+				id, text string
+			}{{one, "x", "First work"}, {other, "y", "Other work"}} {
+				p.phone.request("call", map[string]any{"tool": "send", "instanceId": "i", "caller": map[string]any{"client": direct, "sessionId": p.id},
+					"args": map[string]any{"to": "claude:s", "text": p.text, "requestId": p.id, "replyInWindow": true}}, 200)
+			}
+			wake := func() string {
+				s, _ := h.openHook("claude", texts0BackgroundWait(), "s").wait(t)["wake"].(string)
+				woken(h, "s")
+				return s
+			}
+			end := func(text string, active bool) string {
+				input := finished(text)
+				input["stop_hook_active"] = active
+				s, _ := h.hook("claude", "Stop", "s", input)["reason"].(string)
+				return s
+			}
+			first := ""
+			if initial == "held" {
+				first = end("Before", false)
+			} else {
+				first = wake()
+			}
+			contains(t, first, "First work")
+			callUser(t, h, "claude", "s", whenDone, "registered")
+			next := end("First done", initial == "held")
+			if next == "" {
+				next = wake()
+			}
+			contains(t, next, "Other work")
+			eq(t, one.only().Text, "First done")
+			callUser(t, h, "claude", "s", whenDone, "registered")
+			r := h.claude("s", "assign_task", map[string]any{"to": "codex:w", "brief": "Do it"})
+			eq(t, r.status, 200)
+			end("Handed out", true)
+			eq(t, other.texts(), "")
+			say(one, "x", "claude:s")
+			contains(t, wake(), "Hello")
+			callUser(t, h, "claude", "s", whenDone, "registered")
+			end("Second done", true)
+			eq(t, one.texts(), "Second done")
+			eq(t, other.texts(), "")
+			eq(t, h.codex("w", "report_task", map[string]any{"taskId": r.result["taskId"], "dispatchId": r.result["dispatchId"], "expectedRevision": 0, "status": "completed", "report": "Done"}).status, 200)
+			wake()
+			end("Other done", true)
+			eq(t, other.only().Text, "Other done")
+			eq(t, one.texts(), "Second done")
+		})
+	}
+}
+
+// The user answers on one phone what the session asked on the other: the call that the other wanted still comes.
+func TestAnswerOnTheOtherPhone(t *testing.T) {
+	h := start(t)
+	one, other := twoPhones(t, h)
+	prompt(h, "claude", "a", "Work")
+	say(one, "x", "claude:a")
+	tool(h, "a")
+	eq(t, h.claude("a", "read", map[string]any{}).status, 200)
+	callUser(t, h, "claude", "a", whenDone, "registered")
+	callUser(t, h, "claude", "a", ask("Go?"), "sent")
+	id := one.only().ID
+	other.request("call", map[string]any{"tool": "send", "instanceId": "i", "caller": map[string]any{"client": direct, "sessionId": "y"},
+		"args": map[string]any{"to": "claude:a", "text": "Yes", "replyInWindow": true, "requestId": "r"}}, 200)
+	eq(t, one.texts(), "")
+	h.hook("claude", "Stop", "a", finished("Go?"))
+	h.hook("claude", "Stop", "a", finished("Going"))
+	h.exec("UPDATE user_events SET asked=4 WHERE id=?", id)
+	h.hook("claude", "Stop", "a", stopActive)
+	eq(t, one.only().Type, workDoneEvent)
+	eq(t, other.texts(), "")
+}
+
 // A computer and its primary phone are one place: nothing waits for the end of the turn.
 func TestPrimaryPhoneWithAComputer(t *testing.T) {
 	h := start(t)
