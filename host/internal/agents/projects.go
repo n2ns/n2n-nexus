@@ -155,6 +155,7 @@ func launched(r assignmentReceipt) map[string]any {
 
 func (a *Agents) OpenProject(ctx context.Context, r api.ProjectRequest) (map[string]any, error) {
 	a.mu.Lock()
+	a.learnPhone(sessionKey(r.Caller.Client, r.Caller.SessionID), r.Caller.Client, api.FrameOf(ctx))
 	p, result, err := a.startProject(r)
 	a.mu.Unlock()
 	if p == nil {
@@ -257,7 +258,7 @@ func (a *Agents) receiveLaunch(id, worker, client string, m *machine) bool {
 		a.finishLaunch(p, launchError("project_mismatch"))
 		return true
 	}
-	r, err := a.toolAssignTask(api.Call{Caller: &p.request.Caller}, assignTaskArgs{To: worker, Brief: p.request.Brief, Project: project, RequestID: id})
+	r, err := a.toolAssignTask(api.Call{Ctx: bg, Caller: &p.request.Caller}, assignTaskArgs{To: worker, Brief: p.request.Brief, Project: project, RequestID: id})
 	if err != nil {
 		a.logErr("assign launched task", err)
 		a.finishLaunch(p, launchError("assignment_failed"))

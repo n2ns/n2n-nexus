@@ -131,6 +131,7 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 		return nil, nil, nil
 	}
 	a.follows(id, event, frame)
+	a.learnPhone(id, client, frame)
 	if event == a.o.Contract.Hook.BackgroundWaitEvent {
 		return a.openBackgroundWait(ctx, client, id, input, now)
 	}

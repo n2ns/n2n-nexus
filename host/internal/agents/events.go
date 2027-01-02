@@ -81,8 +81,7 @@ type event struct {
 
 	at, since    int64
 	rung, inCall bool
-	// device is the only one that the event is for, "" for any.
-	device string
+	target
 }
 
 func callTime(ms int64) string { return store.Local(store.ISO(time.UnixMilli(ms))) }
@@ -92,6 +91,7 @@ type eventRow struct {
 	id, session, kind, status, task, turn, text string
 	data                                        any
 	at                                          time.Time
+	to                                          target
 }
 
 // putEvent adds an event, or brings a known one anew when its words or its status are new, or with again.
@@ -103,11 +103,11 @@ func putEvent(q querier, e eventRow, again bool, now time.Time) error {
 			return err
 		}
 	}
-	_, err := q.ExecContext(bg, `INSERT INTO user_events(id,session_id,type,status,task_id,turn_id,text,data,at,due) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
-		ON CONFLICT(id) DO UPDATE SET type=?3,status=?4,task_id=?5,text=?7,data=?8,at=MAX(?9,user_events.at+1),due=?10,
+	_, err := q.ExecContext(bg, `INSERT INTO user_events(id,session_id,type,status,task_id,turn_id,text,data,at,due,device,for_main) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?12,?13)
+		ON CONFLICT(id) DO UPDATE SET type=?3,status=?4,task_id=?5,text=?7,data=?8,at=MAX(?9,user_events.at+1),due=?10,device=?12,for_main=?13,
 			held=0,seen=0,rung=0,state='',state_at=0,told='',gone=''
 		WHERE ?11 OR user_events.gone='`+goneTakenBack+`' OR user_events.status!=?4 OR user_events.text!=?7`,
-		e.id, e.session, e.kind, e.status, e.task, e.turn, e.text, string(data), e.at.UnixMilli(), now.UnixMilli(), again)
+		e.id, e.session, e.kind, e.status, e.task, e.turn, e.text, string(data), e.at.UnixMilli(), now.UnixMilli(), again, e.to.device, e.to.main)
 	return err
 }
 
@@ -131,14 +131,14 @@ func (a *Agents) listEvents(tx *sql.Tx) ([]*event, error) {
 		return nil, err
 	}
 	rows, err := tx.Query(`SELECT e.id,e.type,e.session_id,s.name,s.title,s.hostname,s.client,e.text,e.at,e.seen,e.status,e.turn_id,e.options,e.confirm,
-		e.data,e.state,e.state_at,e.rung,e.in_call,e.device,(SELECT json_group_array(task_id) FROM call_work w WHERE w.work_id=e.id)
+		e.data,e.state,e.state_at,e.rung,e.in_call,e.device,e.for_main,(SELECT json_group_array(task_id) FROM call_work w WHERE w.work_id=e.id)
 		FROM user_events e JOIN agent_sessions s ON s.id=e.session_id WHERE e.gone='' AND e.held=0 ORDER BY e.at,e.rowid`)
 	list, err := store.Append([]*event{}, rows, err, func(rows *sql.Rows) (*event, error) {
 		e := &event{}
 		var options, data, state, tasks string
 		var stateAt int64
 		if err := rows.Scan(&e.ID, &e.Type, &e.Session, &e.Name, &e.Title, &e.Computer, &e.Client, &e.Text, &e.at, &e.Seen, &e.Status, &e.TurnID, &options, &e.Confirm,
-			&data, &state, &stateAt, &e.rung, &e.inCall, &e.device, &tasks); err != nil {
+			&data, &state, &stateAt, &e.rung, &e.inCall, &e.device, &e.main, &tasks); err != nil {
 			return e, err
 		}
 		e.At = callTime(e.at)
@@ -205,12 +205,19 @@ func (a *Agents) seen(tx *sql.Tx, ids ...string) error {
 // reported keeps the state that a device reported of the events that match, and tells their sessions
 // what concerns them.
 func (a *Agents) reported(tx *sql.Tx, state string, now time.Time, where string, args ...any) error {
-	rows, err := tx.Query("SELECT id,session_id,type,text,told,device FROM user_events WHERE "+where, args...)
-	type row struct{ id, session, kind, text, told, device string }
+	rows, err := tx.Query("SELECT id,session_id,type,text,told,device,for_main FROM user_events WHERE "+where, args...)
+	type row struct {
+		id, session, kind, text, told string
+		target
+	}
 	list, err := store.Append([]row{}, rows, err, func(rows *sql.Rows) (row, error) {
 		var r row
-		return r, rows.Scan(&r.id, &r.session, &r.kind, &r.text, &r.told, &r.device)
+		return r, rows.Scan(&r.id, &r.session, &r.kind, &r.text, &r.told, &r.device, &r.main)
 	})
+	if err != nil {
+		return err
+	}
+	primary, err := primaryPhone(tx)
 	if err != nil {
 		return err
 	}
@@ -260,7 +267,7 @@ func (a *Agents) reported(tx *sql.Tx, state string, now time.Time, where string,
 			about = r.text
 		}
 		text = fmt.Sprintf(text, about)
-		if a.events.dnd(r.device) {
+		if a.events.dnd(r.at(primary)) {
 			text += " " + texts.CallDnd
 		}
 		if err := a.storage.addNotice(tx, r.session, text, api.NoticeData{Type: api.NoticeCallResult, EventID: r.id, State: state, Quiet: !wakes}, now); err != nil {

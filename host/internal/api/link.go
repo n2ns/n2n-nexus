@@ -53,6 +53,7 @@ type linkRequest struct {
 	Limits         json.RawMessage `json:"limits"`
 	EventState     json.RawMessage `json:"eventState"`
 	Snooze         json.RawMessage `json:"snooze"`
+	PrimaryPhone   json.RawMessage `json:"primaryPhone"`
 	CallAction     json.RawMessage `json:"callAction"`
 	Interrupt      json.RawMessage `json:"interrupt"`
 	WatchChat      json.RawMessage `json:"watchChat"`
@@ -190,6 +191,8 @@ func (s *Server) SetApprove(fn ApproveFunc) {
 type Frame struct {
 	Link, N int64
 	Phone   bool
+	// Device is the installation of that phone.
+	Device string
 }
 
 type frameKey struct{}
@@ -219,6 +222,7 @@ type Link struct {
 	stopMeetings  func()
 	stopChat      func()
 	events        *EventConnection
+	device        string // that watches the events
 	stopTurns     func()
 	stopApprovals func()
 	stopStalls    func()
@@ -318,7 +322,7 @@ func (l *Link) Receive(raw []byte) error {
 	}
 	s := l.s
 	l.frames++
-	ctx := WithFrame(l.ctx, Frame{l.id, l.frames, l.events != nil})
+	ctx := WithFrame(l.ctx, Frame{l.id, l.frames, l.events != nil, l.device})
 	var req linkRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return err
@@ -347,7 +351,7 @@ func (l *Link) Receive(raw []byte) error {
 		l.subscribe(req.ID, req.WatchMeetings, "meetingDelta", fn, &l.stopMeetings)
 	case req.WatchEvents != nil:
 		l.startEvents(req.ID, req.WatchEvents)
-	case req.PhoneState != nil || req.Limits != nil || req.EventState != nil || req.Snooze != nil || req.CallAction != nil:
+	case req.PhoneState != nil || req.Limits != nil || req.EventState != nil || req.Snooze != nil || req.PrimaryPhone != nil || req.CallAction != nil:
 		l.eventRequest(req)
 	case req.Interrupt != nil:
 		l.interrupt(req.ID, req.Interrupt)
@@ -443,7 +447,7 @@ func (l *Link) Receive(raw []byte) error {
 	case req.Data != nil:
 		l.data(req.ID, req.Data)
 	default:
-		l.send(linkAnswer{req.ID, http.StatusBadRequest, errorBody("Expected one of hook, call, data, recentProjects, openProject, launcher, launchFailed, watchPeers, watchTasks, watchMeetings, watchEvents, phoneState, limits, eventState, snooze, callAction, interrupt, watchChat, chatHistory, requestState, accept, watchTurns, watchApprovals, approve, watchStalls, answerStall, usage, relays, paired, tools and beat")})
+		l.send(linkAnswer{req.ID, http.StatusBadRequest, errorBody("Expected one of hook, call, data, recentProjects, openProject, launcher, launchFailed, watchPeers, watchTasks, watchMeetings, watchEvents, phoneState, limits, eventState, snooze, primaryPhone, callAction, interrupt, watchChat, chatHistory, requestState, accept, watchTurns, watchApprovals, approve, watchStalls, answerStall, usage, relays, paired, tools and beat")})
 	}
 	return nil
 }

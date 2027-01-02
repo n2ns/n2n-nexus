@@ -86,11 +86,21 @@ func (a *Agents) callAction(tx *sql.Tx, d *eventDevice, r api.CallAction, now ti
 		if c != nil || a.events.busy() {
 			return errLineBusy
 		}
-		ids, err := json.Marshal(r.EventIDs)
+		mine := []string{}
+		for _, id := range r.EventIDs {
+			ok, err := reaches(tx, id, d.id)
+			if err != nil {
+				return err
+			}
+			if ok {
+				mine = append(mine, id)
+			}
+		}
+		ids, err := json.Marshal(mine)
 		if err != nil {
 			return err
 		}
-		n, err := store.Affected(tx.Exec("UPDATE user_events SET in_call=1 WHERE gone='' AND held=0 AND rung=0 AND id IN (SELECT value FROM json_each(?)) AND "+forDevice, string(ids), d.id))
+		n, err := store.Affected(tx.Exec("UPDATE user_events SET in_call=1 WHERE gone='' AND held=0 AND rung=0 AND id IN (SELECT value FROM json_each(?))", string(ids)))
 		if err != nil {
 			return err
 		}

@@ -22,8 +22,23 @@ func (a *conversationStore) registerCallWork(tx *sql.Tx, task string, owner, wor
 	if direct {
 		caller = worker.ID
 	}
+	origin, err := originOf(tx, owner.ID)
+	if direct {
+		origin, _, err = phoneOf(tx, owner.ID)
+	}
+	if err != nil {
+		return err
+	}
 	if run != nil && userSources(run.Sources) {
 		key = "turn:" + run.id
+		// A turn can have work of two phones, whose results do not go together.
+		mixed, err := store.Exists(tx.QueryRow("SELECT 1 FROM call_work WHERE work_id=? AND device!=? AND task_id!=?", key, origin, task))
+		if err != nil {
+			return err
+		}
+		if mixed {
+			key = "task:" + task
+		}
 	} else {
 		var nested bool
 		err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM tasks t JOIN task_dispatches d ON `+taskdispatch.Current+`
@@ -35,8 +50,8 @@ func (a *conversationStore) registerCallWork(tx *sql.Tx, task string, owner, wor
 			key = ""
 		}
 	}
-	if _, err := tx.Exec(`INSERT INTO call_work(task_id,work_id,session_id) VALUES(?,?,?)
-		ON CONFLICT(task_id) DO UPDATE SET session_id=excluded.session_id`, task, key, caller); err != nil {
+	if _, err := tx.Exec(`INSERT INTO call_work(task_id,work_id,session_id,device) VALUES(?,?,?,?)
+		ON CONFLICT(task_id) DO UPDATE SET session_id=excluded.session_id`, task, key, caller, origin); err != nil {
 		return err
 	}
 	return a.taskCallResult(tx, task, now)
@@ -45,10 +60,10 @@ func (a *conversationStore) registerCallWork(tx *sql.Tx, task string, owner, wor
 // A report and its event commit together. Wait for the entire group
 // unless a worker needs a decision now. Reassignment retires stale results.
 func (a *conversationStore) taskCallResult(tx *sql.Tx, task string, now time.Time) error {
-	var key, session, owner, ownerClient, ownerStatus string
-	err := tx.QueryRow(`SELECT w.work_id,w.session_id,o.id,o.client,o.status FROM call_work w JOIN tasks t ON t.id=w.task_id
+	var key, session, owner, ownerClient, ownerStatus, origin string
+	err := tx.QueryRow(`SELECT w.work_id,w.session_id,w.device,o.id,o.client,o.status FROM call_work w JOIN tasks t ON t.id=w.task_id
 		JOIN task_dispatches d ON `+taskdispatch.Current+` JOIN session_states o ON o.id=d.owner_id WHERE w.task_id=?`, task).
-		Scan(&key, &session, &owner, &ownerClient, &ownerStatus)
+		Scan(&key, &session, &origin, &owner, &ownerClient, &ownerStatus)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -101,7 +116,7 @@ func (a *conversationStore) taskCallResult(tx *sql.Tx, task string, now time.Tim
 		turn = strings.TrimPrefix(key, "turn:")
 	}
 	text := strings.Join(reports, "\n\n")
-	result := eventRow{id: key, session: session, kind: taskEvent, status: reason, task: task, turn: turn, text: text, at: now}
+	result := eventRow{id: key, session: session, kind: taskEvent, status: reason, task: task, turn: turn, text: text, at: now, to: targetOf(origin)}
 	if reason == "blocked" {
 		// The session that gave the task out is woken by the report. It answers, or asks the user with call_user.
 		if !a.hook.DirectClient(ownerClient) && ownerStatus != "offline" {

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/coder/websocket"
 )
@@ -14,92 +13,189 @@ const (
 	otherNumber = "20000002"
 )
 
-func askOn(number, text string) map[string]any {
-	return map[string]any{"question": text, "confirm": true, "number": number}
+// twoPhones connects two phones, each of which speaks as a session of its own: one as x, other as y.
+func twoPhones(t *testing.T, h *harness) (one, other *testPhone) {
+	t.Helper()
+	h.hook(direct, "SessionStart", "x")
+	h.hook(direct, "SessionStart", "y")
+	return dialNumber(t, h, "one", oneNumber, nil), dialNumber(t, h, "other", otherNumber, nil)
 }
 
-// Only the phone with the number gets the question, can ring for it and can say what became of it.
-func TestQuestionToANumber(t *testing.T) {
+func (p *testPhone) away(h *harness) {
+	p.t.Helper()
+	h.ag.mu.Lock()
+	n := len(h.ag.events.devices)
+	h.ag.mu.Unlock()
+	p.conn.CloseNow()
+	h.until("the phone has left", func() bool {
+		h.ag.mu.Lock()
+		defer h.ag.mu.Unlock()
+		return len(h.ag.events.devices) < n
+	})
+}
+
+func (p *testPhone) claims(id string, status int) {
+	p.t.Helper()
+	p.request("callAction", map[string]any{"action": "claim", "eventIds": []string{id}}, status)
+}
+
+// tool lets a session get what has been sent to it in the middle of its turn.
+func tool(h *harness, id string) {
+	h.t.Helper()
+	h.hook("claude", "PostToolUse", id, map[string]any{"tool_name": "Read", "tool_use_id": "t"})
+}
+
+// A question about the work of a phone is for that phone alone.
+func TestQuestionGoesToThePhoneOfTheWork(t *testing.T) {
 	h := start(t)
-	limits := map[string]any{"question": 10}
-	one, other := dialNumber(t, h, "one", oneNumber, limits), dialNumber(t, h, "other", otherNumber, limits)
+	one, other := twoPhones(t, h)
 	prompt(h, "claude", "a", "Work")
-	callUser(t, h, "claude", "a", askOn(otherNumber, "A?"), "sent")
+	say(other, "y", "claude:a")
+	tool(h, "a")
+	callUser(t, h, "claude", "a", ask("A?"), "sent")
 	eq(t, one.texts(), "")
 	e := other.only()
 	one.request("eventState", map[string]any{"eventId": e.ID, "state": "seen"}, 410)
 	one.request("snooze", map[string]any{"eventId": e.ID, "minutes": 5}, 410)
-	one.request("callAction", map[string]any{"action": "claim", "eventIds": []string{e.ID}}, 409)
+	one.claims(e.ID, 409)
 	other.state(e.ID, "received")
-	h.at(10 * time.Minute)
-	eq(t, len(one.sync().repeated), 0)
-	eq(t, len(other.sync().repeated), 1)
 	other.act(200, "ringing", "callId", other.claim(200).ID)
-	// What is for no number comes to both.
-	prompt(h, "claude", "b", "Work")
-	callUser(t, h, "claude", "b", ask("B?"), "sent")
-	eq(t, one.texts(), "B?")
-	eq(t, other.texts(), "A?|B?")
+	// Words typed while it is open are about it: asked again, it stays there.
+	prompt(h, "claude", "a", "What do you mean?")
+	callUser(t, h, "claude", "a", again("A, clearer?"), "sent")
+	eq(t, other.only().Text, "A, clearer?")
+	eq(t, one.texts(), "")
 }
 
-// The phone is away: no other one gets the question, also after a restart, until it is back.
-func TestNumberOfAPhoneThatIsAway(t *testing.T) {
+// Each phone is called about its own work, though one session has both, also after a restart of the host.
+func TestWorkOfTwoPhones(t *testing.T) {
 	h := start(t)
-	one := dialNumber(t, h, "one", oneNumber, nil)
-	dialNumber(t, h, "other", otherNumber, nil).conn.CloseNow()
-	h.until("the phone has left", func() bool {
-		h.ag.mu.Lock()
-		defer h.ag.mu.Unlock()
-		return len(h.ag.events.devices) == 1
-	})
+	one, other := twoPhones(t, h)
 	prompt(h, "claude", "a", "Work")
-	r := h.claude("a", "call_user", askOn(otherNumber, "A?"))
-	contains(t, r.result["note"].(string), testContract.Hook.Texts.CallNoPhone)
+	say(one, "x", "claude:a")
+	tool(h, "a")
+	callUser(t, h, "claude", "a", whenDone, "registered")
+	callUser(t, h, "claude", "a", ask("Go?"), "sent")
+	eq(t, one.only().Text, "Go?")
+	say(other, "y", "claude:a")
+	tool(h, "a")
+	callUser(t, h, "claude", "a", ask("Go?"), "sent")
+	callUser(t, h, "claude", "a", whenDone, "registered")
+	eq(t, other.only().Text, "Go?")
 	eq(t, one.texts(), "")
+	h.exec("UPDATE user_events SET asked=4,gone='answered'")
+	h.restart()
+	one, other = dialNumber(t, h, "one", oneNumber, nil), dialNumber(t, h, "other", otherNumber, nil)
+	woken(h, "a")
+	eq(t, h.claude("a", "read", map[string]any{}).status, 200)
+	h.hook("claude", "Stop", "a", finished("All done"))
+	a, b := one.only(), other.only()
+	eq(t, a.Type+a.Text, workDoneEvent+"All done")
+	eq(t, b.Type+b.Text, workDoneEvent+"All done")
+	eq(t, a.ID != b.ID, true)
+	other.claims(a.ID, 409)
+	one.claims(a.ID, 200)
+}
+
+// The report of a task brings the session back to the work of the phone that the task is for.
+func TestReportReturnsToThePhoneOfTheTask(t *testing.T) {
+	h := start(t)
+	one, other := twoPhones(t, h)
+	h.hook("codex", "SessionStart", "w")
+	prompt(h, "codex", "lead", "Work")
+	get := func() {
+		h.hook("codex", "PostToolUse", "lead", map[string]any{"tool_name": "Read", "tool_use_id": "t"})
+	}
+	say(one, "x", "codex:lead")
+	get()
+	report := dispatchForCall(t, h, "lead", "w")
+	say(other, "y", "codex:lead")
+	get()
+	report("blocked")
+	get()
+	callUser(t, h, "codex", "lead", ask("Which?"), "sent")
+	eq(t, one.only().Text, "Which?")
+	eq(t, other.texts(), "")
+}
+
+// The result of a task that a phone gave out goes to that phone, also when it left the task at the relay.
+func TestTaskOfAPhone(t *testing.T) {
+	h := start(t)
+	one, other := twoPhones(t, h)
+	h.hook("codex", "SessionStart", "w")
+	assign := map[string]any{"to": "codex:w", "brief": "Do it"}
+	other.request("call", map[string]any{"tool": "peers", "instanceId": "i", "caller": map[string]any{"client": direct, "sessionId": "y"}, "args": map[string]any{}}, 200)
+	other.away(h)
+	r := h.direct("y", "assign_task", assign)
+	eq(t, r.status, 200)
+	eq(t, h.codex("w", "report_task", map[string]any{"taskId": r.result["taskId"], "dispatchId": r.result["dispatchId"], "expectedRevision": 0, "status": "completed", "report": "Done"}).status, 200)
+	eq(t, one.texts(), "")
+	eq(t, dialNumber(t, h, "other", otherNumber, nil).only().Text, "Done")
+}
+
+// Work from a computer goes to the primary phone, which the user can change, and never to another while it is away.
+func TestPrimaryPhone(t *testing.T) {
+	h := start(t)
+	one, other := twoPhones(t, h)
+	eq(t, one.primary, false)
+	prompt(h, "claude", "a", "Work")
+	callUser(t, h, "claude", "a", ask("A?"), "sent")
+	// Without one it is for any phone.
+	eq(t, one.texts(), "A?")
+	eq(t, other.texts(), "A?")
+	one.request("primaryPhone", "yes", 400)
+	one.request("primaryPhone", true, 200)
+	eq(t, one.sync().primary, true)
+	eq(t, other.texts(), "")
+	id := one.only().ID
+	other.claims(id, 409)
+	one.act(200, "ringing", "callId", one.claim(200).ID)
+	// The next one goes on where the last one rang.
+	other.request("primaryPhone", true, 200)
+	eq(t, one.texts(), "")
+	eq(t, one.primary, false)
+	eq(t, one.call == nil, true)
+	eq(t, other.sync().primary, true)
+	other.claims(id, 200)
+	other.away(h)
 	h.restart()
 	one = dialNumber(t, h, "one", oneNumber, nil)
 	eq(t, one.texts(), "")
-	other := dialNumber(t, h, "other", otherNumber, nil)
-	eq(t, other.only().Text, "A?")
-	// Asked again without a number, it stays with that phone.
-	prompt(h, "claude", "a", "Not yet")
-	callUser(t, h, "claude", "a", again("A, now?"), "sent")
-	eq(t, other.only().Text, "A, now?")
-	eq(t, one.texts(), "")
+	prompt(h, "claude", "b", "Fix it and call me")
+	r := h.claude("b", "call_user", ask("B?"))
+	contains(t, r.result["note"].(string), testContract.Hook.Texts.CallNoPhone)
+	other = dialNumber(t, h, "other", otherNumber, nil)
+	eq(t, other.primary, true)
+	eq(t, other.texts(), "A?|B?")
+	other.request("primaryPhone", false, 200)
+	eq(t, one.texts(), "A?|B?")
 }
 
-// With another number the question leaves the one phone, also while it rings, and comes anew to the other.
-func TestQuestionGoesToAnotherNumber(t *testing.T) {
+func TestWorkDoneOfAComputer(t *testing.T) {
 	h := start(t)
-	one, other := dialNumber(t, h, "one", oneNumber, nil), dialNumber(t, h, "other", otherNumber, nil)
-	prompt(h, "claude", "a", "Work")
-	callUser(t, h, "claude", "a", askOn(oneNumber, "A?"), "sent")
-	id := one.only().ID
-	one.act(200, "ringing", "callId", one.claim(200).ID)
-	callUser(t, h, "claude", "a", askOn(oneNumber, "A?"), "already_called")
-	callUser(t, h, "claude", "a", askOn(otherNumber, "A?"), "sent")
-	eq(t, one.texts(), "")
-	eq(t, one.call == nil, true)
-	eq(t, one.removed[id], goneTakenBack)
-	eq(t, other.only().ID, id)
-	other.claim(200)
-}
-
-func TestWorkDoneToANumber(t *testing.T) {
-	h := start(t)
-	dialNumber(t, h, "other", otherNumber, nil)
-	prompt(h, "claude", "a", "Fix it and call my other phone")
-	callUser(t, h, "claude", "a", map[string]any{"whenDone": true, "number": otherNumber}, "registered")
+	one, other := twoPhones(t, h)
+	other.request("primaryPhone", true, 200)
+	prompt(h, "claude", "a", "Fix it and call me")
 	callUser(t, h, "claude", "a", whenDone, "registered")
-	h.restart()
-	one, other := dialNumber(t, h, "one", oneNumber, nil), dialNumber(t, h, "other", otherNumber, nil)
-	prompt(h, "claude", "a", "Go on")
 	h.hook("claude", "Stop", "a", finished("All fixed"))
-	e := other.only()
-	eq(t, e.Type, workDoneEvent)
-	eq(t, e.Text, "All fixed")
+	eq(t, other.only().Text, "All fixed")
 	eq(t, one.texts(), "")
-	one.request("callAction", map[string]any{"action": "claim", "eventIds": []string{e.ID}}, 409)
+}
+
+// The primary phone is called once about work that it and a computer gave.
+func TestOneCallForThePrimaryPhone(t *testing.T) {
+	h := start(t)
+	one, other := twoPhones(t, h)
+	one.request("primaryPhone", true, 200)
+	prompt(h, "claude", "a", "Fix it and call me")
+	callUser(t, h, "claude", "a", whenDone, "registered")
+	say(one, "x", "claude:a")
+	tool(h, "a")
+	callUser(t, h, "claude", "a", whenDone, "registered")
+	eq(t, h.claude("a", "read", map[string]any{}).status, 200)
+	h.hook("claude", "Stop", "a", finished("All fixed"))
+	eq(t, one.only().Text, "All fixed")
+	eq(t, other.texts(), "")
 }
 
 func TestPhoneNumbers(t *testing.T) {
@@ -127,10 +223,7 @@ func TestPhoneNumbers(t *testing.T) {
 	eq(t, body.Reason, "number_taken")
 	watch(otherNumber, 200)
 	prompt(h, "claude", "a", "Work")
-	for _, args := range []map[string]any{askOn("30000003", "A?"), askOn("123", "A?"), {"whenDone": true, "number": "30000003"}, {"check": true, "number": oneNumber}, {"done": true, "number": oneNumber}} {
-		if r := h.claude("a", "call_user", args); r.status == 200 {
-			t.Errorf("%v: %v", args, r.result)
-		}
+	if r := h.claude("a", "call_user", map[string]any{"question": "A?", "confirm": true, "number": oneNumber}); r.status == 200 {
+		t.Errorf("a session gave a number: %v", r.result)
 	}
-	eq(t, p.texts(), "")
 }

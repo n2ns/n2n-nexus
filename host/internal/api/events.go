@@ -52,6 +52,8 @@ type EventRequest struct {
 	State  *EventState
 	Snooze *Snooze
 	Call   *CallAction
+	// Primary: this device becomes the primary phone of the host, or is it no longer.
+	Primary *bool
 }
 
 type EventWatch struct {
@@ -147,7 +149,7 @@ func (l *Link) startEvents(id int64, raw json.RawMessage) {
 			l.push(linkAnswer{id, 500, errorBody(err.Error())})
 			return
 		}
-		l.events = c
+		l.events, l.device = c, w.DeviceID
 	}
 }
 
@@ -169,6 +171,8 @@ func (l *Link) eventRequest(req linkRequest) {
 	case req.Snooze != nil:
 		r.Snooze = &Snooze{}
 		ok = strict(req.Snooze, r.Snooze) && r.Snooze.EventID != ""
+	case req.PrimaryPhone != nil:
+		ok = json.Unmarshal(req.PrimaryPhone, &r.Primary) == nil && r.Primary != nil
 	case req.CallAction != nil:
 		r.Call = &CallAction{}
 		ok = strict(req.CallAction, r.Call)

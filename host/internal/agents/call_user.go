@@ -26,8 +26,6 @@ type callUserArgs struct {
 	Done     bool     `json:"done"`
 	Again    bool     `json:"again"`
 	Check    bool     `json:"check"`
-	// Number is the phone to call, "" for the user on any.
-	Number string `json:"number"`
 }
 
 type callUserReceipt struct {
@@ -57,9 +55,6 @@ func (a *Agents) toolCallUser(c api.Call, args callUserArgs) (any, error) {
 	}
 	if given != 1 || (args.Again || args.Confirm || args.Options != nil) && args.Question == "" {
 		return nil, api.Errorf("Give one of question, whenDone: true, done: true and check: true; again, options and confirm go with question.")
-	}
-	if args.Number != "" && args.Question == "" && !args.WhenDone {
-		return nil, api.Errorf("number goes with question or whenDone.")
 	}
 	if args.Confirm && len(args.Options) > 0 {
 		return nil, api.Errorf("Give options or confirm: true, not both.")
@@ -109,20 +104,27 @@ func (a *Agents) toolCallUser(c api.Call, args callUserArgs) (any, error) {
 		}
 		options = string(raw)
 	}
-	device, err := a.storage.deviceOf(args.Number)
-	if err != nil {
-		return nil, err
-	}
 	receipt := callUserReceipt{Status: "registered", Note: texts.CallUserRegistered}
 	err = a.storage.tx(func(tx *sql.Tx) error {
-		if args.WhenDone {
-			a.storage.logCall(self.ID, "registered for the end of the work")
-			_, err := tx.Exec(`INSERT INTO call_done(session_id,at,device) VALUES(?,?,?)
-				ON CONFLICT(session_id) DO UPDATE SET done=0,device=CASE excluded.device WHEN '' THEN device ELSE excluded.device END`, self.ID, now.UnixMilli(), device)
+		origin, err := originOf(tx, self.ID)
+		if err != nil {
 			return err
 		}
-		receipt = callUserReceipt{Status: "sent"}
-		already := callUserReceipt{Status: "already_called", Note: texts.CallUserAlready}
+		if args.WhenDone {
+			a.storage.logCall(self.ID, "registered for the end of the work")
+			_, err := tx.Exec("INSERT INTO call_done(session_id,device,at) VALUES(?,?,?) ON CONFLICT(session_id,device) DO UPDATE SET done=0", self.ID, origin, now.UnixMilli())
+			return err
+		}
+		// has answers with what has become of the question id so far.
+		has := func(id string) error {
+			receipt = callUserReceipt{Status: "already_called", Note: texts.CallUserAlready}
+			return tx.QueryRow("SELECT state,seen FROM user_events WHERE id=?", id).Scan(&receipt.State, &receipt.Seen)
+		}
+		sent := func(id string) error {
+			note, err := a.sentNote(tx, id)
+			receipt = callUserReceipt{Status: "sent", Note: note}
+			return err
+		}
 		turn := run.id
 		if run.check {
 			// Nobody sees this turn: the question belongs to the one before it.
@@ -130,13 +132,14 @@ func (a *Agents) toolCallUser(c api.Call, args callUserArgs) (any, error) {
 				return err
 			}
 		}
-		found, anew, err := askAgain(tx, self.ID, turn, args.Question, options, args.Confirm, answerable, args.Again || run.check, device, now)
-		if err != nil || found {
-			if err == nil && !anew {
-				receipt = already
-				err = tx.QueryRow("SELECT state,seen FROM user_events WHERE session_id=? AND asked=1 AND text=?", self.ID, args.Question).Scan(&receipt.State, &receipt.Seen)
-			}
+		id, anew, err := askAgain(tx, self.ID, origin, turn, args.Question, options, args.Confirm, answerable, args.Again || run.check, now)
+		switch {
+		case err != nil:
 			return err
+		case anew:
+			return sent(id)
+		case id != "":
+			return has(id)
 		}
 		if !answerable {
 			return api.Errorf("%s", texts.CallUserOptions)
@@ -145,36 +148,29 @@ func (a *Agents) toolCallUser(c api.Call, args callUserArgs) (any, error) {
 			run.noOptions = true
 			return api.Errorf("%s", texts.CallUserNoOptions)
 		}
-		asked, err := askedIn(tx, turn)
+		id, asked, err := optional(tx.QueryRow("SELECT id FROM user_events WHERE asked=1 AND turn_id=? AND device=?", turn, origin))
 		if err != nil {
 			return err
 		}
 		if !asked {
-			_, err := tx.Exec(`INSERT INTO user_events(id,session_id,type,turn_id,text,options,confirm,at,due,device,asked) VALUES(?,?,?,?,?,?,?,?,?,?,1)`,
-				"ask:"+uuid.NewString(), self.ID, questionEvent, turn, args.Question, options, args.Confirm, now.UnixMilli(), now.UnixMilli(), device)
-			return err
-		}
-		var id string
-		if err := tx.QueryRow("SELECT id FROM user_events WHERE asked=1 AND turn_id=?", turn).Scan(&id); err != nil {
-			return err
-		}
-		if _, err := redirect(tx, id, device, now); err != nil {
-			return err
+			id = "ask:" + uuid.NewString()
+			to := targetOf(origin)
+			if _, err := tx.Exec(`INSERT INTO user_events(id,session_id,type,turn_id,text,options,confirm,at,due,device,for_main,asked) VALUES(?,?,?,?,?,?,?,?,?,?,?,1)`,
+				id, self.ID, questionEvent, turn, args.Question, options, args.Confirm, now.UnixMilli(), now.UnixMilli(), to.device, to.main); err != nil {
+				return err
+			}
+			return sent(id)
 		}
 		// One event for one matter: until the user answers, a question that has not rung takes the new words.
-		n, err := store.Affected(tx.Exec("UPDATE user_events SET text=?,options=?,confirm=? WHERE asked=1 AND turn_id=? AND rung=0 AND in_call=0", args.Question, options, args.Confirm, turn))
-		if err == nil && n == 0 {
-			receipt = already
-			err = tx.QueryRow("SELECT state,seen FROM user_events WHERE asked=1 AND turn_id=?", turn).Scan(&receipt.State, &receipt.Seen)
+		n, err := store.Affected(tx.Exec("UPDATE user_events SET text=?,options=?,confirm=? WHERE id=? AND rung=0 AND in_call=0", args.Question, options, args.Confirm, id))
+		if err != nil {
+			return err
 		}
-		return err
+		if n == 0 {
+			return has(id)
+		}
+		return sent(id)
 	})
-	if err == nil && receipt.Status == "sent" {
-		// A question asked again can be for a phone that was named before.
-		if err = a.storage.db().QueryRowContext(bg, "SELECT device FROM user_events WHERE session_id=? AND asked=1 ORDER BY at DESC,rowid DESC LIMIT 1", self.ID).Scan(&device); err == nil {
-			receipt.Note = a.sentNote(device)
-		}
-	}
 	if err != nil {
 		return nil, err
 	}
@@ -182,43 +178,39 @@ func (a *Agents) toolCallUser(c api.Call, args callUserArgs) (any, error) {
 	return receipt, nil
 }
 
-// sentNote says that the question is on its way to device, "" for any, and what keeps it from the user now (mu held).
-func (a *Agents) sentNote(device string) string {
+// sentNote says that the question is on its way, and what keeps it from the user now (mu held).
+func (a *Agents) sentNote(tx *sql.Tx, id string) (string, error) {
+	at, err := deviceOf(tx, id)
 	texts := a.o.Contract.Hook.Texts
 	note := texts.CallUserSent
-	if len(a.events.devices) == 0 || device != "" && a.events.devices[device] == nil {
+	if len(a.events.devices) == 0 || at != "" && a.events.devices[at] == nil {
 		note += " " + texts.CallNoPhone
-	} else if a.events.dnd(device) {
+	} else if a.events.dnd(at) {
 		note += " " + texts.CallDnd
 	}
-	return note
+	return note, err
 }
 
 // askAgain puts a question to the user again under the same event, when the session has one that is not
 // settled: the one with these words, or with again the last. It comes anew when the user has said something
-// since, or when it goes to another device. Its options or confirm and its device stay unless the session gives
-// something else.
-func askAgain(tx *sql.Tx, session, turn, text, options string, confirm, given, again bool, device string, now time.Time) (found, anew bool, err error) {
-	var id string
+// since. Its options or confirm stay unless the session gives something else. The same words about the work of
+// another phone are another question. id is "" when there is none to ask again.
+func askAgain(tx *sql.Tx, session, origin, turn, text, options string, confirm, given, again bool, now time.Time) (id string, anew bool, err error) {
 	var asked int
-	err = tx.QueryRow(`SELECT id,asked FROM user_events WHERE session_id=?1 AND asked BETWEEN 1 AND 3 AND (?2 OR text=?3)
-		ORDER BY text=?3 DESC, asked>1 DESC, at DESC, rowid DESC LIMIT 1`, session, again, text).Scan(&id, &asked)
+	err = tx.QueryRow(`SELECT id,asked FROM user_events WHERE session_id=?1 AND asked BETWEEN 1 AND 3 AND (?2 OR text=?3 AND device=?4)
+		ORDER BY text=?3 DESC, asked>1 DESC, device=?4 DESC, at DESC, rowid DESC LIMIT 1`, session, again, text, origin).Scan(&id, &asked)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, false, nil
+		return "", false, nil
 	}
 	if err != nil {
-		return false, false, err
+		return "", false, err
 	}
 	if _, err := tx.Exec("UPDATE user_events SET text=?1,turn_id=?2,options=CASE WHEN ?3 THEN ?4 ELSE options END,confirm=CASE WHEN ?3 THEN ?5 ELSE confirm END WHERE id=?6",
-		text, turn, given, options, confirm, id); err != nil {
-		return true, false, err
-	}
-	moved, err := redirect(tx, id, device, now)
-	if err != nil || asked == 1 {
-		return true, moved, err
+		text, turn, given, options, confirm, id); err != nil || asked == 1 {
+		return id, false, err
 	}
 	_, err = tx.Exec("UPDATE user_events SET asked=1,gone='',at=MAX(?1,at+1),due=?1,seen=0,rung=0,state='',state_at=0,told='' WHERE id=?2", now.UnixMilli(), id)
-	return true, true, err
+	return id, true, err
 }
 
 // settleQuestions: the session stops. What the user said after a question can have been an answer or only
@@ -347,7 +339,7 @@ func (a *Agents) requestExited(id string) {
 
 // requestBack: the session that had ended goes on (mu held).
 func (a *Agents) requestBack(id string) {
-	n, err := store.Affected(a.storage.db().ExecContext(bg, "DELETE FROM user_events WHERE id=? AND held!=0", exitCall(id)))
+	n, err := store.Affected(a.storage.db().ExecContext(bg, "DELETE FROM user_events WHERE session_id=? AND type=? AND held!=0", id, exitedEvent))
 	a.logErr("call of an ended session", err)
 	if n > 0 {
 		a.storage.logCall(id, "the session is back: the request stays")
@@ -365,12 +357,9 @@ const (
 	callGoesOn
 )
 
-// callRequest is the user's request to be called at the end of the session's work; since is 0 without one.
+// callRequest is the user's first request to be called at the end of the session's work; since is 0 without one.
 func callRequest(tx *sql.Tx, session string) (since int64, err error) {
-	err = tx.QueryRow("SELECT at FROM call_done WHERE session_id=?", session).Scan(&since)
-	if errors.Is(err, sql.ErrNoRows) {
-		err = nil
-	}
+	err = tx.QueryRow("SELECT COALESCE(MIN(at),0) FROM call_done WHERE session_id=?", session).Scan(&since)
 	return since, err
 }
 
@@ -431,7 +420,7 @@ func (a *Agents) stoppedWork(t *endedTurn, background []any, known, goesOn, quot
 			return nil
 		}
 		var done, told bool
-		if err := tx.QueryRow("SELECT done,asked FROM call_done WHERE session_id=?", t.Session).Scan(&done, &told); err != nil {
+		if err := tx.QueryRow("SELECT MIN(done),MIN(asked) FROM call_done WHERE session_id=?", t.Session).Scan(&done, &told); err != nil {
 			return err
 		}
 		open, goOn, err := openTasks(tx, t.Session, since, now)
@@ -483,7 +472,8 @@ func (a *Agents) stoppedWork(t *endedTurn, background []any, known, goesOn, quot
 	}
 }
 
-// requestedCall keeps the end of the work the user wanted a call for, in place of one held back for the session.
+// requestedCall keeps the end of the work the user wanted a call for, in place of one held back for the session: an
+// event for each phone whose work it was.
 func (a *conversationStore) requestedCall(tx *sql.Tx, kind, key, session, task, turn, status, text string, held int, now, due time.Time) error {
 	if strings.TrimSpace(text) == "" {
 		text = a.hook.Texts.CallDoneNoText
@@ -491,8 +481,8 @@ func (a *conversationStore) requestedCall(tx *sql.Tx, kind, key, session, task, 
 	if _, err := tx.Exec("DELETE FROM user_events WHERE held!=0 AND session_id=?", session); err != nil {
 		return err
 	}
-	var device string
-	if err := tx.QueryRow("SELECT device FROM call_done WHERE session_id=?", session).Scan(&device); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	origins, err := callTargets(tx, session)
+	if err != nil {
 		return err
 	}
 	if held == callRings {
@@ -500,11 +490,20 @@ func (a *conversationStore) requestedCall(tx *sql.Tx, kind, key, session, task, 
 			return err
 		}
 	}
-	_, err := tx.Exec(`INSERT INTO user_events(id,session_id,type,task_id,turn_id,status,text,at,due,held,device) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+	for i, origin := range origins {
+		id := key
+		if i > 0 {
+			id += "@" + origin
+		}
+		to := targetOf(origin)
+		if _, err := tx.Exec(`INSERT INTO user_events(id,session_id,type,task_id,turn_id,status,text,at,due,held,device,for_main) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET type=excluded.type,task_id=excluded.task_id,status=excluded.status,text=excluded.text,at=MAX(excluded.at,user_events.at+1),
-			due=excluded.due,held=excluded.held,device=excluded.device,seen=0,rung=0,state='',state_at=0,told='',gone='' WHERE user_events.in_call=0`,
-		key, session, kind, task, turn, status, text, now.UnixMilli(), due.UnixMilli(), held, device)
-	return err
+			due=excluded.due,held=excluded.held,device=excluded.device,for_main=excluded.for_main,seen=0,rung=0,state='',state_at=0,told='',gone='' WHERE user_events.in_call=0`,
+			id, session, kind, task, turn, status, text, now.UnixMilli(), due.UnixMilli(), held, to.device, to.main); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // stillRuns lists what the session started since then and goes on in the background. Claude Code lists it
@@ -555,13 +554,13 @@ func (a *Agents) commandsEnded(id string) {
 // next stop decides instead, also when its connection was lost or the host has started anew: it comes
 // back, or its end is reported (exitCall).
 func (a *Agents) releaseHeld(tx *sql.Tx, now int64) error {
-	rows, err := tx.Query(`SELECT id,session_id FROM user_events WHERE held=? AND due<=?
-		AND (id='exit:'||session_id OR session_id NOT IN (
+	rows, err := tx.Query(`SELECT id,session_id,type FROM user_events WHERE held=? AND due<=?
+		AND (type='exited' OR session_id NOT IN (
 			SELECT id FROM session_states WHERE status='working' OR stale_from='working' OR NOT has_runtime))`, callGoesOn, now)
-	type heldCall struct{ id, session string }
+	type heldCall struct{ id, session, kind string }
 	due, err := store.Append([]heldCall{}, rows, err, func(rows *sql.Rows) (heldCall, error) {
 		var c heldCall
-		return c, rows.Scan(&c.id, &c.session)
+		return c, rows.Scan(&c.id, &c.session, &c.kind)
 	})
 	if err != nil {
 		return err
@@ -569,7 +568,7 @@ func (a *Agents) releaseHeld(tx *sql.Tx, now int64) error {
 	for _, c := range due {
 		if open, err := openQuestion(tx, c.session); err != nil {
 			return err
-		} else if open && c.id != exitCall(c.session) {
+		} else if open && c.kind != exitedEvent {
 			a.storage.logCall(c.id, "not the end of the work: the user has still to answer a question of the session")
 			if _, err := tx.Exec("DELETE FROM user_events WHERE id=?", c.id); err != nil {
 				return err

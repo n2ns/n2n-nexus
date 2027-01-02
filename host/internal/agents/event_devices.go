@@ -22,9 +22,10 @@ type eventDevice struct {
 	id     string
 	phone  api.PhoneState
 	limits api.Limits
-	// events, atComputer and call are what the device was sent last.
+	// events, atComputer, primary and call are what the device was sent last.
 	events     map[string][]byte
 	atComputer bool
+	primary    bool
 	call       []byte
 }
 
@@ -158,6 +159,7 @@ func (a *Agents) updateEvents(joining *eventDevice) error {
 	var next nextTime
 	views := map[*eventDevice]*eventView{}
 	var call []byte
+	var primary string
 	q.wake = nil
 	err := a.storage.tx(func(tx *sql.Tx) error {
 		if err := a.advanceEvents(tx, now); err != nil {
@@ -167,8 +169,11 @@ func (a *Agents) updateEvents(joining *eventDevice) error {
 		if err != nil {
 			return err
 		}
+		if primary, err = primaryPhone(tx); err != nil {
+			return err
+		}
 		for _, d := range q.devices {
-			if views[d], err = d.view(tx, list, now.UnixMilli(), &next, d == joining); err != nil {
+			if views[d], err = d.view(tx, list, now.UnixMilli(), &next, primary, d == joining); err != nil {
 				return err
 			}
 		}
@@ -194,7 +199,7 @@ func (a *Agents) updateEvents(joining *eventDevice) error {
 		next.by(a.storage.typed.Add(atComputerFor).UnixMilli())
 	}
 	for d, v := range views {
-		d.send(v, call, atComputer, d == joining)
+		d.send(v, call, atComputer, d.id == primary, d == joining)
 	}
 	a.lookAgain(next, now)
 	a.waiters.wake(q.wake...)
@@ -210,11 +215,11 @@ type eventView struct {
 	gone  map[string]string
 }
 
-func (d *eventDevice) view(tx *sql.Tx, list []*event, now int64, next *nextTime, joining bool) (*eventView, error) {
+func (d *eventDevice) view(tx *sql.Tx, list []*event, now int64, next *nextTime, primary string, joining bool) (*eventView, error) {
 	v := &eventView{events: map[string][]byte{}, gone: map[string]string{}}
 	var visible []*event
 	for _, e := range list {
-		if !e.concerns(d) {
+		if !e.reaches(d.id, primary) {
 			continue
 		}
 		if e.Type == commandEvent {
@@ -254,14 +259,14 @@ func (d *eventDevice) view(tx *sql.Tx, list []*event, now int64, next *nextTime,
 }
 
 // send brings the device from what it was sent last to v.
-func (d *eventDevice) send(v *eventView, call []byte, atComputer, joining bool) {
+func (d *eventDevice) send(v *eventView, call []byte, atComputer, primary, joining bool) {
 	body := map[string]any{}
 	if joining {
 		events := []json.RawMessage{}
 		for _, id := range v.ids {
 			events = append(events, v.events[id])
 		}
-		body["events"], body["atComputer"] = events, atComputer
+		body["events"], body["atComputer"], body["primaryPhone"] = events, atComputer, primary
 		if call != nil {
 			body["call"] = json.RawMessage(call)
 		}
@@ -287,6 +292,9 @@ func (d *eventDevice) send(v *eventView, call []byte, atComputer, joining bool) 
 		if atComputer != d.atComputer {
 			body["atComputer"] = atComputer
 		}
+		if primary != d.primary {
+			body["primaryPhone"] = primary
+		}
 		if !bytes.Equal(call, d.call) {
 			body["call"] = nil
 			if call != nil {
@@ -300,7 +308,7 @@ func (d *eventDevice) send(v *eventView, call []byte, atComputer, joining bool) 
 	if len(body) > 0 {
 		d.Delta(body)
 	}
-	d.events, d.atComputer, d.call = v.events, atComputer, call
+	d.events, d.atComputer, d.primary, d.call = v.events, atComputer, primary, call
 }
 
 // eventRefusal is an error with the answer that the device gets.
@@ -335,6 +343,8 @@ func (a *Agents) doEvent(d *eventDevice, r api.EventRequest, reply func(int, any
 			return a.takeState(tx, d, *r.State, now)
 		case r.Snooze != nil:
 			return snooze(tx, d, *r.Snooze, now)
+		case r.Primary != nil:
+			return setPrimary(tx, d.id, *r.Primary)
 		case r.Call != nil:
 			if err := a.callAction(tx, d, *r.Call, now); err != nil {
 				return err
@@ -384,16 +394,16 @@ func (a *Agents) takeState(tx *sql.Tx, d *eventDevice, r api.EventState, now tim
 	if !slices.Contains([]string{"received", "busy", "missed", "seen"}, r.State) {
 		return errEventInput
 	}
-	var gone, device string
-	err := tx.QueryRow("SELECT gone,device FROM user_events WHERE id=?", r.EventID).Scan(&gone, &device)
+	var gone string
+	err := tx.QueryRow("SELECT gone FROM user_events WHERE id=?", r.EventID).Scan(&gone)
 	if errors.Is(err, sql.ErrNoRows) {
 		return keepSaid(tx, r.EventID, r.State == "seen", now)
 	}
 	if err != nil || gone != "" {
 		return err
 	}
-	if device != "" && device != d.id {
-		return errEventUnknown
+	if mine, err := reaches(tx, r.EventID, d.id); err != nil || !mine {
+		return cmp.Or(err, error(errEventUnknown))
 	}
 	switch r.State {
 	case "received":

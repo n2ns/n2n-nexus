@@ -83,6 +83,7 @@ func (a *Agents) resolve(c api.Call) (*session, error) {
 	if s == nil {
 		return nil, noSession
 	}
+	a.learnPhone(id, s.Client, api.FrameOf(c.Ctx))
 	if err := a.storage.refresh(s, now); err != nil {
 		return nil, err
 	}

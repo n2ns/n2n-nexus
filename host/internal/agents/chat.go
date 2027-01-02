@@ -97,6 +97,14 @@ func (d *deliveryState) observe(id string, b batch) {
 			r.source("system")
 		}
 	}
+	for _, m := range b.messages {
+		if slices.ContainsFunc(r.Received, func(in chatInput) bool { return in.MessageID == m.ID }) {
+			continue
+		}
+		if err := d.storage.messageOrigin(id, m); err != nil {
+			d.o.Logger.Printf("agents: where the work of message %s came from: %v", m.ID, err)
+		}
+	}
 	for _, list := range [][]*message{b.messages, b.earlier} {
 		for _, m := range list {
 			if m.ReplyInWindow {
@@ -179,6 +187,9 @@ func (a *Agents) desktopPrompt(id, text string) error {
 	}
 	r := a.delivery.run(id)
 	r.source("desktop")
+	if err := a.storage.typedOrigin(id); err != nil {
+		return err
+	}
 	s, err := getSession(a.storage.db(), id)
 	if err != nil || s == nil {
 		return err

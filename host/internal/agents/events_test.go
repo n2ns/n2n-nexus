@@ -22,6 +22,7 @@ type testPhone struct {
 	events     []event
 	call       *activeCall
 	atComputer bool
+	primary    bool
 	removed    map[string]string
 	repeated   []string
 	receipts   []string
@@ -32,6 +33,7 @@ type eventChange struct {
 	Removed        []struct{ ID, Reason string }
 	Repeat         []string
 	AtComputer     *bool
+	PrimaryPhone   *bool
 	Call           json.RawMessage
 }
 
@@ -83,6 +85,9 @@ func (p *testPhone) apply(c eventChange) {
 	p.repeated = append(p.repeated, c.Repeat...)
 	if c.AtComputer != nil {
 		p.atComputer = *c.AtComputer
+	}
+	if c.PrimaryPhone != nil {
+		p.primary = *c.PrimaryPhone
 	}
 	if c.Call != nil {
 		p.call = nil

@@ -201,8 +201,13 @@ func snooze(tx *sql.Tx, d *eventDevice, r api.Snooze, now time.Time) error {
 	if !slices.Contains([]int{5, 10, 30}, r.Minutes) {
 		return errEventInput
 	}
+	if mine, err := reaches(tx, r.EventID, d.id); err != nil {
+		return err
+	} else if !mine {
+		return errEventUnknown
+	}
 	n, err := store.Affected(tx.Exec(`INSERT OR REPLACE INTO event_repeats(event_id,device,kind,due,done)
-		SELECT id,?,'later',?,0 FROM user_events WHERE id=? AND gone='' AND held=0 AND `+forDevice, d.id, now.UnixMilli()+minutes(r.Minutes), r.EventID, d.id))
+		SELECT id,?,'later',?,0 FROM user_events WHERE id=? AND gone='' AND held=0`, d.id, now.UnixMilli()+minutes(r.Minutes), r.EventID))
 	if err == nil && n == 0 {
 		err = errEventUnknown
 	}
