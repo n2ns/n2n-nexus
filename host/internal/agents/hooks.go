@@ -206,6 +206,22 @@ func (a *Agents) hook(ctx context.Context, client string, input map[string]any) 
 			return holds, nil, err
 		}
 	}
+	// A sub-agent that the turn left running in the background works on after the Stop: the conversation
+	// itself still waits, and its wait must go on.
+	if agentID != "" && (event == "PreToolUse" || event == "PostToolUse") {
+		s, err := getSession(a.storage.db(), id)
+		if err != nil {
+			return nil, nil, err
+		}
+		if s != nil && s.HasRuntime && (s.Status == "idle" || s.Status == "listening") {
+			if toolUseID, _ := input["tool_use_id"].(string); client == "claude" && event == "PreToolUse" && toolUseID != "" {
+				if err := a.storage.bindToolUse(toolUseID, id, agentID, now); err != nil {
+					return nil, nil, err
+				}
+			}
+			return nil, nil, a.storage.touch(id, client, "", nil, nil, now)
+		}
+	}
 	source, _ := input["source"].(string)
 	compacted := event == "SessionStart" && source == "compact"
 	unconfirmed, answer := a.delivery.beforeEvent(ctx, id, event, a.isDirect(client), input)

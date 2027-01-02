@@ -3,6 +3,7 @@ package agents
 import (
 	"context"
 	"testing"
+	"time"
 
 	"nexus/host/internal/api"
 )
@@ -149,4 +150,23 @@ func TestIdentityNamesASubagent(t *testing.T) {
 	if err != nil || id.Kind != api.IdentityInstance || id.Subagent {
 		t.Fatalf("unknown session: %+v %v", id, err)
 	}
+}
+
+// A sub-agent that goes on in the background after the turn has ended is no activity of the conversation:
+// a message still wakes it.
+func TestBackgroundSubagentKeepsTheWait(t *testing.T) {
+	h := start(t, listenWait(5*time.Second))
+	h.hook("codex", "SessionStart", "s")
+	prompt(h, "claude", "r", "Have it checked")
+	h.hook("claude", "Stop", "r", finished("Waiting for the agent"))
+	wait := h.openHook("claude", texts0BackgroundWait(), "r")
+	h.untilStatus("claude:r", "listening")
+	h.hook("claude", "PreToolUse", "r", map[string]any{"tool_use_id": "toolu_bg", "tool_name": "mcp__n2n-nexus__peers", "agent_id": "agent-1"})
+	h.hook("claude", "PostToolUse", "r", subagent)
+	eq(t, h.status("claude:r"), "listening")
+	eq(t, h.codex("s", "send", map[string]any{"to": "claude:r", "text": "Are you there?"}).status, 200)
+	contains(t, wait.wait(t).str("wake"), "Are you there?")
+	// Woken: now its tool calls are part of a turn.
+	h.hook("claude", "PostToolUse", "r", subagent)
+	eq(t, h.status("claude:r"), "working")
 }
