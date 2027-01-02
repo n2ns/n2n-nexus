@@ -3,7 +3,6 @@
 ## Backlog
 
 ### Near-term
-- [ ] Several phones, each with a number of its own: the Host part is done (see “Each phone has a number of its own” in docs/ARCHITECTURE.md). Still to do: accept it on two real phones with the new app, with calls to the phone of the work and to the primary phone, a reconnect and a change between direct and relayed connection.
 - [ ] Reduce attachment traffic on slow home uplinks and mobile networks. Keep the AI's `send_file` call unchanged.
   - Use binary chunks for direct and relayed transfers. Compress each chunk losslessly at the sender only when it saves bytes. Forward the encoded bytes through the relay and reconstruct the original at the receiver.
   - Resume interrupted uploads and downloads from the first missing chunk. Verify the final size and SHA-256 against the original.
