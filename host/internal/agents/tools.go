@@ -2,7 +2,6 @@ package agents
 
 import (
 	"database/sql"
-	"errors"
 	"slices"
 	"strings"
 
@@ -222,6 +221,9 @@ func (a *Agents) toolSend(c api.Call, args sendArgs) (any, error) {
 	if args.RequestID != "" {
 		// Every tool call here holds a.mu, so of two that arrive together the second finds the message.
 		if first, err := a.storage.requestedMessage(self.ID, args.RequestID); first != nil || err != nil {
+			if err == nil {
+				err = a.followMessage(c, *first)
+			}
 			return first, err
 		}
 	}
@@ -235,7 +237,7 @@ func (a *Agents) toolSend(c api.Call, args sendArgs) (any, error) {
 	window := args.ReplyInWindow && slices.Contains(a.o.Contract.Hook.Clients, to.Client)
 	out, err := a.deliver(self, to, args.Text, args.RequestID, nil, args.NotifyWhenIdle, args.ExpectsReply && !window, messageExtra{window: window, said: args.Said})
 	if s, ok := out.(sent); ok && err == nil {
-		a.followMessage(c, s)
+		a.logErr("receipt", a.followMessage(c, s))
 	}
 	if err == nil && api.FrameOf(c.Ctx).Phone {
 		a.usedPhone()
@@ -253,34 +255,46 @@ func (a *Agents) toolSend(c api.Call, args sendArgs) (any, error) {
 	return out, err
 }
 
-// followMessage tells the link that sent a message when the session has it (receipt in contract/errors.json).
-func (a *Agents) followMessage(c api.Call, m sent) {
+// followMessage tells the link that sent a message how it ends (receipt in contract/errors.json).
+func (a *Agents) followMessage(c api.Call, m sent) error {
 	follow := api.Follow(c.Ctx)
 	if follow == nil {
-		return
+		return nil
 	}
 	tell := func(state string) {
 		follow(map[string]any{"receipt": map[string]string{"messageId": m.MessageID, "state": state}})
 	}
-	if m.To.Status == "working" {
-		tell("waiting")
+	state, err := a.messageState(m.MessageID)
+	if err != nil {
+		return err
 	}
-	a.receipts[m.MessageID] = func() { tell("taken") }
+	if state != "waiting" {
+		tell(state)
+		return nil
+	}
+	if m.To.Status == "working" {
+		tell(state)
+	}
+	a.receipts[m.MessageID] = append(a.receipts[m.MessageID], tell)
+	return nil
 }
 
-// tellReceipts tells of the messages that their sessions have got since (mu held).
+// tellReceipts tells of the messages that have come to their end since (mu held).
 func (a *Agents) tellReceipts() error {
-	for id, taken := range a.receipts {
-		var has bool
-		err := a.storage.db().QueryRowContext(bg, "SELECT notified_at IS NOT NULL OR status!='unread' FROM agent_messages WHERE id=?", id).Scan(&has)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	for id, links := range a.receipts {
+		state, err := a.messageState(id)
+		if err != nil {
 			return err
 		}
-		if has {
-			taken()
+		if state == "waiting" {
+			continue
 		}
-		if has || err != nil {
-			delete(a.receipts, id)
+		delete(a.receipts, id)
+		if state == "unknown" {
+			continue
+		}
+		for _, tell := range links {
+			tell(state)
 		}
 	}
 	return nil

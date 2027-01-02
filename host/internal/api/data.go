@@ -39,7 +39,11 @@ func (l *Link) data(id int64, raw []byte) {
 				if chunk != nil {
 					body["value"] = chunk
 				}
-				answer(body, err)
+				if err != nil {
+					answer(nil, err)
+				} else {
+					l.push(fileAnswer{id, http.StatusOK, body})
+				}
 				return
 			}
 		case "list", "watch":

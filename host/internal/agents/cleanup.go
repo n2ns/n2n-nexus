@@ -95,6 +95,10 @@ func (a *Agents) Cleanup(ctx context.Context, dryRun bool) (api.Cleanup, error) 
 		if out.Notices, err = store.Affected(tx.ExecContext(ctx, "DELETE FROM agent_notices WHERE notified_at IS NOT NULL AND notified_at < ?", cutoff)); err != nil {
 			return err
 		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM chat_events WHERE julianday(COALESCE(json_extract(payload,'$.prompt.at'),json_extract(payload,'$.turn.endedAt')))<julianday(?)`,
+			store.ISO(now.AddDate(0, 0, -chatHistoryDays))); err != nil {
+			return err
+		}
 		// What is over stays only so that the same report does not bring it back.
 		for _, q := range []string{"DELETE FROM user_events WHERE gone != '' AND at < ?", "DELETE FROM said_states WHERE at < ?"} {
 			if _, err := tx.ExecContext(ctx, q, now.AddDate(0, 0, -a.o.RetentionDays).UnixMilli()); err != nil {

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -55,6 +56,9 @@ type linkRequest struct {
 	CallAction     json.RawMessage `json:"callAction"`
 	Interrupt      json.RawMessage `json:"interrupt"`
 	WatchChat      json.RawMessage `json:"watchChat"`
+	ChatHistory    json.RawMessage `json:"chatHistory"`
+	RequestState   json.RawMessage `json:"requestState"`
+	Accept         json.RawMessage `json:"accept"`
 	WatchTurns     json.RawMessage `json:"watchTurns"`
 	WatchApprovals json.RawMessage `json:"watchApprovals"`
 	Approve        json.RawMessage `json:"approve"`
@@ -141,8 +145,20 @@ func (s *Server) SetMeetingWatch(fn WatchFunc) {
 	s.watchMeetings = fn
 }
 
-// ChatWatchFunc returns a stop function only for the page that goes live.
-type ChatWatchFunc func(*Watch, int64) (func(), error)
+// ChatWatchFunc returns a stop function only for the page that goes live. recent above 0 starts with that many of the latest.
+type ChatWatchFunc func(w *Watch, after, recent int64) (func(), error)
+
+// ChatHistoryFunc returns the last limit events of a session before a number, 0 for its latest.
+type ChatHistoryFunc func(session string, before int64, limit int) (map[string]any, error)
+
+// RequestStateFunc answers with the state of earlier requests of a caller and then tells of changes.
+type RequestStateFunc func(w *Watch, caller *Caller, requestIDs []string) error
+
+func (s *Server) SetRecovery(history ChatHistoryFunc, requests RequestStateFunc) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.chatHistory, s.requestState = history, requests
+}
 
 func (s *Server) SetChatWatch(fn ChatWatchFunc) {
 	s.mu.Lock()
@@ -212,6 +228,8 @@ type Link struct {
 	mu     sync.Mutex
 	closed bool
 	frames int64
+	// deflate: the program reads compressed frames.
+	deflate atomic.Bool
 }
 
 // OpenLink begins a link. address is whose requests the rate limits count
@@ -252,6 +270,9 @@ func (l *Link) Done() <-chan struct{} { return l.ctx.Done() }
 func (l *Link) End() { l.cancel() }
 
 func (l *Link) send(frame any) {
+	if l.deflate.Load() {
+		frame = deflated(frame)
+	}
 	if l.write(l.ctx, frame) != nil {
 		l.cancel()
 	}
@@ -335,22 +356,33 @@ func (l *Link) Receive(raw []byte) error {
 		fn := s.watchChat
 		s.mu.RUnlock()
 		var params struct {
-			After int64 `json:"after"`
+			After  int64  `json:"after"`
+			Recent *int64 `json:"recent"`
 		}
-		strict := json.NewDecoder(bytes.NewReader(req.WatchChat))
-		strict.DisallowUnknownFields()
+		recent := int64(0)
+		ok := strict(req.WatchChat, &params) && params.After >= 0
+		if ok && params.Recent != nil {
+			recent = *params.Recent
+			ok = params.After == 0 && recent >= 1 && recent <= 1000
+		}
 		switch {
 		case fn == nil:
 			l.push(linkAnswer{req.ID, 501, errorBody("Chat unavailable")})
 		case l.stopChat != nil:
 			l.push(linkAnswer{req.ID, 400, errorBody("Already watching chat on this link")})
-		case !bytes.HasPrefix(req.WatchChat, []byte("{")) || strict.Decode(&params) != nil || params.After < 0:
-			l.push(linkAnswer{req.ID, 400, errorBody("watchChat expects an object with an optional non-negative after cursor")})
+		case !ok:
+			l.push(linkAnswer{req.ID, 400, errorBody("watchChat expects an object with an optional non-negative after cursor, or recent from 1 to 1000 without one")})
 		default:
 			w := l.watch(req.ID, "chatDelta")
-			stop, err := fn(&w, params.After)
+			stop, err := fn(&w, params.After, recent)
 			l.stopChat = l.watching(req.ID, stop, err)
 		}
+	case req.ChatHistory != nil:
+		l.history(req.ID, req.ChatHistory)
+	case req.RequestState != nil:
+		l.requestState(req.ID, req.RequestState)
+	case req.Accept != nil:
+		l.accept(req.ID, req.Accept)
 	case req.WatchTurns != nil:
 		s.mu.RLock()
 		fn := s.watchTurns
@@ -411,7 +443,7 @@ func (l *Link) Receive(raw []byte) error {
 	case req.Data != nil:
 		l.data(req.ID, req.Data)
 	default:
-		l.send(linkAnswer{req.ID, http.StatusBadRequest, errorBody("Expected one of hook, call, data, recentProjects, openProject, launcher, launchFailed, watchPeers, watchTasks, watchMeetings, watchEvents, phoneState, limits, eventState, later, callAction, interrupt, watchChat, watchTurns, watchApprovals, approve, watchStalls, answerStall, usage, relays, paired, tools and beat")})
+		l.send(linkAnswer{req.ID, http.StatusBadRequest, errorBody("Expected one of hook, call, data, recentProjects, openProject, launcher, launchFailed, watchPeers, watchTasks, watchMeetings, watchEvents, phoneState, limits, eventState, later, callAction, interrupt, watchChat, chatHistory, requestState, accept, watchTurns, watchApprovals, approve, watchStalls, answerStall, usage, relays, paired, tools and beat")})
 	}
 	return nil
 }

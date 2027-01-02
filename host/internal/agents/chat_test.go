@@ -203,6 +203,7 @@ func TestChatOrigins(t *testing.T) {
 func TestChatGap(t *testing.T) {
 	h := start(t)
 	h.hook("claude", "UserPromptSubmit", "r", map[string]any{"user_prompt": "old"})
+	h.exec("DELETE FROM chat_events")
 	h.exec("UPDATE sqlite_sequence SET seq=4096 WHERE name='chat_events'")
 	h.hook("claude", "Stop", "r", said("new"))
 	for _, after := range []int64{1, 5000} {

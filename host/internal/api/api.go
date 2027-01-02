@@ -323,6 +323,8 @@ type Server struct {
 	watchTasks     TaskWatchFunc
 	watchMeetings  WatchFunc
 	watchChat      ChatWatchFunc
+	chatHistory    ChatHistoryFunc
+	requestState   RequestStateFunc
 	watchEvents    EventWatchFunc
 	interrupt      func(bool, string) (int, any)
 	watchTurns     WatchFunc

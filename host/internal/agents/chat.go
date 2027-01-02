@@ -191,7 +191,9 @@ func (a *Agents) desktopPrompt(id, text string) error {
 }
 
 const chatPageSize = 16
-const chatHistorySize = 4096
+
+// chatHistoryDays is how long the chat can be read again. The user chose it.
+const chatHistoryDays = 3
 
 func (a *Agents) appendChat(id string, event chatEvent) error {
 	raw, err := json.Marshal(event)
@@ -207,10 +209,7 @@ func (a *Agents) appendChat(id string, event chatEvent) error {
 		if event.Seq, err = res.LastInsertId(); err != nil {
 			return err
 		}
-		if summary, err = ownerSummary(tx, event.Turn); err != nil {
-			return err
-		}
-		_, err = tx.Exec("DELETE FROM chat_events WHERE seq<=?", event.Seq-chatHistorySize)
+		summary, err = ownerSummary(tx, event.Turn)
 		return err
 	})
 	if err == nil {
@@ -225,36 +224,26 @@ func (a *Agents) appendChat(id string, event chatEvent) error {
 }
 
 // The same lock orders event inserts, the last page and live registration.
-func (a *Agents) watchChat(w *api.Watch, after int64) (func(), error) {
+func (a *Agents) watchChat(w *api.Watch, after, recent int64) (func(), error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	db := a.storage.db()
-	var lo, hi int64
-	if err := db.QueryRowContext(bg, `SELECT COALESCE((SELECT MIN(seq) FROM chat_events),0),COALESCE((SELECT MAX(seq) FROM chat_events),0)`).Scan(&lo, &hi); err != nil {
+	// last is the number of the newest event there ever was: the numbers go on when none is left.
+	var lo, hi, last int64
+	if err := db.QueryRowContext(bg, `SELECT COALESCE(MIN(seq),last+1),COALESCE(MAX(seq),last),last
+		FROM (SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name='chat_events'),0) AS last) LEFT JOIN chat_events`).Scan(&lo, &hi, &last); err != nil {
 		return nil, err
 	}
-	gap := after < lo-1 || after > hi
-	if gap {
-		after = 0
+	gap := false
+	if recent > 0 {
+		if err := db.QueryRowContext(bg, "SELECT COALESCE(MIN(seq)-1,?) FROM (SELECT seq FROM chat_events ORDER BY seq DESC LIMIT ?)", last, recent).Scan(&after); err != nil {
+			return nil, err
+		}
+	} else if gap = after < lo-1 || after > last; gap {
+		after = lo - 1
 	}
 	rows, err := db.QueryContext(bg, "SELECT seq,payload FROM chat_events WHERE seq>? ORDER BY seq LIMIT ?", after, chatPageSize)
-	events, err := store.Append([]chatEvent{}, rows, err, func(rows *sql.Rows) (chatEvent, error) {
-		var seq int64
-		var raw []byte
-		var e chatEvent
-		if err := rows.Scan(&seq, &raw); err != nil {
-			return e, err
-		}
-		if err := json.Unmarshal(raw, &e); err != nil {
-			return e, err
-		}
-		e.Seq = seq
-		if e.Turn != nil {
-			// Older ones were kept without.
-			e.Turn.Type, e.Turn.Way = "say", "text"
-		}
-		return e, nil
-	})
+	events, err := store.Append([]chatEvent{}, rows, err, scanChat)
 	if err != nil {
 		return nil, err
 	}
@@ -268,4 +257,39 @@ func (a *Agents) watchChat(w *api.Watch, after int64) (func(), error) {
 	}
 	a.chat[w] = true
 	return func() { a.mu.Lock(); defer a.mu.Unlock(); delete(a.chat, w) }, nil
+}
+
+func scanChat(rows *sql.Rows) (chatEvent, error) {
+	var seq int64
+	var raw []byte
+	var e chatEvent
+	if err := rows.Scan(&seq, &raw); err != nil {
+		return e, err
+	}
+	if err := json.Unmarshal(raw, &e); err != nil {
+		return e, err
+	}
+	e.Seq = seq
+	if e.Turn != nil {
+		// Older ones were kept without.
+		e.Turn.Type, e.Turn.Way = "say", "text"
+	}
+	return e, nil
+}
+
+// chatHistory is a page of what one session and the user said, before a number or up to now.
+func (a *Agents) chatHistory(session string, before int64, limit int) (map[string]any, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	rows, err := a.storage.db().QueryContext(bg, "SELECT seq,payload FROM chat_events WHERE session_id=?1 AND (?2=0 OR seq<?2) ORDER BY seq DESC LIMIT ?3", session, before, limit+1)
+	events, err := store.Append([]chatEvent{}, rows, err, scanChat)
+	if err != nil {
+		return nil, err
+	}
+	more := len(events) > limit
+	if more {
+		events = events[:limit]
+	}
+	slices.Reverse(events)
+	return map[string]any{"events": events, "more": more}, nil
 }
