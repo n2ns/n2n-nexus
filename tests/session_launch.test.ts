@@ -100,7 +100,7 @@ describe.runIf(posix)("n2n-nexus launch", () => {
         expect(spawnSync("git", ["-C", e.repo, "config", "--get", "branch.wt/add-pi-support.remote"]).status).toBe(1);
         expect(recordOf(e, "add-pi-support")).toEqual({
             name: "add-pi-support", taskId, client: "claude", repo, base: "main", branch: "wt/add-pi-support", worktree,
-            tmuxSession: "nexus-repo-add-pi-support", createdAt: expect.any(String)
+            tmuxSession: "nexus-repo-add-pi-support", createdAt: expect.any(String), promptDigest: expect.stringMatching(/^[0-9a-f]{64}$/)
         });
         expect(readJson(path.join(launchDir(e), "add-pi-support.session.json"))).toEqual({ sessionId: out.sessionId });
         expect(fs.statSync(launchDir(e)).mode & 0o777).toBe(0o700);

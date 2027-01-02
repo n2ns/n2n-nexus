@@ -172,7 +172,7 @@ describe.each(Object.entries(ERAS))("MCP proxy, %s client", (_era, versionNegoti
                 expect(JSON.stringify(item)).not.toContain(daemon.root);
                 const key = "meta/" + item.attachmentId;
                 await until(() => receiver.frames.some(f => (f.changed as { key: string })?.key === key));
-                expect(receiver.frames.at(-1)?.changed).toEqual({ module, key, value: item });
+                expect(receiver.frames.at(-1)?.changed).toEqual({ module, key, value: { ...item, type: "file", way: "media" } });
                 const get = { module, op: "get", key: "file/" + item.attachmentId + "/0" };
                 expect((await receiver.ask({ data: get })).body).toEqual({ found: true, value: bytes.toString("base64") });
             }
