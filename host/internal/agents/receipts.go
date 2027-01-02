@@ -79,7 +79,7 @@ func (a *Agents) tellReceipts() error {
 	}
 	states := map[string]string{}
 	for _, m := range list {
-		states[m.id] = m.state
+		states[m.id] = a.settled(m.id, m.state)
 	}
 	for id, links := range a.receipts {
 		state, known := states[id]

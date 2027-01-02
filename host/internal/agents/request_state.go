@@ -38,7 +38,15 @@ func (a *Agents) stateOf(query string, args ...any) (id, state string, err error
 
 func (a *Agents) messageState(id string) (string, error) {
 	_, state, err := a.stateOf("SELECT id,"+inboxState+" FROM agent_messages WHERE id=?", id)
-	return state, err
+	return a.settled(id, state), err
+}
+
+// settled: a delivery that its client has not confirmed can still be undone, and the message waits on (mu held).
+func (a *Agents) settled(id, state string) string {
+	if state == "taken" && a.delivery.undecided(id) {
+		return "waiting"
+	}
+	return state
 }
 
 // requestStates answers and follows the messages still waiting. Both happen under the lock, so no change is lost between them.
@@ -73,7 +81,7 @@ func (a *Agents) requestState(session, requestID string) (requestState, error) {
 		return r, err
 	}
 	if r.MessageID != "" {
-		r.Kind = "send"
+		r.Kind, r.State = "send", a.settled(r.MessageID, r.State)
 		return r, nil
 	}
 	if r.TaskID, r.State, err = a.stateOf("SELECT id,'accepted' FROM tasks WHERE creator_id=? AND request_id=?", session, requestID); err != nil {

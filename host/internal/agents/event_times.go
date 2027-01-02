@@ -88,8 +88,9 @@ func eventTimes(tx *sql.Tx, now time.Time, next *nextTime) error {
 func minutes(n int) int64 { return (time.Duration(n) * time.Minute).Milliseconds() }
 
 // repeats names the events that d gets again now, and asks to be looked at again at the times of the next ones. An
-// event that comes to the device for the first time is noted for it.
-func repeats(tx *sql.Tx, d *eventDevice, list []*event, now int64, next *nextTime) ([]string, error) {
+// event that comes to the device for the first time is noted for it. A repeat that the device has not reported as
+// received comes again when it is joining.
+func repeats(tx *sql.Tx, d *eventDevice, list []*event, now int64, next *nextTime, joining bool) ([]string, error) {
 	rows, err := tx.Query("SELECT event_id,kind,due,done FROM event_repeats WHERE device=?", d.id)
 	type key struct{ id, kind string }
 	type mark struct {
@@ -112,6 +113,23 @@ func repeats(tx *sql.Tx, d *eventDevice, list []*event, now int64, next *nextTim
 		_, err := tx.Exec("INSERT OR REPLACE INTO event_repeats(event_id,device,kind,due,done) VALUES(?,?,?,?,?)", id, d.id, kind, due, done)
 		return err
 	}
+	// Put off on one device, an event is put off on all.
+	type putOff struct {
+		id    string
+		until int64
+	}
+	rows, err = tx.Query("SELECT event_id,MAX(due) FROM event_repeats WHERE kind='later' AND due>? GROUP BY event_id", now)
+	offs, err := store.Append([]putOff{}, rows, err, func(rows *sql.Rows) (putOff, error) {
+		var p putOff
+		return p, rows.Scan(&p.id, &p.until)
+	})
+	if err != nil {
+		return nil, err
+	}
+	until := map[string]int64{}
+	for _, p := range offs {
+		until[p.id] = p.until
+	}
 	again := []string{}
 	for _, e := range list {
 		sent, was := known[key{e.ID, "sent"}]
@@ -123,6 +141,7 @@ func repeats(tx *sql.Tx, d *eventDevice, list []*event, now int64, next *nextTim
 		}
 		due := false
 		at := func(ms int64, done func() error) error {
+			ms = max(ms, until[e.ID])
 			if ms > now {
 				next.by(ms)
 				return nil
@@ -153,7 +172,8 @@ func repeats(tx *sql.Tx, d *eventDevice, list []*event, now int64, next *nextTim
 				return nil, err
 			}
 		}
-		if later, was := known[key{e.ID, "later"}]; was {
+		// A call that goes on with the event comes to its end first.
+		if later, was := known[key{e.ID, "later"}]; was && !e.inCall {
 			if err := at(later.due, func() error {
 				_, err := tx.Exec("DELETE FROM event_repeats WHERE event_id=? AND device=? AND kind='later'", e.ID, d.id)
 				return err
@@ -166,6 +186,11 @@ func repeats(tx *sql.Tx, d *eventDevice, list []*event, now int64, next *nextTim
 			if _, err := tx.Exec("UPDATE user_events SET rung=0 WHERE id=?", e.ID); err != nil {
 				return nil, err
 			}
+			if err := note(e.ID, "again", now, false); err != nil {
+				return nil, err
+			}
+		} else if lost, was := known[key{e.ID, "again"}]; joining && was && !lost.done {
+			again = append(again, e.ID)
 		}
 	}
 	return again, nil

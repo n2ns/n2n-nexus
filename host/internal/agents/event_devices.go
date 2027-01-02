@@ -75,6 +75,8 @@ func (a *Agents) watchEvents(w *api.EventWatch) (*api.EventConnection, error) {
 	if err := a.storage.keepLimits(a.storage.db(), w.DeviceID, w.Limits); err != nil {
 		return nil, err
 	}
+	// What has run out while the device was away, such as its call, is over before it is here again.
+	a.notifyEvents()
 	old := q.devices[w.DeviceID]
 	d := &eventDevice{Watch: &w.Watch, id: w.DeviceID, phone: w.Phone, limits: w.Limits}
 	q.devices[d.id] = d
@@ -160,7 +162,7 @@ func (a *Agents) updateEvents(joining *eventDevice) error {
 			return err
 		}
 		for _, d := range q.devices {
-			if views[d], err = d.view(tx, list, now.UnixMilli(), &next); err != nil {
+			if views[d], err = d.view(tx, list, now.UnixMilli(), &next, d == joining); err != nil {
 				return err
 			}
 		}
@@ -202,7 +204,7 @@ type eventView struct {
 	gone  map[string]string
 }
 
-func (d *eventDevice) view(tx *sql.Tx, list []*event, now int64, next *nextTime) (*eventView, error) {
+func (d *eventDevice) view(tx *sql.Tx, list []*event, now int64, next *nextTime, joining bool) (*eventView, error) {
 	v := &eventView{events: map[string][]byte{}, gone: map[string]string{}}
 	var visible []*event
 	for _, e := range list {
@@ -224,7 +226,7 @@ func (d *eventDevice) view(tx *sql.Tx, list []*event, now int64, next *nextTime)
 		v.events[e.ID] = raw
 	}
 	var err error
-	if v.again, err = repeats(tx, d, visible, now, next); err != nil {
+	if v.again, err = repeats(tx, d, visible, now, next, joining); err != nil {
 		return nil, err
 	}
 	for id := range d.events {
@@ -383,7 +385,7 @@ func (a *Agents) takeState(tx *sql.Tx, d *eventDevice, r api.EventState, now tim
 	}
 	switch r.State {
 	case "received":
-		if _, err := tx.Exec("UPDATE event_repeats SET done=1 WHERE event_id=? AND device=? AND kind='sent'", r.EventID, d.id); err != nil {
+		if _, err := tx.Exec("UPDATE event_repeats SET done=1 WHERE event_id=? AND device=? AND kind IN ('sent','again')", r.EventID, d.id); err != nil {
 			return err
 		}
 		// Another device may have reported more by now.

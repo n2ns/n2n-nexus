@@ -643,3 +643,114 @@ func TestDraftEvent(t *testing.T) {
 	eq(t, p.texts(), "")
 	eq(t, p.removed[next.ID], goneAnswered)
 }
+
+// A wake that the client has not confirmed can still be taken back: only then the session has the message.
+func TestReceiptOfAWakeThatFailed(t *testing.T) {
+	h := start(t, listenWait(5*time.Second))
+	h.hook(direct, "SessionStart", "x")
+	h.hook("claude", "SessionStart", "a")
+	p := dialPhone(t, h, "p", nil)
+	state := func() string {
+		t.Helper()
+		var body struct{ Requests []requestState }
+		raw := p.request("requestState", map[string]any{"caller": map[string]any{"client": direct, "sessionId": "x"}, "requestIds": []string{"m"}}, 200)
+		if err := json.Unmarshal(raw, &body); err != nil {
+			t.Fatal(err)
+		}
+		return body.Requests[0].State
+	}
+	wait := h.openHook("claude", texts0BackgroundWait(), "a")
+	h.untilStatus("claude:a", "listening")
+	p.request("call", map[string]any{"tool": "send", "instanceId": "i", "caller": map[string]any{"client": direct, "sessionId": "x"},
+		"args": map[string]any{"to": "claude:a", "text": "Hello", "requestId": "m"}}, 200)
+	out := wait.wait(t)
+	eq(t, state(), "waiting")
+	h.hook("claude", testContract.Hook.WakeResultEvent, "a", wakeResult(out.str("dispatchId"), false))
+	eq(t, state(), "waiting")
+	eq(t, strings.Join(p.sync().receipts, ","), "")
+	out = h.openHook("claude", texts0BackgroundWait(), "a").wait(t)
+	h.hook("claude", testContract.Hook.WakeResultEvent, "a", wakeResult(out.str("dispatchId"), true))
+	eq(t, strings.Join(p.sync().receipts, ","), "taken")
+	eq(t, state(), "taken")
+}
+
+// Put off on one phone, an event is put off on all of them.
+func TestSnoozeHoldsForAllPhones(t *testing.T) {
+	h := start(t)
+	prompt(h, "claude", "a", "Work")
+	callUser(t, h, "claude", "a", ask("A?"), "sent")
+	p, other := dialPhone(t, h, "p", map[string]any{"question": 10}), dialPhone(t, h, "other", map[string]any{"question": 15})
+	id := p.only().ID
+	p.state(id, "received")
+	other.state(other.only().ID, "received")
+	h.at(10 * time.Minute)
+	eq(t, len(p.sync().repeated), 1)
+	p.act(200, "ringing", "callId", p.claim(200).ID)
+	p.request("snooze", map[string]any{"eventId": id, "minutes": 30}, 200)
+	h.at(15 * time.Minute)
+	eq(t, len(other.sync().repeated), 0)
+	eq(t, other.refused(), "taken")
+	h.at(40 * time.Minute)
+	eq(t, len(p.sync().repeated), 2)
+	eq(t, len(other.sync().repeated), 1)
+	other.claim(200)
+}
+
+// The time of a snooze can come while the call still goes on.
+func TestSnoozeEndsDuringTheCall(t *testing.T) {
+	h := start(t)
+	prompt(h, "claude", "a", "Work")
+	callUser(t, h, "claude", "a", ask("A?"), "sent")
+	p := dialPhone(t, h, "p", nil)
+	id := p.only().ID
+	c := p.claim(200)
+	p.act(200, "ringing", "callId", c.ID)
+	p.act(200, "answered", "callId", c.ID)
+	p.request("snooze", map[string]any{"eventId": id, "minutes": 5}, 200)
+	h.at(6 * time.Minute)
+	eq(t, len(p.sync().repeated), 0)
+	p.act(200, "ended", "callId", c.ID, "eventIds", []string{})
+	eq(t, len(p.sync().repeated), 1)
+	p.claim(200)
+}
+
+// A repeat that the phone did not report as received comes again with its next link.
+func TestRepeatLostWithTheLink(t *testing.T) {
+	h := start(t)
+	prompt(h, "claude", "a", "Work")
+	callUser(t, h, "claude", "a", ask("A?"), "sent")
+	limits := map[string]any{"question": 10}
+	p := dialPhone(t, h, "p", limits)
+	id := p.only().ID
+	p.state(id, "received")
+	h.at(10 * time.Minute)
+	h.ag.mu.Lock()
+	h.ag.notifyEvents()
+	h.ag.mu.Unlock()
+	p.conn.CloseNow()
+	p = dialPhone(t, h, "p", limits)
+	eq(t, len(p.sync().repeated), 1)
+	p.state(id, "received")
+	p.conn.CloseNow()
+	p = dialPhone(t, h, "p", limits)
+	eq(t, len(p.sync().repeated), 0)
+}
+
+// A computer that slept past the time of an answered call does not give it back to the phone.
+func TestCallIsOverAfterSleep(t *testing.T) {
+	h := start(t)
+	prompt(h, "claude", "a", "Work")
+	callUser(t, h, "claude", "a", ask("A?"), "sent")
+	p := dialPhone(t, h, "p", nil)
+	c := p.claim(200)
+	p.act(200, "ringing", "callId", c.ID)
+	p.act(200, "answered", "callId", c.ID)
+	p.conn.CloseNow()
+	h.until("the phone has left", func() bool {
+		h.ag.mu.Lock()
+		defer h.ag.mu.Unlock()
+		return len(h.ag.events.devices) == 0
+	})
+	h.at(92 * time.Second)
+	eq(t, dialPhone(t, h, "p", nil).call == nil, true)
+}
