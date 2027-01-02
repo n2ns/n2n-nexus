@@ -52,7 +52,7 @@ type linkRequest struct {
 	PhoneState     json.RawMessage `json:"phoneState"`
 	Limits         json.RawMessage `json:"limits"`
 	EventState     json.RawMessage `json:"eventState"`
-	Later          json.RawMessage `json:"later"`
+	Snooze         json.RawMessage `json:"snooze"`
 	CallAction     json.RawMessage `json:"callAction"`
 	Interrupt      json.RawMessage `json:"interrupt"`
 	WatchChat      json.RawMessage `json:"watchChat"`
@@ -347,7 +347,7 @@ func (l *Link) Receive(raw []byte) error {
 		l.subscribe(req.ID, req.WatchMeetings, "meetingDelta", fn, &l.stopMeetings)
 	case req.WatchEvents != nil:
 		l.startEvents(req.ID, req.WatchEvents)
-	case req.PhoneState != nil || req.Limits != nil || req.EventState != nil || req.Later != nil || req.CallAction != nil:
+	case req.PhoneState != nil || req.Limits != nil || req.EventState != nil || req.Snooze != nil || req.CallAction != nil:
 		l.eventRequest(req)
 	case req.Interrupt != nil:
 		l.interrupt(req.ID, req.Interrupt)
@@ -443,7 +443,7 @@ func (l *Link) Receive(raw []byte) error {
 	case req.Data != nil:
 		l.data(req.ID, req.Data)
 	default:
-		l.send(linkAnswer{req.ID, http.StatusBadRequest, errorBody("Expected one of hook, call, data, recentProjects, openProject, launcher, launchFailed, watchPeers, watchTasks, watchMeetings, watchEvents, phoneState, limits, eventState, later, callAction, interrupt, watchChat, chatHistory, requestState, accept, watchTurns, watchApprovals, approve, watchStalls, answerStall, usage, relays, paired, tools and beat")})
+		l.send(linkAnswer{req.ID, http.StatusBadRequest, errorBody("Expected one of hook, call, data, recentProjects, openProject, launcher, launchFailed, watchPeers, watchTasks, watchMeetings, watchEvents, phoneState, limits, eventState, snooze, callAction, interrupt, watchChat, chatHistory, requestState, accept, watchTurns, watchApprovals, approve, watchStalls, answerStall, usage, relays, paired, tools and beat")})
 	}
 	return nil
 }

@@ -30,7 +30,7 @@ type EventState struct {
 	Auto bool `json:"auto"`
 }
 
-type Later struct {
+type Snooze struct {
 	EventID string `json:"eventId"`
 	Minutes int    `json:"minutes"`
 }
@@ -47,7 +47,7 @@ type EventRequest struct {
 	Phone  *PhoneState
 	Limits *Limits
 	State  *EventState
-	Later  *Later
+	Snooze *Snooze
 	Call   *CallAction
 }
 
@@ -143,9 +143,9 @@ func (l *Link) eventRequest(req linkRequest) {
 	case req.EventState != nil:
 		r.State = &EventState{}
 		ok = strict(req.EventState, r.State) && r.State.EventID != ""
-	case req.Later != nil:
-		r.Later = &Later{}
-		ok = strict(req.Later, r.Later) && r.Later.EventID != ""
+	case req.Snooze != nil:
+		r.Snooze = &Snooze{}
+		ok = strict(req.Snooze, r.Snooze) && r.Snooze.EventID != ""
 	case req.CallAction != nil:
 		r.Call = &CallAction{}
 		ok = strict(req.CallAction, r.Call)

@@ -859,12 +859,12 @@ func (a *Agents) doEvent(d *eventDevice, r api.EventRequest, reply func(int, any
 			return a.storage.keepLimits(tx, d.id, *r.Limits)
 		case r.State != nil:
 			return a.takeState(tx, d, *r.State, now)
-		case r.Later != nil:
-			if !slices.Contains([]int{5, 10, 30}, r.Later.Minutes) {
+		case r.Snooze != nil:
+			if !slices.Contains([]int{5, 10, 30}, r.Snooze.Minutes) {
 				return errEventInput
 			}
 			n, err := store.Affected(tx.Exec(`INSERT OR REPLACE INTO event_repeats(event_id,device,kind,due,done)
-				SELECT id,?,'later',?,0 FROM user_events WHERE id=? AND gone='' AND held=0`, d.id, now.UnixMilli()+minutes(r.Later.Minutes), r.Later.EventID))
+				SELECT id,?,'later',?,0 FROM user_events WHERE id=? AND gone='' AND held=0`, d.id, now.UnixMilli()+minutes(r.Snooze.Minutes), r.Snooze.EventID))
 			if err == nil && n == 0 {
 				err = errEventUnknown
 			}
@@ -873,7 +873,7 @@ func (a *Agents) doEvent(d *eventDevice, r api.EventRequest, reply func(int, any
 			}
 			// The user has dealt with it for now: no phone goes on ringing for it, and its session is told nothing.
 			_, err = tx.Exec(`UPDATE user_events SET in_call=0,rung=1,state=CASE state WHEN 'ringing' THEN 'received' ELSE state END
-				WHERE id=? AND (in_call=0 OR NOT EXISTS(SELECT 1 FROM call_line WHERE state='answered'))`, r.Later.EventID)
+				WHERE id=? AND (in_call=0 OR NOT EXISTS(SELECT 1 FROM call_line WHERE state='answered'))`, r.Snooze.EventID)
 			return err
 		case r.Call != nil:
 			if err := a.callAction(tx, d, *r.Call, now); err != nil {
@@ -911,7 +911,7 @@ func (a *Agents) doEvent(d *eventDevice, r api.EventRequest, reply func(int, any
 			}
 		}
 		reply(200, answer)
-		if r.State != nil && r.State.State == "seen" && !r.State.Auto || r.Later != nil ||
+		if r.State != nil && r.State.State == "seen" && !r.State.Auto || r.Snooze != nil ||
 			r.Call != nil && (r.Call.Action == "answered" || r.Call.Action == "declined") {
 			a.usedPhone()
 		}
