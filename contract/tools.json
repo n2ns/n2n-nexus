@@ -1,5 +1,5 @@
 {
-  "contractVersion": 8,
+  "contractVersion": 9,
   "tools": [
     {
       "name": "sync_project_assets",
